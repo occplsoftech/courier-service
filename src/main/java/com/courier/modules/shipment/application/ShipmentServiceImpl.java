@@ -1577,10 +1577,29 @@ public class ShipmentServiceImpl implements ShipmentService {
         UUID companyId = requireCompany();
         Shipment shipment = loadOrThrow(shipmentId, companyId);
 
-        if (shipment.getStatus() != ShipmentStatus.BOOKED && shipment.getStatus() != ShipmentStatus.READY_FOR_MANIFEST) {
-            throw new BusinessRuleException("Shipment %s is %s — only BOOKED or READY_FOR_MANIFEST shipments can be "
+        // In-scanned at a branch (owner, 2026-11-29): that branch may send it on to another branch on a manifest instead of
+        // delivering it itself. It is re-routed: its old next stop / delivery branch is dropped and the manifest's
+        // destination becomes its delivery branch below, as for a shipment's first manifest.
+        boolean reroute = shipment.getStatus() == ShipmentStatus.IN_SCAN;
+        if (shipment.getStatus() != ShipmentStatus.BOOKED && shipment.getStatus() != ShipmentStatus.READY_FOR_MANIFEST && !reroute) {
+            throw new BusinessRuleException("Shipment %s is %s — only BOOKED, READY_FOR_MANIFEST or in-scanned shipments can be "
                     .formatted(shipment.getShipmentNumber(), shipment.getStatus())
                     + "added to a manifest.");
+        }
+        if (reroute) {
+            UUID here = shipment.getCurrentLocationId() != null ? shipment.getCurrentLocationId() : shipment.getDeliveryBranchId();
+            if (!Objects.equals(here, expectedBookingBranchId)) {
+                throw new BusinessRuleException(
+                        "Shipment %s is not at this branch.".formatted(shipment.getShipmentNumber()));
+            }
+            if (shipment.isRto()) {
+                throw new BusinessRuleException("Shipment %s is being returned to the sender: send it on its return manifest."
+                        .formatted(shipment.getShipmentNumber()));
+            }
+            shipment.setCurrentLocationId(here);
+            shipment.setNextLocationId(null);
+            shipment.setDeliveryBranchId(null);
+            shipment.transitionTo(ShipmentStatus.READY_FOR_MANIFEST);
         }
         // Compared against where the shipment actually is right now, not its fixed booking
         // branch — the same value for a single-leg shipment, but different once a crossing
@@ -1627,12 +1646,13 @@ public class ShipmentServiceImpl implements ShipmentService {
             }
         }
 
-        ShipmentStatus previous = shipment.getStatus();
+        ShipmentStatus previous = reroute ? ShipmentStatus.IN_SCAN : shipment.getStatus();
         shipment.setManifestId(manifestId);
         shipment.transitionTo(ShipmentStatus.MANIFEST_CREATED);
         Shipment saved = shipmentRepository.save(shipment);
         appendHistory(saved, companyId, previous, ShipmentStatus.MANIFEST_CREATED,
-                "Added to manifest", shipment.getBookingBranchId(), manifestId, null);
+                reroute ? "Sent on from this branch: added to manifest" : "Added to manifest",
+                reroute ? expectedBookingBranchId : shipment.getBookingBranchId(), manifestId, null);
         return saved;
     }
 
