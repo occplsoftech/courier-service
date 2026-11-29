@@ -7,6 +7,13 @@
 
 ## Current Version
 
+## HANDOFF — production plan (2026-11-29, newest)
+
+Production: own EC2 server, dev first then approved deploy of the same image (`Deploy to production`, GitHub environment
+`production`, switched on by repository variable `DEPLOY_PRODUCTION=true`), clean database, hosts courier./portal.
+occplsoftech.com. Owner's steps and values: `MEMORY/PRODUCTION.md`. Open: a way to load OCCPL's setup on a new company
+(migrations V188/V190/V192 only seeded companies that existed then). Next free Flyway migration: V197.
+
 ## HANDOFF — V196: Import old business customers (2026-11-29, newest)
 
 Business Customer → Import Customers (`/api/v1/legacy-customers/import[/preview]`, COMPANY_ADMIN): the old customer
