@@ -1,0 +1,160 @@
+package com.courier.modules.company.application.legacy;
+
+import com.courier.modules.company.application.BranchService;
+import com.courier.modules.company.application.command.CreateBranchCommand;
+import com.courier.modules.company.application.legacy.LegacyBranchImportService.Action;
+import com.courier.modules.company.application.legacy.LegacyBranchImportService.Report;
+import com.courier.modules.company.domain.Branch;
+import com.courier.modules.company.domain.BranchRepository;
+import com.courier.modules.company.domain.BranchStatus;
+import com.courier.modules.master.application.PincodeGeography;
+import com.courier.modules.master.application.PincodeService;
+import com.courier.shared.audit.application.AuditService;
+import com.courier.shared.company.CompanyContext;
+import org.apache.poi.ss.usermodel.Row;
+import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+class LegacyBranchImportServiceTest {
+
+    private static final UUID COMPANY = UUID.randomUUID();
+    private final BranchService branchService = mock(BranchService.class);
+    private final BranchRepository repo = mock(BranchRepository.class);
+    private final PincodeService pincodes = mock(PincodeService.class);
+    private final List<Branch> ours = new ArrayList<>();
+    private LegacyBranchImportService service;
+
+    @BeforeEach
+    void setUp() {
+        CompanyContext.setCompanyId(COMPANY);
+        when(repo.findAllByCompanyIdAndStatusOrderByBranchCodeAsc(COMPANY, BranchStatus.ACTIVE)).thenReturn(ours);
+        when(pincodes.geography(anyString())).thenReturn(Optional.empty());
+        when(pincodes.geography("411045")).thenReturn(Optional.of(new PincodeGeography("Baner", "Baner", "Pune", "Pune", "Maharashtra")));
+        when(pincodes.geography("411038")).thenReturn(Optional.of(new PincodeGeography("Kothrud", "Kothrud", "Pune", "Pune", "Maharashtra")));
+        when(branchService.create(any())).thenAnswer(i -> new BranchService.BranchCreation(
+                Branch.builder().branchCode(i.<CreateBranchCommand>getArgument(0).branchCode()).build(),
+                UUID.randomUUID(), "bc0002@occpl.local", "Temp#123", true, null, null));
+        service = new LegacyBranchImportService(branchService, repo, pincodes, mock(AuditService.class));
+    }
+
+    @AfterEach
+    void tearDown() {
+        CompanyContext.clear();
+    }
+
+    private static InputStream sheet(Object[]... rows) throws Exception {
+        try (XSSFWorkbook wb = new XSSFWorkbook(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            var s = wb.createSheet("Sheet1");
+            String[] h = {"Sr.", "Branch Name", "Branch Code", "Email", "Contact No", "Address", "City", "State", "Pincode", "GST Number", "Contact Person"};
+            Row hr = s.createRow(0);
+            for (int i = 0; i < h.length; i++) hr.createCell(i).setCellValue(h[i]);
+            for (int r = 0; r < rows.length; r++) {
+                Row row = s.createRow(r + 1);
+                for (int i = 0; i < rows[r].length; i++) {
+                    if (rows[r][i] instanceof Number n) row.createCell(i).setCellValue(n.doubleValue());
+                    else if (rows[r][i] != null) row.createCell(i).setCellValue(String.valueOf(rows[r][i]));
+                }
+            }
+            wb.write(out);
+            return new ByteArrayInputStream(out.toByteArray());
+        }
+    }
+
+    private static Object[] old(String name, String code, String city, Object pin, String gst) {
+        return new Object[]{1, name, code, "branch@occpl.in", 8446719393L, "Shop 1, Baner", city, "MAHARASHTRA", pin, gst, "Pradnya"};
+    }
+
+    private Branch ours(String code, String name) {
+        Branch b = Branch.builder().branchCode(code).branchName(name).build();
+        ours.add(b);
+        when(repo.findByIdWithinCompany(eq(b.getId()), eq(COMPANY))).thenReturn(Optional.of(b));
+        return b;
+    }
+
+    @Test
+    @DisplayName("new branch: old code, city / district / state from the pincode master (not the sheet's MUMBAI), PAN from GST")
+    void createsWithPincodeGeography() throws Exception {
+        Report r = service.apply(sheet(old("BANER BR", "BC0002", "MUMBAI", 411045, "27AABCO9027D1ZK")), null);
+
+        ArgumentCaptor<CreateBranchCommand> cmd = ArgumentCaptor.forClass(CreateBranchCommand.class);
+        verify(branchService).create(cmd.capture());
+        assertThat(cmd.getValue().branchCode()).isEqualTo("BC0002");
+        assertThat(cmd.getValue().city()).isEqualTo("Pune");
+        assertThat(cmd.getValue().district()).isEqualTo("Pune");
+        assertThat(cmd.getValue().panNumber()).isEqualTo("AABCO9027D");
+        assertThat(cmd.getValue().remarks()).contains("Pradnya");
+        assertThat(r.lines().get(0).warnings()).anyMatch(w -> w.contains("MUMBAI → Pune"));
+        assertThat(r.lines().get(0).login()).isEqualTo("bc0002@occpl.local");
+    }
+
+    @Test
+    @DisplayName("matched by name: takes the old code, keeps its name, fills only empty fields")
+    void matchedByName() throws Exception {
+        Branch kothrud = ours("KOTHRUD", "Kothrud Branch");
+        kothrud.setEmail("keep@occpl.in");
+
+        Report r = service.apply(sheet(old("KOTHRUD BR", "BC0003", "PUNE", 411038, "27AABCO9027D1ZK")), null);
+
+        assertThat(r.lines().get(0).action()).isEqualTo(Action.UPDATE);
+        assertThat(kothrud.getBranchCode()).isEqualTo("BC0003");
+        assertThat(kothrud.getBranchName()).isEqualTo("Kothrud Branch");
+        assertThat(kothrud.getEmail()).isEqualTo("keep@occpl.in");
+        assertThat(kothrud.getPostalCode()).isEqualTo("411038");
+        verify(branchService, never()).create(any());
+    }
+
+    @Test
+    @DisplayName("the admin's pick wins (a branch here, or NEW); a code owned by another branch is an error")
+    void picksAndCodeClash() throws Exception {
+        Branch shaniwar = ours("SHANIWAR", "Shaniwar Peth");
+        ours("BC0002", "Somewhere else");
+
+        Report r = service.preview(sheet(old("HO PUNE", "BC0001", "PUNE", 411030, null), old("BANER BR", "BC0002", "PUNE", 411045, null)),
+                Map.of("BC0001", shaniwar.getId().toString(), "BC0002", "NEW"));
+
+        assertThat(r.lines().get(0).action()).isEqualTo(Action.UPDATE);
+        assertThat(r.lines().get(0).branchName()).isEqualTo("Shaniwar Peth");
+        assertThat(r.lines().get(1).action()).isEqualTo(Action.ERROR);
+        assertThat(r.lines().get(1).message()).contains("already belongs to branch Somewhere else");
+        assertThat(r.lines().get(0).warnings()).anyMatch(w -> w.contains("No GST"));
+    }
+
+    @Test
+    @DisplayName("running it again is unchanged")
+    void againUnchanged() throws Exception {
+        Branch b = ours("BC0002", "BANER BR");
+        b.setEmail("branch@occpl.in"); b.setMobile("8446719393"); b.setAddressLine1("Shop 1, Baner"); b.setCity("Pune");
+        b.setDistrict("Pune"); b.setState("Maharashtra"); b.setPostalCode("411045"); b.setGstNumber("27AABCO9027D1ZK");
+        b.setRemarks("x");
+        Report r = service.preview(sheet(old("BANER BR", "BC0002", "MUMBAI", 411045, "27AABCO9027D1ZK")), null);
+        assertThat(r.lines().get(0).action()).isEqualTo(Action.UNCHANGED);
+    }
+
+    @Test
+    void nameKey() {
+        assertThat(LegacyBranchImportService.nameKey("KOTHRUD BR")).isEqualTo(LegacyBranchImportService.nameKey("Kothrud Branch"));
+        assertThat(LegacyBranchImportService.nameKey("SHIVAJI NAGAR BR")).isEqualTo("shivajinagar");
+    }
+}
