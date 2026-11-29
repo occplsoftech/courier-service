@@ -7,6 +7,16 @@
 
 ## Current Version
 
+## HANDOFF — V197: test data cleared before production (2026-11-29, newest)
+
+V197 deletes for good (owner) every customer, shipment and branch with what hangs off them (92 tables; list in the
+migration header), customers' charges (Charges Master overrides/settings, CUST- zone tariff cards, markup rules), branch
+and customer wallets, and the logins of branches, hubs and customer portals (super / platform / company admins kept, their
+branch link cleared). Kept: masters, zones, regions, company rate cards, Charges Master company values, co-loaders,
+settings, counters. Every deleted row is in `backup_20261129_<table>`. Foreign keys are counted before and after; more
+loose references after → the migration fails and rolls back. If V197 ever fails on a server: `DELETE FROM
+flyway_schema_history WHERE version = '197' AND success = 0;`, fix, redeploy. **Next free Flyway migration: V198.**
+
 ## HANDOFF — V196: Import old business customers (2026-11-29, newest)
 
 Business Customer → Import Customers (`/api/v1/legacy-customers/import[/preview]`, COMPANY_ADMIN): the old customer

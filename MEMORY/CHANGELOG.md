@@ -8,6 +8,12 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-11-29 — Clear the test data (V197)
+
+- Before production: customers, shipments, branches (and everything attached), customers' charges, branch and customer
+  wallets, and branch / hub / portal logins deleted for good, with `backup_20261129_*` copies. Admins, masters, zone
+  tariff and company charges kept.
+
 ## 2026-11-29 — Import old business customers (V196)
 
 - Upload the old customer master and Fuel Master: Check report (new / update / skipped / warnings, charges per customer and
