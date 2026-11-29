@@ -49,6 +49,10 @@ public record LoginRequest(
 
         @Size(max = 150)
         @Schema(example = "Chrome on macOS")
-        String deviceName
+        String deviceName,
+
+        @Size(max = 72)
+        @Schema(description = "First sign-in on a default password only: the user's new password, set as they sign in")
+        String newPassword
 ) {
 }

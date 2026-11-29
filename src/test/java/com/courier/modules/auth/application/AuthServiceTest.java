@@ -81,6 +81,7 @@ class AuthServiceTest {
     @Mock private JwtTokenProvider jwtTokenProvider;
     @Mock private AuditService auditService;
     @Mock private PasswordEncoder passwordEncoder;
+    @Mock private PasswordPolicy passwordPolicy;
 
     private AuthProperties properties;
     private AuthService authService;
@@ -95,7 +96,7 @@ class AuthServiceTest {
         authService = new AuthService(
                 authenticationManager, userRepository, refreshTokenRepository, companyDirectory, branchDirectory,
                 userPermissionsPort, sessionService, tokenIssuer, loginAttemptService,
-                tokenRevocationService, jwtTokenProvider, properties, auditService, passwordEncoder);
+                tokenRevocationService, jwtTokenProvider, properties, auditService, passwordEncoder, passwordPolicy);
         when(userPermissionsPort.resolveEffectivePermissions(any(), any())).thenReturn(Set.of());
 
         companyId = UUID.randomUUID();
@@ -149,6 +150,55 @@ class AuthServiceTest {
     }
 
     // ------------------------------------------------------------------ login
+
+    @Test
+    @DisplayName("a username (no @, not a phone number) signs in as that user's email")
+    void loginByUsername() {
+        stubSuccessfulAuthentication();
+        when(userRepository.findByUsername("manas.bhalerao")).thenReturn(Optional.of(user));
+        authService.login(new AuthService.LoginCommand(companyId, null, "Manas.Bhalerao", "pw", false, "10.0.0.1", "JUnit",
+                new SessionService.DeviceInfo("dev-1", "JUnit", "API_CLIENT", "10.0.0.1", "JUnit")));
+        verify(authenticationManager).authenticate(org.mockito.ArgumentMatchers.argThat(a -> "ops@acme.test".equals(a.getPrincipal())));
+    }
+
+    @Test
+    @DisplayName("first sign-in on a default password: refused without a new one, and no session is opened")
+    void defaultPasswordNeedsANewOne() {
+        user.setMustChangePassword(true);
+        stubSuccessfulAuthentication();
+        assertThatThrownBy(() -> authService.login(command("Pass@12345", false)))
+                .isInstanceOf(com.courier.shared.exception.ForbiddenException.class)
+                .extracting(e -> ((com.courier.shared.exception.ForbiddenException) e).getErrorCode())
+                .isEqualTo(com.courier.shared.exception.ErrorCode.PASSWORD_CHANGE_REQUIRED);
+        verify(sessionService, never()).openSession(any(), any(), anyBoolean(), any());
+    }
+
+    @Test
+    @DisplayName("first sign-in with a new password: it replaces the default, the flag clears, and the user is signed in")
+    void newPasswordAtFirstSignIn() {
+        user.setMustChangePassword(true);
+        stubSuccessfulAuthentication();
+        when(passwordEncoder.encode("My-own-pass9")).thenReturn("$2a$12$new");
+        AuthService.AuthResult result = authService.login(new AuthService.LoginCommand(companyId, null, "ops@acme.test",
+                "Pass@12345", false, "10.0.0.1", "JUnit",
+                new SessionService.DeviceInfo("dev-1", "JUnit", "API_CLIENT", "10.0.0.1", "JUnit"), "My-own-pass9"));
+        assertThat(result.tokens().accessToken()).isEqualTo("access");
+        assertThat(user.isMustChangePassword()).isFalse();
+        assertThat(user.getPasswordHash()).isEqualTo("$2a$12$new");
+        verify(passwordPolicy).validate(eq("My-own-pass9"), eq("ops@acme.test"), any(), any());
+        verify(userRepository).save(user);
+    }
+
+    @Test
+    @DisplayName("the default password cannot be kept as the new one")
+    void newPasswordMustDiffer() {
+        user.setMustChangePassword(true);
+        stubSuccessfulAuthentication();
+        assertThatThrownBy(() -> authService.login(new AuthService.LoginCommand(companyId, null, "ops@acme.test",
+                "Pass@12345", false, "10.0.0.1", "JUnit",
+                new SessionService.DeviceInfo("dev-1", "JUnit", "API_CLIENT", "10.0.0.1", "JUnit"), "Pass@12345")))
+                .hasMessageContaining("not the default");
+    }
 
     @Test
     @DisplayName("a valid login returns a token pair and records the success")

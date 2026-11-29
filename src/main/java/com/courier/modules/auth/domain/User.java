@@ -72,6 +72,11 @@ public class User extends CompanyOwnedEntity {
     @Column(name = "password_hash", nullable = false, length = 100)
     private String passwordHash;
 
+    /** Created with a default password (user list upload): sign-in is refused until the user sets their own (V199). */
+    @Column(name = "must_change_password", nullable = false)
+    @lombok.Builder.Default
+    private boolean mustChangePassword = false;
+
     @Column(name = "first_name", length = 100)
     private String firstName;
 
