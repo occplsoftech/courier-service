@@ -256,7 +256,7 @@ public class BookingChargeServiceImpl implements BookingChargeService {
     }
 
     /** Refuses settings that cannot be applied; returns them with blank fields as null. */
-    static Settings check(Settings s) {
+    public static Settings check(Settings s) {
         percent("Fuel surcharge", s.fuelPercent());
         if (s.fuelOn() != null && !s.fuelOn().equals("FREIGHT") && !s.fuelOn().equals("TOTAL")) {
             throw new BusinessRuleException("Fuel surcharge is on FREIGHT or on TOTAL.");

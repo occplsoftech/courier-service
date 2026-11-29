@@ -7,6 +7,17 @@
 
 ## Current Version
 
+## HANDOFF — V196: Import old business customers (2026-11-29, newest)
+
+Business Customer → Import Customers (`/api/v1/legacy-customers/import[/preview]`, COMPANY_ADMIN): the old customer
+master + Fuel Master xlsx. Customers: BUSINESS, CREDIT, MONTHLY; old code kept as customer code and old name as company
+name (the old-shipment import links by name, so import customers first). Existing ones matched by code, GST+name, name:
+only empty fields filled. GST optional (PAN from GST), phone placeholder/missing left out, a used phone → alternate mobile
+(V196: customers.mobile nullable; an individual still needs one), login IDs in Email dropped, Password never read,
+Wallet Customer rows (branch cash accounts) skipped, Parent Name → parent_customer_id. Fuel Master: per customer + mode
+(All Mode = All Modes; others by service type code/name or the admin's pick), the row valid today → V195 settings + charge
+overrides (COD fixed = 0 % with that minimum). Code: `customer/application/legacy`. **Next free Flyway migration: V197.**
+
 ## HANDOFF — V195: per-customer fuel, FOV, CFT, COD slabs; charges per service type (2026-11-29, newest)
 
 V195: `booking_charge_rates.service_type_id` (a customer's override for one service type; NULL = All Modes), clerk

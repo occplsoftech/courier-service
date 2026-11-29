@@ -73,7 +73,8 @@ public class Customer extends CompanyOwnedEntity {
     @Column(name = "contact_person", length = 150)
     private String contactPerson;
 
-    @Column(name = "mobile", nullable = false, length = 20)
+    /** Optional for a business customer (V196); unique within the company when set. */
+    @Column(name = "mobile", length = 20)
     private String mobile;
 
     @Column(name = "alternate_mobile", length = 20)
@@ -226,8 +227,10 @@ public class Customer extends CompanyOwnedEntity {
         if (status == null) {
             this.status = CustomerStatus.ACTIVE;
         }
-        if (customerType == CustomerType.BUSINESS && (gstNumber == null || gstNumber.isBlank())) {
-            throw new BusinessRuleException("GST number is mandatory for a business customer.");
+        // A business customer's GST number is optional (owner, 2026-11-29: old customers without one are imported and
+        // completed later). An individual still needs a mobile.
+        if (customerType == CustomerType.INDIVIDUAL && (mobile == null || mobile.isBlank())) {
+            throw new BusinessRuleException("A mobile number is required for an individual customer.");
         }
     }
 

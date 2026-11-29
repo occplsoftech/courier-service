@@ -135,13 +135,15 @@ class CustomerServiceImplTest {
     }
 
     @Test
-    @DisplayName("a business customer without GST is refused")
-    void businessWithoutGstRejected() {
-        assertThatThrownBy(() -> service.create(command(null, CustomerType.BUSINESS, "9876543210", null)))
-                .isInstanceOf(BusinessRuleException.class)
-                .hasMessageContaining("GST");
+    @DisplayName("a business customer without GST or mobile is accepted (V196: GST added later); an individual needs a mobile")
+    void businessWithoutGstAccepted() {
+        Customer created = service.create(command(null, CustomerType.BUSINESS, null, null));
+        assertThat(created.getGstNumber()).isNull();
+        assertThat(created.getMobile()).isNull();
 
-        verify(repository, never()).save(any());
+        assertThatThrownBy(() -> service.create(command(null, CustomerType.INDIVIDUAL, null, null)))
+                .isInstanceOf(BusinessRuleException.class)
+                .hasMessageContaining("mobile");
     }
 
     @Test
