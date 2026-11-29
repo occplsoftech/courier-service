@@ -92,7 +92,7 @@ public class CustomerInvoiceGenerator {
                         + "s.number_of_packages, s.actual_weight, pm.name, pm.code, sc.gst_amount, sc.net_amount "
                         + "FROM shipments s LEFT JOIN shipment_charges sc ON sc.shipment_id = s.id AND sc.deleted = 0 "
                         + "LEFT JOIN master_payment_modes pm ON pm.id = s.payment_mode_id "
-                        + "WHERE s.company_id = :c AND s.deleted = 0 AND s.status <> 'CANCELLED' "
+                        + "WHERE s.company_id = :c AND s.deleted = 0 AND s.status <> 'CANCELLED' AND s.legacy_order_id IS NULL "
                         + "AND (s.business_customer_id = :cid OR s.sender_contact = :mobile) AND s.created_at < :before "
                         + "AND NOT EXISTS (SELECT 1 FROM customer_invoice_lines l WHERE l.shipment_id = s.id AND l.deleted = 0) "
                         + "ORDER BY s.created_at, s.shipment_number")

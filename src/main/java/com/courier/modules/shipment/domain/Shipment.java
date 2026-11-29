@@ -257,6 +257,10 @@ public class Shipment extends CompanyOwnedEntity {
     @Column(name = "remarks", length = 500)
     private String remarks;
 
+    /** The old software's Order ID when this shipment was imported from it (V194); null when booked here. */
+    @Column(name = "legacy_order_id", length = 40, updatable = false)
+    private String legacyOrderId;
+
     // ---- forwarded to a courier partner from the hub (V155) ----------------------------------------------------------------
 
     /** The courier partner (DELHIVERY, SHIPROCKET...) the shipment was handed to; null when it was never forwarded. */
