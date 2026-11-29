@@ -7,13 +7,22 @@
 
 ## Current Version
 
-## HANDOFF — production plan (2026-11-29, newest)
+## HANDOFF — V197: test data cleared before production (2026-11-29, newest)
+
+V197 deletes for good (owner) every customer, shipment and branch with what hangs off them (92 tables; list in the
+migration header), customers' charges (Charges Master overrides/settings, CUST- zone tariff cards, markup rules), branch
+and customer wallets, and the logins of branches, hubs and customer portals (super / platform / company admins kept, their
+branch link cleared). Kept: masters, zones, regions, company rate cards, Charges Master company values, co-loaders,
+settings, counters. Every deleted row is in `backup_20261129_<table>`. Foreign keys are counted before and after; more
+loose references after → the migration fails and rolls back. If V197 ever fails on a server: `DELETE FROM
+flyway_schema_history WHERE version = '197' AND success = 0;`, fix, redeploy. **Next free Flyway migration: V198.**
+
+## HANDOFF — production plan (2026-11-29)
 
 Production: **the current EC2 server (65.0.187.198) becomes production** (owner), production names courier./portal./
-admin./auth./api.occplsoftech.com, clean courier database, every merge waits for the owner's approval (`Deploy to
+admin./auth./api.occplsoftech.com, test data cleared by V197 instead of an empty database (so OCCPL's setup stays), every merge waits for the owner's approval (`Deploy to
 production`, GitHub environment `production`; repository variables `DEPLOY_PRODUCTION=true`, `DEPLOY_DEV=false` while
-there is no dev server). Owner's steps and values: `MEMORY/PRODUCTION.md`. Open: a way to load OCCPL's setup on a new company
-(migrations V188/V190/V192 only seeded companies that existed then). Next free Flyway migration: V197.
+there is no dev server). Owner's steps and values: `MEMORY/PRODUCTION.md`. No company setup transfer needed. Next free Flyway migration: see the V197 block above.
 
 ## HANDOFF — V196: Import old business customers (2026-11-29, newest)
 
