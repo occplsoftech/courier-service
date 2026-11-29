@@ -8,6 +8,12 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-11-29 — Import old business customers (V196)
+
+- Upload the old customer master and Fuel Master: Check report (new / update / skipped / warnings, charges per customer and
+  mode), then Import. Customers keep their old codes and names; charges go into the Charges Master settings and overrides.
+- A business customer's GST and mobile are optional (V196).
+
 ## 2026-11-29 — Charges Master: per-customer settings (V195)
 
 - Per business customer and service type: fuel surcharge % (on freight or on the total), FOV (tiered with a value limit and
