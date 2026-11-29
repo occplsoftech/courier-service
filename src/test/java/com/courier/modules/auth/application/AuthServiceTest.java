@@ -155,7 +155,7 @@ class AuthServiceTest {
     @DisplayName("a username (no @, not a phone number) signs in as that user's email")
     void loginByUsername() {
         stubSuccessfulAuthentication();
-        when(userRepository.findByUsername("manas.bhalerao")).thenReturn(Optional.of(user));
+        when(userRepository.findEmailByUsername("manas.bhalerao")).thenReturn(Optional.of("ops@acme.test"));
         authService.login(new AuthService.LoginCommand(companyId, null, "Manas.Bhalerao", "pw", false, "10.0.0.1", "JUnit",
                 new SessionService.DeviceInfo("dev-1", "JUnit", "API_CLIENT", "10.0.0.1", "JUnit")));
         verify(authenticationManager).authenticate(org.mockito.ArgumentMatchers.argThat(a -> "ops@acme.test".equals(a.getPrincipal())));
