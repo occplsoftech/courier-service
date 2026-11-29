@@ -80,7 +80,8 @@ public class AuthController {
                 request.rememberMe(),
                 ip,
                 userAgent,
-                SessionService.DeviceInfo.of(request.deviceId(), request.deviceName(), ip, userAgent)));
+                SessionService.DeviceInfo.of(request.deviceId(), request.deviceName(), ip, userAgent),
+                request.newPassword()));
 
         return ApiResponse.success(LoginResponse.from(result), "Signed in");
     }

@@ -79,6 +79,7 @@ public class AuthService {
     private final AuthProperties properties;
     private final AuditService auditService;
     private final PasswordEncoder passwordEncoder;
+    private final PasswordPolicy passwordPolicy;
 
     /**
      * Deliberately short — this is an impersonation session, not a normal login, and
@@ -179,6 +180,12 @@ public class AuthService {
 
         User user = ((AuthUserDetails) authentication.getPrincipal()).user();
 
+        if (user.isMustChangePassword()) {
+            // Created with a default password: no session until the user sets their own, so the shared default can
+            // never be used to work in someone else's account.
+            setFirstPassword(user, command.newPassword(), command.password());
+        }
+
         Duration refreshTtl = command.rememberMe()
                 ? properties.getRememberMeDuration()
                 : jwtTokenProvider.refreshTokenTtl();
@@ -243,6 +250,12 @@ public class AuthService {
      * mobile" and "no such email" for an attacker to distinguish.
      */
     private String resolveLoginEmail(String identifier) {
+        if (identifier != null && !identifier.isBlank() && !identifier.contains("@") && !looksLikeMobile(identifier)) {
+            // A username (users from the user list upload sign in with it; many share an email or have none).
+            return userRepository.findByUsername(identifier.trim().toLowerCase(java.util.Locale.ROOT))
+                    .map(User::getEmail)
+                    .orElse(identifier);
+        }
         if (!looksLikeMobile(identifier)) {
             return User.normaliseEmail(identifier);
         }
@@ -616,7 +629,34 @@ public class AuthService {
                                boolean rememberMe,
                                String ipAddress,
                                String userAgent,
-                               SessionService.DeviceInfo device) {
+                               SessionService.DeviceInfo device,
+                               String newPassword) {
+        /** Without a new password (every sign-in but a user's first, on a default password). */
+        public LoginCommand(UUID companyId, String companyCode, String email, String password, boolean rememberMe,
+                            String ipAddress, String userAgent, SessionService.DeviceInfo device) {
+            this(companyId, companyCode, email, password, rememberMe, ipAddress, userAgent, device, null);
+        }
+    }
+
+    /**
+     * A user's first sign-in on a default password: refused until a new one comes with it; then the new one (policy
+     * checked, and different from the default) replaces it and the flag is cleared.
+     */
+    private void setFirstPassword(User user, String newPassword, String currentPassword) {
+        if (newPassword == null || newPassword.isBlank()) {
+            throw new ForbiddenException(ErrorCode.PASSWORD_CHANGE_REQUIRED,
+                    "This is your first sign-in: set a new password to continue.");
+        }
+        if (newPassword.equals(currentPassword)) {
+            throw new com.courier.shared.exception.BusinessRuleException(ErrorCode.WEAK_PASSWORD,
+                    "Choose a new password, not the default one.");
+        }
+        passwordPolicy.validate(newPassword, user.getEmail(), user.getPasswordHash(), passwordEncoder::matches);
+        user.setPasswordHash(passwordEncoder.encode(newPassword));
+        user.setMustChangePassword(false);
+        userRepository.save(user);
+        auditService.record(AuditAction.PASSWORD_CHANGED, "User", user.getId(),
+                java.util.Map.of("reason", "first sign-in on a default password"));
     }
 
     /**

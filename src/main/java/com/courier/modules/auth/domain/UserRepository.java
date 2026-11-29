@@ -54,6 +54,9 @@ public interface UserRepository extends JpaRepository<User, UUID> {
      */
     Optional<User> findFirstByMobileOrderByCreatedAtAsc(String mobile);
 
+    /** Sign-in by username (stored lowercased; unique across the platform). */
+    Optional<User> findByUsername(String username);
+
     /**
      * Explicit company predicate rather than {@code findById}, because a PK load
      * bypasses the Hibernate filter. Belt and braces: the filter also applies, so
