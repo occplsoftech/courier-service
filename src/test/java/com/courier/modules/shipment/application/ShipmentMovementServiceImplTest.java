@@ -137,7 +137,9 @@ class ShipmentMovementServiceImplTest {
                 new com.courier.modules.charge.application.BookingChargeServiceImpl(
                         org.mockito.Mockito.mock(com.courier.modules.charge.domain.BookingChargeRateRepository.class),
                         org.mockito.Mockito.mock(com.courier.modules.charge.domain.ShipmentBookingChargeRepository.class),
-                        org.mockito.Mockito.mock(com.courier.modules.customer.application.CustomerPortalLookup.class), auditService),
+                        bookingSettingsMock(),
+                        org.mockito.Mockito.mock(com.courier.modules.customer.application.CustomerPortalLookup.class), auditService,
+                        new com.fasterxml.jackson.databind.ObjectMapper()),
                 auditService, eventPublisher, fileStoragePort,
                 shipmentAssetRepository, deliveryDispatchOtpRepository, passwordEncoder, companySettingsService,
                 communicationSettingService, smsProvider, objectMapper, shipmentPaymentService, coLoaderLookup);
@@ -1416,5 +1418,9 @@ class ShipmentMovementServiceImplTest {
         paymentMode.setCollectAtDelivery(true);
         paymentMode.setCashOnDelivery(true);
         return paymentMode;
+    }
+
+    static com.courier.modules.charge.domain.CustomerBookingSettingRepository bookingSettingsMock() {
+        return org.mockito.Mockito.mock(com.courier.modules.charge.domain.CustomerBookingSettingRepository.class);
     }
 }

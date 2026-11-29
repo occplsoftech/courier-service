@@ -140,6 +140,8 @@ class ShipmentServiceImplTest {
 
     private final com.courier.modules.charge.domain.BookingChargeRateRepository bookingChargeRates =
             mock(com.courier.modules.charge.domain.BookingChargeRateRepository.class);
+    private final com.courier.modules.charge.domain.CustomerBookingSettingRepository bookingSettings =
+            mock(com.courier.modules.charge.domain.CustomerBookingSettingRepository.class);
     private final com.courier.modules.charge.domain.ShipmentBookingChargeRepository bookingChargeLines =
             mock(com.courier.modules.charge.domain.ShipmentBookingChargeRepository.class);
 
@@ -154,7 +156,9 @@ class ShipmentServiceImplTest {
                 ewayBillService, freightCalculationService,
                 applicableChargesCalculator,
                 new com.courier.modules.charge.application.BookingChargeServiceImpl(bookingChargeRates, bookingChargeLines,
-                        org.mockito.Mockito.mock(com.courier.modules.customer.application.CustomerPortalLookup.class), auditService),
+                        bookingSettings,
+                        org.mockito.Mockito.mock(com.courier.modules.customer.application.CustomerPortalLookup.class), auditService,
+                        new com.fasterxml.jackson.databind.ObjectMapper()),
                 auditService, eventPublisher, fileStoragePort, shipmentAssetRepository,
                 deliveryDispatchOtpRepository, passwordEncoder, companySettingsService, communicationSettingService,
                 smsProvider, objectMapper, shipmentPaymentService, coLoaderLookup);
@@ -639,6 +643,45 @@ class ShipmentServiceImplTest {
         verify(bookingChargeLines).save(line.capture());
         assertThat(line.getValue().getCode()).isEqualTo(com.courier.modules.charge.domain.BookingChargeCode.AWB);
         assertThat(line.getValue().getAmount()).isEqualByComparingTo("40");
+    }
+
+    @Test
+    @DisplayName("V195: a customer's fuel % of the total rides as Other Charges with GST and is kept as a FUEL line")
+    void customerFuelOnTotal() {
+        UUID customerId = UUID.randomUUID();
+        var row = com.courier.modules.charge.domain.CustomerBookingSetting.of(customerId, null);
+        row.setFuelPercent(new BigDecimal("10"));
+        row.setFuelOn("TOTAL");
+        when(bookingSettings.findForCustomer(any(), org.mockito.ArgumentMatchers.eq(customerId))).thenReturn(List.of(row));
+        allowWallet();
+
+        service.create(withCustomer(command(), customerId));
+
+        org.mockito.ArgumentCaptor<com.courier.modules.shipment.domain.ShipmentCharge> captor =
+                org.mockito.ArgumentCaptor.forClass(com.courier.modules.shipment.domain.ShipmentCharge.class);
+        verify(chargeRepository).save(captor.capture());
+        org.mockito.ArgumentCaptor<com.courier.modules.charge.domain.ShipmentBookingCharge> line =
+                org.mockito.ArgumentCaptor.forClass(com.courier.modules.charge.domain.ShipmentBookingCharge.class);
+        verify(bookingChargeLines).save(line.capture());
+        assertThat(line.getValue().getCode()).isEqualTo(com.courier.modules.charge.domain.BookingChargeCode.FUEL);
+        assertThat(line.getValue().getAmount()).isPositive();
+        assertThat(captor.getValue().getOtherCharges()).isEqualByComparingTo(line.getValue().getAmount());
+    }
+
+    private static CreateShipmentCommand withCustomer(CreateShipmentCommand c, UUID customerId) {
+        try {
+            var parts = CreateShipmentCommand.class.getRecordComponents();
+            Object[] values = new Object[parts.length];
+            Class<?>[] types = new Class<?>[parts.length];
+            for (int i = 0; i < parts.length; i++) {
+                values[i] = parts[i].getAccessor().invoke(c);
+                types[i] = parts[i].getType();
+                if (parts[i].getName().equals("businessCustomerId")) values[i] = customerId;
+            }
+            return CreateShipmentCommand.class.getDeclaredConstructor(types).newInstance(values);
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     @Test
@@ -1798,5 +1841,9 @@ class ShipmentServiceImplTest {
         assertThat(charge.getTotalCommission()).isEqualByComparingTo("103");                  // 35 + 63 + 5
         assertThat(charge.getSystemNetAmount()).isEqualByComparingTo("500");
         assertThat(charge.getFinalAmountReason()).isEqualTo("regular customer");
+    }
+
+    static com.courier.modules.charge.domain.CustomerBookingSettingRepository bookingSettingsMock() {
+        return org.mockito.Mockito.mock(com.courier.modules.charge.domain.CustomerBookingSettingRepository.class);
     }
 }

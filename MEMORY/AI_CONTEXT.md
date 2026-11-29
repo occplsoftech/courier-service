@@ -7,6 +7,18 @@
 
 ## Current Version
 
+## HANDOFF — V195: per-customer fuel, FOV, CFT, COD slabs; charges per service type (2026-11-29, newest)
+
+V195: `booking_charge_rates.service_type_id` (a customer's override for one service type; NULL = All Modes), clerk
+charges INSURANCE / APPOINTMENT / TO_PAY (seeded inactive), and `customer_booking_settings` (customer + service type or
+All Modes): fuel_percent + fuel_on FREIGHT|TOTAL, FOV tiered (fov_percent up to fov_value_limit, fov_percent_above on the
+rest, min fov_min), cft_surface / cft_air (kg = L x W x H cm / CFT; air for Air / Air Cargo), cod_slabs JSON. A service
+type's field wins over All Modes field by field. Booking (create): CFT in the weight, FOV via `fovFor` (customer rule else
+0.2 %/100, only when ticked), fuel last on freight or on freight+ODA+FOV+other charges+COD, riding as Other Charges and kept
+as a FUEL line. API: `/booking-charges/customers/{id}[/{code}]?serviceTypeId=`, `/customers/{id}/settings`, POST /quote
+returns {lines, settings}. Next: the old-customer import (customer_master + Fuel_Master_Charges xlsx) fills these.
+**Next free Flyway migration: V196.**
+
 ## HANDOFF — V192: Charges Master (2026-11-28, newest)
 
 V192 adds `booking_charge_rates` (company rows `customer_id` NULL; a business customer's override sets it) and

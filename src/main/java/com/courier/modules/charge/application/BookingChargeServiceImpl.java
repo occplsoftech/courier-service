@@ -4,6 +4,8 @@ import com.courier.modules.charge.domain.BookingChargeCalc;
 import com.courier.modules.charge.domain.BookingChargeCode;
 import com.courier.modules.charge.domain.BookingChargeRate;
 import com.courier.modules.charge.domain.BookingChargeRateRepository;
+import com.courier.modules.charge.domain.CustomerBookingSetting;
+import com.courier.modules.charge.domain.CustomerBookingSettingRepository;
 import com.courier.modules.charge.domain.ShipmentBookingCharge;
 import com.courier.modules.charge.domain.ShipmentBookingChargeRepository;
 import com.courier.modules.customer.application.CustomerPortalLookup;
@@ -13,38 +15,56 @@ import com.courier.shared.company.CompanyContext;
 import com.courier.shared.exception.BusinessRuleException;
 import com.courier.shared.security.Roles;
 import com.courier.shared.security.SecurityUtils;
-import lombok.RequiredArgsConstructor;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.util.ArrayList;
-import java.util.Arrays;
+import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
 @Service
-@RequiredArgsConstructor
 public class BookingChargeServiceImpl implements BookingChargeService {
 
     private static final String ENTITY = "BookingCharge";
     private static final String ADMIN = "hasRole('" + Roles.COMPANY_ADMIN + "')";
     private static final String READ = "isAuthenticated()";
+    private static final BigDecimal HUNDRED = new BigDecimal("100");
     /** A typed amount above this is a typo, not a charge. */
     private static final BigDecimal MAX_AMOUNT = new BigDecimal("100000");
 
     private final BookingChargeRateRepository rates;
     private final ShipmentBookingChargeRepository lines;
+    private final CustomerBookingSettingRepository settings;
     private final CustomerPortalLookup customers;
     private final AuditService auditService;
+    private final ObjectMapper json;
 
-    /** A company with no Charges Master rows yet (created after V192): everything off, COD as before (2%, min ₹100). */
+    public BookingChargeServiceImpl(BookingChargeRateRepository rates, ShipmentBookingChargeRepository lines,
+                                    CustomerBookingSettingRepository settings, CustomerPortalLookup customers,
+                                    AuditService auditService, ObjectMapper json) {
+        this.rates = rates;
+        this.lines = lines;
+        this.settings = settings;
+        this.customers = customers;
+        this.auditService = auditService;
+        this.json = json;
+    }
+
+    /** A company with no row for a charge (created after V192 / V195): off at 0, COD as before (2%, min ₹100). */
     static Rate defaultRate(BookingChargeCode code) {
         return code == BookingChargeCode.COD
                 ? new Rate(code, code.label(), BookingChargeCalc.PERCENT_OF_COD, new BigDecimal("2"), new BigDecimal("100"), true)
@@ -55,17 +75,19 @@ public class BookingChargeServiceImpl implements BookingChargeService {
         return new Rate(r.getCode(), r.getCode().label(), r.getCalcMethod(), r.getValue(), r.getMinAmount(), r.isActive());
     }
 
+    // ---- company rates --------------------------------------------------------------------------------------------
+
     @Override
     @Transactional(readOnly = true)
     @PreAuthorize(READ)
     public List<Rate> companyRates() {
         Map<BookingChargeCode, Rate> found = companyMap(requireCompany());
-        return Arrays.stream(BookingChargeCode.values()).map(found::get).toList();
+        return BookingChargeCode.clerkCodes().stream().map(found::get).toList();
     }
 
     private Map<BookingChargeCode, Rate> companyMap(UUID companyId) {
         Map<BookingChargeCode, Rate> map = new EnumMap<>(BookingChargeCode.class);
-        for (BookingChargeCode c : BookingChargeCode.values()) {
+        for (BookingChargeCode c : BookingChargeCode.clerkCodes()) {
             map.put(c, defaultRate(c));
         }
         rates.findCompanyRates(companyId).forEach(r -> map.put(r.getCode(), toRate(r)));
@@ -76,87 +98,296 @@ public class BookingChargeServiceImpl implements BookingChargeService {
     @Transactional
     @PreAuthorize(ADMIN)
     public Rate saveCompanyRate(BookingChargeCode code, RateInput input) {
+        requireClerk(code);
         UUID companyId = requireCompany();
         BookingChargeRate row = rates.findCompanyRates(companyId).stream().filter(r -> r.getCode() == code).findFirst()
                 .orElseGet(() -> BookingChargeRate.of(null, code));
         apply(row, input);
         BookingChargeRate saved = rates.save(row);
-        auditService.record(AuditAction.BOOKING_CHARGE_SAVED, ENTITY, saved.getId(), details(code, null, saved));
+        auditService.record(AuditAction.BOOKING_CHARGE_SAVED, ENTITY, saved.getId(), details(code, null, null, saved));
         return toRate(saved);
     }
+
+    // ---- customer overrides -----------------------------------------------------------------------------------------
 
     @Override
     @Transactional(readOnly = true)
     @PreAuthorize(READ)
-    public List<CustomerRate> customerRates(UUID customerId) {
+    public List<CustomerRate> customerRates(UUID customerId, UUID serviceTypeId) {
         UUID companyId = requireCompany();
         requireCustomer(companyId, customerId);
         Map<BookingChargeCode, Rate> company = companyMap(companyId);
-        Map<BookingChargeCode, Rate> overrides = new EnumMap<>(BookingChargeCode.class);
-        rates.findCustomerRates(companyId, customerId).forEach(r -> overrides.put(r.getCode(), toRate(r)));
-        return Arrays.stream(BookingChargeCode.values())
-                .map(c -> new CustomerRate(c, c.label(), company.get(c), overrides.get(c))).toList();
+        List<BookingChargeRate> rows = rates.findCustomerRates(companyId, customerId);
+        Map<BookingChargeCode, Rate> allModes = scope(rows, null);
+        Map<BookingChargeCode, Rate> own = scope(rows, serviceTypeId);
+        return BookingChargeCode.clerkCodes().stream().map(c -> {
+            Rate base = serviceTypeId == null ? company.get(c) : allModes.getOrDefault(c, company.get(c));
+            return new CustomerRate(c, c.label(), base, own.get(c));
+        }).toList();
+    }
+
+    private static Map<BookingChargeCode, Rate> scope(List<BookingChargeRate> rows, UUID serviceTypeId) {
+        Map<BookingChargeCode, Rate> map = new EnumMap<>(BookingChargeCode.class);
+        rows.stream().filter(r -> Objects.equals(r.getServiceTypeId(), serviceTypeId)).forEach(r -> map.put(r.getCode(), toRate(r)));
+        return map;
     }
 
     @Override
     @Transactional
     @PreAuthorize(ADMIN)
-    public Rate saveCustomerRate(UUID customerId, BookingChargeCode code, RateInput input) {
+    public Rate saveCustomerRate(UUID customerId, UUID serviceTypeId, BookingChargeCode code, RateInput input) {
+        requireClerk(code);
         UUID companyId = requireCompany();
         requireCustomer(companyId, customerId);
-        BookingChargeRate row = rates.findCustomerRates(companyId, customerId).stream().filter(r -> r.getCode() == code)
-                .findFirst().orElseGet(() -> BookingChargeRate.of(customerId, code));
+        BookingChargeRate row = rates.findCustomerRates(companyId, customerId).stream()
+                .filter(r -> r.getCode() == code && Objects.equals(r.getServiceTypeId(), serviceTypeId))
+                .findFirst().orElseGet(() -> BookingChargeRate.of(customerId, serviceTypeId, code));
         apply(row, input);
         BookingChargeRate saved = rates.save(row);
-        auditService.record(AuditAction.BOOKING_CHARGE_OVERRIDE_SAVED, ENTITY, saved.getId(), details(code, customerId, saved));
+        auditService.record(AuditAction.BOOKING_CHARGE_OVERRIDE_SAVED, ENTITY, saved.getId(),
+                details(code, customerId, serviceTypeId, saved));
         return toRate(saved);
     }
 
     @Override
     @Transactional
     @PreAuthorize(ADMIN)
-    public void resetCustomerRate(UUID customerId, BookingChargeCode code) {
+    public void resetCustomerRate(UUID customerId, UUID serviceTypeId, BookingChargeCode code) {
         UUID companyId = requireCompany();
-        rates.findCustomerRates(companyId, customerId).stream().filter(r -> r.getCode() == code).forEach(r -> {
+        rates.findCustomerRates(companyId, customerId).stream()
+                .filter(r -> r.getCode() == code && Objects.equals(r.getServiceTypeId(), serviceTypeId)).forEach(r -> {
+                    r.softDelete(SecurityUtils.getCurrentUserId().orElse(null));
+                    rates.save(r);
+                    Map<String, Object> d = new LinkedHashMap<>();
+                    d.put("code", code.name());
+                    d.put("customerId", customerId.toString());
+                    d.put("serviceTypeId", serviceTypeId == null ? "ALL" : serviceTypeId.toString());
+                    auditService.record(AuditAction.BOOKING_CHARGE_OVERRIDE_RESET, ENTITY, r.getId(), d);
+                });
+    }
+
+    // ---- customer settings (fuel, FOV, CFT, COD slabs) ---------------------------------------------------------------
+
+    @Override
+    @Transactional(readOnly = true)
+    @PreAuthorize(READ)
+    public Settings customerSettings(UUID customerId, UUID serviceTypeId) {
+        UUID companyId = requireCompany();
+        requireCustomer(companyId, customerId);
+        return row(companyId, customerId, serviceTypeId).map(this::toSettings).orElse(Settings.NONE);
+    }
+
+    private Optional<CustomerBookingSetting> row(UUID companyId, UUID customerId, UUID serviceTypeId) {
+        if (customerId == null) {
+            return Optional.empty();
+        }
+        return settings.findForCustomer(companyId, customerId).stream()
+                .filter(s -> Objects.equals(s.getServiceTypeId(), serviceTypeId)).findFirst();
+    }
+
+    @Override
+    @Transactional
+    @PreAuthorize(ADMIN)
+    public Settings saveCustomerSettings(UUID customerId, UUID serviceTypeId, Settings in) {
+        UUID companyId = requireCompany();
+        requireCustomer(companyId, customerId);
+        Settings s = check(in == null ? Settings.NONE : in);
+        CustomerBookingSetting row = row(companyId, customerId, serviceTypeId)
+                .orElseGet(() -> CustomerBookingSetting.of(customerId, serviceTypeId));
+        row.setFuelPercent(s.fuelPercent());
+        row.setFuelOn(s.fuelPercent() == null ? null : s.fuelOn() == null ? "TOTAL" : s.fuelOn());
+        row.setFovPercent(s.fovPercent());
+        row.setFovValueLimit(s.fovValueLimit());
+        row.setFovPercentAbove(s.fovPercentAbove());
+        row.setFovMin(s.fovMin());
+        row.setCftSurface(s.cftSurface());
+        row.setCftAir(s.cftAir());
+        row.setCodSlabs(s.codSlabs() == null || s.codSlabs().isEmpty() ? null : write(s.codSlabs()));
+        CustomerBookingSetting saved = settings.save(row);
+        Map<String, Object> d = new LinkedHashMap<>();
+        d.put("customerId", customerId.toString());
+        d.put("serviceTypeId", serviceTypeId == null ? "ALL" : serviceTypeId.toString());
+        d.put("settings", s.toString());
+        auditService.record(AuditAction.BOOKING_CHARGE_SETTINGS_SAVED, ENTITY, saved.getId(), d);
+        return toSettings(saved);
+    }
+
+    @Override
+    @Transactional
+    @PreAuthorize(ADMIN)
+    public void resetCustomerSettings(UUID customerId, UUID serviceTypeId) {
+        UUID companyId = requireCompany();
+        row(companyId, customerId, serviceTypeId).ifPresent(r -> {
             r.softDelete(SecurityUtils.getCurrentUserId().orElse(null));
-            rates.save(r);
-            auditService.record(AuditAction.BOOKING_CHARGE_OVERRIDE_RESET, ENTITY, r.getId(),
-                    Map.of("code", code.name(), "customerId", customerId.toString()));
+            settings.save(r);
+            auditService.record(AuditAction.BOOKING_CHARGE_SETTINGS_RESET, ENTITY, r.getId(),
+                    Map.of("customerId", customerId.toString(), "serviceTypeId", serviceTypeId == null ? "ALL" : serviceTypeId.toString()));
         });
     }
 
     @Override
     @Transactional(readOnly = true)
-    @PreAuthorize(READ)
-    public List<QuoteLine> quote(UUID customerId, BigDecimal freight, BigDecimal chargeableKg, int pieces, BigDecimal codAmount) {
-        UUID companyId = requireCompany();
-        Map<BookingChargeCode, Rate> company = companyMap(companyId);
-        Map<BookingChargeCode, Rate> overrides = overrides(companyId, customerId);
-        List<QuoteLine> out = new ArrayList<>();
-        for (BookingChargeCode c : BookingChargeCode.values()) {
-            Rate r = overrides.getOrDefault(c, company.get(c));
-            if (!r.active()) {
-                continue;
-            }
-            out.add(new QuoteLine(c, c.label(), r.calc(), r.value(), r.minAmount(),
-                    BookingChargeRate.amount(r.calc(), r.value(), r.minAmount(), freight, chargeableKg, pieces, codAmount),
-                    overrides.containsKey(c)));
+    public Settings effectiveSettings(UUID customerId, UUID serviceTypeId) {
+        if (customerId == null) {
+            return Settings.NONE;
         }
-        return out;
+        UUID companyId = requireCompany();
+        List<CustomerBookingSetting> rows = settings.findForCustomer(companyId, customerId);
+        Settings all = rows.stream().filter(s -> s.getServiceTypeId() == null).findFirst().map(this::toSettings).orElse(Settings.NONE);
+        if (serviceTypeId == null) {
+            return all;
+        }
+        Settings own = rows.stream().filter(s -> serviceTypeId.equals(s.getServiceTypeId())).findFirst()
+                .map(this::toSettings).orElse(Settings.NONE);
+        boolean ownFuel = own.fuelPercent() != null;
+        boolean ownFov = own.fovPercent() != null;
+        return new Settings(
+                ownFuel ? own.fuelPercent() : all.fuelPercent(), ownFuel ? own.fuelOn() : all.fuelOn(),
+                ownFov ? own.fovPercent() : all.fovPercent(), ownFov ? own.fovValueLimit() : all.fovValueLimit(),
+                ownFov ? own.fovPercentAbove() : all.fovPercentAbove(), ownFov ? own.fovMin() : all.fovMin(),
+                own.cftSurface() != null ? own.cftSurface() : all.cftSurface(),
+                own.cftAir() != null ? own.cftAir() : all.cftAir(),
+                own.codSlabs() != null && !own.codSlabs().isEmpty() ? own.codSlabs() : all.codSlabs());
+    }
+
+    private Settings toSettings(CustomerBookingSetting s) {
+        return new Settings(s.getFuelPercent(), s.getFuelOn(), s.getFovPercent(), s.getFovValueLimit(), s.getFovPercentAbove(),
+                s.getFovMin(), s.getCftSurface(), s.getCftAir(), read(s.getCodSlabs()));
+    }
+
+    /** Refuses settings that cannot be applied; returns them with blank fields as null. */
+    static Settings check(Settings s) {
+        percent("Fuel surcharge", s.fuelPercent());
+        if (s.fuelOn() != null && !s.fuelOn().equals("FREIGHT") && !s.fuelOn().equals("TOTAL")) {
+            throw new BusinessRuleException("Fuel surcharge is on FREIGHT or on TOTAL.");
+        }
+        percent("FOV", s.fovPercent());
+        percent("FOV above the limit", s.fovPercentAbove());
+        notNegative("FOV value limit", s.fovValueLimit());
+        notNegative("FOV minimum", s.fovMin());
+        if (s.fovPercent() == null && (s.fovPercentAbove() != null || s.fovValueLimit() != null || s.fovMin() != null)) {
+            throw new BusinessRuleException("Set the FOV % first.");
+        }
+        for (Integer cft : new Integer[]{s.cftSurface(), s.cftAir()}) {
+            if (cft != null && (cft <= 0 || cft > 100000)) {
+                throw new BusinessRuleException("CFT is a divisor above 0 (e.g. 2700 surface, 5000 air).");
+            }
+        }
+        List<CodSlab> slabs = s.codSlabs() == null ? List.of() : s.codSlabs().stream().filter(Objects::nonNull)
+                .sorted(Comparator.comparing(CodSlab::from, Comparator.nullsFirst(Comparator.naturalOrder()))).toList();
+        BigDecimal lastTo = null;
+        for (CodSlab slab : slabs) {
+            if (slab.from() == null || slab.to() == null || slab.percent() == null || slab.from().signum() < 0
+                    || slab.to().compareTo(slab.from()) <= 0) {
+                throw new BusinessRuleException("Each COD slab needs From below To and a %.");
+            }
+            percent("COD slab", slab.percent());
+            if (lastTo != null && slab.from().compareTo(lastTo) < 0) {
+                throw new BusinessRuleException("COD slabs overlap: %s starts before %s.".formatted(
+                        slab.from().toPlainString(), lastTo.toPlainString()));
+            }
+            lastTo = slab.to();
+        }
+        return new Settings(s.fuelPercent(), s.fuelOn(), s.fovPercent(), s.fovValueLimit(), s.fovPercentAbove(), s.fovMin(),
+                s.cftSurface(), s.cftAir(), slabs.isEmpty() ? null : slabs);
+    }
+
+    private static void percent(String what, BigDecimal v) {
+        if (v != null && (v.signum() < 0 || v.compareTo(HUNDRED) > 0)) {
+            throw new BusinessRuleException("%s must be between 0 and 100%%.".formatted(what));
+        }
+    }
+
+    private static void notNegative(String what, BigDecimal v) {
+        if (v != null && v.signum() < 0) {
+            throw new BusinessRuleException("%s cannot be negative.".formatted(what));
+        }
+    }
+
+    private String write(List<CodSlab> slabs) {
+        try {
+            return json.writeValueAsString(slabs);
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private List<CodSlab> read(String text) {
+        if (text == null || text.isBlank()) {
+            return null;
+        }
+        try {
+            return json.readValue(text, new TypeReference<List<CodSlab>>() { });
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("Unreadable COD slabs", e);
+        }
+    }
+
+    // ---- a booking -------------------------------------------------------------------------------------------------
+
+    /** The rate a booking uses: the customer's override for its service type, else for All Modes, else the company's. */
+    private Map<BookingChargeCode, Rate> effectiveRates(UUID companyId, UUID customerId, UUID serviceTypeId,
+                                                       Set<BookingChargeCode> customerOwned) {
+        Map<BookingChargeCode, Rate> map = companyMap(companyId);
+        if (customerId == null) {
+            return map;
+        }
+        List<BookingChargeRate> rows = rates.findCustomerRates(companyId, customerId);
+        Map<BookingChargeCode, Rate> all = scope(rows, null);
+        map.putAll(all);
+        customerOwned.addAll(all.keySet());
+        if (serviceTypeId != null) {
+            Map<BookingChargeCode, Rate> own = scope(rows, serviceTypeId);
+            map.putAll(own);
+            customerOwned.addAll(own.keySet());
+        }
+        return map;
+    }
+
+    /** A charge's amount; COD by the customer's COD slabs when they have them. */
+    private static BigDecimal amount(Rate r, Settings s, BigDecimal freight, BigDecimal kg, int pieces, BigDecimal codAmount) {
+        if (r.code() == BookingChargeCode.COD && s.codSlabs() != null && !s.codSlabs().isEmpty()) {
+            if (codAmount == null || codAmount.signum() <= 0) {
+                return BigDecimal.ZERO.setScale(2);
+            }
+            CodSlab slab = s.codSlabs().stream().filter(x -> codAmount.compareTo(x.from()) >= 0 && codAmount.compareTo(x.to()) <= 0)
+                    .findFirst().orElse(s.codSlabs().get(s.codSlabs().size() - 1));
+            return BookingChargeRate.amount(BookingChargeCalc.PERCENT_OF_COD, slab.percent(), r.minAmount(), freight, kg, pieces, codAmount);
+        }
+        return BookingChargeRate.amount(r.calc(), r.value(), r.minAmount(), freight, kg, pieces, codAmount);
     }
 
     @Override
     @Transactional(readOnly = true)
-    public Resolved resolve(UUID customerId, List<Picked> picked, BigDecimal freight, BigDecimal chargeableKg, int pieces,
-                            BigDecimal codAmount) {
+    @PreAuthorize(READ)
+    public Quote quote(UUID customerId, UUID serviceTypeId, BigDecimal freight, BigDecimal chargeableKg, int pieces,
+                       BigDecimal codAmount) {
         UUID companyId = requireCompany();
-        Map<BookingChargeCode, Rate> company = companyMap(companyId);
-        Map<BookingChargeCode, Rate> overrides = overrides(companyId, customerId);
-        Rate cod = overrides.getOrDefault(BookingChargeCode.COD, company.get(BookingChargeCode.COD));
+        Set<BookingChargeCode> owned = new HashSet<>();
+        Map<BookingChargeCode, Rate> effective = effectiveRates(companyId, customerId, serviceTypeId, owned);
+        Settings s = effectiveSettings(customerId, serviceTypeId);
+        List<QuoteLine> out = new ArrayList<>();
+        for (BookingChargeCode c : BookingChargeCode.clerkCodes()) {
+            Rate r = effective.get(c);
+            if (!r.active()) {
+                continue;
+            }
+            out.add(new QuoteLine(c, c.label(), r.calc(), r.value(), r.minAmount(),
+                    amount(r, s, freight, chargeableKg, pieces, codAmount), owned.contains(c)));
+        }
+        return new Quote(out, s);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Resolved resolve(UUID customerId, UUID serviceTypeId, List<Picked> picked, BigDecimal freight,
+                            BigDecimal chargeableKg, int pieces, BigDecimal codAmount) {
+        UUID companyId = requireCompany();
+        Map<BookingChargeCode, Rate> effective = effectiveRates(companyId, customerId, serviceTypeId, new HashSet<>());
+        Settings s = effectiveSettings(customerId, serviceTypeId);
+        Rate cod = effective.get(BookingChargeCode.COD);
         if (picked == null) {
-            BigDecimal codCharge = cod.active()
-                    ? BookingChargeRate.amount(cod.calc(), cod.value(), cod.minAmount(), freight, chargeableKg, pieces, codAmount)
-                    : BigDecimal.ZERO;
+            BigDecimal codCharge = cod.active() ? amount(cod, s, freight, chargeableKg, pieces, codAmount) : BigDecimal.ZERO;
             return new Resolved(codCharge, BigDecimal.ZERO, List.of());
         }
         Set<BookingChargeCode> seen = new HashSet<>();
@@ -167,15 +398,15 @@ public class BookingChargeServiceImpl implements BookingChargeService {
             if (p == null || p.code() == null) {
                 continue;
             }
+            requireClerk(p.code());
             if (!seen.add(p.code())) {
                 throw new BusinessRuleException("%s is added twice.".formatted(p.code().label()));
             }
-            Rate r = overrides.getOrDefault(p.code(), company.get(p.code()));
+            Rate r = effective.get(p.code());
             if (!r.active()) {
                 throw new BusinessRuleException("%s is not active in the Charges Master.".formatted(p.code().label()));
             }
-            BigDecimal calculated = BookingChargeRate.amount(r.calc(), r.value(), r.minAmount(), freight, chargeableKg, pieces,
-                    codAmount);
+            BigDecimal calculated = amount(r, s, freight, chargeableKg, pieces, codAmount);
             if (p.code() == BookingChargeCode.COD) {
                 if (codAmount == null || codAmount.signum() <= 0) {
                     throw new BusinessRuleException("The COD charge needs a Cash on Delivery booking with its COD amount.");
@@ -184,7 +415,7 @@ public class BookingChargeServiceImpl implements BookingChargeService {
                 out.put(p.code(), new Line(p.code(), p.code().label(), calculated));
                 continue;
             }
-            BigDecimal amount = p.amount() == null ? calculated : p.amount().setScale(2, java.math.RoundingMode.HALF_UP);
+            BigDecimal amount = p.amount() == null ? calculated : p.amount().setScale(2, RoundingMode.HALF_UP);
             if (amount.signum() < 0 || amount.compareTo(MAX_AMOUNT) > 0) {
                 throw new BusinessRuleException("%s must be between 0 and %s.".formatted(p.code().label(), MAX_AMOUNT.toPlainString()));
             }
@@ -195,6 +426,57 @@ public class BookingChargeServiceImpl implements BookingChargeService {
             out.put(p.code(), new Line(p.code(), p.code().label(), amount));
         }
         return new Resolved(codCharge, others, List.copyOf(out.values()));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public BigDecimal fov(UUID customerId, UUID serviceTypeId, BigDecimal value) {
+        return fovAmount(effectiveSettings(customerId, serviceTypeId), value);
+    }
+
+    /** Tiered FOV: % of the value up to the limit, the "above" % on the rest, at least the minimum; null without a rule. */
+    static BigDecimal fovAmount(Settings s, BigDecimal value) {
+        if (s.fovPercent() == null) {
+            return null;
+        }
+        BigDecimal v = value == null ? BigDecimal.ZERO : value;
+        BigDecimal limit = s.fovValueLimit();
+        BigDecimal raw;
+        if (limit == null || limit.signum() == 0 || v.compareTo(limit) <= 0) {
+            raw = pct(v, s.fovPercent());
+        } else {
+            BigDecimal above = s.fovPercentAbove() == null ? s.fovPercent() : s.fovPercentAbove();
+            raw = pct(limit, s.fovPercent()).add(pct(v.subtract(limit), above));
+        }
+        if (s.fovMin() != null && raw.compareTo(s.fovMin()) < 0) {
+            raw = s.fovMin();
+        }
+        return raw.setScale(2, RoundingMode.HALF_UP);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public BigDecimal fuel(UUID customerId, UUID serviceTypeId, BigDecimal freight, BigDecimal total) {
+        return fuelAmount(effectiveSettings(customerId, serviceTypeId), freight, total);
+    }
+
+    static BigDecimal fuelAmount(Settings s, BigDecimal freight, BigDecimal total) {
+        if (s.fuelPercent() == null || s.fuelPercent().signum() == 0) {
+            return BigDecimal.ZERO.setScale(2);
+        }
+        BigDecimal base = "FREIGHT".equals(s.fuelOn()) ? freight : total;
+        return pct(base == null ? BigDecimal.ZERO : base, s.fuelPercent()).setScale(2, RoundingMode.HALF_UP);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Integer cft(UUID customerId, UUID serviceTypeId, boolean air) {
+        Settings s = effectiveSettings(customerId, serviceTypeId);
+        return air ? s.cftAir() : s.cftSurface();
+    }
+
+    private static BigDecimal pct(BigDecimal amount, BigDecimal percent) {
+        return amount.multiply(percent).divide(HUNDRED, 4, RoundingMode.HALF_UP);
     }
 
     @Override
@@ -214,12 +496,12 @@ public class BookingChargeServiceImpl implements BookingChargeService {
                 .map(l -> new Line(l.getCode(), l.getName(), l.getAmount())).toList();
     }
 
-    private Map<BookingChargeCode, Rate> overrides(UUID companyId, UUID customerId) {
-        Map<BookingChargeCode, Rate> map = new EnumMap<>(BookingChargeCode.class);
-        if (customerId != null) {
-            rates.findCustomerRates(companyId, customerId).forEach(r -> map.put(r.getCode(), toRate(r)));
+    // ---- helpers ---------------------------------------------------------------------------------------------------
+
+    private static void requireClerk(BookingChargeCode code) {
+        if (code == null || !code.clerk()) {
+            throw new BusinessRuleException("Not a Charges Master charge.");
         }
-        return map;
     }
 
     private static void apply(BookingChargeRate row, RateInput input) {
@@ -231,11 +513,12 @@ public class BookingChargeServiceImpl implements BookingChargeService {
         row.set(calc, input.value(), input.minAmount(), input.active() == null || input.active());
     }
 
-    private static Map<String, Object> details(BookingChargeCode code, UUID customerId, BookingChargeRate r) {
+    private static Map<String, Object> details(BookingChargeCode code, UUID customerId, UUID serviceTypeId, BookingChargeRate r) {
         Map<String, Object> d = new LinkedHashMap<>();
         d.put("code", code.name());
         if (customerId != null) {
             d.put("customerId", customerId.toString());
+            d.put("serviceTypeId", serviceTypeId == null ? "ALL" : serviceTypeId.toString());
         }
         d.put("calc", r.getCalcMethod().name());
         d.put("value", r.getValue().toPlainString());
