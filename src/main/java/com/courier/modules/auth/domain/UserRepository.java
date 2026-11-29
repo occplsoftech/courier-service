@@ -54,8 +54,10 @@ public interface UserRepository extends JpaRepository<User, UUID> {
      */
     Optional<User> findFirstByMobileOrderByCreatedAtAsc(String mobile);
 
-    /** Sign-in by username (stored lowercased; unique across the platform). */
-    Optional<User> findByUsername(String username);
+    /** Sign-in by username: the email of the user with that username (stored lowercased; unique across the platform).
+     *  Native: this module's User mapping has no username field. */
+    @Query(value = "SELECT email FROM users WHERE username = :username AND deleted = 0 LIMIT 1", nativeQuery = true)
+    Optional<String> findEmailByUsername(@Param("username") String username);
 
     /**
      * Explicit company predicate rather than {@code findById}, because a PK load

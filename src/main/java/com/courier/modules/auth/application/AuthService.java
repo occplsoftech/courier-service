@@ -252,8 +252,7 @@ public class AuthService {
     private String resolveLoginEmail(String identifier) {
         if (identifier != null && !identifier.isBlank() && !identifier.contains("@") && !looksLikeMobile(identifier)) {
             // A username (users from the user list upload sign in with it; many share an email or have none).
-            return userRepository.findByUsername(identifier.trim().toLowerCase(java.util.Locale.ROOT))
-                    .map(User::getEmail)
+            return userRepository.findEmailByUsername(identifier.trim().toLowerCase(java.util.Locale.ROOT))
                     .orElse(identifier);
         }
         if (!looksLikeMobile(identifier)) {
