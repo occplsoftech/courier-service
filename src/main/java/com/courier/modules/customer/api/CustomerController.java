@@ -63,16 +63,24 @@ import java.util.UUID;
 @Tag(name = "Customers", description = "Customer master data and their addresses")
 public class CustomerController {
 
-    private static final Map<String, String> SORTABLE = Map.ofEntries(
-            Map.entry("customerCode", "customerCode"),
-            Map.entry("firstName", "firstName"),
-            Map.entry("lastName", "lastName"),
-            Map.entry("mobile", "mobile"),
-            Map.entry("customerType", "customerType"),
-            Map.entry("status", "status"),
-            Map.entry("createdDate", "createdAt"),
-            Map.entry("createdAt", "createdAt"),
-            Map.entry("updatedDate", "updatedAt"));
+    /** Sort keys the API accepts, each mapped to the field(s) it orders by. "displayName" (alias "name") is the name a
+     *  customer is shown by: the company name for a business customer, then first and last name. */
+    private static final Map<String, List<String>> SORTABLE = Map.ofEntries(
+            Map.entry("customerCode", List.of("customerCode")),
+            Map.entry("displayName", List.of("companyName", "firstName", "lastName")),
+            Map.entry("name", List.of("companyName", "firstName", "lastName")),
+            Map.entry("companyName", List.of("companyName")),
+            Map.entry("firstName", List.of("firstName")),
+            Map.entry("lastName", List.of("lastName")),
+            Map.entry("mobile", List.of("mobile")),
+            Map.entry("customerType", List.of("customerType")),
+            Map.entry("status", List.of("status")),
+            Map.entry("createdDate", List.of("createdAt")),
+            Map.entry("createdAt", List.of("createdAt")),
+            Map.entry("updatedDate", List.of("updatedAt")));
+
+    /** Text fields sorted case-insensitively ("acme" next to "Acme"). */
+    private static final java.util.Set<String> NAME_FIELDS = java.util.Set.of("companyName", "firstName", "lastName");
 
     private static final int MAX_PAGE_SIZE = 100;
 
@@ -226,15 +234,16 @@ public class CustomerController {
     private Pageable sanitise(Pageable pageable) {
         int size = Math.min(pageable.getPageSize(), MAX_PAGE_SIZE);
         List<Sort.Order> orders = pageable.getSort().stream()
-                .map(order -> {
-                    String property = SORTABLE.get(order.getProperty());
-                    if (property == null) {
+                .flatMap(order -> {
+                    List<String> properties = SORTABLE.get(order.getProperty());
+                    if (properties == null) {
                         throw new BusinessRuleException(ErrorCode.VALIDATION_FAILED,
                                 "Cannot sort by '%s'. Allowed: %s"
                                         .formatted(order.getProperty(),
                                                 String.join(", ", new TreeSet<>(SORTABLE.keySet()))));
                     }
-                    return new Sort.Order(order.getDirection(), property);
+                    return properties.stream().map(p -> NAME_FIELDS.contains(p)
+                            ? new Sort.Order(order.getDirection(), p).ignoreCase() : new Sort.Order(order.getDirection(), p));
                 })
                 .toList();
         Sort sort = orders.isEmpty() ? Sort.by(Sort.Order.asc("customerCode")) : Sort.by(orders);
