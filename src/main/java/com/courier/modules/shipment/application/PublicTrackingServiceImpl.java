@@ -69,6 +69,7 @@ public class PublicTrackingServiceImpl implements PublicTrackingService {
     private final TicketStatusHistoryRepository ticketStatusHistoryRepository;
     private final CompanyTicketSequenceRepository ticketSequenceRepository;
     private final BranchRepository branchRepository;
+    private final com.courier.modules.company.domain.CompanyRepository companyRepository;
     private final FileStoragePort fileStoragePort;
     private final PublicTrackVerificationLimiter verificationLimiter;
     private final java.util.Optional<com.courier.modules.shipment.domain.CourierBookingTrackingPort> courierBookings;
@@ -102,10 +103,23 @@ public class PublicTrackingServiceImpl implements PublicTrackingService {
                 .map(h -> new PublicTrackEventResponse(h.getStatus(), h.getChangedAt()))
                 .toList();
 
-        return new PublicTrackResponse(
+        return withBrand(new PublicTrackResponse(
                 shipment.getTrackingNumber(), shipment.getShipmentNumber(), shipment.getStatus(),
                 shipment.getBookingDate(), shipment.getExpectedDeliveryDate(),
-                shipment.getFromCity(), shipment.getToCity(), timeline);
+                shipment.getFromCity(), shipment.getToCity(), timeline), shipment.getCompanyId());
+    }
+
+    /** The tracking page shows the company the shipment belongs to: its name and logo (uploaded, else its logo link). */
+    private PublicTrackResponse withBrand(PublicTrackResponse r, UUID companyId) {
+        if (companyId == null) return r;
+        return companyRepository.findByCompanyId(companyId)
+                .map(c -> r.withCompany(c.getCompanyName(),
+                        c.getLogoDataUrl() != null && !c.getLogoDataUrl().isBlank() ? c.getLogoDataUrl() : blankToNullBrand(c.getLogo())))
+                .orElse(r);
+    }
+
+    private static String blankToNullBrand(String s) {
+        return s == null || s.isBlank() ? null : s.trim();
     }
 
     @Override

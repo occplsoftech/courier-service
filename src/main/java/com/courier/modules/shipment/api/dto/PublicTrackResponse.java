@@ -28,11 +28,30 @@ public record PublicTrackResponse(
         String carrier,
         @io.swagger.v3.oas.annotations.media.Schema(description = "The courier's latest status text and where, when known (outside couriers)")
         String latestStatus,
-        String latestLocation
+        String latestLocation,
+        @io.swagger.v3.oas.annotations.media.Schema(description = "The company the shipment belongs to, shown as the tracking page's brand")
+        String companyName,
+        @io.swagger.v3.oas.annotations.media.Schema(description = "That company's logo (an image data URL or link), or null")
+        String companyLogo
 ) {
     /** An OCCPL shipment: no outside courier. */
     public PublicTrackResponse(String trackingNumber, String shipmentNumber, ShipmentStatus status, LocalDate bookingDate,
                                LocalDate expectedDeliveryDate, String fromCity, String toCity, List<PublicTrackEventResponse> timeline) {
-        this(trackingNumber, shipmentNumber, status, bookingDate, expectedDeliveryDate, fromCity, toCity, timeline, null, null, null);
+        this(trackingNumber, shipmentNumber, status, bookingDate, expectedDeliveryDate, fromCity, toCity, timeline, null, null, null,
+                null, null);
+    }
+
+    /** Without the company brand (added by {@link #withCompany}). */
+    public PublicTrackResponse(String trackingNumber, String shipmentNumber, ShipmentStatus status, LocalDate bookingDate,
+                               LocalDate expectedDeliveryDate, String fromCity, String toCity, List<PublicTrackEventResponse> timeline,
+                               String carrier, String latestStatus, String latestLocation) {
+        this(trackingNumber, shipmentNumber, status, bookingDate, expectedDeliveryDate, fromCity, toCity, timeline, carrier,
+                latestStatus, latestLocation, null, null);
+    }
+
+    /** The same answer with the owning company's brand. */
+    public PublicTrackResponse withCompany(String name, String logo) {
+        return new PublicTrackResponse(trackingNumber, shipmentNumber, status, bookingDate, expectedDeliveryDate, fromCity, toCity,
+                timeline, carrier, latestStatus, latestLocation, name, logo);
     }
 }
