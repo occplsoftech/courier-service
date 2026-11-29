@@ -105,6 +105,11 @@ class LegacyBranchImportServiceTest {
         assertThat(cmd.getValue().district()).isEqualTo("Pune");
         assertThat(cmd.getValue().panNumber()).isEqualTo("AABCO9027D");
         assertThat(cmd.getValue().remarks()).contains("Pradnya");
+        // The last column is the branch's user: the login is made in that name, with the branch's number.
+        assertThat(cmd.getValue().branchUser().firstName()).isEqualTo("Pradnya");
+        assertThat(cmd.getValue().branchUser().lastName()).isEqualTo("-");
+        assertThat(cmd.getValue().branchUser().mobile()).isEqualTo("8446719393");
+        assertThat(cmd.getValue().branchUser().email()).isNull();
         assertThat(r.lines().get(0).warnings()).anyMatch(w -> w.contains("MUMBAI → Pune"));
         assertThat(r.lines().get(0).login()).isEqualTo("bc0002@occpl.local");
     }
@@ -150,6 +155,18 @@ class LegacyBranchImportServiceTest {
         b.setRemarks("x");
         Report r = service.preview(sheet(old("BANER BR", "BC0002", "MUMBAI", 411045, "27AABCO9027D1ZK")), null);
         assertThat(r.lines().get(0).action()).isEqualTo(Action.UNCHANGED);
+    }
+
+    @Test
+    @DisplayName("a two-word branch user name is split into first and last name")
+    void userName() throws Exception {
+        Object[] row = old("HO PUNE", "BC0001", "PUNE", 411030, "27AABCO9027D1ZK");
+        row[10] = "Gitesh  Wani";
+        service.apply(sheet(row), null);
+        ArgumentCaptor<CreateBranchCommand> cmd = ArgumentCaptor.forClass(CreateBranchCommand.class);
+        verify(branchService).create(cmd.capture());
+        assertThat(cmd.getValue().branchUser().firstName()).isEqualTo("Gitesh");
+        assertThat(cmd.getValue().branchUser().lastName()).isEqualTo("Wani");
     }
 
     @Test

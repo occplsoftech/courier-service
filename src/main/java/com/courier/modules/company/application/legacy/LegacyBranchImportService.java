@@ -46,8 +46,9 @@ import java.util.regex.Pattern;
  *   <li>The old code becomes the branch code, also on a matched branch (new AWB numbers use it; old ones keep theirs).
  *       A matched branch keeps its name; only its empty fields are filled.</li>
  *   <li>City, district and state come from the pincode master for the branch's pincode (the old sheet's city is often
- *       wrong); the sheet's are used when the pincode is not on file. PAN from the GST. The contact person goes in the
- *       remarks.</li>
+ *       wrong); the sheet's are used when the pincode is not on file. PAN from the GST.</li>
+ *   <li>The last column (Contact Person) is the branch's user: a new branch's login is created in that name (with the
+ *       branch's contact number); it is also noted in the remarks.</li>
  *   <li>Running it again changes nothing twice.</li>
  * </ul>
  */
@@ -203,7 +204,8 @@ public class LegacyBranchImportService {
             }
             if (match == null) {
                 p.action = Action.CREATE;
-                p.message = "New branch (with its branch login).";
+                p.message = p.r.contact() == null || p.r.contact().isBlank() ? "New branch (with its branch login)."
+                        : "New branch; its login for " + p.r.contact().trim() + ".";
             } else {
                 p.existing = match;
                 p.branchId = match.getId();
@@ -233,7 +235,7 @@ public class LegacyBranchImportService {
         if (blank(b.getState()) && p.state != null) c.add("state");
         if (blank(b.getPostalCode()) && p.pincode != null) c.add("pincode");
         if (blank(b.getGstNumber()) && p.gst != null) c.add("GST");
-        if (blank(b.getRemarks()) && p.remarks != null) c.add("contact person");
+        if (blank(b.getRemarks()) && p.remarks != null) c.add("branch user name in remarks");
         return c;
     }
 
@@ -269,14 +271,26 @@ public class LegacyBranchImportService {
         }
         if (p.gst == null) p.warnings.add("No GST number.");
         else p.pan = p.gst.substring(2, 12);
-        p.remarks = r.contact() == null || r.contact().isBlank() ? null : "Contact person: " + r.contact().trim() + " (old software).";
+        p.remarks = r.contact() == null || r.contact().isBlank() ? null : "Branch user: " + r.contact().trim() + " (old software).";
     }
 
     private CreateBranchCommand createCommand(Plan p) {
         return new CreateBranchCommand(p.code, cut(p.name, 150), BranchType.BRANCH, p.email, p.mobile, null, null,
                 p.address, null, "India", p.state, p.city, p.district, null, p.pincode, null, null, null, null, null,
                 null, null, null, null, null, null, null, p.remarks, p.gst, p.pan, null, null, null, null, null, null, null,
-                null);
+                branchUser(p));
+    }
+
+    /** The branch's login in the old sheet's user name (Contact Person); its address is made up from the branch code. */
+    static CreateBranchCommand.NewBranchUser branchUser(Plan p) {
+        String name = p.r.contact() == null ? null : p.r.contact().replaceAll("\\s+", " ").trim();
+        if (name == null || name.isEmpty()) {
+            return null;
+        }
+        int space = name.indexOf(' ');
+        String first = cut(space < 0 ? name : name.substring(0, space), 100);
+        String last = cut(space < 0 ? "-" : name.substring(space + 1), 100);
+        return new CreateBranchCommand.NewBranchUser(null, first, last, p.mobile, null);
     }
 
     /** A matched branch: the old code, and its empty fields. */
