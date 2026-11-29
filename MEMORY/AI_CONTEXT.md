@@ -9,9 +9,10 @@
 
 ## HANDOFF — production plan (2026-11-29, newest)
 
-Production: own EC2 server, dev first then approved deploy of the same image (`Deploy to production`, GitHub environment
-`production`, switched on by repository variable `DEPLOY_PRODUCTION=true`), clean database, hosts courier./portal.
-occplsoftech.com. Owner's steps and values: `MEMORY/PRODUCTION.md`. Open: a way to load OCCPL's setup on a new company
+Production: **the current EC2 server (65.0.187.198) becomes production** (owner), production names courier./portal./
+admin./auth./api.occplsoftech.com, clean courier database, every merge waits for the owner's approval (`Deploy to
+production`, GitHub environment `production`; repository variables `DEPLOY_PRODUCTION=true`, `DEPLOY_DEV=false` while
+there is no dev server). Owner's steps and values: `MEMORY/PRODUCTION.md`. Open: a way to load OCCPL's setup on a new company
 (migrations V188/V190/V192 only seeded companies that existed then). Next free Flyway migration: V197.
 
 ## HANDOFF — V196: Import old business customers (2026-11-29, newest)
