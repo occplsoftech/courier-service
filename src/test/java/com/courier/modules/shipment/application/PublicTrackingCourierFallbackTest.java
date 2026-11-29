@@ -31,7 +31,7 @@ class PublicTrackingCourierFallbackTest {
                 mock(com.courier.modules.support.domain.TicketCategoryRepository.class),
                 mock(com.courier.modules.support.domain.TicketStatusHistoryRepository.class),
                 mock(com.courier.modules.support.domain.CompanyTicketSequenceRepository.class),
-                mock(com.courier.modules.company.domain.BranchRepository.class),
+                mock(com.courier.modules.company.domain.BranchRepository.class), mock(com.courier.modules.company.domain.CompanyRepository.class),
                 mock(com.courier.modules.shipment.application.storage.FileStoragePort.class),
                 mock(PublicTrackVerificationLimiter.class),
                 port);

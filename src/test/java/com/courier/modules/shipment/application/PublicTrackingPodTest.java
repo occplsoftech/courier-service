@@ -51,7 +51,7 @@ class PublicTrackingPodTest {
                 mock(com.courier.modules.support.domain.TicketCategoryRepository.class),
                 mock(com.courier.modules.support.domain.TicketStatusHistoryRepository.class),
                 mock(com.courier.modules.support.domain.CompanyTicketSequenceRepository.class),
-                mock(com.courier.modules.company.domain.BranchRepository.class), storage,
+                mock(com.courier.modules.company.domain.BranchRepository.class), mock(com.courier.modules.company.domain.CompanyRepository.class), storage,
                 mock(PublicTrackVerificationLimiter.class), Optional.empty());
         service.setDeliveryAssignments(deliveries);
 
