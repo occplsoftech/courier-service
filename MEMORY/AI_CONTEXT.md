@@ -7,7 +7,15 @@
 
 ## Current Version
 
-## HANDOFF — V197: test data cleared before production (2026-11-29, newest)
+## HANDOFF — V198: imported old branches deleted (2026-11-29, newest)
+
+V198 deletes the branches imported from the old branch master (codes BC0001…BC0008, BC0012) with their branch logins,
+wallets and branch setup, so they can be imported again with the branch user's name on each login (#177). A branch with
+work on it (shipments, manifests, delivery runs, pickups, scans, payments, history, a customer's home branch, or a hub of
+another branch) is kept. Backups `backup_20261129b_<table>`; same before/after foreign-key check as V197. If it ever
+fails: `DELETE FROM flyway_schema_history WHERE version = '198' AND success = 0;`. **Next free Flyway migration: V199.**
+
+## HANDOFF — V197: test data cleared before production (2026-11-29)
 
 V197 deletes for good (owner) every customer, shipment and branch with what hangs off them (92 tables; list in the
 migration header), customers' charges (Charges Master overrides/settings, CUST- zone tariff cards, markup rules), branch
