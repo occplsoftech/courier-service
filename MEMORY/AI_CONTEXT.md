@@ -17,6 +17,13 @@ settings, counters. Every deleted row is in `backup_20261129_<table>`. Foreign k
 loose references after → the migration fails and rolls back. If V197 ever fails on a server: `DELETE FROM
 flyway_schema_history WHERE version = '197' AND success = 0;`, fix, redeploy. **Next free Flyway migration: V198.**
 
+## HANDOFF — production plan (2026-11-29)
+
+Production: **the current EC2 server (65.0.187.198) becomes production** (owner), production names courier./portal./
+admin./auth./api.occplsoftech.com, test data cleared by V197 instead of an empty database (so OCCPL's setup stays), every merge waits for the owner's approval (`Deploy to
+production`, GitHub environment `production`; repository variables `DEPLOY_PRODUCTION=true`, `DEPLOY_DEV=false` while
+there is no dev server). Owner's steps and values: `MEMORY/PRODUCTION.md`. No company setup transfer needed. Next free Flyway migration: see the V197 block above.
+
 ## HANDOFF — V196: Import old business customers (2026-11-29, newest)
 
 Business Customer → Import Customers (`/api/v1/legacy-customers/import[/preview]`, COMPANY_ADMIN): the old customer

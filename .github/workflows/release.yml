@@ -1,8 +1,13 @@
-# Release of the courier API to the dev server: test, build and publish the image (tags: the commit SHA and "dev"),
+# Release of the courier API to the dev server and, once switched on, to production: test, build and publish the image (tags: the commit SHA and "dev"),
 # deploy it, smoke-test it and roll back when it does not become healthy.
 #
-# Run by hand with a full commit SHA in "release" to deploy (or roll back to) an image that already exists; nothing is
-# built or tested then. One-time setup of the server key, secrets and variables: OCCPL repository, infra/vps/RUNBOOK.md,
+# Production (owner, 2026-11-29): after dev is deployed and smoke-tested, the same image goes to the GitHub environment
+# "production" — only when the repository variable DEPLOY_PRODUCTION is "true", and only after its required reviewers
+# approve. Both environments use the same names: variables VPS_HOST, COURIER_URL; secrets VPS_SSH_KEY, VPS_KNOWN_HOSTS.
+# Repository variable DEPLOY_DEV = false: no dev server, every merge goes to production only (still after approval).
+#
+# Run by hand with a full commit SHA in "release" (and a target) to deploy or roll back an image that already exists;
+# nothing is built or tested then. One-time setup of the server key, secrets and variables: OCCPL repository, infra/vps/RUNBOOK.md,
 # section 9, step 14.
 name: Release
 
@@ -15,6 +20,11 @@ on:
         description: Full commit SHA to deploy again (rollback). Leave empty to test, build and deploy this branch.
         required: false
         default: ""
+      target:
+        description: Where a by-hand release goes (dev or production).
+        type: choice
+        options: [dev, production]
+        default: dev
 
 concurrency:
   group: release
@@ -31,11 +41,26 @@ jobs:
     outputs:
       release: ${{ steps.plan.outputs.release }}
       build: ${{ steps.plan.outputs.build }}
+      targets: ${{ steps.plan.outputs.targets }}
     steps:
       - id: plan
         env:
           INPUT: ${{ inputs.release }}
+          TARGET: ${{ inputs.target }}
+          PRODUCTION: ${{ vars.DEPLOY_PRODUCTION }}
+          DEV: ${{ vars.DEPLOY_DEV }}
         run: |
+          if [ -n "$INPUT" ]; then
+            targets="[\"${TARGET:-dev}\"]"
+          else
+            # DEV=false: there is no dev server (the owner's current server became production); merges go to production only.
+            list=()
+            [ "$DEV" = false ] || list+=('"dev"')
+            [ "$PRODUCTION" != true ] || list+=('"production"')
+            [ ${#list[@]} -gt 0 ] || { echo "::error::Nothing to deploy to: DEPLOY_DEV is false and DEPLOY_PRODUCTION is not true"; exit 1; }
+            targets="[$(IFS=,; echo "${list[*]}")]"
+          fi
+          echo "targets=$targets" >> "$GITHUB_OUTPUT"
           if [ -n "$INPUT" ]; then
             [[ "$INPUT" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::release must be a full 40-character commit SHA"; exit 1; }
             echo "release=$INPUT" >> "$GITHUB_OUTPUT"; echo "build=false" >> "$GITHUB_OUTPUT"
@@ -83,13 +108,18 @@ jobs:
           cache-to: type=gha,mode=max
 
   deploy:
-    name: Deploy to dev
+    name: Deploy to ${{ matrix.target }}
     needs: [plan, image]
     # Runs after a successful image job, or alone for a rollback (the image job is skipped then).
     if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.image.result == 'success' || needs.image.result == 'skipped') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    environment: dev
+    strategy:
+      fail-fast: true  # a failed dev deploy stops the production deploy
+      max-parallel: 1  # dev first, then production
+      matrix:
+        target: ${{ fromJSON(needs.plan.outputs.targets) }}
+    environment: ${{ matrix.target }}  # "production" waits for its required reviewers
     steps:
       - name: Settings present
         env:
@@ -99,7 +129,7 @@ jobs:
           KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
         run: |
           for name in HOST URL KEY KNOWN_HOSTS; do
-            [ -n "${!name}" ] || { echo "::error::Missing setting for $name; see OCCPL infra/vps/RUNBOOK.md, section 9, step 14"; exit 1; }
+            [ -n "${!name}" ] || { echo "::error::Missing setting for $name; see OCCPL infra/vps/RUNBOOK.md, section 9, step 14 (environment ${{ matrix.target }})"; exit 1; }
           done
       - name: SSH access
         env:
