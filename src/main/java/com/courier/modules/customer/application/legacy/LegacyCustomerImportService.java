@@ -131,12 +131,12 @@ public class LegacyCustomerImportService {
             }
             UUID parent = ctx.idByName(p.parentName);
             if (parent != null && !parent.equals(p.customerId)) {
-                customerRepository.findByIdWithinCompany(p.customerId, ctx.companyId).ifPresent(c -> {
-                    if (c.getParentCustomerId() == null) {
-                        c.setParentCustomerId(parent);
-                        customerRepository.save(c);
-                    }
-                });
+                // parent_customer_id is insert-only on the entity (set by the portal at registration): fill an empty one here.
+                em.flush();
+                em.createNativeQuery("update customers set parent_customer_id = :parent where id = :id and company_id = :company"
+                                + " and parent_customer_id is null")
+                        .setParameter("parent", bytes(parent)).setParameter("id", bytes(p.customerId))
+                        .setParameter("company", bytes(ctx.companyId)).executeUpdate();
             }
         }
         for (GPlan g : ctx.charges) {
@@ -587,6 +587,10 @@ public class LegacyCustomerImportService {
     }
 
     // ------------------------------------------------------------------------------------------------ helpers
+
+    private static byte[] bytes(UUID id) {
+        return java.nio.ByteBuffer.allocate(16).putLong(id.getMostSignificantBits()).putLong(id.getLeastSignificantBits()).array();
+    }
 
     private static void skip(CPlan p, String m) {
         p.action = Action.SKIPPED;

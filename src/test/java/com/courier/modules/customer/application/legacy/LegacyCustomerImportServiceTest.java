@@ -64,6 +64,7 @@ class LegacyCustomerImportServiceTest {
     private final ServiceTypeRepository serviceTypes = mock(ServiceTypeRepository.class);
     private final BookingChargeService charges = mock(BookingChargeService.class);
     private final List<Customer> existing = new ArrayList<>();
+    private final jakarta.persistence.Query nativeUpdate = mock(jakarta.persistence.Query.class);
     private final ServiceType premium = type("PRM", "Premium");
     private LegacyCustomerImportService service;
 
@@ -83,10 +84,11 @@ class LegacyCustomerImportServiceTest {
         when(em.createQuery(anyString(), eq(Customer.class))).thenReturn(q);
         when(q.setParameter(anyString(), any())).thenReturn(q);
         when(q.getResultList()).thenReturn(existing);
+        when(em.createNativeQuery(anyString())).thenReturn(nativeUpdate);
+        when(nativeUpdate.setParameter(anyString(), any())).thenReturn(nativeUpdate);
         when(serviceTypes.findAll()).thenReturn(List.of(type("SRF", "Surface"), premium));
         when(customerService.create(any())).thenAnswer(i -> {
-            Customer c = Customer.builder().customerCode(i.<CreateCustomerCommand>getArgument(0).customerCode()).build();
-            return c;
+            return Customer.builder().customerCode(i.<CreateCustomerCommand>getArgument(0).customerCode()).build();
         });
         service = new LegacyCustomerImportService(em, customerService, customerRepository, serviceTypes, charges);
     }
@@ -202,6 +204,7 @@ class LegacyCustomerImportServiceTest {
         assertThat(aexonic.getEmail()).isEqualTo("keep@aexonic.com");
         assertThat(aexonic.getGstNumber()).isEqualTo("27AAACT5566F1Z8");
         assertThat(aexonic.getBillingCity()).isEqualTo("PUNE");
+        verify(nativeUpdate).executeUpdate(); // Bhosari's parent: TACO Air - Moshi
     }
 
     @Test
