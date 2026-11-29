@@ -501,7 +501,12 @@ public class CustomerRateStructureService {
         }
 
         if (airHead < 0 && cargoHead < 0) {
-            errors.add(new Issue(null, "Neither an AIR COURIER MODE table nor a DESTINATION (cargo) table was found. Start from the template."));
+            boolean oldRateList = grid.stream().limit(10).anyMatch(r -> r.stream().map(CustomerRateStructureService::norm)
+                    .anyMatch(v -> v.equals("RATETYPE") || v.equals("TOZONE")));
+            errors.add(new Issue(null, oldRateList
+                    ? "This is a rate list (From zone, To zone, Mode, Product, Weight From/To, Rate, Rate Type), not a rate card. "
+                    + "Upload it from Business Customer → Customer Rates: pick the customer, then Upload Rates."
+                    : "Neither an AIR COURIER MODE table nor a DESTINATION (cargo) table was found. Start from the template."));
         }
         return new Parsed(air, cargo, cargo.isEmpty() ? null : min, errors, warnings);
     }
