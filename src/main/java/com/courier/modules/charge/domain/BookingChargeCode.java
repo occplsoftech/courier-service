@@ -13,15 +13,36 @@ public enum BookingChargeCode {
     REVERSE_PICKUP("Reverse Pick Up Charges"),
     /** Cash on delivery: % of the amount collected or the minimum, whichever is higher. */
     COD("COD"),
-    OTHER("Other Charges");
+    OTHER("Other Charges"),
+    INSURANCE("Insurance Charges"),
+    APPOINTMENT("Appointment Charges"),
+    TO_PAY("To-Pay Charges"),
+    /** Not a clerk charge: the customer's automatic fuel surcharge, kept as a booking line (V195). */
+    FUEL("Fuel Surcharge", false);
 
     private final String label;
+    private final boolean clerk;
 
     BookingChargeCode(String label) {
+        this(label, true);
+    }
+
+    BookingChargeCode(String label, boolean clerk) {
         this.label = label;
+        this.clerk = clerk;
     }
 
     public String label() {
         return label;
+    }
+
+    /** A charge the clerk ticks (a Charges Master row); false for the automatic ones kept only as booking lines. */
+    public boolean clerk() {
+        return clerk;
+    }
+
+    /** The Charges Master rows, in order. */
+    public static java.util.List<BookingChargeCode> clerkCodes() {
+        return java.util.Arrays.stream(values()).filter(BookingChargeCode::clerk).toList();
     }
 }

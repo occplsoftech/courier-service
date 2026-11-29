@@ -8,6 +8,12 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-11-29 — Charges Master: per-customer settings (V195)
+
+- Per business customer and service type: fuel surcharge % (on freight or on the total), FOV (tiered with a value limit and
+  minimum), CFT (surface / air volumetric divisors), COD slabs; clerk-charge overrides per service type.
+- New clerk charges Insurance, Appointment, To-Pay. Bookings apply the customer's settings automatically.
+
 ## 2026-11-29 — Import old shipments (V194)
 
 - Company admins upload the old software's shipment export (sheet "Invoices": Order ID, Invoice Date, Customer Name,

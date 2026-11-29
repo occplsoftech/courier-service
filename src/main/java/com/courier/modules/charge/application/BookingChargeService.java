@@ -8,8 +8,10 @@ import java.util.List;
 import java.util.UUID;
 
 /**
- * Charges Master (V192): the company's booking charges (Handling, Pick up, Delivery, AWB, Green Tax, Reverse Pick Up, COD,
- * Other), a business customer's overrides, and what they come to on one booking. The clerk picks which apply.
+ * Charges Master (V192, V195): the company's booking charges the clerk ticks (Handling, Pick up, Delivery, AWB, Green Tax,
+ * Reverse Pick Up, COD, Other, Insurance, Appointment, To-Pay), a business customer's overrides of them — for All Modes
+ * or one service type — and what a customer's booking gets automatically: fuel surcharge, FOV, CFT and COD slabs.
+ * {@code serviceTypeId} null everywhere below = All Modes.
  */
 public interface BookingChargeService {
 
@@ -18,7 +20,10 @@ public interface BookingChargeService {
                 boolean active) {
     }
 
-    /** A charge for one customer: the company's setting, the customer's override (null when none). */
+    /**
+     * A charge for one customer and scope: what applies without an override here ({@code company} — for a service type,
+     * the customer's All Modes override if any, else the company's), and the override in this scope (null when none).
+     */
     record CustomerRate(BookingChargeCode code, String name, Rate company, Rate override) {
         public Rate effective() {
             return override != null ? override : company;
@@ -28,9 +33,26 @@ public interface BookingChargeService {
     record RateInput(BookingChargeCalc calc, BigDecimal value, BigDecimal minAmount, Boolean active) {
     }
 
+    /** A COD slab: {@code percent} of the COD amount when it is from {@code from} up to {@code to}. */
+    record CodSlab(BigDecimal from, BigDecimal to, BigDecimal percent) {
+    }
+
+    /**
+     * What a customer's booking gets automatically. Any field may be null: not set (in a scope's own row), or the system's
+     * rule (effective). {@code fuelOn}: FREIGHT or TOTAL.
+     */
+    record Settings(BigDecimal fuelPercent, String fuelOn, BigDecimal fovPercent, BigDecimal fovValueLimit,
+                    BigDecimal fovPercentAbove, BigDecimal fovMin, Integer cftSurface, Integer cftAir, List<CodSlab> codSlabs) {
+        public static final Settings NONE = new Settings(null, null, null, null, null, null, null, null, null);
+    }
+
     /** What an active charge comes to on one booking, for the clerk to tick. */
     record QuoteLine(BookingChargeCode code, String name, BookingChargeCalc calc, BigDecimal value, BigDecimal minAmount,
                      BigDecimal amount, boolean customerRate) {
+    }
+
+    /** The clerk's charges for a booking, and the customer's automatic settings (effective) for the booking screen. */
+    record Quote(List<QuoteLine> lines, Settings settings) {
     }
 
     /** A charge the clerk ticked; {@code amount} null = as calculated (COD is always calculated). */
@@ -48,21 +70,40 @@ public interface BookingChargeService {
 
     Rate saveCompanyRate(BookingChargeCode code, RateInput input);
 
-    List<CustomerRate> customerRates(UUID customerId);
+    List<CustomerRate> customerRates(UUID customerId, UUID serviceTypeId);
 
-    Rate saveCustomerRate(UUID customerId, BookingChargeCode code, RateInput input);
+    Rate saveCustomerRate(UUID customerId, UUID serviceTypeId, BookingChargeCode code, RateInput input);
 
-    void resetCustomerRate(UUID customerId, BookingChargeCode code);
+    void resetCustomerRate(UUID customerId, UUID serviceTypeId, BookingChargeCode code);
 
-    /** Every active charge for this booking (the customer's value where overridden). */
-    List<QuoteLine> quote(UUID customerId, BigDecimal freight, BigDecimal chargeableKg, int pieces, BigDecimal codAmount);
+    /** This scope's own settings row (fields null when not set here). */
+    Settings customerSettings(UUID customerId, UUID serviceTypeId);
+
+    Settings saveCustomerSettings(UUID customerId, UUID serviceTypeId, Settings settings);
+
+    void resetCustomerSettings(UUID customerId, UUID serviceTypeId);
+
+    /** The settings a booking uses: this service type's, else All Modes', field by field; null = the system's rule. */
+    Settings effectiveSettings(UUID customerId, UUID serviceTypeId);
+
+    /** Every active charge for this booking (the customer's value where overridden) and the customer's settings. */
+    Quote quote(UUID customerId, UUID serviceTypeId, BigDecimal freight, BigDecimal chargeableKg, int pieces, BigDecimal codAmount);
 
     /**
      * The picked charges on a booking. {@code picked} null (a screen without the Charges Master): only COD, from the
      * master, when there is a COD amount. Otherwise only what was picked; COD only if picked.
      */
-    Resolved resolve(UUID customerId, List<Picked> picked, BigDecimal freight, BigDecimal chargeableKg, int pieces,
-                     BigDecimal codAmount);
+    Resolved resolve(UUID customerId, UUID serviceTypeId, List<Picked> picked, BigDecimal freight, BigDecimal chargeableKg,
+                     int pieces, BigDecimal codAmount);
+
+    /** The customer's FOV on this value, or null when they have no FOV rule (the system's 0.2%, min 100 applies). */
+    BigDecimal fov(UUID customerId, UUID serviceTypeId, BigDecimal value);
+
+    /** The customer's fuel surcharge: % of {@code freight} or of {@code total} (before GST); zero when none. */
+    BigDecimal fuel(UUID customerId, UUID serviceTypeId, BigDecimal freight, BigDecimal total);
+
+    /** The customer's volumetric divisor (CFT) for this service type, or null (the service type's own applies). */
+    Integer cft(UUID customerId, UUID serviceTypeId, boolean air);
 
     /** Keeps a booking's picked charges with it. */
     void record(UUID shipmentId, List<Line> lines);

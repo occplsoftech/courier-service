@@ -37,6 +37,11 @@ public class BookingChargeRate extends CompanyOwnedEntity {
     @Column(name = "customer_id", columnDefinition = "BINARY(16)", updatable = false)
     private UUID customerId;
 
+    /** A customer's override for one service type (V195); null = All Modes. */
+    @JdbcTypeCode(SqlTypes.BINARY)
+    @Column(name = "service_type_id", columnDefinition = "BINARY(16)", updatable = false)
+    private UUID serviceTypeId;
+
     @Enumerated(EnumType.STRING)
     @JdbcTypeCode(SqlTypes.VARCHAR)
     @Column(name = "charge_code", nullable = false, updatable = false, length = 20)
@@ -57,8 +62,16 @@ public class BookingChargeRate extends CompanyOwnedEntity {
     private boolean active;
 
     public static BookingChargeRate of(UUID customerId, BookingChargeCode code) {
+        return of(customerId, null, code);
+    }
+
+    public static BookingChargeRate of(UUID customerId, UUID serviceTypeId, BookingChargeCode code) {
+        if (!code.clerk()) {
+            throw new BusinessRuleException("%s is not a Charges Master charge.".formatted(code.label()));
+        }
         BookingChargeRate r = new BookingChargeRate();
         r.customerId = customerId;
+        r.serviceTypeId = customerId == null ? null : serviceTypeId;
         r.code = code;
         return r;
     }
