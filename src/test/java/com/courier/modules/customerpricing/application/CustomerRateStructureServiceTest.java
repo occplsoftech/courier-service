@@ -143,6 +143,21 @@ class CustomerRateStructureServiceTest {
         }
     }
 
+    @Test
+    @DisplayName("the old software's rate list (From zone, To zone, Rate Type) is pointed to Customer Rates → Upload Rates")
+    void oldRateListPointsToUploadRates() throws Exception {
+        try (Workbook wb = new XSSFWorkbook(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            Sheet s = wb.createSheet();
+            row(s, 0, "Admin");
+            row(s, 1, "Sr.", "Courier", "from zone", "to zone", "State", "City", "Mode", "Product", "Applicable From",
+                    "Weight From", "Weight To", "Rate", "Rate Type");
+            row(s, 2, "1", "SELF", "PUNE", "WEST", "", "", "BY AIR", "Non Document", "01-04-2024", "0.1", "5", "1200", "Fixed");
+            wb.write(out);
+            Parsed p = CustomerRateStructureService.parse(new ByteArrayInputStream(out.toByteArray()));
+            assertThat(p.errors()).singleElement().satisfies(i -> assertThat(i.message()).contains("Upload Rates"));
+        }
+    }
+
     // ------------------------------------------------------------------ pricing
 
     @Test

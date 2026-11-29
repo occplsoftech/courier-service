@@ -165,6 +165,16 @@ class CustomerRateImportServiceTest {
     }
 
     @Test
+    @DisplayName("plain \"Cargo\" (as rate sheets and the old template say) is the surface cargo service")
+    void plainCargoIsSurfaceCargo() throws Exception {
+        UUID surfaceCargo = UUID.randomUUID();
+        when(serviceTypes.findAll()).thenReturn(List.of(type(AIR, "AIR", "Air"), type(surfaceCargo, "SURFACE_CARGO", "Surface Cargo")));
+        ImportPreview p = service.preview(CUSTOMER, new ByteArrayInputStream(sheet(List.of(row("A", "Pune", "CARGO", "50", "25")))));
+        assertThat(p.rows().get(0).ok()).isTrue();
+        assertThat(p.rows().get(0).serviceType()).isEqualTo("Surface Cargo");
+    }
+
+    @Test
     @DisplayName("the service type may be written as its code or its name; a minimum above the heaviest slab is refused")
     void serviceTypeByNameAndMinimumCheck() throws Exception {
         when(serviceTypes.findAll()).thenReturn(List.of(type(AIR, "AIR", "Air"), type(SURFACE, "SRF", "Surface")));

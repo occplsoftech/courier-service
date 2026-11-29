@@ -127,7 +127,7 @@ public class CustomerRateImportService {
             List<Map<String, String>> samples = List.of(
                     sample("Pune", "Pune", "AIR", "1", "20", "10", "0.5", new String[][]{{"5", "90", ""}, {"10", "80", ""}, {"", "70", ""}}),
                     sample("Pune", "Pune", "SURFACE", "1", "20", "10", "0.5", new String[][]{{"10", "100", "FIXED"}, {"", "9", ""}}),
-                    sample("Pune", "Pune", "CARGO", "20", "20", "8", "0.5", new String[][]{{"50", "25", ""}, {"", "20", ""}}),
+                    sample("Pune", "Pune", "Surface Cargo", "20", "20", "8", "0.5", new String[][]{{"50", "25", ""}, {"", "20", ""}}),
                     sample("Mumbai Region", "Mumbai, Thane", "SURFACE", "1", "20", "10", "0.5", new String[][]{{"5", "60", ""}, {"", "45", ""}}));
             for (int r = 0; r < samples.size(); r++) {
                 Row row = sheet.createRow(r + 1);
@@ -287,6 +287,10 @@ public class CustomerRateImportService {
                 if (!blank(service)) {
                     String wanted = service.trim().toUpperCase(Locale.ROOT);
                     type = typesByCode.getOrDefault(wanted, typesByName.get(wanted));
+                    if (type == null && "CARGO".equals(wanted.replaceAll("[^A-Z]", ""))) {
+                        // Plain "Cargo" (as rate sheets often say): the company's surface cargo service.
+                        type = typesByCode.getOrDefault("SURFACE_CARGO", typesByName.get("SURFACE CARGO"));
+                    }
                     if (type == null) {
                         throw new BusinessRuleException("Service type '" + service.trim() + "' is not one of your service types ("
                                 + String.join(", ", typesByName.keySet()) + ").");
