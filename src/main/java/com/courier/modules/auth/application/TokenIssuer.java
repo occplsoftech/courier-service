@@ -91,6 +91,12 @@ public class TokenIssuer {
                 .orElseThrow(() -> invalidRefresh("no matching refresh token row"));
 
         if (stored.isRevoked()) {
+            if (isConcurrentRotation(stored, Instant.now())) {
+                // Two requests (or two tabs) renewed with the same token at the same moment: the other one already
+                // got the successor. Refuse this one, but do not end the user's session over it — the client
+                // retries with the newer token it now holds.
+                throw invalidRefresh("refresh token already rotated a moment ago (concurrent refresh)");
+            }
             // Replay. Cannot distinguish thief from victim, so end the family.
             handleReuse(stored);
             throw invalidRefresh("refresh token replay detected");
@@ -204,6 +210,16 @@ public class TokenIssuer {
                         "originalRevokedReason",
                         Optional.ofNullable(replayed.getRevokedReason()).orElse("unknown")),
                 false);
+    }
+
+    /** How long after a rotation a second use of the same token counts as a harmless concurrent refresh. */
+    static final java.time.Duration CONCURRENT_ROTATION_GRACE = java.time.Duration.ofSeconds(60);
+
+    /** Rotated (not logged out, not reuse-revoked) within the grace window: a race between the user's own requests. */
+    static boolean isConcurrentRotation(RefreshToken token, Instant now) {
+        return RefreshToken.RevokeReason.ROTATED.equals(token.getRevokedReason())
+                && token.getRevokedAt() != null
+                && !token.getRevokedAt().isBefore(now.minus(CONCURRENT_ROTATION_GRACE));
     }
 
     private UnauthorizedException invalidRefresh(String internalReason) {

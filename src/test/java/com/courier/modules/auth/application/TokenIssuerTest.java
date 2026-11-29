@@ -85,6 +85,39 @@ class TokenIssuerTest {
         return token;
     }
 
+    private static void rotatedAgo(RefreshToken token, Duration ago) {
+        token.setRevokedReason(RefreshToken.RevokeReason.ROTATED);
+        token.setRevokedAt(Instant.now().minus(ago));
+    }
+
+    @Test
+    @DisplayName("two of the user's own requests renewing at once: the late one is refused, the session survives")
+    void concurrentRotationIsNotReuse() {
+        RefreshToken stored = storedToken();
+        rotatedAgo(stored, Duration.ofSeconds(2));   // the other request rotated it a moment ago
+        when(refreshTokenRepository.findByTokenHash(TokenHasher.hash(RAW_TOKEN))).thenReturn(Optional.of(stored));
+
+        assertThatThrownBy(() -> tokenIssuer.rotate(RAW_TOKEN, "10.0.0.1", "JUnit"))
+                .isInstanceOf(UnauthorizedException.class)
+                .extracting(e -> ((UnauthorizedException) e).getErrorCode())
+                .isEqualTo(ErrorCode.INVALID_REFRESH_TOKEN);
+        verify(refreshTokenRepository, never()).revokeFamily(any(), anyString(), any());
+    }
+
+    @Test
+    @DisplayName("the grace is only for a rotation within a minute: a logged-out or older token still ends the session")
+    void graceWindow() {
+        Instant now = Instant.now();
+        RefreshToken t = storedToken();
+        rotatedAgo(t, Duration.ofSeconds(59));
+        assertThat(TokenIssuer.isConcurrentRotation(t, now)).isTrue();
+        rotatedAgo(t, Duration.ofSeconds(61));
+        assertThat(TokenIssuer.isConcurrentRotation(t, Instant.now())).isFalse();
+        RefreshToken loggedOut = storedToken();
+        loggedOut.revoke(RefreshToken.RevokeReason.LOGOUT);
+        assertThat(TokenIssuer.isConcurrentRotation(loggedOut, Instant.now())).isFalse();
+    }
+
     @Test
     @DisplayName("a valid, unused token rotates successfully")
     void validTokenRotates() {
@@ -103,7 +136,7 @@ class TokenIssuerTest {
     @DisplayName("replaying a revoked token destroys the entire rotation family")
     void replayRevokesFamily() {
         RefreshToken stored = storedToken();
-        stored.revoke(RefreshToken.RevokeReason.ROTATED);   // already used
+        rotatedAgo(stored, Duration.ofMinutes(5));   // already used, well before now
         when(refreshTokenRepository.findByTokenHash(TokenHasher.hash(RAW_TOKEN)))
                 .thenReturn(Optional.of(stored));
         when(refreshTokenRepository.revokeFamily(eq(familyId), anyString(), any())).thenReturn(3);
@@ -123,7 +156,7 @@ class TokenIssuerTest {
     @DisplayName("a replay is audited as a security event, marked unsuccessful")
     void replayIsAudited() {
         RefreshToken stored = storedToken();
-        stored.revoke(RefreshToken.RevokeReason.ROTATED);
+        rotatedAgo(stored, Duration.ofMinutes(5));
         when(refreshTokenRepository.findByTokenHash(anyString())).thenReturn(Optional.of(stored));
 
         assertThatThrownBy(() -> tokenIssuer.rotate(RAW_TOKEN, "10.0.0.1", "JUnit"))
