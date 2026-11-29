@@ -197,6 +197,35 @@ class ShipmentMovementServiceImplTest {
     }
 
     @Test
+    @DisplayName("an in-scanned shipment can be sent on from its branch: re-routed to the manifest's destination")
+    void attachInScannedReroutes() {
+        Shipment shipment = shipment(ShipmentStatus.IN_SCAN);
+        shipment.setCurrentLocationId(DELIVERY_BRANCH);
+        when(shipmentRepository.findByIdWithinCompany(shipment.getId(), COMPANY)).thenReturn(Optional.of(shipment));
+        UUID onward = UUID.randomUUID();
+
+        Shipment result = service.attachToManifest(shipment.getId(), MANIFEST, DELIVERY_BRANCH, onward, null);
+
+        assertThat(result.getStatus()).isEqualTo(ShipmentStatus.MANIFEST_CREATED);
+        assertThat(result.getManifestId()).isEqualTo(MANIFEST);
+        assertThat(result.getDeliveryBranchId()).isEqualTo(onward);
+        assertThat(result.getNextLocationId()).isEqualTo(onward);
+        assertThat(result.getCurrentLocationId()).isEqualTo(DELIVERY_BRANCH);
+    }
+
+    @Test
+    @DisplayName("an in-scanned shipment at another branch cannot be put on this branch's manifest")
+    void attachInScannedElsewhereRefused() {
+        Shipment shipment = shipment(ShipmentStatus.IN_SCAN);
+        shipment.setCurrentLocationId(DELIVERY_BRANCH);
+        when(shipmentRepository.findByIdWithinCompany(shipment.getId(), COMPANY)).thenReturn(Optional.of(shipment));
+
+        assertThatThrownBy(() -> service.attachToManifest(shipment.getId(), MANIFEST, BOOKING_BRANCH, UUID.randomUUID(), null))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("not at this branch");
+        assertThat(shipment.getStatus()).isEqualTo(ShipmentStatus.IN_SCAN);
+    }
+
+    @Test
     @DisplayName("attachToManifest moves a BOOKED shipment on the right lane to MANIFEST_CREATED")
     void attachHappyPath() {
         Shipment shipment = shipment(ShipmentStatus.BOOKED);
