@@ -8,6 +8,21 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-11-29 — Import old shipments (V194)
+
+- Company admins upload the old software's shipment export (sheet "Invoices": Order ID, Invoice Date, Customer Name,
+  ... Branch, Outscan Date, Updation Date, Proof). `POST /api/v1/legacy-shipments/import/preview` (saves nothing) and
+  `POST /api/v1/legacy-shipments/import`; optional `branches` JSON {old branch name: our branch id}.
+- Live shipments: pending for inscan → BOOKED, pending for outscan → IN_SCAN at the branch, delivery →
+  OUT_FOR_DELIVERY (delivery assignment; rider when the old delivery person's e-mail is a user here, else noted),
+  delivered → DELIVERED (proof: Stamp and Sign / Signature), cancelled → CANCELLED. Order ID = AWB.
+- **V194** `shipments.legacy_order_id` (unique per company): re-upload moves imported shipments on, never back and
+  never one already moved on here; nothing added twice; an Order ID used by a shipment booked here is refused.
+- Branch matched by name, else chosen on the screen; customer linked to the business customer of the same name,
+  else consignor only. Weight in grams → kg. Payment: credit → TBB, cash / upi → Paid. Mode of Delivery → service.
+- No money: no wallet, payment or commission; Rate − Discount kept as the amount; left out of customer invoices
+  and the nightly booking summary e-mail.
+
 ## 2026-11-28 — Domestic (CASH) Shipment: editable final amount (V193)
 
 - `CreateShipmentRequest.finalAmount` + `finalAmountReason` (optional): the operator's final amount, GST included, in
