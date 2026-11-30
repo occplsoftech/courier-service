@@ -47,6 +47,9 @@ public interface UserService {
     /** Role counts for several users at once, so a list page avoids an N+1 per row. */
     java.util.Map<UUID, Integer> roleCounts(java.util.Collection<UUID> userIds);
 
+    /** Corrects a user's email (their sign-in address). Company admins only; must be free in the company. */
+    User changeEmail(UUID id, String email);
+
     User activate(UUID id);
 
     User deactivate(UUID id);

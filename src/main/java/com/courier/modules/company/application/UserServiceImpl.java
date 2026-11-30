@@ -399,6 +399,28 @@ public class UserServiceImpl implements UserService {
 
     @Override
     @Transactional
+    @PreAuthorize(WRITERS)
+    public User changeEmail(UUID id, String email) {
+        UUID companyId = requireCompany();
+        User user = loadWritable(id, companyId);
+        String normalised = User.normaliseEmail(email);
+        if (normalised == null || !normalised.matches("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$")) {
+            throw new BusinessRuleException("Enter a valid email address.");
+        }
+        if (normalised.equals(user.getEmail())) {
+            return user;
+        }
+        requireEmailAvailable(companyId, normalised, user.getId());
+        String previous = user.getEmail();
+        user.setEmail(normalised);
+        User saved = userRepository.save(user);
+        audit(AuditAction.USER_UPDATED, saved, Map.of("emailFrom", previous, "emailTo", normalised));
+        log.info("User {} email changed in company {}", saved.getId(), companyId);
+        return saved;
+    }
+
+    @Override
+    @Transactional
     @PreAuthorize(BRANCH_WRITERS)
     public User activate(UUID id) {
         UUID companyId = requireCompany();

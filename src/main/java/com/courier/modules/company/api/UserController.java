@@ -157,6 +157,19 @@ public class UserController {
         return ResponseEntity.status(HttpStatus.OK).body(ApiResponse.success("User deleted"));
     }
 
+    /** A user's corrected email. */
+    public record ChangeEmailRequest(@jakarta.validation.constraints.NotBlank @jakarta.validation.constraints.Email
+                                     @jakarta.validation.constraints.Size(max = 255) String email) {
+    }
+
+    @PatchMapping("/{id}/email")
+    @Operation(summary = "Correct a user's email (company admins)",
+            description = "The email is also a sign-in address: it must be free in the company. Sessions stay open.")
+    public ApiResponse<UserResponse> changeEmail(@PathVariable UUID id,
+                                                 @jakarta.validation.Valid @org.springframework.web.bind.annotation.RequestBody ChangeEmailRequest request) {
+        return ApiResponse.success(mapper.toResponse(service.changeEmail(id, request.email()), roleCodes(id)), "Email changed");
+    }
+
     @PatchMapping("/{id}/activate")
     @Operation(summary = "Activate a user", description = "Idempotent.")
     public ApiResponse<UserResponse> activate(@PathVariable UUID id) {

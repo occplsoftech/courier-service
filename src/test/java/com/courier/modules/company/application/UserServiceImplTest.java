@@ -408,6 +408,23 @@ class UserServiceImplTest {
     }
 
     @Test
+    @DisplayName("change email: a typo is corrected, lowercased; a taken or malformed address is refused")
+    void changeEmail() {
+        User user = existing("nitingaikwad@gamil.com");
+        when(userRepository.findByIdWithinCompany(user.getId(), TENANT)).thenReturn(Optional.of(user));
+        when(userRepository.isEmailTaken(TENANT, "nitingaikwad@gmail.com", user.getId())).thenReturn(false);
+
+        User saved = service.changeEmail(user.getId(), " NitinGaikwad@gmail.com ");
+        assertThat(saved.getEmail()).isEqualTo("nitingaikwad@gmail.com");
+
+        when(userRepository.isEmailTaken(TENANT, "taken@occpl.test", user.getId())).thenReturn(true);
+        assertThatThrownBy(() -> service.changeEmail(user.getId(), "taken@occpl.test"))
+                .isInstanceOf(com.courier.shared.exception.DuplicateResourceException.class);
+        assertThatThrownBy(() -> service.changeEmail(user.getId(), "not-an-email"))
+                .hasMessageContaining("valid email");
+    }
+
+    @Test
     @DisplayName("update rejects a stale version")
     void updateStaleVersion() {
         User user = existing("asha@legacy.test");
