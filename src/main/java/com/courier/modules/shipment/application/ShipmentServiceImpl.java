@@ -416,6 +416,7 @@ public class ShipmentServiceImpl implements ShipmentService {
                 .insuranceApplicable(insuranceApplicable)
                 .deliveryType(deliveryType)
                 .build();
+        shipment.setUcode(command.ucode() == null || command.ucode().isBlank() ? null : command.ucode().trim());
         shipment.applyInvariants();
         Shipment saved = shipmentRepository.save(shipment);
 

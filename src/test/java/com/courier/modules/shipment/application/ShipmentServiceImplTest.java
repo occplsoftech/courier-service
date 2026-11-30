@@ -1843,6 +1843,67 @@ class ShipmentServiceImplTest {
         assertThat(charge.getFinalAmountReason()).isEqualTo("regular customer");
     }
 
+    @Test
+    @DisplayName("the U Code typed at booking is saved trimmed; blank means none")
+    void ucodeSaved() {
+        when(companySettingsService.get()).thenReturn(
+                com.courier.modules.company.domain.CompanySettings.builder()
+                        .defaultChargeableWeightKg(BigDecimal.ZERO).build());
+        CreateShipmentCommand c = command();
+        CreateShipmentCommand withCode = new CreateShipmentCommand(
+                c.bookingBranchId(),
+                c.manualShipmentNumber(),
+                c.pickupPincode(),
+                c.deliveryPincode(),
+                c.senderName(),
+                c.senderAddress(),
+                c.senderContact(),
+                c.receiverName(),
+                c.receiverAddress(),
+                c.receiverContact(),
+                c.serviceTypeId(),
+                c.packageTypeId(),
+                c.paymentModeId(),
+                c.shipmentType(),
+                c.bookingDate(),
+                c.declaredValue(),
+                c.numberOfPackages(),
+                c.remarks(),
+                c.otherCharges(),
+                c.odaCharge(),
+                c.freightFactorOverride(),
+                c.items(),
+                c.actualWeight(),
+                c.length(),
+                c.width(),
+                c.height(),
+                c.crossing(),
+                c.crossingBranchIds(),
+                c.crossingCharge(),
+                c.invoiceValue(),
+                c.ewayBill(),
+                c.destinationAreaId(),
+                c.ratePerKgOverride(),
+                c.appointmentDelivery(),
+                c.appointmentDate(),
+                c.appointmentTimeSlot(),
+                c.appointmentDeliveryCharge(),
+                c.insuranceApplicable(),
+                c.deliveryType(),
+                c.doorDeliveryCharge(),
+                c.flowType(),
+                c.deliveryBranchId(),
+                c.businessCustomerId(),
+                c.codAmount(),
+                c.finalAmount(),
+                c.finalAmountReason(),
+                c.additionalCharges(),
+                " 1234567890 ");
+
+        assertThat(service.create(withCode).getUcode()).isEqualTo("1234567890");
+        assertThat(service.create(command()).getUcode()).isNull();
+    }
+
     static com.courier.modules.charge.domain.CustomerBookingSettingRepository bookingSettingsMock() {
         return org.mockito.Mockito.mock(com.courier.modules.charge.domain.CustomerBookingSettingRepository.class);
     }

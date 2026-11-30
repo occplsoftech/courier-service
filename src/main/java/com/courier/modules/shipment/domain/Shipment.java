@@ -257,6 +257,10 @@ public class Shipment extends CompanyOwnedEntity {
     @Column(name = "remarks", length = 500)
     private String remarks;
 
+    /** U Code typed at booking, printed on the Delivery Challan DLC 2 (V201). */
+    @Column(name = "u_code", length = 50)
+    private String ucode;
+
     /** The old software's Order ID when this shipment was imported from it (V194); null when booked here. */
     @Column(name = "legacy_order_id", length = 40, updatable = false)
     private String legacyOrderId;
