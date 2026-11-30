@@ -68,7 +68,8 @@ public class ShipmentMapper {
                 r.businessCustomerId(), r.codAmount(), r.finalAmount(), r.finalAmountReason(),
                 r.additionalCharges() == null ? null : r.additionalCharges().stream()
                         .map(a -> new com.courier.modules.charge.application.BookingChargeService.Picked(a.code(), a.amount()))
-                        .toList());
+                        .toList(),
+                r.ucode());
     }
 
     public UpdateShipmentCommand toCommand(UpdateShipmentRequest r) {
@@ -154,7 +155,7 @@ public class ShipmentMapper {
                 items.stream().map(this::toResponse).toList(),
                 s.getForwardState() == null ? null : new ShipmentResponse.ForwardInfo(s.getForwardProvider(), s.getForwardService(),
                         s.getForwardState(), s.getForwardAwb(), s.getForwardLabelUrl(), s.getForwardCost(), s.getForwardedAt(), s.getForwardNote()),
-                undelivered(s), s.getCodAmount(), s.getCodCollectedAt(), rto(s), s.isReturnPickup(), s.getForwarderNumber());
+                undelivered(s), s.getCodAmount(), s.getCodCollectedAt(), rto(s), s.isReturnPickup(), s.getForwarderNumber(), s.getUcode());
     }
 
     static ShipmentResponse.RtoInfo rto(Shipment s) {

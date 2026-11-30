@@ -8,6 +8,12 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-11-30 — U Code at booking (V201), for the Delivery Challan DLC 2
+
+- `shipments.u_code` (VARCHAR 50, optional). `CreateShipmentRequest.ucode` → saved trimmed (blank = none);
+  `ShipmentResponse.ucode`. Typed on the OCCPL booking screen (Domestic CASH / Credit) and printed on DLC 2 in the
+  Shipment Booking Report (web). Not editable after booking yet.
+
 ## 2026-11-30 — Paid booking: Razorpay Checkout instead of a Razorpay QR code (V200)
 
 - A Paid booking's Razorpay payment now opens Razorpay Checkout, the same popup as a wallet recharge (UPI QR, UPI apps,

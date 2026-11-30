@@ -157,7 +157,9 @@ public record CreateShipmentRequest(
         @Schema(description = "Charges Master charges the clerk ticked: [{code, amount}], code HANDLING, PICKUP, DELIVERY, AWB, "
                 + "GREEN_TAX, REVERSE_PICKUP, COD or OTHER; amount optional (as calculated; COD is always calculated). "
                 + "Omit on a screen without them: COD then comes from the Charges Master.")
-        @jakarta.validation.Valid java.util.List<AdditionalCharge> additionalCharges
+        @jakarta.validation.Valid java.util.List<AdditionalCharge> additionalCharges,
+        @Schema(description = "U Code: optional, printed on the Delivery Challan DLC 2")
+        @Size(max = 50) String ucode
 ) {
     /** One ticked Charges Master charge. */
     public record AdditionalCharge(
