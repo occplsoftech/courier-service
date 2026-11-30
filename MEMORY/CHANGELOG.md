@@ -8,6 +8,17 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-11-30 — Delete every shipment (V202)
+
+- Owner: delete all shipment orders on the server (the one server, which becomes production), with everything tied to
+  them, keeping a backup. V202 deletes shipments and their items, charges, history, documents, payments, e-way bills,
+  DRS, POD checks, crossings, hub scans, manifests, customer invoices; pickup requests / portal bookings that became a
+  shipment; follow-ups, tickets and communication log lines about a shipment; and the wallet ledger lines of a shipment
+  or portal booking, giving each wallet back what those lines moved. Kept: customers, branches, users, wallets and their
+  other ledger lines, cash handovers, masters, rates, settings, number counters (no AWB reuse). Backup tables
+  `backup_20261130_*`; orphan check as V197 (fails and rolls back if anything would point at a deleted row).
+  Tested on MySQL with seeded rows.
+
 ## 2026-11-30 — U Code at booking (V201), for the Delivery Challan DLC 2
 
 - `shipments.u_code` (VARCHAR 50, optional). `CreateShipmentRequest.ucode` → saved trimmed (blank = none);
