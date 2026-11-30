@@ -23,6 +23,11 @@ public interface PaymentGatewayPort {
     /** Gateway identifier stored on the ledger entry, e.g. {@code RAZORPAY}. */
     String name();
 
+    /** The publishable key the browser checkout needs; never the secret. Default: none. */
+    default String publicKey() {
+        return null;
+    }
+
     /**
      * Opens an order at the gateway for a fixed amount.
      *

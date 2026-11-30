@@ -124,6 +124,17 @@ public class RazorpayWebhookController {
         // A customer's recharge carries customerId instead of branchId (see WalletServiceImpl.startRecharge).
         UUID customerId = uuidOrNull(notes, "customerId");
 
+        // A Paid booking paid through Razorpay Checkout (ShipmentPaymentService.openOrder): the shipment module settles it.
+        if (orderId != null && uuidOrNull(notes, "shipmentPaymentId") != null) {
+            try {
+                eventPublisher.publishEvent(new com.courier.modules.finance.application.payment.RazorpayOrderPaid(orderId));
+            } catch (RuntimeException e) {
+                log.error("Could not settle Razorpay order {} of a shipment payment", orderId, e);
+                return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).build();
+            }
+            return ResponseEntity.ok().build();
+        }
+
         if (paymentId == null || orderId == null || companyId == null || (branchId == null && customerId == null)) {
             // Most likely an order this platform never opened (someone else's Razorpay
             // account sharing the same webhook URL by mistake) — nothing to settle.

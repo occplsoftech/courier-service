@@ -77,6 +77,18 @@ class RazorpayWebhookControllerTest {
     }
 
     @Test
+    @DisplayName("a captured payment for a Paid booking (Razorpay Checkout) goes to the shipment, never a wallet")
+    void shipmentPayment() throws Exception {
+        ResponseEntity<Void> response = post("{\"company\":\"%s\",\"shipmentPaymentId\":\"%s\"}"
+                .formatted(COMPANY, UUID.randomUUID()));
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        verify(eventPublisher).publishEvent(new com.courier.modules.finance.application.payment.RazorpayOrderPaid("order_1"));
+        verify(walletService, never()).settleFromWebhook(any(), any(), any(), any());
+        verify(walletService, never()).settleFromWebhookForCustomer(any(), any(), any(), any());
+    }
+
+    @Test
     @DisplayName("a captured payment for a branch settles that branch's wallet")
     void branchPayment() throws Exception {
         ResponseEntity<Void> response = post("{\"companyId\":\"%s\",\"branchId\":\"%s\"}".formatted(COMPANY, BRANCH));

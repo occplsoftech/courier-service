@@ -51,6 +51,8 @@ public class ShipmentPayment extends CompanyOwnedEntity {
     @Column(name = "amount", nullable = false, precision = 19, scale = 4) private BigDecimal amount;
     @Column(name = "reference", length = 100) private String reference;
 
+    /** Razorpay Checkout: the order opened for the amount (V200). */
+    @Column(name = "gateway_order_id", length = 64) private String gatewayOrderId;
     @Column(name = "gateway_qr_id", length = 64) private String gatewayQrId;
     @Column(name = "qr_image_url", length = 500) private String qrImageUrl;
     @Column(name = "qr_close_by") private Instant qrCloseBy;

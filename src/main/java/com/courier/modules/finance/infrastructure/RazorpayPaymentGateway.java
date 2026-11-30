@@ -67,6 +67,11 @@ public class RazorpayPaymentGateway implements PaymentGatewayPort {
     }
 
     @Override
+    public String publicKey() {
+        return properties.getKeyId();
+    }
+
+    @Override
     public GatewayOrder createOrder(BigDecimal amount, String currency, String receipt,
                                     Map<String, String> notes) {
         long amountMinor = toMinorUnits(amount);

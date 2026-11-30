@@ -163,4 +163,97 @@ class ShipmentPaymentServiceTest {
         assertThatThrownBy(() -> service.requireRazorpayReady(COMPANY)).isInstanceOf(BusinessRuleException.class)
                 .hasMessageContaining("Razorpay is not set up");
     }
+
+    // ------------------------------------------------------------------ Razorpay Checkout (V200)
+
+    private void bookedShipment() {
+        Shipment shipment = mock(Shipment.class);
+        when(shipment.getStatus()).thenReturn(ShipmentStatus.BOOKED);
+        when(shipmentRepository.findById(SHIPMENT)).thenReturn(Optional.of(shipment));
+    }
+
+    private static PaymentGatewayPort.GatewayPayment orderPayment(String id, String orderId, String amount, boolean captured) {
+        return new PaymentGatewayPort.GatewayPayment("RAZORPAY", id, orderId, new BigDecimal(amount), "INR", captured);
+    }
+
+    @Test
+    @DisplayName("Checkout: one Razorpay order for the amount, reused while unpaid")
+    void opensOrderOnceAndReusesIt() {
+        ShipmentPayment p = pending(null, null);
+        when(repository.findByShipmentWithinCompany(SHIPMENT, COMPANY)).thenReturn(Optional.of(p));
+        bookedShipment();
+        when(gateway.createOrder(any(), eq("INR"), eq("TEST_BR-000009"), anyMap()))
+                .thenReturn(new PaymentGatewayPort.GatewayOrder("RAZORPAY", "order_1", 78000, "INR", "rzp_test_key", "TEST_BR-000009"));
+        when(gateway.publicKey()).thenReturn("rzp_test_key");
+
+        ShipmentPaymentService.CheckoutOrder first = service.openOrder(SHIPMENT);
+        assertThat(first.orderId()).isEqualTo("order_1");
+        assertThat(first.amountMinor()).isEqualTo(78000);
+        assertThat(first.publicKey()).isEqualTo("rzp_test_key");
+        assertThat(p.getGatewayOrderId()).isEqualTo("order_1");
+
+        ShipmentPaymentService.CheckoutOrder again = service.openOrder(SHIPMENT);
+        assertThat(again.orderId()).isEqualTo("order_1");
+        assertThat(again.amountMinor()).isEqualTo(78000);
+        verify(gateway, org.mockito.Mockito.times(1)).createOrder(any(), anyString(), anyString(), anyMap());
+    }
+
+    @Test
+    @DisplayName("Checkout confirm: signature checked, then PAID from Razorpay's own captured figure")
+    void confirmMarksPaid() {
+        ShipmentPayment p = pending(null, null);
+        p.setGatewayOrderId("order_1");
+        when(repository.findByShipmentWithinCompany(SHIPMENT, COMPANY)).thenReturn(Optional.of(p));
+        when(gateway.fetchPayment("pay_1")).thenReturn(orderPayment("pay_1", "order_1", "780.00", true));
+
+        ShipmentPayment result = service.confirmCheckout(SHIPMENT, "order_1", "pay_1", "sig");
+
+        verify(gateway).verifyPayment(new PaymentGatewayPort.PaymentConfirmation("order_1", "pay_1", "sig"));
+        assertThat(result.getStatus()).isEqualTo(ShipmentPayment.Status.PAID);
+        assertThat(result.getReference()).isEqualTo("pay_1");
+    }
+
+    @Test
+    @DisplayName("Checkout confirm: another order, or a short payment, never marks it paid")
+    void confirmRefusesWrongOrderOrShortAmount() {
+        ShipmentPayment p = pending(null, null);
+        p.setGatewayOrderId("order_1");
+        when(repository.findByShipmentWithinCompany(SHIPMENT, COMPANY)).thenReturn(Optional.of(p));
+
+        assertThatThrownBy(() -> service.confirmCheckout(SHIPMENT, "order_other", "pay_1", "sig"))
+                .isInstanceOf(BusinessRuleException.class);
+        verify(gateway, never()).verifyPayment(any());
+
+        when(gateway.fetchPayment("pay_2")).thenReturn(orderPayment("pay_2", "order_9", "780.00", true));
+        assertThatThrownBy(() -> service.confirmCheckout(SHIPMENT, "order_1", "pay_2", "sig"))
+                .isInstanceOf(BusinessRuleException.class);
+
+        when(gateway.fetchPayment("pay_3")).thenReturn(orderPayment("pay_3", "order_1", "100.00", true));
+        assertThat(service.confirmCheckout(SHIPMENT, "order_1", "pay_3", "sig").getStatus())
+                .isEqualTo(ShipmentPayment.Status.PENDING);
+    }
+
+    @Test
+    @DisplayName("status / webhook: a captured payment on the order turns it PAID even without the browser's confirm")
+    void statusFindsOrderPayment() {
+        ShipmentPayment p = pending(null, null);
+        p.setGatewayOrderId("order_1");
+        when(repository.findByShipmentWithinCompany(SHIPMENT, COMPANY)).thenReturn(Optional.of(p));
+        when(gateway.fetchOrderPayments("order_1")).thenReturn(List.of(
+                new PaymentGatewayPort.OrderPayment("pay_f", "failed", false, "declined"),
+                new PaymentGatewayPort.OrderPayment("pay_1", "captured", true, null)));
+        when(gateway.fetchPayment("pay_1")).thenReturn(orderPayment("pay_1", "order_1", "780.00", true));
+
+        assertThat(service.status(SHIPMENT).orElseThrow().getStatus()).isEqualTo(ShipmentPayment.Status.PAID);
+        verify(gateway, never()).fetchPayment("pay_f");
+
+        ShipmentPayment q = pending(null, null);
+        q.setGatewayOrderId("order_2");
+        when(repository.findFirstByGatewayOrderId("order_2")).thenReturn(Optional.of(q));
+        when(gateway.fetchOrderPayments("order_2")).thenReturn(List.of(
+                new PaymentGatewayPort.OrderPayment("pay_2", "captured", true, null)));
+        when(gateway.fetchPayment("pay_2")).thenReturn(orderPayment("pay_2", "order_2", "780.00", true));
+        service.on(new com.courier.modules.finance.application.payment.RazorpayOrderPaid("order_2"));
+        assertThat(q.getStatus()).isEqualTo(ShipmentPayment.Status.PAID);
+    }
 }
