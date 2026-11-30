@@ -13,6 +13,12 @@ All notable changes to this project. Format based on
 - `shipments.u_code` (VARCHAR 50, optional). `CreateShipmentRequest.ucode` → saved trimmed (blank = none);
   `ShipmentResponse.ucode`. Typed on the OCCPL booking screen (Domestic CASH / Credit) and printed on DLC 2 in the
   Shipment Booking Report (web). Not editable after booking yet.
+## 2026-11-30 — Shipment list rows: origin pincode and courier partner AWB
+
+- `ShipmentSummaryResponse` adds `pickupPincode`, `forwardProvider`, `forwardAwb` (the hub's courier-partner forward),
+  for OCCPL Operation › Shipment Booking Report (web), which shows AWB, forwarder no. (partner AWB and/or co-loader
+  `forwarderNumber`), booking and delivery details, and per-row Delivery Invoice (format pending) / Shipment Copy /
+  Print Label. No migration.
 
 ## 2026-11-30 — Paid booking: Razorpay Checkout instead of a Razorpay QR code (V200)
 
