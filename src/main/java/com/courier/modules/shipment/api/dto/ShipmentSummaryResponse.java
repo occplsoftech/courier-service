@@ -56,6 +56,9 @@ public record ShipmentSummaryResponse(
         @io.swagger.v3.oas.annotations.media.Schema(description = "The co-loader's own number for this AWB, given at outscan") String forwarderNumber,
         @io.swagger.v3.oas.annotations.media.Schema(description = "Service (Surface, Premium…), the manifest's Mode column") UUID serviceTypeId,
         String deliveryPincode,
-        @io.swagger.v3.oas.annotations.media.Schema(description = "The Area picked at booking (manifest print Destination)") UUID destinationAreaId
+        @io.swagger.v3.oas.annotations.media.Schema(description = "The Area picked at booking (manifest print Destination)") UUID destinationAreaId,
+        @io.swagger.v3.oas.annotations.media.Schema(description = "Origin pincode, for the Shipment Booking report") String pickupPincode,
+        @io.swagger.v3.oas.annotations.media.Schema(description = "Courier partner the hub forwarded it to (e.g. DELHIVERY); null when not forwarded") String forwardProvider,
+        @io.swagger.v3.oas.annotations.media.Schema(description = "The courier partner's AWB for it; null when not forwarded") String forwardAwb
 ) {
 }

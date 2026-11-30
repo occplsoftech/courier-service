@@ -243,7 +243,8 @@ public class ShipmentMapper {
                 s.getStatus(), deliveredAt, s.getCreatedAt(), s.getVersion(), invoiceNumber, receivedAt,
                 ewayBillNumber, s.getNumberOfPackages(), undelivered(s), s.getCodAmount(), s.isRto(), s.isReturnPickup(),
                 s.getActualWeight(), s.getReceiverAddress(), s.getForwarderNumber(),
-                s.getServiceTypeId(), s.getDeliveryPincode(), s.getDestinationAreaId());
+                s.getServiceTypeId(), s.getDeliveryPincode(), s.getDestinationAreaId(),
+                s.getPickupPincode(), s.getForwardProvider(), s.getForwardAwb());
     }
 
     public ShipmentItemResponse toResponse(ShipmentItem i) {
