@@ -1,5 +1,7 @@
 package com.courier.modules.shipment.api;
 
+import com.courier.modules.shipment.api.dto.ShipmentCheckoutConfirmRequest;
+import com.courier.modules.shipment.api.dto.ShipmentCheckoutResponse;
 import com.courier.modules.shipment.api.dto.ShipmentPaymentResponse;
 import com.courier.modules.shipment.application.ShipmentPaymentService;
 import com.courier.modules.shipment.domain.ShipmentPayment;
@@ -39,6 +41,20 @@ public class ShipmentPaymentController {
     @Operation(summary = "Razorpay QR for the shipment's final amount (the open one, or a new one once it expired)")
     public ResponseEntity<ApiResponse<ShipmentPaymentResponse>> qr(@PathVariable UUID id) {
         return ResponseEntity.ok(ApiResponse.success(ShipmentPaymentResponse.of(service.openQr(id))));
+    }
+
+    @PostMapping("/shipments/{id}/payment/order")
+    @Operation(summary = "Razorpay order for Razorpay Checkout (the wallet recharge popup) for the shipment's final amount")
+    public ResponseEntity<ApiResponse<ShipmentCheckoutResponse>> order(@PathVariable UUID id) {
+        return ResponseEntity.ok(ApiResponse.success(ShipmentCheckoutResponse.of(service.openOrder(id))));
+    }
+
+    @PostMapping("/shipments/{id}/payment/confirm")
+    @Operation(summary = "Confirm a Razorpay Checkout payment; PAID only once Razorpay reports it captured in full")
+    public ResponseEntity<ApiResponse<ShipmentPaymentResponse>> confirm(@PathVariable UUID id,
+            @jakarta.validation.Valid @org.springframework.web.bind.annotation.RequestBody ShipmentCheckoutConfirmRequest body) {
+        return ResponseEntity.ok(ApiResponse.success(ShipmentPaymentResponse.of(
+                service.confirmCheckout(id, body.gatewayOrderId(), body.paymentReference(), body.signature()))));
     }
 
     @GetMapping("/shipment-payments")

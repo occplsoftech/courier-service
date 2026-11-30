@@ -31,7 +31,11 @@ import java.util.Optional;
 import java.util.UUID;
 
 /**
- * How the customer pays a Paid booking at the counter: Razorpay QR, cash, or the company's UPI QR.
+ * How the customer pays a Paid booking at the counter: Razorpay, cash, or the company's UPI QR.
+ *
+ * <p>Razorpay Checkout (the booking screens' way, V200): {@link #openOrder} opens a Razorpay order for the final
+ * amount, the browser shows the same Checkout popup as a wallet recharge, and {@link #confirmCheckout} (or the
+ * {@code payment.captured} webhook, or {@link #status}) turns the payment PAID from Razorpay's own figures.
  *
  * <p>Razorpay: the shipment is booked with the payment PENDING and the branch wallet untouched. {@link #openQr}
  * opens a single-use Razorpay UPI QR for exactly the shipment's final amount; the booking screen shows it and asks
@@ -145,6 +149,77 @@ public class ShipmentPaymentService {
         return repository.save(p);
     }
 
+    /** What the browser needs to open Razorpay Checkout for a shipment's payment. */
+    public record CheckoutOrder(String orderId, long amountMinor, String currency, String publicKey,
+                                String shipmentNumber, ShipmentPayment payment) {
+    }
+
+    /**
+     * The Razorpay order to pay through Razorpay Checkout (the wallet recharge popup: UPI QR, UPI apps, cards,
+     * netbanking). Opened once for the shipment's amount and reused while unpaid, so a payment made to an earlier
+     * attempt is still found. Already paid: {@code orderId} is null and {@code payment} says PAID.
+     */
+    @Transactional
+    @PreAuthorize("hasAuthority('SHIPMENT_CREATE')")
+    public CheckoutOrder openOrder(UUID shipmentId) {
+        UUID companyId = CompanyContext.requireCompanyId();
+        ShipmentPayment p = requireRazorpayPayment(shipmentId, companyId);
+        refresh(p, companyId);
+        PaymentGatewayPort gateway = gatewayResolver.resolve(companyId);
+        if (p.isPaid()) {
+            return new CheckoutOrder(null, 0, "INR", null, p.getShipmentNumber(), p);
+        }
+        requireNotCancelled(shipmentId, p);
+        if (p.getGatewayOrderId() == null) {
+            PaymentGatewayPort.GatewayOrder order = gateway.createOrder(p.getAmount(), "INR", p.getShipmentNumber(),
+                    Map.of("company", companyId.toString(), "shipmentPaymentId", p.getId().toString(),
+                            "shipmentNumber", p.getShipmentNumber()));
+            p.setGatewayOrderId(order.orderId());
+            repository.save(p);
+            log.info("Razorpay order {} opened for shipment {} ({})", order.orderId(), p.getShipmentNumber(), p.getAmount());
+            return new CheckoutOrder(order.orderId(), order.amountMinor(), order.currency(), order.publicKey(),
+                    p.getShipmentNumber(), p);
+        }
+        return new CheckoutOrder(p.getGatewayOrderId(), toMinor(p.getAmount()), "INR", gateway.publicKey(),
+                p.getShipmentNumber(), p);
+    }
+
+    /**
+     * What Razorpay Checkout handed the browser: the signature is checked, then Razorpay itself is asked for the
+     * payment, and the payment turns PAID only for a captured payment of this order covering the amount.
+     */
+    @Transactional
+    @PreAuthorize("hasAuthority('SHIPMENT_CREATE')")
+    public ShipmentPayment confirmCheckout(UUID shipmentId, String orderId, String paymentId, String signature) {
+        UUID companyId = CompanyContext.requireCompanyId();
+        ShipmentPayment p = requireRazorpayPayment(shipmentId, companyId);
+        if (p.isPaid()) {
+            return p;
+        }
+        if (p.getGatewayOrderId() == null || !p.getGatewayOrderId().equals(orderId)) {
+            throw new BusinessRuleException("This Razorpay payment is not for shipment %s.".formatted(p.getShipmentNumber()));
+        }
+        PaymentGatewayPort gateway = gatewayResolver.resolve(companyId);
+        gateway.verifyPayment(new PaymentGatewayPort.PaymentConfirmation(orderId, paymentId, signature));
+        PaymentGatewayPort.GatewayPayment paid = gateway.fetchPayment(paymentId);
+        if (!orderId.equals(paid.orderId())) {
+            throw new BusinessRuleException("This Razorpay payment is not for shipment %s.".formatted(p.getShipmentNumber()));
+        }
+        if (paid.captured() && paid.amount().compareTo(p.getAmount()) >= 0) {
+            markPaid(p, paid.amount(), paid.paymentId());
+        }
+        return p;
+    }
+
+    /** {@code payment.captured} on a shipment's order: re-checks the order with Razorpay itself before marking PAID. */
+    @org.springframework.context.event.EventListener
+    @Transactional
+    public void on(com.courier.modules.finance.application.payment.RazorpayOrderPaid event) {
+        repository.findFirstByGatewayOrderId(event.orderId()).ifPresentOrElse(
+                p -> CompanyContext.runAs(p.getCompanyId(), () -> refresh(p, p.getCompanyId())),
+                () -> log.debug("Razorpay order {} is not a shipment payment; ignored", event.orderId()));
+    }
+
     /** {@code qr_code.credited}: re-checks the QR's payments with Razorpay itself before marking PAID. */
     @org.springframework.context.event.EventListener
     @Transactional
@@ -183,7 +258,13 @@ public class ShipmentPaymentService {
     // ------------------------------------------------------------------ internals
 
     private void refresh(ShipmentPayment p, UUID companyId) {
-        if (p.isPaid() || p.getMethod() != ShipmentPayment.Method.RAZORPAY || p.getGatewayQrId() == null) {
+        if (p.isPaid() || p.getMethod() != ShipmentPayment.Method.RAZORPAY) {
+            return;
+        }
+        if (p.getGatewayOrderId() != null && refreshOrder(p, companyId)) {
+            return;
+        }
+        if (p.getGatewayQrId() == null) {
             return;
         }
         List<PaymentGatewayPort.GatewayPayment> payments;
@@ -201,16 +282,71 @@ public class ShipmentPaymentService {
         if (captured.isEmpty() || received.compareTo(p.getAmount()) < 0) {
             return;
         }
+        markPaid(p, received, captured.get(0).paymentId());
+    }
+
+    /** The order's captured payments, as Razorpay reports them. True once the payment is PAID. */
+    private boolean refreshOrder(ShipmentPayment p, UUID companyId) {
+        PaymentGatewayPort gateway = gatewayResolver.resolve(companyId);
+        try {
+            BigDecimal received = BigDecimal.ZERO;
+            String firstId = null;
+            for (PaymentGatewayPort.OrderPayment op : gateway.fetchOrderPayments(p.getGatewayOrderId())) {
+                if (!op.captured()) {
+                    continue;
+                }
+                PaymentGatewayPort.GatewayPayment paid = gateway.fetchPayment(op.paymentId());
+                if (paid.captured() && p.getGatewayOrderId().equals(paid.orderId())) {
+                    received = received.add(paid.amount());
+                    firstId = firstId == null ? paid.paymentId() : firstId;
+                }
+            }
+            if (firstId == null || received.compareTo(p.getAmount()) < 0) {
+                return false;
+            }
+            markPaid(p, received, firstId);
+            return true;
+        } catch (BusinessRuleException e) {
+            log.warn("Could not ask Razorpay about order {} of shipment {}: {}", p.getGatewayOrderId(),
+                    p.getShipmentNumber(), e.getMessage());
+            return false;
+        }
+    }
+
+    private void markPaid(ShipmentPayment p, BigDecimal received, String paymentId) {
         p.setStatus(ShipmentPayment.Status.PAID);
         p.setPaidAmount(received);
         p.setPaidAt(Instant.now());
-        p.setGatewayPaymentId(captured.get(0).paymentId());
-        p.setReference(captured.get(0).paymentId());
+        p.setGatewayPaymentId(paymentId);
+        p.setReference(paymentId);
         repository.save(p);
         log.info("Shipment {} paid by Razorpay: {} ({})", p.getShipmentNumber(), received, p.getGatewayPaymentId());
         auditService.record(AuditAction.SHIPMENT_PAYMENT_RECEIVED, ENTITY, p.getId(),
                 Map.of("shipmentNumber", p.getShipmentNumber(), "amount", received.toPlainString(),
                         "paymentId", p.getGatewayPaymentId()));
+    }
+
+    private ShipmentPayment requireRazorpayPayment(UUID shipmentId, UUID companyId) {
+        ShipmentPayment p = repository.findByShipmentWithinCompany(shipmentId, companyId)
+                .orElseThrow(() -> new BusinessRuleException("This shipment was not booked for a Razorpay payment."));
+        requireBranchAccess(p);
+        if (p.getMethod() != ShipmentPayment.Method.RAZORPAY) {
+            throw new BusinessRuleException("Shipment %s was paid by %s.".formatted(p.getShipmentNumber(),
+                    p.getMethod() == ShipmentPayment.Method.CASH ? "cash" : "UPI QR"));
+        }
+        return p;
+    }
+
+    private void requireNotCancelled(UUID shipmentId, ShipmentPayment p) {
+        Shipment shipment = shipmentRepository.findById(shipmentId)
+                .orElseThrow(() -> new ResourceNotFoundException("Shipment", shipmentId));
+        if (shipment.getStatus() != null && "CANCELLED".equals(shipment.getStatus().name())) {
+            throw new BusinessRuleException("Shipment %s is cancelled.".formatted(p.getShipmentNumber()));
+        }
+    }
+
+    private static long toMinor(BigDecimal amount) {
+        return amount.movePointRight(2).setScale(0, RoundingMode.HALF_UP).longValueExact();
     }
 
     /** A branch user may only see their own branch's payments (the wallet lookup enforces that). */

@@ -19,6 +19,8 @@ public interface ShipmentPaymentRepository extends JpaRepository<ShipmentPayment
     /** Webhook lookup: no company context yet, the QR id is unique at Razorpay. */
     Optional<ShipmentPayment> findFirstByGatewayQrId(String gatewayQrId);
 
+    Optional<ShipmentPayment> findFirstByGatewayOrderId(String gatewayOrderId);
+
     @Query("""
             select p from ShipmentPayment p where p.companyId = :companyId
               and (:status is null or p.status = :status)

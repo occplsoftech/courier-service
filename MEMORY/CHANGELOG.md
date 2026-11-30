@@ -8,6 +8,17 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-11-30 — Paid booking: Razorpay Checkout instead of a Razorpay QR code (V200)
+
+- A Paid booking's Razorpay payment now opens Razorpay Checkout, the same popup as a wallet recharge (UPI QR, UPI apps,
+  cards, netbanking). It runs on Razorpay Orders, which every account has; the old Razorpay QR Codes API answered
+  "The requested URL was not found on the server" on dev because QR Codes is not enabled on the account.
+- `POST /api/v1/shipments/{id}/payment/order` opens (once, then reuses) a Razorpay order for the final amount;
+  `POST /api/v1/shipments/{id}/payment/confirm` checks the signature, then asks Razorpay for the payment and marks it PAID
+  only when it is captured for this order and covers the amount. `GET .../payment` and the `payment.captured` webhook
+  (notes carry `shipmentPaymentId`, never `branchId`, so no wallet is credited) settle it too.
+- `shipment_payments.gateway_order_id` (V200). The QR endpoint stays for old QR payments.
+
 ## 2026-11-30 — Bulk Shipment Booking (OCCPL Operation)
 
 - `/api/v1/shipments/bulk-booking` (template, preview, row, book): many counter bookings from one Excel sheet. A row with a
