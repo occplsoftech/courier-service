@@ -63,6 +63,7 @@ public class SecurityConfig {
             "/api/v1/companies/register",
             "/api/v1/track/**",          // public parcel tracking, returns a redacted projection
             "/api/v1/public/rates",       // website rate calculator: read-only, one configured company, rate-limited
+            "/api/v1/public/rates/pincodes/*", // the calculator's pincode -> area/city/district, read-only, rate-limited
             "/api/v1/leads",              // marketing site's Contact/Request-a-Quote form -> Ticket
             "/api/v1/branch-wallet/webhook/**", // Razorpay calls this with no bearer token;
                                                  // authenticity is a whole-payload HMAC, not a JWT —
@@ -193,6 +194,7 @@ public class SecurityConfig {
         // Registered before "/**": the first matching pattern wins.
         source.registerCorsConfiguration("/api/v1/track/**", trackingCorsConfiguration());
         source.registerCorsConfiguration("/api/v1/public/rates", trackingCorsConfiguration());
+        source.registerCorsConfiguration("/api/v1/public/rates/pincodes/*", trackingCorsConfiguration());
         source.registerCorsConfiguration("/**", configuration);
         return source;
     }

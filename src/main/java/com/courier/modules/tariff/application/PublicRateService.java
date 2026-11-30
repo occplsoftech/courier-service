@@ -1,6 +1,9 @@
 package com.courier.modules.tariff.application;
 
 import com.courier.modules.company.domain.CompanyRepository;
+import com.courier.modules.master.application.PincodeGeography;
+import com.courier.modules.master.application.PackageTypeService;
+import com.courier.modules.master.application.PincodeService;
 import com.courier.shared.security.AuthenticatedUser;
 import com.courier.shared.company.CompanyContext;
 import com.courier.shared.exception.BusinessRuleException;
@@ -12,9 +15,12 @@ import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 
+import java.util.Collection;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import java.util.function.Supplier;
 
 /**
@@ -31,6 +37,8 @@ public class PublicRateService {
 
     private final TariffQuoteService quotes;
     private final CompanyRepository companies;
+    private final PincodeService pincodes;
+    private final PackageTypeService packageTypes;
 
     @Value("${app.public-rates.company-code:}")
     private String companyCode;
@@ -54,6 +62,25 @@ public class PublicRateService {
     public List<TariffQuoteService.ServiceDivisor> divisors() {
         UUID companyId = companyId();
         return CompanyContext.runAs(companyId, () -> asPublic(companyId, quotes::volumetricDivisors));
+    }
+
+    /**
+     * Area, city, district and state on file for a 6-digit pincode, for the website's rate calculator to show what the
+     * visitor typed. Read-only (no postal-directory call, nothing created). Empty for an unknown or malformed pincode.
+     */
+    public Optional<PincodeGeography> place(String pincode) {
+        if (pincode == null || !pincode.matches("^[1-9][0-9]{5}$")) {
+            return Optional.empty();
+        }
+        UUID companyId = companyId();
+        return CompanyContext.runAs(companyId, () -> asPublic(companyId, () -> pincodes.geography(pincode)));
+    }
+
+    /** Which of these package types are documents (the package type master's flag), for the website's document filter. */
+    public Set<UUID> documentPackageTypes(Collection<UUID> packageTypeIds) {
+        UUID companyId = companyId();
+        return CompanyContext.runAs(companyId, () -> asPublic(companyId, () -> packageTypeIds.stream().distinct()
+                .filter(id -> id != null && packageTypes.getById(id).isDocumentType()).collect(Collectors.toSet())));
     }
 
     private UUID companyId() {
