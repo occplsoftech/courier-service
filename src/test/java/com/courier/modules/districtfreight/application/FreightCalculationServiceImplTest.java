@@ -465,4 +465,32 @@ class FreightCalculationServiceImplTest {
         org.mockito.Mockito.verify(zoneTariff, org.mockito.Mockito.times(1))
                 .price(any(), any(), any(), any(), any(), any(), any(), any(), any());
     }
+
+    @Test
+    @DisplayName("credit client: priced from the sender pincode, not the booking branch's (a Pune card booked at Latur)")
+    void customerPricedFromSenderPincode() {
+        when(coverageLookup.findByPincode(DESTINATION_PINCODE)).thenReturn(Optional.of(SERVICEABLE_NON_ODA));
+        when(zoneTariff.price("412303", DESTINATION_PINCODE, SERVICE, PACKAGE, new BigDecimal("5"), 1, null, null, CUSTOMER))
+                .thenReturn(Optional.of(new ZoneTariffPort.TariffPrice("Zone tariff CUST-OCCPL0054-PUNE: PUNE → X_MAHARASHTRA",
+                        "23 up to 1 kg + 4 × 23 per extra kg", new BigDecimal("115"), BigDecimal.ZERO)));
+
+        FreightCalculationResult result = service.calculate(BRANCH, DESTINATION_PINCODE, null, new BigDecimal("5"),
+                CUSTOMER, null, new FreightCalculationService.TariffInput(SERVICE, PACKAGE, 1, null, " 412303 "));
+
+        assertThat(result.baseFreight()).isEqualByComparingTo("115.00");
+        org.mockito.Mockito.verify(branchLookup, org.mockito.Mockito.never()).findPostalCode(any(), any());
+    }
+
+    @Test
+    @DisplayName("credit client without a usable sender pincode: priced from the booking branch's pincode")
+    void customerWithoutSenderPincodeUsesBranch() {
+        when(coverageLookup.findByPincode(DESTINATION_PINCODE)).thenReturn(Optional.of(SERVICEABLE_NON_ODA));
+        when(branchLookup.findPostalCode(BRANCH, COMPANY)).thenReturn(Optional.of("411030"));
+        when(zoneTariff.price("411030", DESTINATION_PINCODE, SERVICE, PACKAGE, new BigDecimal("5"), 1, null, null, CUSTOMER))
+                .thenReturn(Optional.of(new ZoneTariffPort.TariffPrice("x", "y", new BigDecimal("115"), BigDecimal.ZERO)));
+
+        assertThat(service.calculate(BRANCH, DESTINATION_PINCODE, null, new BigDecimal("5"), CUSTOMER, null,
+                new FreightCalculationService.TariffInput(SERVICE, PACKAGE, 1, null, "4123")).baseFreight())
+                .isEqualByComparingTo("115.00");
+    }
 }
