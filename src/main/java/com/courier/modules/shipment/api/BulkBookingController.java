@@ -37,10 +37,10 @@ public class BulkBookingController {
 
     private final BulkBookingService service;
 
-    public record CheckRowRequest(@NotNull UUID branchId, int row, Map<String, String> fields) {
+    public record CheckRowRequest(@NotNull UUID branchId, UUID customerId, int row, Map<String, String> fields) {
     }
 
-    public record BookRequest(@NotNull UUID branchId, List<RowInput> rows) {
+    public record BookRequest(@NotNull UUID branchId, UUID customerId, List<RowInput> rows) {
     }
 
     @GetMapping("/template")
@@ -53,22 +53,23 @@ public class BulkBookingController {
     }
 
     @PostMapping(value = "/preview", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    @Operation(summary = "Check and price every row of a filled sheet (books nothing)")
-    public ApiResponse<Preview> preview(@RequestParam("file") MultipartFile file, @RequestParam("branchId") UUID branchId)
-            throws IOException {
-        return ApiResponse.success(service.preview(file.getInputStream(), branchId));
+    @Operation(summary = "Check and price every row of a filled sheet (books nothing)",
+            description = "customerId: a business customer every row is billed to; none = cash, or each row's Customer Code.")
+    public ApiResponse<Preview> preview(@RequestParam("file") MultipartFile file, @RequestParam("branchId") UUID branchId,
+                                       @RequestParam(value = "customerId", required = false) UUID customerId) throws IOException {
+        return ApiResponse.success(service.preview(file.getInputStream(), branchId, customerId));
     }
 
     @PostMapping("/row")
     @Operation(summary = "Check and price one row edited on screen (books nothing)")
     public ApiResponse<RowCheck> row(@RequestBody @jakarta.validation.Valid CheckRowRequest request) {
-        return ApiResponse.success(service.checkRow(request.branchId(), request.row(), request.fields()));
+        return ApiResponse.success(service.checkRow(request.branchId(), request.customerId(), request.row(), request.fields()));
     }
 
     @PostMapping("/book")
     @Operation(summary = "Book the picked rows, each on its own; a row that fails does not stop the others")
     public ApiResponse<List<Booked>> book(@RequestBody @jakarta.validation.Valid BookRequest request) {
-        List<Booked> out = service.book(request.branchId(), request.rows());
+        List<Booked> out = service.book(request.branchId(), request.customerId(), request.rows());
         long ok = out.stream().filter(Booked::booked).count();
         return ApiResponse.success(out, "%d of %d shipments booked".formatted(ok, out.size()));
     }

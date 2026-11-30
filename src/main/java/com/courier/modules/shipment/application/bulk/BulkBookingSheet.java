@@ -105,8 +105,10 @@ public final class BulkBookingSheet {
             Sheet help = wb.createSheet("How to fill");
             String[] lines = {
                     "One row per shipment. Do not rename or remove the headings; the two example rows can be deleted.",
-                    "Customer Code: a business customer's code books a Credit (TBB) shipment billed to them at their rates;"
-                            + " leave it empty for a cash shipment.",
+                    "Business customer: pick the customer on the Bulk Shipment Booking screen before uploading, and every row is"
+                            + " billed to them (Credit / TBB, at their rates); the Customer Code column can then stay empty.",
+                    "Customer Code: only when no customer is picked on screen: a business customer's code books that row as"
+                            + " Credit (TBB) for them; empty = a cash shipment.",
                     "AWB No: optional. Filled = that number is used (it must not be in use); empty = the next number is given.",
                     "Service Type, Payment Mode, Package Type: the code or name as in Masters (e.g. SURFACE, AIR; PAID, TO PAY,"
                             + " TBB, COD). Payment Mode empty = TBB for a customer row, Paid for a cash row.",

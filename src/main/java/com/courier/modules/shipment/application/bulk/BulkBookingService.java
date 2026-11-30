@@ -99,9 +99,9 @@ public class BulkBookingService {
     }
 
     @PreAuthorize(WRITERS)
-    public Preview preview(InputStream file, UUID branchId) throws IOException {
+    public Preview preview(InputStream file, UUID branchId, UUID customerId) throws IOException {
         List<SheetRow> rows = BulkBookingSheet.read(file);
-        Lookups l = lookups(branchId);
+        Lookups l = lookups(branchId, customerId);
         Set<String> awbs = new HashSet<>();
         List<RowCheck> out = new ArrayList<>();
         for (SheetRow r : rows) {
@@ -112,15 +112,15 @@ public class BulkBookingService {
     }
 
     @PreAuthorize(WRITERS)
-    public RowCheck checkRow(UUID branchId, int row, Map<String, String> fields) {
-        return check(row, BulkBookingSheet.normalise(fields), lookups(branchId));
+    public RowCheck checkRow(UUID branchId, UUID customerId, int row, Map<String, String> fields) {
+        return check(row, BulkBookingSheet.normalise(fields), lookups(branchId, customerId));
     }
 
     @PreAuthorize(WRITERS)
-    public List<Booked> book(UUID branchId, List<RowInput> rows) {
+    public List<Booked> book(UUID branchId, UUID customerId, List<RowInput> rows) {
         if (rows == null || rows.isEmpty()) throw new BusinessRuleException("Pick at least one row to book.");
         if (rows.size() > MAX_ROWS) throw new BusinessRuleException("At most " + MAX_ROWS + " shipments at a time.");
-        Lookups l = lookups(branchId);
+        Lookups l = lookups(branchId, customerId);
         Set<String> awbs = new HashSet<>();
         TransactionTemplate tx = new TransactionTemplate(txManager);
         List<Booked> out = new ArrayList<>();
@@ -179,8 +179,9 @@ public class BulkBookingService {
     }
 
     private RowCheck fail(int row, String error, Map<String, String> f, Lookups l) {
-        Customer c = f.get(CUSTOMER_CODE) == null ? null : l.customers.get(norm(f.get(CUSTOMER_CODE)));
-        return new RowCheck(row, false, error, c == null ? null : c.displayName(), f.get(CUSTOMER_CODE) != null, f.get(AWB),
+        Customer c = l.chosen != null ? l.chosen
+                : f.get(CUSTOMER_CODE) == null ? null : l.customers.get(norm(f.get(CUSTOMER_CODE)));
+        return new RowCheck(row, false, error, c == null ? null : c.displayName(), l.chosen != null || f.get(CUSTOMER_CODE) != null, f.get(AWB),
                 f.get(RECEIVER_NAME), f.get(DELIVERY_PINCODE), decimalOrNull(f.get(WEIGHT)), f.get(SERVICE), f.get(PAYMENT), null, f);
     }
 
@@ -223,7 +224,14 @@ public class BulkBookingService {
 
     private Built build(Map<String, String> f, Lookups l) {
         Customer customer = null;
-        if (f.get(CUSTOMER_CODE) != null) {
+        if (l.chosen != null) {
+            // The customer picked on screen: every row is billed to them; a different code on a row is a mistake.
+            customer = l.chosen;
+            if (f.get(CUSTOMER_CODE) != null && !norm(f.get(CUSTOMER_CODE)).equals(norm(customer.getCustomerCode()))) {
+                throw new BusinessRuleException("This upload is for %s (%s), but the row's Customer Code is %s: clear it or upload it separately."
+                        .formatted(customer.displayName(), customer.getCustomerCode(), f.get(CUSTOMER_CODE)));
+            }
+        } else if (f.get(CUSTOMER_CODE) != null) {
             customer = l.customers.get(norm(f.get(CUSTOMER_CODE)));
             if (customer == null) {
                 throw new BusinessRuleException("No active business customer with code " + f.get(CUSTOMER_CODE) + ".");
@@ -397,12 +405,14 @@ public class BulkBookingService {
     private static final class Lookups {
         Branch branch;
         Map<String, Customer> customers;
+        /** The business customer picked for the whole upload; null = cash, or each row's Customer Code. */
+        Customer chosen;
         List<ServiceType> services;
         List<PaymentMode> payments;
         List<PackageType> packages;
     }
 
-    private Lookups lookups(UUID branchId) {
+    private Lookups lookups(UUID branchId, UUID customerId) {
         if (branchId == null) throw new BusinessRuleException("Pick the booking branch.");
         UUID companyId = CompanyContext.requireCompanyId();
         Lookups l = new Lookups();
@@ -414,7 +424,13 @@ public class BulkBookingService {
         l.customers = new HashMap<>();
         em.createQuery("select c from Customer c where c.companyId = :c and c.customerType = :t and c.status = :s", Customer.class)
                 .setParameter("c", companyId).setParameter("t", CustomerType.BUSINESS).setParameter("s", CustomerStatus.ACTIVE)
-                .getResultList().forEach(c -> { if (c.getCustomerCode() != null) l.customers.put(norm(c.getCustomerCode()), c); });
+                .getResultList().forEach(c -> {
+                    if (c.getCustomerCode() != null) l.customers.put(norm(c.getCustomerCode()), c);
+                    if (c.getId().equals(customerId)) l.chosen = c;
+                });
+        if (customerId != null && l.chosen == null) {
+            throw new BusinessRuleException("The business customer picked is not an active business customer.");
+        }
         return l;
     }
 
