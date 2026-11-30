@@ -299,6 +299,13 @@ public class TariffQuoteServiceImpl implements TariffQuoteService {
                         PackageType packageType, List<TariffRateSlab> lane, List<TariffChargeRule> rules) {
         UUID fromState = origin.from().place().stateId();
         UUID toState = destination.to().place().stateId();
+        // Cash (company card) rates: no Air or Air Cargo between two places in the same state (e.g. inside
+        // Maharashtra), even where the sheet has an Air rate to a zone in it. A client's own card keeps its lanes.
+        if (card != origin.customerCard() && isAir(serviceType) && fromState != null && fromState.equals(toState)) {
+            String state = destination.to().place().stateName();
+            throw new BusinessRuleException("%s is not offered within %s.".formatted(serviceType.getName(),
+                    state == null || state.isBlank() ? "the same state" : state));
+        }
         // The pincode master records coverage per network (V171): documents, surface parcels, air parcels.
         ServiceNetwork network = ServiceNetwork.of(packageType.isDocumentType(), serviceType.getNetwork());
         PincodeLocation where = destination.location();
@@ -317,6 +324,12 @@ public class TariffQuoteServiceImpl implements TariffQuoteService {
         TariffPriceCalculator.Price price = TariffPriceCalculator.price(card, lane, rules, shipment);
         return new Quote(card, origin.from(), destination.to(), serviceType.getId(), serviceType.getCode(),
                 serviceType.getName(), deliveryDays, packageType.getId(), packageType.getCode(), oda, price, tatHours);
+    }
+
+    /** Air and Air Cargo: by the service type's network. */
+    static boolean isAir(ServiceType serviceType) {
+        ServiceNetwork n = serviceType.getNetwork();
+        return n == ServiceNetwork.AIR || n == ServiceNetwork.AIR_CARGO;
     }
 
     @Override

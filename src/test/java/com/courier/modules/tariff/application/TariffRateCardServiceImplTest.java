@@ -663,6 +663,41 @@ class TariffRateCardServiceImplTest {
     }
 
     @Test
+    @DisplayName("cash: no Air inside the same state even where the card has an Air rate; a client's card keeps its Air lane")
+    void cashNoAirWithinSameState() {
+        air.setName("Air");
+        air.setNetwork(com.courier.modules.master.domain.ServiceNetwork.AIR);
+        TariffZone vidharbha = zone("VIDHARBHA", ZoneUsage.TO);
+        RateCardDetail company = activeCard();
+        service.saveLane(company.card().getId(), new LaneInput(vidharbha.getId(), air.getId(), doc.getId(), List.of(
+                new SlabInput(new BigDecimal("0.001"), new BigDecimal("5"), SlabRateType.FIXED, new BigDecimal("150"), null))));
+        TariffRateCard own = customerCard("100");
+        service.saveLane(own.getId(), new LaneInput(vidharbha.getId(), air.getId(), doc.getId(), List.of(
+                new SlabInput(new BigDecimal("0.001"), new BigDecimal("5"), SlabRateType.FIXED, new BigDecimal("90"), null))));
+        pincodes();
+        TariffZoneView.LocationView nagpur = new TariffZoneView.LocationView(null, com.courier.modules.tariff.domain.LocationScope.PINCODE,
+                MAHARASHTRA, "Maharashtra", null, "Nagpur", null, "Nagpur", "440001");
+        when(zoneService.resolve(eq("440001"), eq(ZoneUsage.TO))).thenReturn(Optional.of(new TariffZoneService.Resolution(vidharbha, nagpur, nagpur)));
+        when(pincodeService.location("440001")).thenReturn(Optional.of(new PincodeLocation(UUID.randomUUID(), null, null, null,
+                true, true, false, null, null, null, null, "WEST")));
+        TariffQuoteService.QuoteInput toNagpur = new TariffQuoteService.QuoteInput("411030", "440001", air.getId(), doc.getId(),
+                new BigDecimal("1"), null, null, null, null, null, false, LocalDate.of(2025, 6, 1), CUSTOMER);
+
+        businessRates(false);
+        assertThatThrownBy(() -> quotes.quote(toNagpur))
+                .isInstanceOf(BusinessRuleException.class).hasMessage("Air is not offered within Maharashtra.");
+        assertThat(quotes.quoteAll(toNagpur).quotes()).isEmpty();
+
+        businessRates(true);
+        assertThat(quotes.quote(toNagpur).price().freight().amount()).isEqualByComparingTo("90");
+
+        // Another state: Air as the card prices it.
+        businessRates(false);
+        assertThat(quotes.quote(new TariffQuoteService.QuoteInput("411030", "462001", air.getId(), doc.getId(), new BigDecimal("1"),
+                null, null, null, null, null, false, LocalDate.of(2025, 6, 1))).card().getId()).isEqualTo(company.card().getId());
+    }
+
+    @Test
     @DisplayName("metro cities: Delhi by state; Mumbai, Bengaluru, Hyderabad… by district or city")
     void metroPlaces() {
         java.util.function.BiFunction<String, String, TariffZoneView.LocationView> at = (state, district) ->
