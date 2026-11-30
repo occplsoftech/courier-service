@@ -284,7 +284,7 @@ public class ShipmentServiceImpl implements ShipmentService {
                 command.bookingBranchId(), command.deliveryPincode(), command.destinationAreaId(),
                 weight.chargeableWeight(), command.businessCustomerId(), command.declaredValue(),
                 new FreightCalculationService.TariffInput(command.serviceTypeId(), command.packageTypeId(),
-                        totalQuantity(items), bookingDate));
+                        totalQuantity(items), bookingDate, command.pickupPincode()));
         requireRateNotDecreased(command.ratePerKgOverride(), freightCalc);
         requireCustomerExtraCharges(command.otherCharges(), freightCalc);
 
@@ -737,7 +737,7 @@ public class ShipmentServiceImpl implements ShipmentService {
                 shipment.getBookingBranchId(), command.deliveryPincode(), command.destinationAreaId(),
                 weight.chargeableWeight(), shipment.getBusinessCustomerId(), command.declaredValue(),
                 new FreightCalculationService.TariffInput(command.serviceTypeId(), command.packageTypeId(),
-                        totalQuantity(items), bookingDate));
+                        totalQuantity(items), bookingDate, command.pickupPincode()));
         if (!chargesPinned) {
             requireRateNotDecreased(command.ratePerKgOverride(), freightCalc);
             requireCustomerExtraCharges(command.otherCharges(), freightCalc);
@@ -908,7 +908,7 @@ public class ShipmentServiceImpl implements ShipmentService {
                 shipment.getBookingBranchId(), shipment.getDeliveryPincode(), shipment.getDestinationAreaId(),
                 shipment.getChargeableWeight(), shipment.getBusinessCustomerId(), shipment.getDeclaredValue(),
                 new FreightCalculationService.TariffInput(shipment.getServiceTypeId(), shipment.getPackageTypeId(),
-                        totalQuantity(items), shipment.getBookingDate()));
+                        totalQuantity(items), shipment.getBookingDate(), shipment.getPickupPincode()));
         PricingResult priced = priceIt(shipment.getBookingBranchId(), null,
                 shipment.getPickupPincode(), shipment.getDeliveryPincode(), shipment.getServiceTypeId(),
                 shipment.getPackageTypeId(), paymentModeId, shipment.getChargeableWeight(),

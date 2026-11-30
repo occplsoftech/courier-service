@@ -4,6 +4,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Positive;
 
 import java.math.BigDecimal;
@@ -30,6 +31,9 @@ public record FreightCalculationRequest(
         @Schema(description = "Pieces, for per-piece tariff charges. Default 1.")
         @Positive Integer numberOfPackages,
         @Schema(description = "Picks the rate card valid on that date. Default today.")
-        LocalDate bookingDate
+        LocalDate bookingDate,
+        @Schema(description = "Consignor (sender) pincode. With businessCustomerId, the customer's rates price from "
+                + "it instead of the booking branch's pincode.")
+        @Pattern(regexp = "\\d{6}", message = "Enter a 6-digit pincode") String originPincode
 ) {
 }

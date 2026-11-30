@@ -88,7 +88,7 @@ public class DistrictLevelFreightController {
                 request.bookingBranchId(), request.destinationPincode(), request.destinationAreaId(),
                 request.chargeableWeight(), request.businessCustomerId(), request.declaredValue(),
                 new FreightCalculationService.TariffInput(request.serviceTypeId(), request.packageTypeId(),
-                        request.numberOfPackages(), request.bookingDate()))));
+                        request.numberOfPackages(), request.bookingDate(), request.originPincode()))));
     }
 
     @PostMapping

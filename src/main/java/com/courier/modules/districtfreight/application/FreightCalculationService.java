@@ -63,7 +63,15 @@ public interface FreightCalculationService {
                                         BigDecimal chargeableWeight, UUID businessCustomerId,
                                         BigDecimal declaredValue, TariffInput tariff);
 
-    /** The shipment details only the zone tariff prices by. */
-    record TariffInput(UUID serviceTypeId, UUID packageTypeId, Integer pieces, LocalDate bookingDate) {
+    /**
+     * The shipment details only the zone tariff prices by. {@code originPincode}: the consignor (sender) pincode. A
+     * Business Customer's rates are priced from it, so a credit client's card applies wherever the booking is made;
+     * null (or not 6 digits) prices from the booking branch's pincode, as before.
+     */
+    record TariffInput(UUID serviceTypeId, UUID packageTypeId, Integer pieces, LocalDate bookingDate,
+                       String originPincode) {
+        public TariffInput(UUID serviceTypeId, UUID packageTypeId, Integer pieces, LocalDate bookingDate) {
+            this(serviceTypeId, packageTypeId, pieces, bookingDate, null);
+        }
     }
 }

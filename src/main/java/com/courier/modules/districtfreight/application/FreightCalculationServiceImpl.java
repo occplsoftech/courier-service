@@ -119,7 +119,7 @@ public class FreightCalculationServiceImpl implements FreightCalculationService 
 
         if (businessCustomerId != null && rateStructure != null && tariff != null && tariff.serviceTypeId() != null) {
             // The customer's imported rate structure (V177) for this service, when they have one.
-            String origin = branchLookup.findPostalCode(branch.branchId(), companyId).orElse(null);
+            String origin = customerOrigin(tariff, branch, companyId);
             FreightCalculationResult structured = rateStructure.quote(businessCustomerId, tariff.serviceTypeId(), origin,
                             coverage.pincodeCode(), chargeableWeight)
                     .map(q -> new FreightCalculationResult(null, branch.branchId(), branch.branchCode(), branch.branchName(),
@@ -141,6 +141,7 @@ public class FreightCalculationServiceImpl implements FreightCalculationService 
         }
 
         String originPincode = tariff == null || tariff.serviceTypeId() == null || tariff.packageTypeId() == null ? null
+                : businessCustomerId != null ? customerOrigin(tariff, branch, companyId)
                 : branchLookup.findPostalCode(branch.branchId(), companyId).orElse(null);
         if (originPincode != null) {
             FreightCalculationResult tariffPriced = zoneTariff.price(originPincode, coverage.pincodeCode(),
@@ -179,6 +180,19 @@ public class FreightCalculationServiceImpl implements FreightCalculationService 
                 branch.branchName(), coverage.districtId(), coverage.districtCode(), coverage.districtName(),
                 coverage.pincodeId(), coverage.pincodeCode(), coverage.cityName(), chargeableWeight, slab.label(),
                 slab.ratePerKg(), baseFreight, odaApplies, odaCharge, totalFreight).withTatHours(tatHours);
+    }
+
+    /**
+     * Where a Business Customer's shipment is priced from: the consignor (sender) pincode when the booking gives one, so
+     * a client's card (e.g. one that prices from PUNE) applies at any branch that books for them; else the booking
+     * branch's pincode.
+     */
+    private String customerOrigin(TariffInput tariff, BranchLookupPort.BranchRef branch, UUID companyId) {
+        String sender = tariff == null || tariff.originPincode() == null ? null : tariff.originPincode().trim();
+        if (sender != null && sender.matches("\\d{6}")) {
+            return sender;
+        }
+        return branchLookup.findPostalCode(branch.branchId(), companyId).orElse(null);
     }
 
     /** The customer's zone rate card for this destination, or null when no ACTIVE zone of
