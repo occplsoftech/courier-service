@@ -342,9 +342,41 @@ public class RazorpayPaymentGateway implements PaymentGatewayPort {
                             + "please contact support instead of retrying.");
         }
 
+        if (e instanceof HttpClientErrorException refused) {
+            // Razorpay answered and refused the request (e.g. QR Codes not enabled on the account, an invalid field):
+            // say why, instead of "could not be reached", so the company admin can fix it on Razorpay's side.
+            String reason = razorpayReason(refused.getResponseBodyAsString());
+            log.error("Razorpay refused {} for {} ({}): {}", operation, context, refused.getStatusCode().value(),
+                    refused.getResponseBodyAsString());
+            return new BusinessRuleException("Razorpay refused the %s: %s No money has moved."
+                    .formatted(operation, reason == null ? "status " + refused.getStatusCode().value() + "." : reason));
+        }
+
         log.error("Razorpay {} failed for {}", operation, context, e);
         return new BusinessRuleException(ErrorCode.SERVICE_UNAVAILABLE,
                 "The payment gateway could not be reached. No money has moved; please retry.");
+    }
+
+    /** Razorpay's own words from an error body ({@code {"error":{"description":"…"}}}), ending with a full stop. */
+    static String razorpayReason(String body) {
+        if (body == null || body.isBlank()) {
+            return null;
+        }
+        try {
+            Map<?, ?> json = new com.fasterxml.jackson.databind.ObjectMapper().readValue(body, Map.class);
+            Object error = json.get("error");
+            Object description = error instanceof Map<?, ?> m ? m.get("description") : null;
+            if (description == null || String.valueOf(description).isBlank() || "null".equals(String.valueOf(description))) {
+                return null;
+            }
+            String d = String.valueOf(description).trim();
+            if (d.length() > 300) {
+                d = d.substring(0, 300);
+            }
+            return d.endsWith(".") ? d : d + ".";
+        } catch (Exception notJson) {
+            return null;
+        }
     }
 
     // -------------------------------------------------------------------- helpers
