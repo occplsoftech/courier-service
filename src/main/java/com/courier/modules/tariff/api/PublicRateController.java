@@ -17,6 +17,7 @@ import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.PositiveOrZero;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -24,6 +25,8 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.UUID;
+import java.util.Set;
 
 /**
  * The public website's rate calculator — no bearer token. Its own controller and a smaller response than the staff
@@ -58,7 +61,8 @@ public class PublicRateController {
     public record Tax(String code, BigDecimal percent, BigDecimal amount) {
     }
 
-    public record Rate(String service, String packageType, Integer deliveryDays, boolean remoteArea,
+    /** {@code document}: the package type is a document (never priced by volumetric weight). */
+    public record Rate(String service, String packageType, boolean document, Integer deliveryDays, boolean remoteArea,
                        BigDecimal chargeableWeightKg, BigDecimal freight, List<Charge> charges, List<Tax> taxes,
                        BigDecimal roundOff, BigDecimal total) {
     }
@@ -71,6 +75,20 @@ public class PublicRateController {
     }
 
     public record DivisorsResponse(List<Divisor> divisors) {
+    }
+
+    /** {@code matched=false}: no such pincode on file (the names are then null). */
+    public record Place(boolean matched, String area, String city, String district, String state) {
+    }
+
+    @GetMapping("/pincodes/{pincode}")
+    @Operation(summary = "Where a pincode is (public)", description = "Area, city, district and state on file for a 6-digit "
+            + "pincode, shown by the website's rate calculator. Read-only. Rate-limited per caller address, apart from rate checks.")
+    public ApiResponse<Place> place(@PathVariable String pincode, HttpServletRequest http) {
+        limiter.check("pincode " + clientIp(http));
+        return ApiResponse.success(service.place(pincode)
+                .map(g -> new Place(true, g.areaName(), g.cityName(), g.districtName(), g.stateName()))
+                .orElseGet(() -> new Place(false, null, null, null, null)));
     }
 
     @GetMapping
@@ -88,15 +106,18 @@ public class PublicRateController {
             + "pincodes, cheapest first, for today. Rate-limited per caller address.")
     public ApiResponse<RatesResponse> rates(@Valid @RequestBody RateRequest r, HttpServletRequest http) {
         limiter.check(clientIp(http));
-        return ApiResponse.success(new RatesResponse(service.rates(new QuoteInput(r.originPincode(), r.destinationPincode(),
+        List<TariffQuoteService.Quote> quotes = service.rates(new QuoteInput(r.originPincode(), r.destinationPincode(),
                 null, null, r.actualWeightKg(), r.lengthCm(), r.widthCm(), r.heightCm(), r.pieces(), r.declaredValue(),
-                r.cod(), null)).quotes().stream().map(PublicRateController::rate).toList()));
+                r.cod(), null)).quotes();
+        Set<UUID> documents = service.documentPackageTypes(quotes.stream().map(TariffQuoteService.Quote::packageTypeId).toList());
+        return ApiResponse.success(new RatesResponse(quotes.stream()
+                .map(q -> rate(q, documents.contains(q.packageTypeId()))).toList()));
     }
 
-    private static Rate rate(TariffQuoteService.Quote q) {
+    private static Rate rate(TariffQuoteService.Quote q, boolean document) {
         var p = q.price();
         return new Rate(q.serviceTypeName() == null ? q.serviceTypeCode() : q.serviceTypeName(), q.packageTypeCode(),
-                q.deliveryDays(), q.oda(), p.chargeableWeightKg(), p.freight().amount(),
+                document, q.deliveryDays(), q.oda(), p.chargeableWeightKg(), p.freight().amount(),
                 p.charges().stream().map(c -> new Charge(c.name(), c.amount())).toList(),
                 p.taxes().stream().map(t -> new Tax(t.code(), t.percent(), t.amount())).toList(), p.roundOff(), p.total());
     }
