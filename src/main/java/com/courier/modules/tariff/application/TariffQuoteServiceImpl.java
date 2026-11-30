@@ -139,7 +139,7 @@ public class TariffQuoteServiceImpl implements TariffQuoteService {
             List<TariffRateSlab> cardSlabs = slabs.findByCard(origin.companyId(), card.getId());
             // The Region's zone; the pincode's Zone only when this card has no rate to the Region at all.
             boolean pricesRegion = cardSlabs.stream().anyMatch(sl -> sl.getToZoneId().equals(destination.to().zone().getId()));
-            for (TariffZoneService.Resolution zone : destination.zones(pricesRegion)) {
+            for (TariffZoneService.Resolution zone : zonesFor(origin, card, destination, pricesRegion)) {
                 Map<String, List<TariffRateSlab>> ofZone = new LinkedHashMap<>();
                 cardSlabs.stream()
                         .filter(s -> s.getToZoneId().equals(zone.zone().getId()))
@@ -201,15 +201,52 @@ public class TariffQuoteServiceImpl implements TariffQuoteService {
         return company == null && customer == null ? Optional.empty() : Optional.of(new Origin(companyId, from, company, customer));
     }
 
+    /**
+     * The cards a quote is priced from. A customer on business rates with their own card is priced from it alone (owner,
+     * 2026-11-30): a service or destination their card has no rate for is not offered, rather than quietly priced at the
+     * company's cash rates. Anyone else: the company's card.
+     */
     private static List<TariffRateCard> cardsInOrder(Origin origin) {
-        List<TariffRateCard> order = new ArrayList<>(2);
         if (origin.customerCard() != null) {
-            order.add(origin.customerCard());
+            return List.of(origin.customerCard());
         }
-        if (origin.card() != null) {
-            order.add(origin.card());
+        return origin.card() == null ? List.of() : List.of(origin.card());
+    }
+
+    /** Metro cities (state Delhi, or these districts / cities, spelled as the geography masters do). */
+    private static final java.util.Set<String> METRO_PLACES = java.util.Set.of("MUMBAI", "MUMBAISUBURBAN", "KOLKATA", "CHENNAI",
+            "BANGALORE", "BANGALOREURBAN", "BENGALURU", "BENGALURUURBAN", "HYDERABAD", "DELHI", "NEWDELHI");
+
+    static boolean isMetro(TariffZoneView.LocationView place) {
+        if (place == null) return false;
+        java.util.function.Function<String, String> key = v -> v == null ? "" : v.toUpperCase(java.util.Locale.ROOT).replaceAll("[^A-Z]", "");
+        return key.apply(place.stateName()).equals("DELHI") || METRO_PLACES.contains(key.apply(place.districtName()))
+                || METRO_PLACES.contains(key.apply(place.cityName()));
+    }
+
+    /**
+     * The zones a card's lanes are looked up for, in order. The Region first, the pincode's Zone only when the card has
+     * no rate to the Region (company cards: "no Air inside Maharashtra"). A customer's own card, as set up in the old
+     * software, prices metro cities on its METRO lane: for a delivery to a metro city METRO comes first when that card
+     * has rates to it (owner, 2026-11-30).
+     */
+    private List<TariffZoneService.Resolution> zonesFor(Origin origin, TariffRateCard card, Destination destination,
+                                                        boolean pricesRegion) {
+        List<TariffZoneService.Resolution> zones = destination.zones(pricesRegion);
+        if (card != origin.customerCard() || !isMetro(destination.to().place())) {
+            return zones;
         }
-        return order;
+        return zoneRepository.findActiveByCode(origin.companyId(), "METRO").stream()
+                .filter(z -> z.getZoneUsage().coversTo() && !z.getId().equals(destination.to().zone().getId()))
+                .filter(z -> slabs.existsByCardAndToZone(origin.companyId(), card.getId(), z.getId()))
+                .findFirst()
+                .map(z -> {
+                    List<TariffZoneService.Resolution> withMetro = new ArrayList<>();
+                    withMetro.add(new TariffZoneService.Resolution(z, destination.to().matchedBy(), destination.to().place()));
+                    withMetro.addAll(zones);
+                    return withMetro;
+                })
+                .orElse(zones);
     }
 
     private Destination destination(QuoteInput in) {
@@ -244,7 +281,7 @@ public class TariffQuoteServiceImpl implements TariffQuoteService {
         for (TariffRateCard card : cardsInOrder(origin)) {
             boolean pricesRegion = destination.fallback() != null
                     && slabs.existsByCardAndToZone(origin.companyId(), card.getId(), destination.to().zone().getId());
-            for (TariffZoneService.Resolution zone : destination.zones(pricesRegion)) {
+            for (TariffZoneService.Resolution zone : zonesFor(origin, card, destination, pricesRegion)) {
                 List<TariffRateSlab> lane = slabs.findLane(origin.companyId(), card.getId(), zone.zone().getId(),
                         serviceType.getId(), packageType.getId());
                 if (!lane.isEmpty()) {
@@ -253,7 +290,7 @@ public class TariffQuoteServiceImpl implements TariffQuoteService {
                 }
             }
         }
-        TariffRateCard shown = origin.card() != null ? origin.card() : origin.customerCard();
+        TariffRateCard shown = origin.customerCard() != null ? origin.customerCard() : origin.card();
         throw new BusinessRuleException("Rate card %s has no %s %s rate to zone %s."
                 .formatted(shown.getCode(), serviceType.getCode(), packageType.getCode(), destination.to().zone().getCode()));
     }
