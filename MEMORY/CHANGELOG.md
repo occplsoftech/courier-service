@@ -8,6 +8,16 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-11-30 — Bulk Shipment Booking (OCCPL Operation)
+
+- `/api/v1/shipments/bulk-booking` (template, preview, row, book): many counter bookings from one Excel sheet. A row with a
+  Customer Code is a credit (TBB) booking billed to that business customer (sender filled from the customer when empty);
+  a row without is a cash booking. `customerId` (picked on screen before the upload) bills every row to that customer;
+  a row with a different Customer Code is refused. AWB No optional (else the next number). Charges Master columns: Y / amount; COD charge
+  automatic on COD rows. Each row is checked by booking it in a transaction that is always rolled back (same rules and
+  price as a single booking, nothing kept: no number used, no wallet moved); Book books each picked row in its own
+  transaction. No migration. `BulkBookingService`, `BulkBookingSheet`.
+
 ## 2026-11-29 — Clear the test data (V197)
 
 - Before production: customers, shipments, branches (and everything attached), customers' charges, branch and customer
