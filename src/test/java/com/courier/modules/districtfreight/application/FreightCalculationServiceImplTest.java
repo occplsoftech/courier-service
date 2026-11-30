@@ -478,7 +478,36 @@ class FreightCalculationServiceImplTest {
                 CUSTOMER, null, new FreightCalculationService.TariffInput(SERVICE, PACKAGE, 1, null, " 412303 "));
 
         assertThat(result.baseFreight()).isEqualByComparingTo("115.00");
-        org.mockito.Mockito.verify(branchLookup, org.mockito.Mockito.never()).findPostalCode(any(), any());
+    }
+
+    @Test
+    @DisplayName("credit client whose card does not cover the sender's region: priced from the booking branch's pincode")
+    void customerFallsBackToBranchWhenSenderNotCovered() {
+        when(coverageLookup.findByPincode(DESTINATION_PINCODE)).thenReturn(Optional.of(SERVICEABLE_NON_ODA));
+        when(branchLookup.findPostalCode(BRANCH, COMPANY)).thenReturn(Optional.of("411030"));
+        when(zoneTariff.price("412303", DESTINATION_PINCODE, SERVICE, PACKAGE, new BigDecimal("5"), 1, null, null, CUSTOMER))
+                .thenReturn(Optional.empty());
+        when(zoneTariff.price("411030", DESTINATION_PINCODE, SERVICE, PACKAGE, new BigDecimal("5"), 1, null, null, CUSTOMER))
+                .thenReturn(Optional.of(new ZoneTariffPort.TariffPrice("x", "y", new BigDecimal("115"), BigDecimal.ZERO)));
+
+        assertThat(service.calculate(BRANCH, DESTINATION_PINCODE, null, new BigDecimal("5"), CUSTOMER, null,
+                new FreightCalculationService.TariffInput(SERVICE, PACKAGE, 1, null, "412303")).baseFreight())
+                .isEqualByComparingTo("115.00");
+    }
+
+    @Test
+    @DisplayName("credit client: when neither origin prices the lane, the sender region's card refusal is the error")
+    void customerRefusalFromSenderFallsBackToBranch() {
+        when(coverageLookup.findByPincode(DESTINATION_PINCODE)).thenReturn(Optional.of(SERVICEABLE_NON_ODA));
+        when(branchLookup.findPostalCode(BRANCH, COMPANY)).thenReturn(Optional.of("411030"));
+        when(zoneTariff.price("412303", DESTINATION_PINCODE, SERVICE, PACKAGE, new BigDecimal("5"), 1, null, null, CUSTOMER))
+                .thenThrow(new BusinessRuleException("no AIR rate"));
+        when(zoneTariff.price("411030", DESTINATION_PINCODE, SERVICE, PACKAGE, new BigDecimal("5"), 1, null, null, CUSTOMER))
+                .thenReturn(Optional.empty());
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.calculate(BRANCH, DESTINATION_PINCODE, null,
+                new BigDecimal("5"), CUSTOMER, null, new FreightCalculationService.TariffInput(SERVICE, PACKAGE, 1, null, "412303")))
+                .hasMessage("no AIR rate");
     }
 
     @Test

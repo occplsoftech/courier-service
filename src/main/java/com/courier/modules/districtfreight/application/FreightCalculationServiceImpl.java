@@ -19,6 +19,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.util.List;
 import java.util.UUID;
 
 /**
@@ -117,19 +118,23 @@ public class FreightCalculationServiceImpl implements FreightCalculationService 
                     "District %s is inactive and cannot be used as a destination.".formatted(coverage.districtCode()));
         }
 
+        // A Business Customer is priced from the sender's pincode first, then the booking branch's (their card may not
+        // cover the sender's region, e.g. a PUNE card and a Purandhar sender booked at a Pune branch).
+        List<String> customerOrigins = businessCustomerId == null ? List.of() : customerOrigins(tariff, branch, companyId);
         if (businessCustomerId != null && rateStructure != null && tariff != null && tariff.serviceTypeId() != null) {
             // The customer's imported rate structure (V177) for this service, when they have one.
-            String origin = customerOrigin(tariff, branch, companyId);
-            FreightCalculationResult structured = rateStructure.quote(businessCustomerId, tariff.serviceTypeId(), origin,
-                            coverage.pincodeCode(), chargeableWeight)
-                    .map(q -> new FreightCalculationResult(null, branch.branchId(), branch.branchCode(), branch.branchName(),
-                            coverage.districtId(), coverage.districtCode(), coverage.districtName(), coverage.pincodeId(),
-                            coverage.pincodeCode(), coverage.cityName(), q.chargeableWeight(), q.label(), q.ratePerKg(),
-                            q.freight(), false, BigDecimal.ZERO.setScale(MONEY_SCALE, RoundingMode.HALF_UP), q.freight(),
-                            q.label(), BigDecimal.ZERO.setScale(MONEY_SCALE, RoundingMode.HALF_UP)))
-                    .orElse(null);
-            if (structured != null) {
-                return structured.withTatHours(tatHours);
+            for (String origin : customerOrigins) {
+                FreightCalculationResult structured = rateStructure.quote(businessCustomerId, tariff.serviceTypeId(), origin,
+                                coverage.pincodeCode(), chargeableWeight)
+                        .map(q -> new FreightCalculationResult(null, branch.branchId(), branch.branchCode(), branch.branchName(),
+                                coverage.districtId(), coverage.districtCode(), coverage.districtName(), coverage.pincodeId(),
+                                coverage.pincodeCode(), coverage.cityName(), q.chargeableWeight(), q.label(), q.ratePerKg(),
+                                q.freight(), false, BigDecimal.ZERO.setScale(MONEY_SCALE, RoundingMode.HALF_UP), q.freight(),
+                                q.label(), BigDecimal.ZERO.setScale(MONEY_SCALE, RoundingMode.HALF_UP)))
+                        .orElse(null);
+                if (structured != null) {
+                    return structured.withTatHours(tatHours);
+                }
             }
         }
         if (businessCustomerId != null) {
@@ -140,18 +145,29 @@ public class FreightCalculationServiceImpl implements FreightCalculationService 
             }
         }
 
-        String originPincode = tariff == null || tariff.serviceTypeId() == null || tariff.packageTypeId() == null ? null
-                : businessCustomerId != null ? customerOrigin(tariff, branch, companyId)
-                : branchLookup.findPostalCode(branch.branchId(), companyId).orElse(null);
-        if (originPincode != null) {
-            FreightCalculationResult tariffPriced = zoneTariff.price(originPincode, coverage.pincodeCode(),
-                            tariff.serviceTypeId(), tariff.packageTypeId(), chargeableWeight, tariff.pieces(), declaredValue,
-                            tariff.bookingDate(), businessCustomerId)
-                    .map(p -> fromTariff(p, branch, coverage, chargeableWeight))
-                    .orElse(null);
+        List<String> origins = tariff == null || tariff.serviceTypeId() == null || tariff.packageTypeId() == null ? List.of()
+                : businessCustomerId != null ? customerOrigins
+                : branchLookup.findPostalCode(branch.branchId(), companyId).map(List::of).orElse(List.of());
+        BusinessRuleException firstRefusal = null;
+        for (String originPincode : origins) {
+            FreightCalculationResult tariffPriced;
+            try {
+                tariffPriced = zoneTariff.price(originPincode, coverage.pincodeCode(),
+                                tariff.serviceTypeId(), tariff.packageTypeId(), chargeableWeight, tariff.pieces(), declaredValue,
+                                tariff.bookingDate(), businessCustomerId)
+                        .map(p -> fromTariff(p, branch, coverage, chargeableWeight))
+                        .orElse(null);
+            } catch (BusinessRuleException e) {
+                // A card applies from here but cannot price this lane: try the next origin, else say why.
+                if (firstRefusal == null) firstRefusal = e;
+                continue;
+            }
             if (tariffPriced != null) {
                 return tariffPriced.withTatHours(tatHours);
             }
+        }
+        if (firstRefusal != null) {
+            throw firstRefusal;
         }
 
         DistrictLevelFreight freight = repository
@@ -183,16 +199,18 @@ public class FreightCalculationServiceImpl implements FreightCalculationService 
     }
 
     /**
-     * Where a Business Customer's shipment is priced from: the consignor (sender) pincode when the booking gives one, so
-     * a client's card (e.g. one that prices from PUNE) applies at any branch that books for them; else the booking
-     * branch's pincode.
+     * Where a Business Customer's shipment is priced from, in order: the consignor (sender) pincode when the booking
+     * gives one, so a client's card (e.g. one that prices from PUNE) applies at any branch that books for them; then the
+     * booking branch's pincode.
      */
-    private String customerOrigin(TariffInput tariff, BranchLookupPort.BranchRef branch, UUID companyId) {
+    private List<String> customerOrigins(TariffInput tariff, BranchLookupPort.BranchRef branch, UUID companyId) {
+        List<String> out = new java.util.ArrayList<>(2);
         String sender = tariff == null || tariff.originPincode() == null ? null : tariff.originPincode().trim();
         if (sender != null && sender.matches("\\d{6}")) {
-            return sender;
+            out.add(sender);
         }
-        return branchLookup.findPostalCode(branch.branchId(), companyId).orElse(null);
+        branchLookup.findPostalCode(branch.branchId(), companyId).filter(p -> !out.contains(p)).ifPresent(out::add);
+        return out;
     }
 
     /** The customer's zone rate card for this destination, or null when no ACTIVE zone of
