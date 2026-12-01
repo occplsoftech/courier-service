@@ -18,5 +18,17 @@ import java.util.UUID;
  */
 public record CashHandoverEvent(UUID companyId, UUID handoverId, UUID branchId, UUID userId, UUID actor,
                                 CashHandoverStatus status, BigDecimal amount, CashHandoverMode mode,
-                                LocalDate handoverDate, String note) {
+                                LocalDate handoverDate, String note, String expenseCategory) {
+
+    /** A handover (no expense category). */
+    public CashHandoverEvent(UUID companyId, UUID handoverId, UUID branchId, UUID userId, UUID actor,
+                             CashHandoverStatus status, BigDecimal amount, CashHandoverMode mode,
+                             LocalDate handoverDate, String note) {
+        this(companyId, handoverId, branchId, userId, actor, status, amount, mode, handoverDate, note, null);
+    }
+
+    /** An expense paid from cash in hand (V206); {@link #expenseCategory} is its label. */
+    public boolean expense() {
+        return expenseCategory != null;
+    }
 }

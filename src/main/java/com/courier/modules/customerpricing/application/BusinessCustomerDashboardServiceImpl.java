@@ -28,7 +28,7 @@ import java.util.UUID;
 
 /**
  * Plain aggregate SQL over {@code customers} and {@code shipments}/{@code shipment_charges}
- * (read-only, matched on the consignor's mobile). Every query is scoped to the caller's company
+ * (read-only, matched on the booking's business customer, else on the consignor's mobile; imported old shipments left out). Every query is scoped to the caller's company
  * explicitly — native queries bypass the Hibernate company filter, the same reason the dashboard
  * module scopes explicitly rather than trusting the implicit filter.
  */
@@ -60,17 +60,23 @@ public class BusinessCustomerDashboardServiceImpl implements BusinessCustomerDas
                 company, null).stream()
                 .map(r -> new Cust(uuid(r[0]), str(r[1]), str(r[2]), str(r[3]), str(r[4]), str(r[5]), str(r[6]))).toList();
 
-        // mobile -> [mobile, bookings, thisMonth, lastAt, businessAmount, pendingAmount, qty, weightKg]
+        // Bookings per customer: [key, bookings, thisMonth, lastAt, businessAmount, pendingAmount, qty, weightKg].
+        // Keyed by the business customer the booking was made for ("ID:<hex>"); a booking without one (an older counter
+        // booking) falls back to the consignor's mobile ("M:<mobile>"). Old shipments brought in by Import Old Shipments
+        // are left out: they were billed in the old software (the invoice run leaves them out too). "This month" is by
+        // booking date, not by when the record was created.
         Map<String, Object[]> bookings = new HashMap<>();
-        for (Object[] r : rows("SELECT s.sender_contact, COUNT(*), SUM(s.created_at >= :m), MAX(s.created_at), "
+        for (Object[] r : rows("SELECT CASE WHEN s.business_customer_id IS NOT NULL THEN CONCAT('ID:', HEX(s.business_customer_id)) "
+                + "ELSE CONCAT('M:', s.sender_contact) END AS k, COUNT(*), SUM(s.booking_date >= DATE(:m)), MAX(s.created_at), "
                 + "COALESCE(SUM(sc.net_amount), 0), "
                 + "COALESCE(SUM(CASE WHEN pm.code IN (" + PENDING_MODES + ") AND NOT EXISTS (SELECT 1 FROM customer_invoice_lines l "
                 + "WHERE l.shipment_id = s.id AND l.deleted = 0) THEN sc.net_amount ELSE 0 END), 0), "
                 + "COALESCE(SUM(s.number_of_packages), 0), COALESCE(SUM(s.actual_weight), 0) "
                 + "FROM shipments s LEFT JOIN shipment_charges sc ON sc.shipment_id = s.id AND sc.deleted = 0 "
                 + "LEFT JOIN master_payment_modes pm ON pm.id = s.payment_mode_id "
-                + "WHERE s.company_id = :c AND s.deleted = 0 AND s.status <> 'CANCELLED' AND s.sender_contact IS NOT NULL "
-                + "GROUP BY s.sender_contact", company, monthStart)) {
+                + "WHERE s.company_id = :c AND s.deleted = 0 AND s.status <> 'CANCELLED' AND s.legacy_order_id IS NULL "
+                + "AND (s.business_customer_id IS NOT NULL OR s.sender_contact IS NOT NULL) "
+                + "GROUP BY k", company, monthStart)) {
             bookings.put(str(r[0]), r);
         }
 
@@ -94,7 +100,7 @@ public class BusinessCustomerDashboardServiceImpl implements BusinessCustomerDas
             if ("ACTIVE".equals(c.status())) active++;
             byMode.merge(c.mode(), 1L, Long::sum);
             byFreq.merge(c.freq(), 1L, Long::sum);
-            Object[] b = bookings.get(c.mobile());
+            Object[] b = merge(bookings.get("ID:" + hex(c.id())), c.mobile() == null ? null : bookings.get("M:" + c.mobile()));
             long bTotal = b == null ? 0 : num(b[1]);
             long bMonth = b == null ? 0 : num(b[2]);
             BigDecimal amount = b == null ? BigDecimal.ZERO : money(b[4]);
@@ -111,6 +117,20 @@ public class BusinessCustomerDashboardServiceImpl implements BusinessCustomerDas
         Totals totals = new Totals(customers.size(), active, customers.size() - active, month, total,
                 qtyAll, weightAll, business, pending);
         return new BusinessCustomerDashboard(totals, byMode, byFreq, out);
+    }
+
+    private static String hex(UUID id) {
+        return java.util.HexFormat.of().withUpperCase().formatHex(TimeOrderedUuid.toBytes(id));
+    }
+
+    /** One customer's bookings made for them plus their older bookings matched by mobile, added up. */
+    private static Object[] merge(Object[] a, Object[] b) {
+        if (a == null) return b;
+        if (b == null) return a;
+        Timestamp la = (Timestamp) a[3], lb = (Timestamp) b[3];
+        return new Object[] {a[0], num(a[1]) + num(b[1]), num(a[2]) + num(b[2]), la == null ? lb : lb == null ? la : (la.after(lb) ? la : lb),
+                money(a[4]).add(money(b[4])), money(a[5]).add(money(b[5])), num(a[6]) + num(b[6]),
+                new BigDecimal(String.valueOf(a[7] == null ? 0 : a[7])).add(new BigDecimal(String.valueOf(b[7] == null ? 0 : b[7])))};
     }
 
     @SuppressWarnings("unchecked")

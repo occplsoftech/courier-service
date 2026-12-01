@@ -21,6 +21,8 @@ public record DrsShipmentRowResponse(
         BigDecimal codAmount,
         String deliveryPincode,
         Integer numberOfPackages,
-        BigDecimal actualWeight
+        BigDecimal actualWeight,
+        /** The co-loader's own number ("With Forwarder No."), null when none. */
+        String forwarderNumber
 ) {
 }

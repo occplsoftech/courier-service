@@ -90,6 +90,22 @@ class CashHandoverNotificationListenerTest {
     }
 
     @Test
+    @DisplayName("an expense goes to the branch's accounts desk (not the manager), worded as an expense")
+    void expenseToAccounts() {
+        when(directory.usersWithAnyRole(COMPANY, BRANCH, CashHandoverNotificationListener.EXPENSE_BRANCH_APPROVERS))
+                .thenReturn(List.of(ACCOUNTS));
+        listener.on(new CashHandoverEvent(COMPANY, UUID.randomUUID(), BRANCH, RAVI, RAVI, CashHandoverStatus.PENDING,
+                new BigDecimal("100"), CashHandoverMode.CASH, LocalDate.of(2026, 11, 28), null, "Petrol / Fuel"));
+
+        ArgumentCaptor<String> message = ArgumentCaptor.forClass(String.class);
+        verify(notifications).notify(eq(ACCOUNTS), eq(NotificationType.CASH_HANDOVER_SUBMITTED), eq("Expense to approve"),
+                message.capture(), isNull());
+        verify(notifications, never()).notify(eq(MEERA), any(), anyString(), anyString(), any());
+        assertThat(message.getValue()).isEqualTo(
+                "Ravi Kulkarni spent ₹100.00 from cash in hand on Petrol / Fuel (28 Nov 2026). Check it and approve or reject the expense.");
+    }
+
+    @Test
     @DisplayName("a branch with no manager or accounts user falls back to the company admins")
     void fallsBackToCompanyAdmins() {
         when(directory.usersWithAnyRole(COMPANY, BRANCH, CashHandoverNotificationListener.BRANCH_APPROVERS))

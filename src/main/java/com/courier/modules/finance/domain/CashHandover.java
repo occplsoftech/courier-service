@@ -54,6 +54,19 @@ public class CashHandover extends CompanyOwnedEntity {
     @Column(name = "user_id", columnDefinition = "BINARY(16)", nullable = false, updatable = false)
     private UUID userId;
 
+    /** HANDOVER (cash given over) or EXPENSE (cash spent for the branch), V206. */
+    @Builder.Default
+    @Enumerated(EnumType.STRING)
+    @JdbcTypeCode(SqlTypes.VARCHAR)
+    @Column(name = "kind", nullable = false, updatable = false, length = 20)
+    private CashHandoverKind kind = CashHandoverKind.HANDOVER;
+
+    /** What the cash was spent on; an EXPENSE only. */
+    @Enumerated(EnumType.STRING)
+    @JdbcTypeCode(SqlTypes.VARCHAR)
+    @Column(name = "expense_category", updatable = false, length = 30)
+    private ExpenseCategory expenseCategory;
+
     @Column(name = "amount", nullable = false, updatable = false, precision = 19, scale = Wallet.MONEY_SCALE)
     private BigDecimal amount;
 
@@ -72,7 +85,8 @@ public class CashHandover extends CompanyOwnedEntity {
     @Column(name = "handover_date", nullable = false, updatable = false)
     private LocalDate handoverDate;
 
-    @Column(name = "proof_image_url", nullable = false, updatable = false, length = 500)
+    /** Required for a handover; optional for an expense (V206). */
+    @Column(name = "proof_image_url", updatable = false, length = 500)
     private String proofImageUrl;
 
     @Column(name = "submitted_at", nullable = false, updatable = false)
@@ -103,6 +117,10 @@ public class CashHandover extends CompanyOwnedEntity {
 
     @Column(name = "void_reason", length = 500)
     private String voidReason;
+
+    public boolean isExpense() {
+        return kind == CashHandoverKind.EXPENSE;
+    }
 
     public boolean isPending() {
         return status == CashHandoverStatus.PENDING;

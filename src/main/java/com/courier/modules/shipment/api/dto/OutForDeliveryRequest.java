@@ -18,9 +18,17 @@ public record OutForDeliveryRequest(
         @DecimalMin(value = "0") BigDecimal fuelCost,
         @DecimalMin(value = "0") BigDecimal deliveryCharge,
         /** A co-loader (Masters → Co-Loaders) delivers it instead of a staff delivery boy. */
-        UUID coLoaderId
+        UUID coLoaderId,
+        /** "With Forwarder No.": shipment id → the co-loader's own number for it (max 60), saved on the shipment and
+         *  printed on the DRS. Optional; shipments left out keep theirs. */
+        java.util.Map<UUID, String> forwarderNumbers
 ) {
     public OutForDeliveryRequest(List<UUID> shipmentIds, UUID deliveryUserId, UUID vehicleId, BigDecimal fuelCost, BigDecimal deliveryCharge) {
-        this(shipmentIds, deliveryUserId, vehicleId, fuelCost, deliveryCharge, null);
+        this(shipmentIds, deliveryUserId, vehicleId, fuelCost, deliveryCharge, null, null);
+    }
+
+    public OutForDeliveryRequest(List<UUID> shipmentIds, UUID deliveryUserId, UUID vehicleId, BigDecimal fuelCost,
+                                 BigDecimal deliveryCharge, UUID coLoaderId) {
+        this(shipmentIds, deliveryUserId, vehicleId, fuelCost, deliveryCharge, coLoaderId, null);
     }
 }

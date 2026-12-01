@@ -2019,6 +2019,40 @@ public class ShipmentServiceImpl implements ShipmentService {
     @PreAuthorize(WRITERS)
     public BulkMovementResult assignOutForDelivery(Collection<UUID> shipmentIds, UUID deliveryUserId,
                                                     UUID vehicleId, BigDecimal fuelCost, BigDecimal deliveryCharge,
+                                                    UUID coLoaderId, Map<UUID, String> forwarderNumbers) {
+        Map<UUID, String> numbers = new java.util.HashMap<>();
+        if (forwarderNumbers != null) {
+            forwarderNumbers.forEach((id, number) -> {
+                if (!shipmentIds.contains(id)) {
+                    throw new BusinessRuleException("A forwarder number was given for a shipment that is not on this DRS.");
+                }
+                String v = number == null ? "" : number.trim();
+                if (v.length() > 60) {
+                    throw new BusinessRuleException("A forwarder number is longer than 60 characters.");
+                }
+                if (!v.isEmpty()) {
+                    numbers.put(id, v);
+                }
+            });
+        }
+        BulkMovementResult result = assignOutForDelivery(shipmentIds, deliveryUserId, vehicleId, fuelCost,
+                deliveryCharge, coLoaderId);
+        if (!numbers.isEmpty()) {
+            for (Shipment s : shipmentRepository.findAllByCompanyIdAndIdIn(requireCompany(), numbers.keySet())) {
+                if (s.getStatus() == ShipmentStatus.OUT_FOR_DELIVERY) {
+                    s.setForwarderNumber(numbers.get(s.getId()));
+                    shipmentRepository.save(s);
+                }
+            }
+        }
+        return result;
+    }
+
+    @Override
+    @Transactional
+    @PreAuthorize(WRITERS)
+    public BulkMovementResult assignOutForDelivery(Collection<UUID> shipmentIds, UUID deliveryUserId,
+                                                    UUID vehicleId, BigDecimal fuelCost, BigDecimal deliveryCharge,
                                                     UUID coLoaderId) {
         UUID companyId = requireCompany();
         if ((deliveryUserId == null) == (coLoaderId == null)) {
@@ -3219,7 +3253,7 @@ public class ShipmentServiceImpl implements ShipmentService {
                             s.getReceiverName(), s.getReceiverAddress(), s.getReceiverContact(), s.getPaymentModeId(),
                             netAmounts.get(s.getId()), s.getStatus(), a.getDeliveredAt(),
                             ewayBillNumbers.get(s.getId()), s.getFromCity(), s.getToCity(), s.getCodAmount(), s.getDeliveryPincode(),
-                            s.getNumberOfPackages(), s.getActualWeight());
+                            s.getNumberOfPackages(), s.getActualWeight(), s.getForwarderNumber());
                 })
                 .filter(Objects::nonNull)
                 .toList();

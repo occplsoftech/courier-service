@@ -23,7 +23,7 @@ import java.util.UUID;
  *   <li>Everyone else (booking / delivery operators, drivers): <b>only their own row</b> ("My Performance").</li>
  *   <li><b>Hand over cash</b> (submit with proof): any company user, for their own cash.</li>
  *   <li><b>Approve / reject a handover</b>: COMPANY_ADMIN, BRANCH_MANAGER, ACCOUNTS — the people cash is handed to —
- *       never their own.</li>
+ *       never their own. An <b>expense</b> (V206): COMPANY_ADMIN, FINANCE_USER or ACCOUNTS only, never their own.</li>
  * </ul>
  */
 @Component
@@ -52,6 +52,11 @@ public class FinanceBranchScope {
     public boolean seesTeam(AuthenticatedUser caller) {
         return companyWide(caller) || caller.hasRole(Roles.BRANCH_MANAGER) || caller.hasRole(Roles.HUB_MANAGER)
                 || caller.hasRole(DefaultRoleCatalog.ACCOUNTS) || caller.hasRole(Roles.VIEWER);
+    }
+
+    /** Expenses paid from cash in hand (V206): a company admin, finance or the accounts desk; not a branch manager. */
+    public boolean canApproveExpense(AuthenticatedUser caller) {
+        return companyWide(caller) || caller.hasRole(DefaultRoleCatalog.ACCOUNTS);
     }
 
     public boolean canApproveHandover(AuthenticatedUser caller) {

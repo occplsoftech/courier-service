@@ -494,6 +494,15 @@ public interface ShipmentService {
                                              UUID vehicleId, java.math.BigDecimal fuelCost,
                                              java.math.BigDecimal deliveryCharge, UUID coLoaderId);
 
+    /**
+     * As above, "With Forwarder No.": {@code forwarderNumbers} (shipment id → the co-loader's own number, max 60) is
+     * checked before anything is assigned, then saved on each shipment that went out for delivery. Null or empty: none.
+     */
+    BulkMovementResult assignOutForDelivery(Collection<UUID> shipmentIds, UUID deliveryUserId,
+                                             UUID vehicleId, java.math.BigDecimal fuelCost,
+                                             java.math.BigDecimal deliveryCharge, UUID coLoaderId,
+                                             java.util.Map<UUID, String> forwarderNumbers);
+
     /** Result of a successful delivery-OTP request — mirrors {@code ManifestService
      *  .DispatchOtpIssued}, kept as its own record since {@code modules.shipment} must not
      *  depend on {@code modules.manifest} (see {@code ManifestServiceImpl}'s class doc). */
@@ -646,7 +655,9 @@ public interface ShipmentService {
                           BigDecimal netAmount, com.courier.modules.shipment.domain.ShipmentStatus status,
                           java.time.Instant deliveredAt, String ewayBillNumber,
                           String fromCity, String toCity, BigDecimal codAmount, String deliveryPincode,
-                          Integer numberOfPackages, BigDecimal actualWeight) {
+                          Integer numberOfPackages, BigDecimal actualWeight,
+                          /** The co-loader's own number ("With Forwarder No."), null when none. */
+                          String forwarderNumber) {
     }
 
     record DrsDetail(UUID deliveryUserId, UUID deliveryBranchId, java.time.LocalDate runDate,

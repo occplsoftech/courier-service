@@ -8,6 +8,27 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-01 — Business Customer Dashboard: correct amounts
+
+- Old shipments brought in by Import Old Shipments are left out (they were billed in the old software; the invoice run
+  already leaves them out). They had been counted at their old rate in Total Business and Payment Pending.
+- Bookings This Month is by booking date, not by when the record was created (imports all counted as "this month").
+- Bookings are matched to the business customer they were made for; a booking without one (older counter bookings) still
+  matches on the consignor's mobile.
+## 2026-12-01 — Branch expenses on the User Performance report (V206)
+
+- Owner: a branch manager spends from the cash in hand (petrol, tea). V206 adds `kind` (HANDOVER | EXPENSE) and
+  `expense_category` to `cash_handovers`; proof is optional for an expense. Categories: Petrol / Fuel, Tea &
+  Refreshments, Stationery, Local Conveyance, Repairs & Maintenance, Electricity / Phone, Other (note required).
+- Only a company admin, finance user or ACCOUNTS approves an expense (never their own); ACCOUNTS is notified.
+- User Performance: new Expenses column; outstanding cash = collected − approved handovers − approved expenses.
+## 2026-12-01 — DRS "With / Without Forwarder No." (as on a manifest)
+
+- `POST /shipments/movement/out-for-delivery` takes optional `forwarderNumbers` (shipment id → the co-loader's own
+  number, max 60): checked before anything is assigned (a number for a shipment not on the DRS, or too long, refuses the
+  whole request), then saved on each shipment that went out for delivery. The DRS detail rows carry `forwarderNumber`
+  so the DRS print shows a FWD No column. Web: Scan → Assign dialog (DRS) and Scan → DRS. No migration.
+
 ## 2026-11-30 — Delete every shipment (V202)
 
 - Owner: delete all shipment orders on the server (the one server, which becomes production), with everything tied to
