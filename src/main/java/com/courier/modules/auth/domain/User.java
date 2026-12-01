@@ -204,6 +204,11 @@ public class User extends CompanyOwnedEntity {
 
     /** Records a failed attempt and locks the account once the threshold is hit. */
     public void registerFailedAttempt(int threshold, Duration lockDuration) {
+        // A lock that has run out starts the count again: one more wrong password must not lock for another period.
+        if (this.lockedUntil != null && !this.lockedUntil.isAfter(Instant.now())) {
+            this.failedAttempts = 0;
+            this.lockedUntil = null;
+        }
         this.failedAttempts++;
         if (this.failedAttempts >= threshold) {
             this.lockedUntil = Instant.now().plus(lockDuration);

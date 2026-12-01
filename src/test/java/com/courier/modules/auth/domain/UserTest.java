@@ -43,6 +43,19 @@ class UserTest {
     }
 
     @Test
+    @DisplayName("after a lock runs out, one more wrong password starts a new count instead of locking again")
+    void lapsedLockRestartsCount() {
+        User user = user();
+        for (int i = 0; i < 5; i++) user.registerFailedAttempt(5, Duration.ofMinutes(15));
+        user.setLockedUntil(Instant.now().minusSeconds(1));
+
+        user.registerFailedAttempt(5, Duration.ofMinutes(15));
+
+        assertThat(user.isTemporarilyLocked()).isFalse();
+        assertThat(user.getFailedAttempts()).isEqualTo(1);
+    }
+
+    @Test
     @DisplayName("a successful login clears the counters")
     void successResetsCounters() {
         User user = user();

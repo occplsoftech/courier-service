@@ -478,7 +478,8 @@ public class UserServiceImpl implements UserService {
     public User unlock(UUID id) {
         UUID companyId = requireCompany();
         User user = loadWritable(id, companyId);
-        if (!user.isLocked()) {
+        // The admin lock or the automatic one after wrong passwords: unlock clears both, and the counter.
+        if (!user.isSignInLocked() && user.getFailedLoginCount() == 0) {
             return user;
         }
         user.unlock();
