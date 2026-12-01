@@ -8,6 +8,11 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-01 — Nightly booking summary e-mail switched off
+
+- Owner: do not send the 23:30 IST booking summary e-mail to business customers. `app.booking-summary-email.enabled`
+  now defaults to false (`BOOKING_SUMMARY_EMAIL_ENABLED=true` turns it back on). "Send booking summary now" still works.
+
 ## 2026-12-01 — Business Customer Dashboard: correct amounts
 
 - Old shipments brought in by Import Old Shipments are left out (they were billed in the old software; the invoice run

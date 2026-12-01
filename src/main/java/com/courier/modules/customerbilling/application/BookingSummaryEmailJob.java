@@ -26,8 +26,8 @@ public class BookingSummaryEmailJob {
 
     private final BookingSummaryEmailService service;
 
-    @Value("${app.booking-summary-email.enabled:true}")
-    private boolean enabled = true;
+    @Value("${app.booking-summary-email.enabled:false}")
+    private boolean enabled = false;
 
     @Value("${app.booking-summary-email.zone:Asia/Kolkata}")
     private String zone = "Asia/Kolkata";
