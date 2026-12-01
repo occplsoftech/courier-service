@@ -52,6 +52,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anySet;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -158,7 +159,7 @@ class AuthServiceTest {
         when(userRepository.findEmailByUsername("manas.bhalerao")).thenReturn(Optional.of("ops@acme.test"));
         authService.login(new AuthService.LoginCommand(companyId, null, "Manas.Bhalerao", "pw", false, "10.0.0.1", "JUnit",
                 new SessionService.DeviceInfo("dev-1", "JUnit", "API_CLIENT", "10.0.0.1", "JUnit")));
-        verify(authenticationManager).authenticate(org.mockito.ArgumentMatchers.argThat(a -> "ops@acme.test".equals(a.getPrincipal())));
+        verify(authenticationManager).authenticate(argThat(a -> "ops@acme.test".equals(a.getPrincipal())));
     }
 
     @Test
@@ -525,12 +526,29 @@ class AuthServiceTest {
 
         assertThatThrownBy(() -> authService.login(new AuthService.LoginCommand(
                 companyId, null, "9876543210", "pw", false, "10.0.0.1", "JUnit", null)))
-                .isInstanceOf(com.courier.shared.exception.BusinessRuleException.class)
+                .isInstanceOf(BusinessRuleException.class)
                 .hasMessage("This number belongs to more than one account; sign in with email");
 
         verify(authenticationManager, never()).authenticate(any());
         verify(loginAttemptService).recordFailure(companyId, null, "9876543210",
                 LoginFailureReason.UNKNOWN_USER, "10.0.0.1", "JUnit");
+    }
+
+    @Test
+    @DisplayName("a throttled identifier gets the throttle error, not the ambiguous-number message")
+    void ambiguousMobileIsThrottled() {
+        User other = User.builder().email("other@acme.test").status(UserStatus.ACTIVE).build();
+        when(userRepository.findActiveByMobileDigits(companyId, "9876543210")).thenReturn(List.of(user, other));
+        org.mockito.Mockito.doThrow(new BusinessRuleException(
+                ErrorCode.RATE_LIMIT_EXCEEDED, "Too many failed sign-in attempts."))
+                .when(loginAttemptService).assertNotThrottled("9876543210", "10.0.0.1");
+
+        assertThatThrownBy(() -> authService.login(new AuthService.LoginCommand(
+                companyId, null, "9876543210", "pw", false, "10.0.0.1", "JUnit", null)))
+                .isInstanceOf(BusinessRuleException.class)
+                .extracting(e -> ((BusinessRuleException) e).getErrorCode())
+                .isEqualTo(ErrorCode.RATE_LIMIT_EXCEEDED);
+        verify(loginAttemptService, never()).recordFailure(any(), any(), anyString(), any(), anyString(), anyString());
     }
 
     @Test
@@ -543,7 +561,7 @@ class AuthServiceTest {
                 companyId, null, "1234567", "correct-password", false, "10.0.0.1", "JUnit", null));
 
         verify(userRepository, never()).findActiveByMobileDigits(any(), anyString());
-        verify(authenticationManager).authenticate(org.mockito.ArgumentMatchers.argThat(
+        verify(authenticationManager).authenticate(argThat(
                 a -> "ops@acme.test".equals(a.getPrincipal())));
     }
 

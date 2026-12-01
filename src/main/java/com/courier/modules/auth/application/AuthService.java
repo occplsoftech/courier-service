@@ -269,7 +269,9 @@ public class AuthService {
         List<User> matches = userRepository.findActiveByMobileDigits(companyId, last10);
         if (matches.size() > 1) {
             // Several accounts share the number (e.g. a branch's phone): the password cannot say which one is meant,
-            // so ask for the email. Counted as a failed attempt so it cannot be used to probe without limit.
+            // so ask for the email. Throttled and recorded under the typed identifier (checked before this
+            // refusal, since it throws ahead of the normal throttle check) so repeated probing is limited per IP.
+            loginAttemptService.assertNotThrottled(identifier, command.ipAddress());
             loginAttemptService.recordFailure(companyId, null, identifier,
                     LoginFailureReason.UNKNOWN_USER, command.ipAddress(), command.userAgent());
             throw new BusinessRuleException("This number belongs to more than one account; sign in with email");
