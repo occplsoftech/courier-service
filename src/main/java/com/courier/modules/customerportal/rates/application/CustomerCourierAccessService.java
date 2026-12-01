@@ -217,7 +217,7 @@ public class CustomerCourierAccessService {
     private AccessView build(UUID companyId, UUID customerId) {
         Resolved r = resolve(companyId, customerId);
         String branchName = r.homeBranchId() == null || branches == null ? null
-                : branches.findByIdWithinCompany(r.homeBranchId(), companyId).map(com.courier.modules.company.domain.Branch::getBranchName)
+                : branches.findByIdWithinCompany(r.homeBranchId(), companyId).map(com.courier.modules.company.domain.Branch::displayName)
                         .orElse(null);
         return new AccessView(customerId, r.source() == Source.CUSTOMER, options(companyId, Set.copyOf(r.codes())), r.source(),
                 r.homeBranchId(), branchName);
