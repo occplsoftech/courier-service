@@ -12,15 +12,15 @@ import static org.assertj.core.api.Assertions.assertThat;
 class DefaultRoleCatalogTest {
 
     @Test
-    @DisplayName("exactly the nine documented roles are seeded, with unique codes")
-    void nineRoles() {
+    @DisplayName("exactly the ten documented roles are seeded, with unique codes")
+    void tenRoles() {
         assertThat(DefaultRoleCatalog.definitions())
                 .extracting(DefaultRoleCatalog.RoleDefinition::code)
                 .containsExactlyInAnyOrder("COMPANY_ADMIN", "BRANCH_MANAGER", "HUB_MANAGER",
                         "BOOKING_OPERATOR", "DELIVERY_OPERATOR", "ACCOUNTS", "FINANCE_USER",
-                        "CUSTOMER_SERVICE", "VIEWER")
+                        "CUSTOMER_SERVICE", "VIEWER", "DELIVERY_PERSON")
                 .doesNotHaveDuplicates();
-        assertThat(DefaultRoleCatalog.systemRoleCodes()).hasSize(9);
+        assertThat(DefaultRoleCatalog.systemRoleCodes()).hasSize(10);
     }
 
     @Test
@@ -62,7 +62,7 @@ class DefaultRoleCatalogTest {
     @DisplayName("a branch manager may hand out only the branch-staff roles, plus any custom role")
     void branchAssignability() {
         assertThat(DefaultRoleCatalog.BRANCH_ROLE_CODES).containsExactlyInAnyOrder(
-                "BRANCH_MANAGER", "BOOKING_OPERATOR", "DELIVERY_OPERATOR", "ACCOUNTS");
+                "BRANCH_MANAGER", "BOOKING_OPERATOR", "DELIVERY_OPERATOR", "ACCOUNTS", "DELIVERY_PERSON");
 
         for (String branchRole : DefaultRoleCatalog.BRANCH_ROLE_CODES) {
             assertThat(DefaultRoleCatalog.isBranchAssignable(branchRole, true))
@@ -198,6 +198,25 @@ class DefaultRoleCatalogTest {
         granted.add("SHIPMENT_CREATE");
 
         assertThat(viewer.permissions()).doesNotContain("SHIPMENT_CREATE");
+    }
+
+    @Test
+    @DisplayName("DELIVERY_PERSON holds exactly the rights the mobile app needs")
+    void deliveryPersonHasExactlyItsPermissions() {
+        DefaultRoleCatalog.RoleDefinition d = definition("DELIVERY_PERSON");
+
+        assertThat(d.name()).isEqualTo("Delivery Person");
+        assertThat(d.type()).isEqualTo(RoleType.OPERATIONS);
+        assertThat(d.defaultRole()).isFalse();
+        assertThat(d.permissions()).containsExactlyInAnyOrder("COMPANY_READ", "BRANCH_READ", "MENU_READ",
+                "SHIPMENT_READ", "MANIFEST_READ", "DELIVERY_READ", "DELIVERY_DELIVER", "DELIVERY_UPLOAD",
+                "TRACKING_CREATE", "DASHBOARD_READ");
+    }
+
+    @Test
+    @DisplayName("a branch manager may assign DELIVERY_PERSON")
+    void branchManagerMayAssignDeliveryPerson() {
+        assertThat(DefaultRoleCatalog.isBranchAssignable("DELIVERY_PERSON", true)).isTrue();
     }
 
     private DefaultRoleCatalog.RoleDefinition definition(String code) {

@@ -30,6 +30,8 @@ public final class DefaultRoleCatalog {
     public static final String HUB_MANAGER = "HUB_MANAGER";
     public static final String BOOKING_OPERATOR = "BOOKING_OPERATOR";
     public static final String DELIVERY_OPERATOR = "DELIVERY_OPERATOR";
+    /** The courier on the road, using the mobile app: own deliveries only, with enforced POD. */
+    public static final String DELIVERY_PERSON = "DELIVERY_PERSON";
     public static final String FINANCE_USER = "FINANCE_USER";
     /** The branch's money desk: wallet, payments, invoices, COD reconciliation. */
     public static final String ACCOUNTS = "ACCOUNTS";
@@ -47,7 +49,7 @@ public final class DefaultRoleCatalog {
      * added rather than on the day someone decides it should be.
      */
     public static final Set<String> BRANCH_ROLE_CODES =
-            Set.of(BRANCH_MANAGER, BOOKING_OPERATOR, DELIVERY_OPERATOR, ACCOUNTS);
+            Set.of(BRANCH_MANAGER, BOOKING_OPERATOR, DELIVERY_OPERATOR, DELIVERY_PERSON, ACCOUNTS);
 
     /**
      * Whether a branch manager may hand this role to their own staff.
@@ -242,6 +244,18 @@ public final class DefaultRoleCatalog {
                             "PICKUP_READ", "PICKUP_UPDATE",
                             "TRACKING_CREATE", "TRACKING_READ",
                             "REPORT_READ", "DASHBOARD_READ")),
+
+            // The courier in the field (mobile app). Reads what is assigned, delivers with
+            // proof, records tracking. No search, update, dispatch or receive rights.
+            new RoleDefinition(DELIVERY_PERSON, "Delivery Person",
+                    "A courier on the road: sees assigned deliveries and closes them with "
+                            + "proof of delivery from the mobile app.",
+                    RoleType.OPERATIONS, false,
+                    Set.of(
+                            "COMPANY_READ", "BRANCH_READ", "MENU_READ",
+                            "SHIPMENT_READ", "MANIFEST_READ",
+                            "DELIVERY_READ", "DELIVERY_DELIVER", "DELIVERY_UPLOAD",
+                            "TRACKING_CREATE", "DASHBOARD_READ")),
 
             // The branch's money desk. Reads operations, moves nothing on the road.
             new RoleDefinition(ACCOUNTS, "Accounts",
