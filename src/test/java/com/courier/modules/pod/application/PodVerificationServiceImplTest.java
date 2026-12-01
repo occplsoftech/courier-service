@@ -273,8 +273,15 @@ class PodVerificationServiceImplTest {
     @DisplayName("noClockMismatchWithinFiveMinutes")
     void noClockMismatchWithinFiveMinutes() {
         assertThat(verifyWithCapture(NOW.minusSeconds(299), null, null, null, null).isClockMismatch()).isFalse();
-        assertThat(verifyWithCapture(NOW.plusSeconds(300), null, null, null, null).isClockMismatch()).isFalse();
         assertThat(verifyWithCapture(NOW.minusSeconds(300), null, null, null, null).isClockMismatch()).isFalse();
+        assertThat(verifyWithCapture(NOW, null, null, null, null).isClockMismatch()).isFalse();
+    }
+
+    @Test
+    @DisplayName("clockMismatchWhenInFuture - a capture time ahead of the server by any amount is flagged")
+    void clockMismatchWhenInFuture() {
+        assertThat(verifyWithCapture(NOW.plusSeconds(300), null, null, null, null).isClockMismatch()).isTrue();
+        assertThat(verifyWithCapture(NOW.plusSeconds(1), null, null, null, null).isClockMismatch()).isTrue();
     }
 
     @Test
@@ -311,6 +318,31 @@ class PodVerificationServiceImplTest {
                 .thenReturn(List.of());
 
         assertThatThrownBy(() -> service.getLatest(SHIPMENT_ID)).isInstanceOf(ResourceNotFoundException.class);
+    }
+
+    @Test
+    @DisplayName("deliveryPersonCannotReadOthersPodVerification: 404 from the ownership check, nothing read")
+    void deliveryPersonCannotReadOthersPodVerification() {
+        org.mockito.Mockito.doThrow(new ResourceNotFoundException("Shipment", SHIPMENT_ID))
+                .when(shipmentService).requireOwnDelivery(SHIPMENT_ID);
+        when(podVerificationRepository.findLatestByShipmentIdWithinCompany(SHIPMENT_ID, COMPANY))
+                .thenReturn(Optional.of(pendingVerification()));
+
+        assertThatThrownBy(() -> service.getLatest(SHIPMENT_ID)).isInstanceOf(ResourceNotFoundException.class);
+        verify(podVerificationRepository, never()).findLatestByShipmentIdWithinCompany(any(), any());
+    }
+
+    @Test
+    @DisplayName("getLatest returns the newest verification for an own (or office) shipment")
+    void getLatestOwn() {
+        PodVerification existing = pendingVerification();
+        when(podVerificationRepository.findAllByShipmentIdWithinCompany(SHIPMENT_ID, COMPANY))
+                .thenReturn(List.of(existing));
+        when(podVerificationRepository.findLatestByShipmentIdWithinCompany(SHIPMENT_ID, COMPANY))
+                .thenReturn(Optional.of(existing));
+
+        assertThat(service.getLatest(SHIPMENT_ID)).isSameAs(existing);
+        verify(shipmentService).requireOwnDelivery(SHIPMENT_ID);
     }
 
     // ------------------------------------------------------------------ review

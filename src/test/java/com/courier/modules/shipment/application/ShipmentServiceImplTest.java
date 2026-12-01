@@ -29,6 +29,7 @@ import com.courier.modules.shipment.domain.CompanyShipmentSequenceRepository;
 import com.courier.modules.shipment.domain.DeliveryAssignmentRepository;
 import com.courier.modules.shipment.domain.Shipment;
 import com.courier.modules.shipment.domain.ShipmentChargeRepository;
+import com.courier.modules.shipment.domain.ShipmentCriteria;
 import com.courier.modules.shipment.domain.ShipmentAssetRepository;
 import com.courier.modules.shipment.domain.ShipmentDocumentRepository;
 import com.courier.modules.shipment.domain.ShipmentItemRepository;
@@ -322,8 +323,15 @@ class ShipmentServiceImplTest {
     }
 
     private void latestPod(Shipment s, com.courier.modules.pod.domain.PodVerificationStatus status, boolean appCaptured) {
+        latestPod(s, status, appCaptured, java.time.Instant.now());
+    }
+
+    /** As above, uploaded (row created) at {@code uploadedAt}. */
+    private void latestPod(Shipment s, com.courier.modules.pod.domain.PodVerificationStatus status, boolean appCaptured,
+                           java.time.Instant uploadedAt) {
         var v = com.courier.modules.pod.domain.PodVerification.builder().shipmentId(s.getId())
-                .verificationStatus(status).capturedAt(appCaptured ? java.time.Instant.now() : null).build();
+                .verificationStatus(status).capturedAt(appCaptured ? uploadedAt : null).build();
+        v.setCreatedAt(uploadedAt);
         when(podVerificationRepository.findLatestByShipmentIdWithinCompany(s.getId(), COMPANY)).thenReturn(Optional.of(v));
     }
 
@@ -353,14 +361,13 @@ class ShipmentServiceImplTest {
     }
 
     @Test
-    @DisplayName("deliveryPersonWithoutPodIsRefused, even with a photo url sent on the deliver call")
+    @DisplayName("deliveryPersonWithoutPodIsRefused")
     void deliveryPersonWithoutPodIsRefused() {
         signedIn(Roles.DELIVERY_PERSON);
         Shipment s = existingShipment(ShipmentStatus.OUT_FOR_DELIVERY);
         outForDelivery(s, CALLER);
 
-        assertThatThrownBy(() -> service.deliver(s.getId(),
-                new ShipmentService.DeliverCommand("Rahul Verma", null, null, null, "https://pod/p.jpg")))
+        assertThatThrownBy(() -> service.deliver(s.getId(), deliverCmd()))
                 .isInstanceOf(BusinessRuleException.class)
                 .hasMessage("Upload the POD photo from the app before marking SHP2607300000001 delivered.");
         assertThat(s.getStatus()).isEqualTo(ShipmentStatus.OUT_FOR_DELIVERY);
@@ -592,6 +599,161 @@ class ShipmentServiceImplTest {
     void onlyRoadActionsAdmitDeliveryPerson() {
         assertThat(PreAuthorizeScan.methodsAdmitting(ShipmentServiceImpl.class, Roles.DELIVERY_PERSON))
                 .containsExactlyInAnyOrder("deliver", "markUndelivered", "uploadPodFile", "attachPodAsset");
+    }
+
+    @Test
+    @DisplayName("deliveryPersonCannotSendPhotoOrSignatureUrl: the app POD is the only POD, even when one is on file")
+    void deliveryPersonCannotSendPhotoOrSignatureUrl() {
+        signedIn(Roles.DELIVERY_PERSON);
+        Shipment s = existingShipment(ShipmentStatus.OUT_FOR_DELIVERY);
+        outForDelivery(s, CALLER);
+        latestPod(s, com.courier.modules.pod.domain.PodVerificationStatus.PENDING, true);
+
+        assertThatThrownBy(() -> service.deliver(s.getId(),
+                new ShipmentService.DeliverCommand("Rahul Verma", null, null, null, "https://pod/swap.jpg")))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("photoUrl");
+        assertThatThrownBy(() -> service.deliver(s.getId(),
+                new ShipmentService.DeliverCommand("Rahul Verma", null, null, "https://pod/sig.png", null)))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("signatureUrl");
+        assertThat(s.getStatus()).isEqualTo(ShipmentStatus.OUT_FOR_DELIVERY);
+        verify(shipmentAssetRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("officeMaySendPhotoUrl: the photoUrl refusal is for delivery people only")
+    void officeMaySendPhotoUrl() {
+        signedIn(Roles.OPERATOR);
+        Shipment s = existingShipment(ShipmentStatus.OUT_FOR_DELIVERY);
+        outForDelivery(s, RIDER);
+        riderIsDeliveryPerson(RIDER, false);
+
+        assertThat(service.deliver(s.getId(),
+                new ShipmentService.DeliverCommand("Rahul Verma", null, null, null, "https://pod/p.jpg")).getStatus())
+                .isEqualTo(ShipmentStatus.DELIVERED);
+    }
+
+    @Test
+    @DisplayName("deliveryPersonPodFromEarlierDispatchIsRefused: a POD uploaded before the current assignment does not count")
+    void deliveryPersonPodFromEarlierDispatchIsRefused() {
+        signedIn(Roles.DELIVERY_PERSON);
+        Shipment s = existingShipment(ShipmentStatus.OUT_FOR_DELIVERY);
+        var a = outForDelivery(s, CALLER); // assigned an hour ago
+        latestPod(s, com.courier.modules.pod.domain.PodVerificationStatus.PENDING, true, a.getAssignedAt().minusSeconds(60));
+
+        assertThatThrownBy(() -> service.deliver(s.getId(), deliverCmd()))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("Upload the POD photo from the app");
+
+        latestPod(s, com.courier.modules.pod.domain.PodVerificationStatus.PENDING, true, a.getAssignedAt().plusSeconds(60));
+        assertThat(service.deliver(s.getId(), deliverCmd()).getStatus()).isEqualTo(ShipmentStatus.DELIVERED);
+    }
+
+    @Test
+    @DisplayName("deliveryPersonPodBeforeReDispatchIsRefused: after a failed attempt and a new Out For Delivery, the old POD is stale")
+    void deliveryPersonPodBeforeReDispatchIsRefused() {
+        signedIn(Roles.DELIVERY_PERSON);
+        Shipment s = existingShipment(ShipmentStatus.OUT_FOR_DELIVERY);
+        var a = outForDelivery(s, CALLER);
+        // Added back onto the same run: assignedAt keeps the run's (earlier) time, but the shipment went
+        // Out For Delivery again 10 minutes ago, after the old POD.
+        java.time.Instant reDispatched = java.time.Instant.now().minusSeconds(600);
+        var ofd = com.courier.modules.shipment.domain.ShipmentStatusHistory.builder().shipmentId(s.getId())
+                .status(ShipmentStatus.OUT_FOR_DELIVERY).changedAt(reDispatched).build();
+        when(historyRepository.findAllByShipmentIdWithinCompany(s.getId(), COMPANY)).thenReturn(List.of(ofd));
+        latestPod(s, com.courier.modules.pod.domain.PodVerificationStatus.PENDING, true, reDispatched.minusSeconds(300));
+        assertThat(reDispatched.minusSeconds(300)).isAfter(a.getAssignedAt());
+
+        assertThatThrownBy(() -> service.deliver(s.getId(), deliverCmd()))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("Upload the POD photo from the app");
+
+        latestPod(s, com.courier.modules.pod.domain.PodVerificationStatus.PENDING, true, reDispatched.plusSeconds(60));
+        assertThat(service.deliver(s.getId(), deliverCmd()).getStatus()).isEqualTo(ShipmentStatus.DELIVERED);
+    }
+
+    @Test
+    @DisplayName("reassignRefreshesAssignedAt: a reassignment moves the POD window forward")
+    void reassignRefreshesAssignedAt() {
+        var a = com.courier.modules.shipment.domain.DeliveryAssignment.builder()
+                .assignedAt(java.time.Instant.now().minusSeconds(7200)).build();
+        java.time.Instant before = java.time.Instant.now();
+        a.reassign(CALLER, null, DELIVERY_BRANCH);
+        assertThat(a.getAssignedAt()).isAfterOrEqualTo(before);
+    }
+
+    // ------------------------------------------------- delivery person: no branch/company-wide reads
+
+    @Test
+    @DisplayName("deliveryPersonCannotRunCompanyWideReads: search, summary, commission, branch performance, vendor audit, bulk track")
+    void deliveryPersonCannotRunCompanyWideReads() {
+        signedIn(Roles.DELIVERY_PERSON);
+        ShipmentCriteria c = new ShipmentCriteria(null, null, null, null, null, null, null, null, null, null, null, null, null, null);
+        Class<com.courier.shared.exception.ForbiddenException> forbidden = com.courier.shared.exception.ForbiddenException.class;
+        assertThatThrownBy(() -> service.search(c, org.springframework.data.domain.Pageable.unpaged())).isInstanceOf(forbidden);
+        assertThatThrownBy(() -> service.summaryStats(c)).isInstanceOf(forbidden);
+        assertThatThrownBy(() -> service.commissionSummary(c)).isInstanceOf(forbidden);
+        assertThatThrownBy(() -> service.branchPerformance(c)).isInstanceOf(forbidden);
+        assertThatThrownBy(() -> service.vendorAudit(c)).isInstanceOf(forbidden);
+        assertThatThrownBy(() -> service.bulkTrack(List.of("AWB1"))).isInstanceOf(forbidden);
+        verify(shipmentRepository, never()).findAll(org.mockito.ArgumentMatchers.<org.springframework.data.jpa.domain.Specification<Shipment>>any());
+    }
+
+    @Test
+    @DisplayName("officeCompanyWideReadsUnchanged")
+    void officeCompanyWideReadsUnchanged() {
+        signedIn(Roles.COMPANY_ADMIN);
+        ShipmentCriteria c = new ShipmentCriteria(null, null, null, null, null, null, null, null, null, null, null, null, null, null);
+        when(shipmentRepository.findAll(org.mockito.ArgumentMatchers.<org.springframework.data.jpa.domain.Specification<Shipment>>any(),
+                any(org.springframework.data.domain.Pageable.class))).thenReturn(org.springframework.data.domain.Page.empty());
+        assertThat(service.search(c, org.springframework.data.domain.Pageable.unpaged())).isEmpty();
+        assertThat(service.bulkTrack(List.of("AWB1"))).isEmpty();
+    }
+
+    @Test
+    @DisplayName("deliveryPersonReadsOnlyOwnShipment: by id, by number, history, charges, timeline, delivery run, items, documents, assets, e-way bill")
+    void deliveryPersonReadsOnlyOwnShipment() {
+        signedIn(Roles.DELIVERY_PERSON);
+        Shipment mine = existingShipment(ShipmentStatus.OUT_FOR_DELIVERY);
+        outForDelivery(mine, CALLER);
+        Shipment theirs = existingShipment(ShipmentStatus.OUT_FOR_DELIVERY);
+        theirs.setId(UUID.randomUUID());
+        theirs.setTrackingNumber("AWB-THEIRS");
+        outForDelivery(theirs, RIDER);
+        when(shipmentRepository.findByCompanyIdAndShipmentNumber(COMPANY, "AWB-THEIRS")).thenReturn(Optional.empty());
+        when(shipmentRepository.findByCompanyIdAndTrackingNumber(COMPANY, "AWB-THEIRS")).thenReturn(Optional.of(theirs));
+        when(shipmentRepository.findByCompanyIdAndShipmentNumber(COMPANY, "AWB2607300000001")).thenReturn(Optional.empty());
+        when(shipmentRepository.findByCompanyIdAndTrackingNumber(COMPANY, "AWB2607300000001")).thenReturn(Optional.of(mine));
+
+        Class<com.courier.shared.exception.ResourceNotFoundException> notFound =
+                com.courier.shared.exception.ResourceNotFoundException.class;
+        UUID id = theirs.getId();
+        assertThatThrownBy(() -> service.getById(id)).isInstanceOf(notFound);
+        assertThatThrownBy(() -> service.getByTrackingNumber("AWB-THEIRS")).isInstanceOf(notFound);
+        assertThatThrownBy(() -> service.getHistory(id)).isInstanceOf(notFound);
+        assertThatThrownBy(() -> service.getCharges(id)).isInstanceOf(notFound);
+        assertThatThrownBy(() -> service.timeline(id)).isInstanceOf(notFound);
+        assertThatThrownBy(() -> service.getDeliveryAssignment(id)).isInstanceOf(notFound);
+        assertThatThrownBy(() -> service.getItems(id)).isInstanceOf(notFound);
+        assertThatThrownBy(() -> service.getDocuments(id)).isInstanceOf(notFound);
+        assertThatThrownBy(() -> service.getAssets(id)).isInstanceOf(notFound);
+        assertThatThrownBy(() -> service.getEwayBill(id)).isInstanceOf(notFound);
+
+        assertThat(service.getById(mine.getId())).isSameAs(mine);
+        assertThat(service.getByTrackingNumber("AWB2607300000001")).isSameAs(mine);
+        assertThat(service.getHistory(mine.getId())).isEmpty();
+        assertThat(service.timeline(mine.getId())).isNotEmpty();
+        assertThat(service.getDeliveryAssignment(mine.getId()).getDeliveryUserId()).isEqualTo(CALLER);
+        assertThat(service.getItems(mine.getId())).isEmpty();
+        assertThat(service.getDocuments(mine.getId())).isEmpty();
+        assertThat(service.getAssets(mine.getId())).isEmpty();
+    }
+
+    @Test
+    @DisplayName("officeReadsAnyShipmentUnchanged")
+    void officeReadsAnyShipmentUnchanged() {
+        signedIn(Roles.OPERATOR);
+        Shipment theirs = existingShipment(ShipmentStatus.OUT_FOR_DELIVERY);
+        outForDelivery(theirs, RIDER);
+        assertThat(service.getById(theirs.getId())).isSameAs(theirs);
+        assertThat(service.getDeliveryAssignment(theirs.getId()).getDeliveryUserId()).isEqualTo(RIDER);
     }
 
     @Test

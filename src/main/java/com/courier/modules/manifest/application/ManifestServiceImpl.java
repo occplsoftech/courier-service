@@ -178,7 +178,13 @@ public class ManifestServiceImpl implements ManifestService {
     @Transactional(readOnly = true)
     @PreAuthorize("hasAuthority('MANIFEST_READ')")
     public Manifest getById(UUID id) {
-        return loadOrThrow(id, requireCompany());
+        Manifest manifest = loadOrThrow(id, requireCompany());
+        // A delivery person reads only the THCs they drive (as /me/thc lists them); any other is "not found".
+        AuthenticatedUser caller = SecurityUtils.requireCurrentUser();
+        if (caller.hasRole(Roles.DELIVERY_PERSON) && !caller.userId().equals(manifest.getDriverUserId())) {
+            throw new ResourceNotFoundException(ENTITY, id);
+        }
+        return manifest;
     }
 
     @Override

@@ -185,6 +185,20 @@ class CustomerServiceImplTest {
     }
 
     @Test
+    @DisplayName("deliveryPersonCannotReadCustomers: search and getById are office reads")
+    void deliveryPersonCannotReadCustomers() {
+        signedIn(Roles.DELIVERY_PERSON);
+        UUID id = UUID.randomUUID();
+        when(repository.findByIdWithinCompany(id, COMPANY)).thenReturn(Optional.of(existing("CUST1", "9876500000")));
+
+        assertThatThrownBy(() -> service.getById(id)).isInstanceOf(com.courier.shared.exception.ForbiddenException.class);
+        assertThatThrownBy(() -> service.search(null, org.springframework.data.domain.Pageable.unpaged()))
+                .isInstanceOf(com.courier.shared.exception.ForbiddenException.class);
+        verify(repository, never()).findAll(any(org.springframework.data.jpa.domain.Specification.class),
+                any(org.springframework.data.domain.Pageable.class));
+    }
+
+    @Test
     @DisplayName("a stale version on update is refused")
     void staleVersionRejected() {
         Customer existing = existing("CUST1", "9876500000");

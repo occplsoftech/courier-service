@@ -158,9 +158,11 @@ public class PodVerificationServiceImpl implements PodVerificationService {
 
         // Capture metadata is informational: a clock mismatch is flagged, never blocking, and
         // coordinates are kept only when the app says location was actually available.
+        // More than 5 minutes off, or ahead of the server by any amount (a photo cannot be taken in the future).
         Instant capturedAt = command.capturedAt();
+        Instant now = clock.instant();
         boolean clockMismatch = capturedAt != null
-                && Duration.between(capturedAt, clock.instant()).abs().compareTo(CLOCK_TOLERANCE) > 0;
+                && (capturedAt.isAfter(now) || Duration.between(capturedAt, now).abs().compareTo(CLOCK_TOLERANCE) > 0);
         boolean keepLocation = !Boolean.FALSE.equals(command.locationAvailable());
 
         PodVerification verification = PodVerification.builder()
@@ -202,6 +204,8 @@ public class PodVerificationServiceImpl implements PodVerificationService {
     @PreAuthorize(READERS)
     public PodVerification getLatest(UUID shipmentId) {
         UUID companyId = requireCompany();
+        // A delivery person reads only their own shipments' POD (404 otherwise, as for the shipment itself).
+        shipmentService.requireOwnDelivery(shipmentId);
         // Confirms the shipment itself is within the caller's company before reading its
         // verification — 404s the same way a direct shipment lookup would.
         shipmentService.getById(shipmentId);

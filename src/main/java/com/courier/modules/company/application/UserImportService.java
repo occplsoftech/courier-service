@@ -260,7 +260,10 @@ public class UserImportService {
     static String roleCode(String userType) {
         String t = userType == null ? "" : userType.trim().toLowerCase(Locale.ROOT).replaceAll("[^a-z]", "");
         return switch (t) {
-            case "deliveryboy", "delivery", "deliveryperson", "rider" -> "DELIVERY_OPERATOR";
+            // A delivery boy / rider is a Delivery Person (own app login, own work only); a generic "delivery"
+            // sheet row stays the office Delivery Operator role.
+            case "deliveryboy", "deliveryperson", "rider" -> "DELIVERY_PERSON";
+            case "delivery" -> "DELIVERY_OPERATOR";
             case "staff", "booking", "operator" -> "BOOKING_OPERATOR";
             case "admin", "branchadmin", "manager", "branchmanager" -> "BRANCH_MANAGER";
             default -> null;
@@ -270,6 +273,7 @@ public class UserImportService {
     private static String roleLabel(String code) {
         if (code == null) return null;
         return switch (code) {
+            case "DELIVERY_PERSON" -> "Delivery Person";
             case "DELIVERY_OPERATOR" -> "Delivery Operator";
             case "BOOKING_OPERATOR" -> "Booking Operator";
             case "BRANCH_MANAGER" -> "Branch Manager";

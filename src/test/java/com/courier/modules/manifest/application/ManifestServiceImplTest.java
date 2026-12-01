@@ -15,6 +15,7 @@ import com.courier.modules.shipment.domain.ShipmentStatus;
 import com.courier.shared.audit.application.AuditService;
 import com.courier.shared.company.CompanyContext;
 import com.courier.shared.exception.BusinessRuleException;
+import com.courier.shared.exception.ResourceNotFoundException;
 import com.courier.shared.security.AuthenticatedUser;
 import com.courier.shared.security.Roles;
 import org.junit.jupiter.api.AfterEach;
@@ -103,6 +104,35 @@ class ManifestServiceImplTest {
         verify(manifestRepository).findByCompanyIdAndDriverUserIdAndStatusOrderByCreatedAtDesc(
                 COMPANY, CALLER, com.courier.modules.manifest.domain.ManifestStatus.DISPATCHED);
         verify(manifestRepository, never()).findAll(any(org.springframework.data.jpa.domain.Specification.class));
+    }
+
+    @Test
+    @DisplayName("deliveryPersonReadsOnlyManifestsTheyDrive: 404 for any other manifest")
+    void deliveryPersonReadsOnlyManifestsTheyDrive() {
+        AuthenticatedUser dp = new AuthenticatedUser(CALLER, COMPANY, "dp@test.com", Set.of(Roles.DELIVERY_PERSON), "jti");
+        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(dp, null, dp.authorities()));
+        Manifest mine = Manifest.builder().driverUserId(CALLER).build();
+        mine.setId(UUID.randomUUID());
+        Manifest other = Manifest.builder().driverUserId(UUID.randomUUID()).build();
+        other.setId(UUID.randomUUID());
+        Manifest noDriver = Manifest.builder().build();
+        noDriver.setId(UUID.randomUUID());
+        for (Manifest m : List.of(mine, other, noDriver)) {
+            when(manifestRepository.findByIdWithinCompany(m.getId(), COMPANY)).thenReturn(Optional.of(m));
+        }
+
+        assertThat(service.getById(mine.getId())).isSameAs(mine);
+        assertThatThrownBy(() -> service.getById(other.getId())).isInstanceOf(ResourceNotFoundException.class);
+        assertThatThrownBy(() -> service.getById(noDriver.getId())).isInstanceOf(ResourceNotFoundException.class);
+    }
+
+    @Test
+    @DisplayName("officeReadsAnyManifestUnchanged")
+    void officeReadsAnyManifestUnchanged() {
+        Manifest other = Manifest.builder().driverUserId(UUID.randomUUID()).build();
+        other.setId(UUID.randomUUID());
+        when(manifestRepository.findByIdWithinCompany(other.getId(), COMPANY)).thenReturn(Optional.of(other));
+        assertThat(service.getById(other.getId())).isSameAs(other);
     }
 
     @Test
