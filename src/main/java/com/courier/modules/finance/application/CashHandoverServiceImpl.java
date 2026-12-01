@@ -2,6 +2,9 @@ package com.courier.modules.finance.application;
 
 import com.courier.modules.finance.application.event.CashHandoverEvent;
 import com.courier.modules.finance.domain.CashHandover;
+import com.courier.modules.finance.domain.CashHandoverMode;
+import com.courier.modules.finance.domain.ExpenseCategory;
+import com.courier.modules.finance.domain.CashHandoverKind;
 import com.courier.modules.finance.domain.CashHandoverRepository;
 import com.courier.modules.finance.domain.Wallet;
 import com.courier.modules.shipment.application.storage.FileStoragePort;
@@ -104,24 +107,38 @@ public class CashHandoverServiceImpl implements CashHandoverService {
         if (amount.compareTo(MAX_AMOUNT) > 0 || amount.stripTrailingZeros().scale() > 2) {
             throw new BusinessRuleException("Enter a valid amount in rupees and paise.");
         }
-        if (command.mode() == null) {
+        boolean expense = command.kind() == CashHandoverKind.EXPENSE;
+        // An expense is cash spent from the cash in hand: its mode is always CASH.
+        CashHandoverMode mode = expense ? CashHandoverMode.CASH : command.mode();
+        if (mode == null) {
             throw new BusinessRuleException("Choose how the cash is handed over.");
         }
+        if (expense && command.category() == null) {
+            throw new BusinessRuleException("Choose what the money was spent on.");
+        }
+        if (expense && command.category() == ExpenseCategory.OTHER && trimToNull(command.remarks(), 500) == null) {
+            throw new BusinessRuleException("Write what the money was spent on.");
+        }
         String proof = trimToNull(command.proofImageUrl(), 500);
-        if (proof == null || !(proof.startsWith("https://") || proof.startsWith("http://"))) {
+        if (proof != null && !(proof.startsWith("https://") || proof.startsWith("http://"))) {
+            throw new BusinessRuleException("Upload the image again.");
+        }
+        if (proof == null && !expense) {
             throw new BusinessRuleException("Upload a proof image (deposit slip, UPI screenshot or photo of the cash).");
         }
         LocalDate today = LocalDate.now(clock.withZone(IST));
         LocalDate day = command.handoverDate() == null ? today : command.handoverDate();
         if (day.isAfter(today)) {
-            throw new BusinessRuleException("The handover date cannot be in the future.");
+            throw new BusinessRuleException(expense ? "The expense date cannot be in the future." : "The handover date cannot be in the future.");
         }
 
         CashHandover saved = repository.save(CashHandover.builder()
                 .branchId(branchId)
                 .userId(caller.userId())
                 .amount(amount.setScale(Wallet.MONEY_SCALE))
-                .mode(command.mode())
+                .kind(expense ? CashHandoverKind.EXPENSE : CashHandoverKind.HANDOVER)
+                .expenseCategory(expense ? command.category() : null)
+                .mode(mode)
                 .reference(trimToNull(command.reference(), 100))
                 .remarks(trimToNull(command.remarks(), 500))
                 .handoverDate(day)
@@ -134,7 +151,9 @@ public class CashHandoverServiceImpl implements CashHandoverService {
         Map<String, Object> details = new LinkedHashMap<>();
         details.put("branchId", branchId.toString());
         details.put("amount", amount.toPlainString());
-        details.put("mode", command.mode().name());
+        details.put("mode", mode.name());
+        details.put("kind", expense ? "EXPENSE" : "HANDOVER");
+        if (expense) details.put("category", command.category().name());
         details.put("handoverDate", day.toString());
         auditService.record(AuditAction.CASH_HANDOVER_SUBMITTED, ENTITY, saved.getId(), details);
         publish(saved, caller.userId(), null);
@@ -228,6 +247,10 @@ public class CashHandoverServiceImpl implements CashHandoverService {
             throw new AccessDeniedException("Only a branch manager, the accounts desk or a company admin approves cash handovers.");
         }
         CashHandover handover = inScope(handoverId, companyId, caller);
+        // An expense is approved by a company admin or the accounts desk (owner, 2026-12-01), not a branch manager.
+        if (handover.isExpense() && !scope.canApproveExpense(caller)) {
+            throw new AccessDeniedException("Only a company admin or the accounts desk approves expenses.");
+        }
         if (handover.getUserId().equals(caller.userId())) {
             throw new BusinessRuleException("You cannot approve or reject your own handover; someone else must receive your cash.");
         }
@@ -245,7 +268,8 @@ public class CashHandoverServiceImpl implements CashHandoverService {
     /** Notifications go out after commit — see {@link CashHandoverEvent}. */
     private void publish(CashHandover h, UUID actor, String note) {
         events.publishEvent(new CashHandoverEvent(scope.requireCompany(), h.getId(), h.getBranchId(), h.getUserId(), actor,
-                h.getStatus(), h.getAmount(), h.getMode(), h.getHandoverDate(), note));
+                h.getStatus(), h.getAmount(), h.getMode(), h.getHandoverDate(), note,
+                h.isExpense() && h.getExpenseCategory() != null ? h.getExpenseCategory().label() : null));
     }
 
     private void audit(AuditAction action, CashHandover h, String note) {

@@ -40,6 +40,8 @@ public class CashHandoverNotificationListener {
 
     static final Set<String> BRANCH_APPROVERS = Set.of(Roles.BRANCH_MANAGER, DefaultRoleCatalog.ACCOUNTS);
     static final Set<String> COMPANY_APPROVERS = Set.of(Roles.COMPANY_ADMIN);
+    /** Expenses (V206) are approved by the accounts desk or a company admin, not a branch manager. */
+    static final Set<String> EXPENSE_BRANCH_APPROVERS = Set.of(DefaultRoleCatalog.ACCOUNTS);
     private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH);
     private static final int MAX_MESSAGE = 500;
 
@@ -60,6 +62,10 @@ public class CashHandoverNotificationListener {
         String amount = rupees(e.amount());
         String day = e.handoverDate() == null ? "" : e.handoverDate().format(DAY);
         String actor = name(e.actor(), e.companyId());
+        if (e.expense()) {
+            sendExpense(e, amount, day, actor);
+            return;
+        }
         switch (e.status()) {
             case PENDING -> {
                 String message = "%s handed over %s (%s, %s). Check the proof and approve or reject it."
@@ -84,9 +90,36 @@ public class CashHandoverNotificationListener {
         }
     }
 
-    /** The branch's managers and accounts desk, else the company admins; never the one who submitted it. */
+    private void sendExpense(CashHandoverEvent e, String amount, String day, String actor) {
+        String what = e.expenseCategory();
+        switch (e.status()) {
+            case PENDING -> {
+                String message = "%s spent %s from cash in hand on %s (%s). Check it and approve or reject the expense."
+                        .formatted(actor, amount, what, day);
+                for (UUID recipient : approvers(e)) {
+                    notifications.notify(recipient, NotificationType.CASH_HANDOVER_SUBMITTED,
+                            "Expense to approve", clip(message), null);
+                }
+            }
+            case APPROVED -> notifications.notify(e.userId(), NotificationType.CASH_HANDOVER_APPROVED, "Expense approved",
+                    clip("%s approved your %s expense on %s (%s).%s".formatted(actor, amount, what, day,
+                            e.note() == null ? "" : " Note: " + e.note())), null);
+            case REJECTED -> notifications.notify(e.userId(), NotificationType.CASH_HANDOVER_REJECTED, "Expense rejected",
+                    clip("%s rejected your %s expense on %s (%s): %s. It still counts as cash you hold."
+                            .formatted(actor, amount, what, day, e.note())), null);
+            case VOIDED -> notifications.notify(e.userId(), NotificationType.CASH_HANDOVER_VOIDED, "Expense voided",
+                    clip("%s voided your approved %s expense on %s (%s): %s. It counts as cash you hold again."
+                            .formatted(actor, amount, what, day, e.note())), null);
+        }
+    }
+
+    /**
+     * The branch's managers and accounts desk (for an expense: the accounts desk only), else the company admins; never
+     * the one who submitted it.
+     */
     List<UUID> approvers(CashHandoverEvent e) {
-        List<UUID> branch = directory.usersWithAnyRole(e.companyId(), e.branchId(), BRANCH_APPROVERS).stream()
+        List<UUID> branch = directory.usersWithAnyRole(e.companyId(), e.branchId(),
+                        e.expense() ? EXPENSE_BRANCH_APPROVERS : BRANCH_APPROVERS).stream()
                 .filter(u -> !u.equals(e.userId())).distinct().toList();
         if (!branch.isEmpty()) {
             return branch;
