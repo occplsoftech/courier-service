@@ -148,26 +148,17 @@ public class FreightCalculationServiceImpl implements FreightCalculationService 
         List<String> origins = tariff == null || tariff.serviceTypeId() == null || tariff.packageTypeId() == null ? List.of()
                 : businessCustomerId != null ? customerOrigins
                 : branchLookup.findPostalCode(branch.branchId(), companyId).map(List::of).orElse(List.of());
-        BusinessRuleException firstRefusal = null;
+        // The next origin is tried only when no card applies at this one. A card that applies but has no rate for this
+        // lane is the answer (its refusal says why): a credit client is never priced from another city's cash card.
         for (String originPincode : origins) {
-            FreightCalculationResult tariffPriced;
-            try {
-                tariffPriced = zoneTariff.price(originPincode, coverage.pincodeCode(),
-                                tariff.serviceTypeId(), tariff.packageTypeId(), chargeableWeight, tariff.pieces(), declaredValue,
-                                tariff.bookingDate(), businessCustomerId)
-                        .map(p -> fromTariff(p, branch, coverage, chargeableWeight))
-                        .orElse(null);
-            } catch (BusinessRuleException e) {
-                // A card applies from here but cannot price this lane: try the next origin, else say why.
-                if (firstRefusal == null) firstRefusal = e;
-                continue;
-            }
+            FreightCalculationResult tariffPriced = zoneTariff.price(originPincode, coverage.pincodeCode(),
+                            tariff.serviceTypeId(), tariff.packageTypeId(), chargeableWeight, tariff.pieces(), declaredValue,
+                            tariff.bookingDate(), businessCustomerId)
+                    .map(p -> fromTariff(p, branch, coverage, chargeableWeight))
+                    .orElse(null);
             if (tariffPriced != null) {
                 return tariffPriced.withTatHours(tatHours);
             }
-        }
-        if (firstRefusal != null) {
-            throw firstRefusal;
         }
 
         DistrictLevelFreight freight = repository

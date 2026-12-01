@@ -103,7 +103,8 @@ public class TariffQuoteServiceImpl implements TariffQuoteService {
     }
 
     @Override
-    @Transactional(readOnly = true)
+    // A refusal here is an answer, not a failure: it must not mark the caller's transaction rollback-only.
+    @Transactional(readOnly = true, noRollbackFor = BusinessRuleException.class)
     @PreAuthorize("isAuthenticated()")
     public Optional<Quote> quoteIfApplies(QuoteInput in) {
         requireTypes(in);
