@@ -117,7 +117,8 @@ public class CustomerServiceImpl implements CustomerService {
     @PreAuthorize(WRITERS)
     public Customer findOrCreateForBooking(String fullName, String mobile) {
         String trimmedMobile = trimOrNull(mobile);
-        if (trimmedMobile == null || trimmedMobile.isBlank()) {
+        // No number, or the "no number" placeholder (e.g. a credit client's): no customer is found or created from it.
+        if (trimmedMobile == null || trimmedMobile.isBlank() || Customer.isPlaceholderMobile(trimmedMobile)) {
             return null;
         }
         UUID companyId = requireCompany();

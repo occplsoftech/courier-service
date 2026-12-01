@@ -293,6 +293,28 @@ class CustomerServiceImplTest {
         verify(repository, never()).save(any());
     }
 
+    @Test
+    @DisplayName("findOrCreateForBooking ignores the 9999999999 placeholder: no lookup (98 customers share it), nothing created")
+    void findOrCreatePlaceholderMobileNoOp() {
+        assertThat(service.findOrCreateForBooking("Adinath Agro", "9999999999")).isNull();
+        verify(repository, never()).findByCompanyIdAndMobile(any(), any());
+        verify(repository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("the mobile lookup never matches the placeholder, and takes the oldest when a number is on two customers")
+    void mobileLookupSafeForSharedNumbers() {
+        com.courier.modules.customer.domain.CustomerRepository repo = org.mockito.Mockito.mock(com.courier.modules.customer.domain.CustomerRepository.class);
+        when(repo.findByCompanyIdAndMobile(any(), any())).thenCallRealMethod();
+        Customer older = existing("OLD", "9876511111");
+        Customer newer = existing("NEW", "9876511111");
+        when(repo.findAllByCompanyIdAndMobile(COMPANY, "9876511111")).thenReturn(java.util.List.of(older, newer));
+
+        assertThat(repo.findByCompanyIdAndMobile(COMPANY, "9999999999")).isEmpty();
+        assertThat(repo.findByCompanyIdAndMobile(COMPANY, "9876511111")).contains(older);
+        verify(repo, never()).findAllByCompanyIdAndMobile(COMPANY, "9999999999");
+    }
+
     // ---------------------------------------------------------------- helpers
 
     private void signedIn(String role) {
