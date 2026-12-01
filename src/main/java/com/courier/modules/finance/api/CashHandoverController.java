@@ -71,7 +71,8 @@ public class CashHandoverController {
                     + "company admin approves or rejects it after viewing the proof.")
     public ResponseEntity<ApiResponse<CashHandoverResponse>> submit(@Valid @RequestBody SubmitCashHandoverRequest body) {
         CashHandover saved = service.submit(new CashHandoverService.SubmitCommand(body.branchId(), body.amount(),
-                body.mode(), body.reference(), body.remarks(), body.handoverDate(), body.proofImageUrl()));
+                body.mode(), body.reference(), body.remarks(), body.handoverDate(), body.proofImageUrl(),
+                body.kind() == null ? com.courier.modules.finance.domain.CashHandoverKind.HANDOVER : body.kind(), body.category()));
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(ApiResponse.success(toResponse(saved, new HashMap<>()), "Sent for approval"));
     }
@@ -129,6 +130,8 @@ public class CashHandoverController {
                 h.getAmount(), h.getMode().name(), h.getReference(), h.getRemarks(), h.getHandoverDate(),
                 h.getProofImageUrl(), h.getSubmittedAt(), h.getStatus().name(),
                 h.getDecidedBy(), name.apply(h.getDecidedBy()), h.getDecidedAt(), h.getDecisionRemarks(),
-                h.getVoidedBy(), name.apply(h.getVoidedBy()), h.getVoidedAt(), h.getVoidReason());
+                h.getVoidedBy(), name.apply(h.getVoidedBy()), h.getVoidedAt(), h.getVoidReason(),
+                h.getKind().name(), h.getExpenseCategory() == null ? null : h.getExpenseCategory().name(),
+                h.getExpenseCategory() == null ? null : h.getExpenseCategory().label());
     }
 }

@@ -13,6 +13,8 @@ import com.courier.modules.finance.domain.BranchUserActivityPort.Delivery;
 import com.courier.modules.finance.domain.BranchUserActivityPort.PaymentKind;
 import com.courier.modules.finance.domain.BranchUserActivityPort.ShipmentOwners;
 import com.courier.modules.finance.domain.CashHandover;
+import com.courier.modules.finance.domain.ExpenseCategory;
+import com.courier.modules.finance.domain.CashHandoverKind;
 import com.courier.modules.finance.domain.CashHandoverMode;
 import com.courier.modules.finance.domain.CashHandoverRepository;
 import com.courier.modules.finance.domain.ReferenceType;
@@ -60,6 +62,8 @@ import static org.mockito.Mockito.when;
 @ExtendWith(MockitoExtension.class)
 @MockitoSettings(strictness = Strictness.LENIENT)
 class UserPerformanceServiceImplTest {
+
+    private static final UUID ACCOUNTS_USER = UUID.randomUUID();
 
     private static final UUID COMPANY = UUID.randomUUID();
     private static final UUID BRANCH = UUID.randomUUID();
@@ -132,6 +136,28 @@ class UserPerformanceServiceImplTest {
     void tearDown() {
         CompanyContext.clear();
         SecurityContextHolder.clearContext();
+    }
+
+    @Test
+    @DisplayName("an approved expense (cash spent for the branch) is shown apart from handovers and settles outstanding cash")
+    void expenses() {
+        CashHandover petrol = expense(RAVI, D28, "100", ExpenseCategory.PETROL);
+        petrol.approve(ACCOUNTS_USER, ist(D28, 20), null);
+        CashHandover tea = expense(RAVI, D28, "50", ExpenseCategory.REFRESHMENTS);
+        tea.approve(ACCOUNTS_USER, ist(D28, 20), null);
+        when(handovers.findForBranchBetween(COMPANY, BRANCH, LocalDate.of(2026, 11, 20), D28)).thenReturn(List.of(
+                approved(RAVI, D26, "600"), approved(RAVI, D28, "500"), petrol, tea, expense(SURESH, D28, "40", ExpenseCategory.STATIONERY)));
+        signedInAs(MANAGER, Roles.BRANCH_MANAGER);
+        Report r = service.report(null, D27, D28, null);
+
+        Row ravi = row(r, RAVI);
+        assertThat(ravi.handedOver()).as("expenses are not handovers").isEqualByComparingTo("500");
+        assertThat(ravi.expenses()).isEqualByComparingTo("150");
+        assertThat(ravi.closingOutstanding()).as("400 before, less 150 spent on petrol and tea").isEqualByComparingTo("250");
+        Row suresh = row(r, SURESH);
+        assertThat(suresh.expenses()).as("a pending expense is not counted yet").isEqualByComparingTo("0");
+        assertThat(suresh.awaitingApproval()).isEqualByComparingTo("40");
+        assertThat(r.total().expenses()).isEqualByComparingTo("150");
     }
 
     @Test
@@ -264,6 +290,12 @@ class UserPerformanceServiceImplTest {
         return CashHandover.builder().branchId(BRANCH).userId(user).amount(new BigDecimal(amount))
                 .mode(CashHandoverMode.CASH).handoverDate(day).proofImageUrl("https://files/p.jpg")
                 .submittedAt(ist(day, 19)).build();
+    }
+
+    private static CashHandover expense(UUID user, LocalDate day, String amount, ExpenseCategory category) {
+        return CashHandover.builder().branchId(BRANCH).userId(user).amount(new BigDecimal(amount))
+                .kind(CashHandoverKind.EXPENSE).expenseCategory(category)
+                .mode(CashHandoverMode.CASH).handoverDate(day).submittedAt(ist(day, 18)).build();
     }
 
     private static CashHandover approved(UUID user, LocalDate day, String amount) {

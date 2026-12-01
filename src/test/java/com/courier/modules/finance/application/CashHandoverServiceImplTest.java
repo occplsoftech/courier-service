@@ -3,6 +3,8 @@ package com.courier.modules.finance.application;
 import com.courier.modules.company.domain.DefaultRoleCatalog;
 import com.courier.modules.finance.domain.BranchDirectoryPort;
 import com.courier.modules.finance.domain.CashHandover;
+import com.courier.modules.finance.domain.ExpenseCategory;
+import com.courier.modules.finance.domain.CashHandoverKind;
 import com.courier.modules.finance.domain.CashHandoverMode;
 import com.courier.modules.finance.domain.CashHandoverRepository;
 import com.courier.modules.finance.domain.CashHandoverStatus;
@@ -111,6 +113,63 @@ class CashHandoverServiceImplTest {
     }
 
     // ------------------------------------------------------------------------------------------------ submit
+
+    private static CashHandoverService.SubmitCommand expense(String amount, ExpenseCategory category, String remarks, String proof) {
+        return new CashHandoverService.SubmitCommand(null, new BigDecimal(amount), null, null, remarks, null, proof,
+                CashHandoverKind.EXPENSE, category);
+    }
+
+    private CashHandover pendingExpenseFrom(UUID user) {
+        CashHandover h = CashHandover.builder().branchId(BRANCH).userId(user).amount(new BigDecimal("100"))
+                .kind(CashHandoverKind.EXPENSE).expenseCategory(ExpenseCategory.PETROL)
+                .mode(CashHandoverMode.CASH).handoverDate(TODAY).submittedAt(Instant.now(CLOCK)).build();
+        h.setCompanyId(COMPANY);
+        when(repository.findByIdWithinCompany(h.getId(), COMPANY)).thenReturn(Optional.of(h));
+        return h;
+    }
+
+    @Test
+    @DisplayName("an expense from cash in hand: a category, no bill needed, always CASH; it waits for approval")
+    void submitsExpense() {
+        signedInAs(MANAGER, Roles.BRANCH_MANAGER);
+        CashHandover h = service.submit(expense("100", ExpenseCategory.PETROL, null, null));
+
+        assertThat(h.isExpense()).isTrue();
+        assertThat(h.getExpenseCategory()).isEqualTo(ExpenseCategory.PETROL);
+        assertThat(h.getMode()).isEqualTo(CashHandoverMode.CASH);
+        assertThat(h.getProofImageUrl()).isNull();
+        assertThat(h.getStatus()).isEqualTo(CashHandoverStatus.PENDING);
+        ArgumentCaptor<CashHandoverEvent> sent = ArgumentCaptor.forClass(CashHandoverEvent.class);
+        verify(events).publishEvent(sent.capture());
+        assertThat(sent.getValue().expense()).isTrue();
+        assertThat(sent.getValue().expenseCategory()).isEqualTo("Petrol / Fuel");
+    }
+
+    @Test
+    @DisplayName("an expense needs a category, and Other needs a note; a handover still needs its proof")
+    void expenseRules() {
+        signedInAs(MANAGER, Roles.BRANCH_MANAGER);
+        assertThatThrownBy(() -> service.submit(expense("50", null, null, null)))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("spent on");
+        assertThatThrownBy(() -> service.submit(expense("50", ExpenseCategory.OTHER, " ", null)))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("Write what");
+        assertThat(service.submit(expense("50", ExpenseCategory.OTHER, "courier bags", null)).getRemarks()).isEqualTo("courier bags");
+        assertThatThrownBy(() -> service.submit(submit(null, "500", null, null)))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("proof");
+    }
+
+    @Test
+    @DisplayName("a branch manager cannot approve an expense; the accounts desk or a company admin can")
+    void expenseApprovers() {
+        CashHandover h = pendingExpenseFrom(RAVI);
+        signedInAs(MANAGER, Roles.BRANCH_MANAGER);
+        assertThatThrownBy(() -> service.approve(h.getId(), null)).isInstanceOf(AccessDeniedException.class);
+        signedInAs(ACCOUNTS, DefaultRoleCatalog.ACCOUNTS);
+        assertThat(service.approve(h.getId(), "ok").isApproved()).isTrue();
+
+        CashHandover own = pendingExpenseFrom(ACCOUNTS);
+        assertThatThrownBy(() -> service.approve(own.getId(), null)).isInstanceOf(BusinessRuleException.class);
+    }
 
     @Test
     @DisplayName("a delivery operator hands over their own cash with proof; it waits for approval")

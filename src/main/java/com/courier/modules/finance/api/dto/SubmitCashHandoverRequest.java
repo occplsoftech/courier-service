@@ -1,6 +1,8 @@
 package com.courier.modules.finance.api.dto;
 
+import com.courier.modules.finance.domain.CashHandoverKind;
 import com.courier.modules.finance.domain.CashHandoverMode;
+import com.courier.modules.finance.domain.ExpenseCategory;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;
@@ -23,12 +25,15 @@ public record SubmitCashHandoverRequest(
         @DecimalMax(value = "10000000.00", message = "must not exceed 10,000,000")
         @Digits(integer = 10, fraction = 2)
         @Schema(example = "12600.00") BigDecimal amount,
-        @NotNull @Schema(example = "CASH") CashHandoverMode mode,
+        @Schema(example = "CASH", description = "Required for a handover; an expense is always CASH") CashHandoverMode mode,
         @Size(max = 100) @Schema(description = "Deposit slip number or UPI UTR") String reference,
         @Size(max = 500) String remarks,
         @Schema(description = "Day the cash changed hands / was deposited (IST); today when omitted") LocalDate handoverDate,
-        @NotBlank(message = "Upload a proof image first")
         @Size(max = 500)
-        @Schema(description = "URL from POST .../cash-handovers/upload-proof") String proofImageUrl
+        @Schema(description = "URL from POST .../cash-handovers/upload-proof; required for a handover, optional for an expense")
+        String proofImageUrl,
+        @Schema(description = "HANDOVER (default) or EXPENSE: cash spent for the branch") CashHandoverKind kind,
+        @Schema(description = "EXPENSE only: PETROL, REFRESHMENTS, STATIONERY, LOCAL_CONVEYANCE, REPAIRS, UTILITIES, OTHER")
+        ExpenseCategory category
 ) {
 }

@@ -14,6 +14,8 @@ public record CashHandoverResponse(
         String proofImageUrl, Instant submittedAt,
         @Schema(description = "PENDING, APPROVED, REJECTED or VOIDED") String status,
         UUID decidedBy, String decidedByName, Instant decidedAt, String decisionRemarks,
-        UUID voidedBy, String voidedByName, Instant voidedAt, String voidReason
+        UUID voidedBy, String voidedByName, Instant voidedAt, String voidReason,
+        @Schema(description = "HANDOVER or EXPENSE") String kind,
+        @Schema(description = "EXPENSE only") String category, String categoryLabel
 ) {
 }
