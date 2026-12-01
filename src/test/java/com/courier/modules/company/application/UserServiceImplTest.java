@@ -475,6 +475,26 @@ class UserServiceImplTest {
     }
 
     @Test
+    @DisplayName("unlock all: clears the admin lock and the automatic lock of every locked user, and counts them")
+    @SuppressWarnings("unchecked")
+    void unlockAllLocked() {
+        User hard = existing("hard@x.com");
+        hard.lock();
+        User auto = existing("auto@x.com");
+        auto.setFailedLoginCount(5);
+        auto.setLockedUntil(java.time.Instant.now().plusSeconds(600));
+        when(userRepository.findAll(any(org.springframework.data.jpa.domain.Specification.class))).thenReturn(List.of(hard, auto));
+
+        assertThat(service.unlockAllLocked()).isEqualTo(2);
+
+        assertThat(hard.isSignInLocked()).isFalse();
+        assertThat(hard.getStatus()).isEqualTo(UserStatus.ACTIVE);
+        assertThat(auto.isSignInLocked()).isFalse();
+        assertThat(auto.getFailedLoginCount()).isZero();
+        org.mockito.Mockito.verify(userRepository, org.mockito.Mockito.times(2)).save(any(User.class));
+    }
+
+    @Test
     @DisplayName("activate on an already-active, unlocked user is a no-op")
     void activateIdempotent() {
         User user = existing("asha@legacy.test");

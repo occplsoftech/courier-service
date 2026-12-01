@@ -58,6 +58,9 @@ public interface UserService {
 
     User unlock(UUID id);
 
+    /** Unlocks every locked user of the caller's company (admin or automatic lock); returns how many. */
+    int unlockAllLocked();
+
     /** Admin reset: sets a new password without knowing the old one. */
     void resetPassword(UUID id, String newPassword, boolean mustChangeOnNextLogin);
 

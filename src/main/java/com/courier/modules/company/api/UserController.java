@@ -197,6 +197,15 @@ public class UserController {
                 "User locked");
     }
 
+    @PatchMapping("/unlock-locked")
+    @Operation(summary = "Unlock every locked user",
+            description = "`COMPANY_ADMIN`. Clears the admin lock and the automatic lock after wrong passwords for "
+                    + "every locked user of the company, and their failed-login counters. Returns how many.")
+    public ApiResponse<java.util.Map<String, Integer>> unlockAllLocked() {
+        int n = service.unlockAllLocked();
+        return ApiResponse.success(java.util.Map.of("unlocked", n), n == 1 ? "1 user unlocked" : n + " users unlocked");
+    }
+
     @PatchMapping("/{id}/unlock")
     @Operation(summary = "Unlock a user",
             description = "Clears the admin lock and resets the failed-login counter. Idempotent.")

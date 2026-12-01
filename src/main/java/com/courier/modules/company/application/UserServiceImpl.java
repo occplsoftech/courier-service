@@ -489,6 +489,22 @@ public class UserServiceImpl implements UserService {
         return saved;
     }
 
+    @Override
+    @Transactional
+    @PreAuthorize(WRITERS)
+    public int unlockAllLocked() {
+        UUID companyId = requireCompany();
+        UserCriteria lockedOnly = new UserCriteria(companyId, null, true, null, null, null, null, null, null, null, null, null);
+        List<User> locked = userRepository.findAll(UserSpecifications.matching(lockedOnly));
+        for (User user : locked) {
+            user.unlock();
+            User saved = userRepository.save(user);
+            audit(AuditAction.USER_UNLOCKED, saved, Map.of("email", saved.getEmail(), "bulk", true));
+            eventPublisher.publishEvent(new UserEvent.UserUnlocked(saved.getId(), companyId, Instant.now()));
+        }
+        return locked.size();
+    }
+
     // ---------------------------------------------------------------- passwords
 
     @Override
