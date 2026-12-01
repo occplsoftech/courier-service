@@ -40,7 +40,6 @@ class MyWorkControllerTest {
             mock(com.courier.modules.shipment.domain.UserLookupPort.class),
             mock(com.courier.modules.shipment.application.storage.SignedLinks.class));
     private final ManifestMapper manifestMapper = mock(ManifestMapper.class);
-    private final com.courier.modules.manifest.domain.ManifestShipmentAggregate emptyAgg = ManifestShipmentAggregate.EMPTY;
     private MyWorkController controller;
 
     @BeforeEach
@@ -58,14 +57,32 @@ class MyWorkControllerTest {
     }
 
     private static ShipmentService.DrsSummary run(UUID user, String no) {
-        return new ShipmentService.DrsSummary(user, BRANCH, LocalDate.of(2026, 12, 1), no, 3, 1, 2, null);
+        return run(user, no, LocalDate.of(2026, 12, 1));
+    }
+
+    private static ShipmentService.DrsSummary run(UUID user, String no, LocalDate runDate) {
+        return new ShipmentService.DrsSummary(user, BRANCH, runDate, no, 3, 1, 2, null);
+    }
+
+    @Test
+    @DisplayName("meDrsIncludesPreviousUtcDayNewestFirst")
+    void meDrsIncludesPreviousUtcDayNewestFirst() {
+        LocalDate d = LocalDate.of(2026, 12, 1);
+        // listDrs is asked for d-1..d only, so a d-2 run never comes back; the mock honours that contract.
+        when(shipmentService.listDrs(d.minusDays(1), d, null)).thenReturn(List.of(
+                run(ME, "DRS-PREV", d.minusDays(1)), run(ME, "DRS-TODAY", d), run(OTHER, "DRS-X", d)));
+
+        var out = controller.myDrs(d).data();
+
+        verify(shipmentService).listDrs(d.minusDays(1), d, null);
+        assertThat(out).extracting("drsNumber").containsExactly("DRS-TODAY", "DRS-PREV");
     }
 
     @Test
     @DisplayName("meDrsReturnsOnlyCallersRuns")
     void meDrsReturnsOnlyCallersRuns() {
         LocalDate d = LocalDate.of(2026, 12, 1);
-        when(shipmentService.listDrs(d, d, null)).thenReturn(List.of(run(ME, "DRS1"), run(OTHER, "DRS2")));
+        when(shipmentService.listDrs(d.minusDays(1), d, null)).thenReturn(List.of(run(ME, "DRS1"), run(OTHER, "DRS2")));
 
         var out = controller.myDrs(d).data();
 
@@ -79,11 +96,11 @@ class MyWorkControllerTest {
         // 2026-12-01 20:00Z is already 2026-12-02 01:30 in India.
         controller.setClock(Clock.fixed(Instant.parse("2026-12-01T20:00:00Z"), ZoneId.of("UTC")));
         LocalDate expected = LocalDate.of(2026, 12, 2);
-        when(shipmentService.listDrs(expected, expected, null)).thenReturn(List.of(run(ME, "DRS9")));
+        when(shipmentService.listDrs(expected.minusDays(1), expected, null)).thenReturn(List.of(run(ME, "DRS9")));
 
         var out = controller.myDrs(null).data();
 
-        verify(shipmentService).listDrs(expected, expected, null);
+        verify(shipmentService).listDrs(expected.minusDays(1), expected, null);
         assertThat(out).hasSize(1);
     }
 
@@ -92,7 +109,7 @@ class MyWorkControllerTest {
     void meThcReturnsDispatchedWhereDriver() {
         Manifest m = new Manifest();
         m.setId(UUID.randomUUID());
-        when(manifestService.findDispatchedByDriver(ME)).thenReturn(List.of(m));
+        when(manifestService.findDispatchedForCurrentDriver()).thenReturn(List.of(m));
         var resp = mock(com.courier.modules.manifest.api.dto.ManifestResponse.class);
         when(manifestMapper.toResponse(any(Manifest.class), any(ManifestShipmentAggregate.class))).thenReturn(resp);
         when(shipmentService.findByManifestIds(List.of(m.getId()))).thenReturn(List.of());
@@ -100,6 +117,6 @@ class MyWorkControllerTest {
         var out = controller.myThc().data();
 
         assertThat(out).containsExactly(resp);
-        verify(manifestService).findDispatchedByDriver(ME);
+        verify(manifestService).findDispatchedForCurrentDriver();
     }
 }

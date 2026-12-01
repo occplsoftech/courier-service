@@ -93,6 +93,19 @@ class ManifestServiceImplTest {
     }
 
     @Test
+    @DisplayName("findDispatchedForCurrentDriver asks only for (company, caller, DISPATCHED) and returns just that result")
+    void findDispatchedForCurrentDriverBindsCaller() {
+        Manifest mine = new Manifest();
+        when(manifestRepository.findByCompanyIdAndDriverUserIdAndStatusOrderByCreatedAtDesc(
+                COMPANY, CALLER, com.courier.modules.manifest.domain.ManifestStatus.DISPATCHED)).thenReturn(List.of(mine));
+
+        assertThat(service.findDispatchedForCurrentDriver()).containsExactly(mine);
+        verify(manifestRepository).findByCompanyIdAndDriverUserIdAndStatusOrderByCreatedAtDesc(
+                COMPANY, CALLER, com.courier.modules.manifest.domain.ManifestStatus.DISPATCHED);
+        verify(manifestRepository, never()).findAll(any(org.springframework.data.jpa.domain.Specification.class));
+    }
+
+    @Test
     @DisplayName("create attaches every shipment id, one call per id, through the shipment module's own seam")
     void createAttachesEveryShipment() {
         UUID s1 = UUID.randomUUID();

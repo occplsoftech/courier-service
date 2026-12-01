@@ -59,13 +59,16 @@ public class MyWorkController {
     @GetMapping("/drs")
     @PreAuthorize("hasAuthority('DELIVERY_READ')")
     @Operation(summary = "My DRS runs for a day",
-            description = "The caller's own runs on `date` (defaults to today, Asia/Kolkata).")
+            description = "The caller's own runs for `date` (defaults to today, Asia/Kolkata). Runs are bucketed by UTC day, "
+                    + "so this returns runs whose runDate is `date` or the day before (an early-morning IST run is stamped "
+                    + "with the previous UTC day), newest runDate first. Pass a run's runDate as-is to /shipment-movement/drs/detail.")
     public ApiResponse<List<DrsSummaryResponse>> myDrs(
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date) {
         LocalDate day = date != null ? date : LocalDate.now(clock.withZone(INDIA));
         UUID me = SecurityUtils.requireCurrentUser().userId();
-        return ApiResponse.success(shipmentService.listDrs(day, day, null).stream()
+        return ApiResponse.success(shipmentService.listDrs(day.minusDays(1), day, null).stream()
                 .filter(r -> me.equals(r.deliveryUserId()))
+                .sorted(java.util.Comparator.comparing(ShipmentService.DrsSummary::runDate).reversed())
                 .map(shipmentMapper::toResponse).toList());
     }
 
@@ -74,7 +77,7 @@ public class MyWorkController {
     @Operation(summary = "My dispatched THCs",
             description = "Dispatched manifests whose driver is the caller; same item shape as GET /api/v1/manifests.")
     public ApiResponse<List<ManifestResponse>> myThc() {
-        List<Manifest> manifests = manifestService.findDispatchedByDriver(SecurityUtils.requireCurrentUser().userId());
+        List<Manifest> manifests = manifestService.findDispatchedForCurrentDriver();
         List<UUID> ids = manifests.stream().map(Manifest::getId).toList();
         Map<UUID, ManifestShipmentAggregate> aggregates = shipmentService.findByManifestIds(ids).stream()
                 .collect(Collectors.groupingBy(Shipment::getManifestId,

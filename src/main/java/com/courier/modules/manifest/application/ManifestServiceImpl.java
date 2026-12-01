@@ -191,9 +191,9 @@ public class ManifestServiceImpl implements ManifestService {
     @Override
     @Transactional(readOnly = true)
     @PreAuthorize("hasAuthority('MANIFEST_READ')")
-    public List<Manifest> findDispatchedByDriver(UUID driverUserId) {
+    public List<Manifest> findDispatchedForCurrentDriver() {
         return manifestRepository.findByCompanyIdAndDriverUserIdAndStatusOrderByCreatedAtDesc(
-                requireCompany(), driverUserId, ManifestStatus.DISPATCHED);
+                requireCompany(), SecurityUtils.requireCurrentUser().userId(), ManifestStatus.DISPATCHED);
     }
 
     /** A branch-bound caller (not a company/platform admin) only sees manifests their own

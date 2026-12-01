@@ -73,6 +73,9 @@ public class DeliveryUpdationService {
     @Transactional(readOnly = true)
     @PreAuthorize("isAuthenticated()")
     public Page<Row> list(Tab tab, String search, UUID branchId, int page, int size) {
+        if (SecurityUtils.requireCurrentUser().hasRole(Roles.DELIVERY_PERSON)) {
+            throw new com.courier.shared.exception.ForbiddenException("Delivery people only see their own runs.");
+        }
         UUID companyId = CompanyContext.getCompanyId().orElseThrow(() -> new BusinessRuleException(
                 "No company is bound to this request."));
         UUID branch = scopeBranch(branchId, companyId);

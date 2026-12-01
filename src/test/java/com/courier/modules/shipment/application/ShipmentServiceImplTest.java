@@ -294,6 +294,13 @@ class ShipmentServiceImplTest {
     }
 
     @Test
+    @DisplayName("deliveryPersonOpenReturnsIsForbidden")
+    void deliveryPersonOpenReturnsIsForbidden() {
+        signedIn(Roles.DELIVERY_PERSON);
+        assertThatThrownBy(() -> service.openReturns()).isInstanceOf(com.courier.shared.exception.ForbiddenException.class);
+    }
+
+    @Test
     @DisplayName("branchManagerListDrsUnchanged: still branch-wide, every user's runs")
     void branchManagerListDrsUnchanged() {
         signedIn(Roles.BRANCH_MANAGER);

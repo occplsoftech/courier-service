@@ -85,6 +85,7 @@ import com.courier.shared.domain.TimeOrderedUuid;
 import com.courier.shared.exception.BusinessRuleException;
 import com.courier.shared.exception.ErrorCode;
 import com.courier.shared.exception.ResourceNotFoundException;
+import com.courier.shared.security.AuthenticatedUser;
 import com.courier.shared.security.Roles;
 import com.courier.shared.security.SecurityUtils;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -2438,6 +2439,9 @@ public class ShipmentServiceImpl implements ShipmentService {
     @Transactional(readOnly = true)
     @PreAuthorize(READERS)
     public List<Shipment> openReturns() {
+        if (SecurityUtils.requireCurrentUser().hasRole(Roles.DELIVERY_PERSON)) {
+            throw new com.courier.shared.exception.ForbiddenException("Delivery people only see their own work.");
+        }
         UUID companyId = requireCompany();
         List<Shipment> open = shipmentRepository.findOpenReturns(companyId);
         com.courier.shared.security.AuthenticatedUser caller = SecurityUtils.requireCurrentUser();
@@ -3045,7 +3049,7 @@ public class ShipmentServiceImpl implements ShipmentService {
 
     /** The caller's user id when they are a delivery person (own work only), else null. */
     private static UUID deliveryPersonId() {
-        com.courier.shared.security.AuthenticatedUser caller = SecurityUtils.requireCurrentUser();
+        AuthenticatedUser caller = SecurityUtils.requireCurrentUser();
         return caller.hasRole(Roles.DELIVERY_PERSON) ? caller.userId() : null;
     }
 

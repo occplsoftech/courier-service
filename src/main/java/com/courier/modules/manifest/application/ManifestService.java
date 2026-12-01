@@ -33,8 +33,8 @@ public interface ManifestService {
 
     Page<Manifest> search(ManifestCriteria criteria, Pageable pageable);
 
-    /** The {@code DISPATCHED} manifests whose driver is {@code driverUserId} (a delivery person's own THCs), newest first. */
-    List<Manifest> findDispatchedByDriver(UUID driverUserId);
+    /** The {@code DISPATCHED} manifests whose driver is the signed-in caller (a delivery person's own THCs), newest first. */
+    List<Manifest> findDispatchedForCurrentDriver();
 
     /**
      * Unpaged shipment-count/weight/package totals over every manifest matching
