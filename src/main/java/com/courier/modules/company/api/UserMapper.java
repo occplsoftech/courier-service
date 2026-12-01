@@ -66,7 +66,7 @@ public class UserMapper {
                 user.getGender(), user.getDateOfBirth(), user.getDesignation(), user.getDepartment(),
                 user.getDepartmentId(), user.getJoiningDate(), user.getReportingManagerId(),
                 user.getBranchId(), user.getHubId(), user.getProfileImage(),
-                user.getStatus(), user.isLocked(), user.getLastLogin(), user.getFailedLoginCount(),
+                user.getStatus(), user.isSignInLocked(), user.getLastLogin(), user.getFailedLoginCount(),
                 user.getRemarks(),
                 roleCodes == null ? List.of() : roleCodes.stream().sorted().toList(),
                 user.getCreatedBy(),
@@ -85,6 +85,6 @@ public class UserMapper {
                 user.effectiveDisplayName(), user.getEmail(), user.getUsername(), user.getMobile(),
                 user.getDesignation(), user.getDepartment(), user.getDepartmentId(),
                 user.getBranchId(), user.getHubId(),
-                user.getStatus(), user.isLocked(), roleCount, user.getCreatedAt(), user.getVersion());
+                user.getStatus(), user.isSignInLocked(), roleCount, user.getCreatedAt(), user.getVersion());
     }
 }

@@ -199,6 +199,10 @@ public class User extends CompanyOwnedEntity {
     @Column(name = "last_login_at", insertable = false, updatable = false)
     private Instant lastLogin;
 
+    /** Shares auth's {@code locked_until} column: the automatic lock after repeated wrong passwords. */
+    @Column(name = "locked_until")
+    private Instant lockedUntil;
+
     /** Shares auth's {@code failed_attempts} column. */
     @Column(name = "failed_attempts", nullable = false)
     @Builder.Default
@@ -264,9 +268,15 @@ public class User extends CompanyOwnedEntity {
      * deliberate "this account is fine again" and leaving the counter primed would
      * re-lock it on the next mistake.
      */
+    /** Signed out of reach: the admin lock, or the automatic lock after wrong passwords while it lasts. */
+    public boolean isSignInLocked() {
+        return locked || (lockedUntil != null && lockedUntil.isAfter(Instant.now()));
+    }
+
     public void unlock() {
         this.locked = false;
         this.failedLoginCount = 0;
+        this.lockedUntil = null;
         if (this.status == UserStatus.LOCKED) {
             this.status = UserStatus.ACTIVE;
         }

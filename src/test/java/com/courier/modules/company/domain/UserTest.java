@@ -147,6 +147,25 @@ class UserTest {
         }
 
         @Test
+        @DisplayName("the automatic lock after wrong passwords counts as locked while it lasts; unlock clears it")
+        void unlockClearsSignInLock() {
+            User u = user().build();
+            u.setFailedLoginCount(5);
+            u.setLockedUntil(java.time.Instant.now().plusSeconds(600));
+            assertThat(u.isLocked()).isFalse();
+            assertThat(u.isSignInLocked()).isTrue();
+
+            u.unlock();
+
+            assertThat(u.isSignInLocked()).isFalse();
+            assertThat(u.getLockedUntil()).isNull();
+            assertThat(u.getFailedLoginCount()).isZero();
+
+            u.setLockedUntil(java.time.Instant.now().minusSeconds(1));   // run out: no longer locked
+            assertThat(u.isSignInLocked()).isFalse();
+        }
+
+        @Test
         @DisplayName("only ACTIVE and unlocked counts as operational, mirroring auth's login gate")
         void operationalMirrorsAuth() {
             assertThat(UserStatus.ACTIVE.operational()).isTrue();
