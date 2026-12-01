@@ -86,7 +86,7 @@ public class HubOperationsServiceImpl implements HubOperationsService {
         try {
             shipment = shipmentService.getByTrackingNumber(trackingNumber);
         } catch (ResourceNotFoundException e) {
-            return new MovementOutcome(trackingNumber, false, "No such tracking number.");
+            return new MovementOutcome(trackingNumber, false, "No shipment with this number.");
         }
         if (!Objects.equals(shipment.getManifestId(), manifest.getId())) {
             return new MovementOutcome(trackingNumber, false, "Not on this Load Sheet.");

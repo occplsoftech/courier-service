@@ -233,8 +233,8 @@ public class OccplNetworkAdapter implements CourierProviderAdapter {
             if (branch != null) {
                 com.courier.modules.shipment.domain.Shipment s = shipmentService.createFromPortalBooking(portalShipment(b, branch));
                 pickups.attachPortalShipment(p.getId(), s.getId(), s.getShipmentNumber(), branch.getId());
-                return BookingOutcome.booked(p.getPickupNo(), s.getTrackingNumber(), null,
-                        "Shipment " + s.getShipmentNumber() + " booked with tracking number " + s.getTrackingNumber() + ". "
+                return BookingOutcome.booked(p.getPickupNo(), s.getShipmentNumber(), null,   // the number customers see
+                        "Shipment " + s.getShipmentNumber() + " booked. "
                                 + branch.getBranchName() + " will arrange the pickup (" + p.getPickupNo() + ").");
             }
         } catch (RuntimeException e) {
@@ -407,8 +407,8 @@ public class OccplNetworkAdapter implements CourierProviderAdapter {
                     shipments.timelineOfPickupShipment(ref.companyId(), p.getShipmentId());
             if (timeline.isPresent()) {
                 ShipmentPortalQueries.PortalTimeline t = timeline.get();
-                trackingNumber = t.shipment().trackingNumber() != null ? t.shipment().trackingNumber()
-                        : t.shipment().shipmentNumber();
+                trackingNumber = t.shipment().shipmentNumber() != null ? t.shipment().shipmentNumber()
+                        : t.shipment().trackingNumber();
                 status = ProviderTimes.label(t.shipment().status().name());
                 if (t.shipment().rto()) {
                     // Being sent back: the customer sees one plain step, not the hub-by-hub return legs.

@@ -60,26 +60,26 @@ public final class StarterTemplates {
 
     private static String whatsApp(CommunicationEventType event) {
         return switch (event) {
-            case SHIPMENT_RECEIVED -> "Hi {{receiverName}}, your shipment {{trackingNumber}} has arrived at "
+            case SHIPMENT_RECEIVED -> "Hi {{receiverName}}, your shipment {{shipmentNumber}} has arrived at "
                     + "{{deliveryLocation}}. Track it here: {{trackingUrl}} - thank you!";
-            case SHIPMENT_CANCELLED -> "Hi {{customerName}}, your shipment {{shipmentNumber}} (AWB {{trackingNumber}}) "
+            case SHIPMENT_CANCELLED -> "Hi {{customerName}}, your shipment {{shipmentNumber}} "
                     + "has been cancelled. Please contact {{companyName}} if this was not expected. Thank you!";
-            case RTO_INITIATED -> "Hi {{customerName}}, your shipment {{trackingNumber}} could not be delivered and is "
+            case RTO_INITIATED -> "Hi {{customerName}}, your shipment {{shipmentNumber}} could not be delivered and is "
                     + "being returned to {{pickupLocation}}. We will keep you updated. Thank you!";
-            case RTO_DELIVERED -> "Hi {{customerName}}, your shipment {{trackingNumber}} has been returned to "
+            case RTO_DELIVERED -> "Hi {{customerName}}, your shipment {{shipmentNumber}} has been returned to "
                     + "{{pickupLocation}}. Please contact {{companyName}} for any questions. Thank you!";
-            default -> "Hi {{customerName}}, an update on your shipment {{trackingNumber}} from {{companyName}}. Thank you!";
+            default -> "Hi {{customerName}}, an update on your shipment {{shipmentNumber}} from {{companyName}}. Thank you!";
         };
     }
 
     private static String sms(CommunicationEventType event) {
         return switch (event) {
-            case SHIPMENT_RECEIVED -> "{{companyName}}: Shipment {{trackingNumber}} arrived at {{deliveryLocation}}. "
+            case SHIPMENT_RECEIVED -> "{{companyName}}: Shipment {{shipmentNumber}} arrived at {{deliveryLocation}}. "
                     + "Track: {{trackingUrl}}";
-            case SHIPMENT_CANCELLED -> "{{companyName}}: Shipment {{shipmentNumber}} (AWB {{trackingNumber}}) was cancelled.";
-            case RTO_INITIATED -> "{{companyName}}: Shipment {{trackingNumber}} is being returned to {{pickupLocation}}.";
-            case RTO_DELIVERED -> "{{companyName}}: Shipment {{trackingNumber}} was returned to {{pickupLocation}}.";
-            default -> "{{companyName}}: update on shipment {{trackingNumber}}. Track: {{trackingUrl}}";
+            case SHIPMENT_CANCELLED -> "{{companyName}}: Shipment {{shipmentNumber}} was cancelled.";
+            case RTO_INITIATED -> "{{companyName}}: Shipment {{shipmentNumber}} is being returned to {{pickupLocation}}.";
+            case RTO_DELIVERED -> "{{companyName}}: Shipment {{shipmentNumber}} was returned to {{pickupLocation}}.";
+            default -> "{{companyName}}: update on shipment {{shipmentNumber}}. Track: {{trackingUrl}}";
         };
     }
 
@@ -97,9 +97,9 @@ public final class StarterTemplates {
         String lead = "<p>Hi {{customerName}},</p>";
         return switch (event) {
             case SHIPMENT_RECEIVED -> "<p>Hi {{receiverName}},</p><p>Your shipment <b>{{shipmentNumber}}</b> "
-                    + "(AWB {{trackingNumber}}) has arrived at {{deliveryLocation}}.</p>"
+                    + "has arrived at {{deliveryLocation}}.</p>"
                     + "<p><a href=\"{{trackingUrl}}\">Track your shipment</a></p>";
-            case SHIPMENT_CANCELLED -> lead + "<p>Your shipment <b>{{shipmentNumber}}</b> (AWB {{trackingNumber}}) "
+            case SHIPMENT_CANCELLED -> lead + "<p>Your shipment <b>{{shipmentNumber}}</b> "
                     + "has been cancelled. Please contact {{companyName}} if this was not expected.</p>";
             case RTO_INITIATED -> lead + "<p>Your shipment <b>{{shipmentNumber}}</b> could not be delivered and is "
                     + "being returned to {{pickupLocation}}.</p>";

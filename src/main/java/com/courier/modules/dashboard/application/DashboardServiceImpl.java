@@ -632,7 +632,7 @@ public class DashboardServiceImpl implements DashboardService {
         Stream<DashboardActivityResponse> bookings = recentBookings.stream()
                 .map((Shipment s) -> new DashboardActivityResponse(
                         "booking-" + s.getId(), "BOOKING", "New booking",
-                        s.getTrackingNumber() + " to " + s.getReceiverName(),
+                        s.getShipmentNumber() + " to " + s.getReceiverName(),
                         s.getCreatedAt(), bookingAmounts.get(s.getId())));
 
         Stream<DashboardActivityResponse> deliveries = recentDeliveries.stream()
@@ -640,7 +640,7 @@ public class DashboardServiceImpl implements DashboardService {
                     Shipment s = deliveredShipmentsById.get(h.getShipmentId());
                     return new DashboardActivityResponse(
                             "delivery-" + h.getId(), "DELIVERY", "Shipment delivered",
-                            s == null ? null : s.getTrackingNumber() + " to " + s.getReceiverName(),
+                            s == null ? null : s.getShipmentNumber() + " to " + s.getReceiverName(),
                             h.getChangedAt(), null);
                 });
 
@@ -664,7 +664,7 @@ public class DashboardServiceImpl implements DashboardService {
         return recent.stream()
                 .map((Shipment s) -> new RecentShipmentResponse(
                         s.getId(),
-                        s.getTrackingNumber(),
+                        s.getShipmentNumber(),   // the number shown everywhere (field keeps its old name)
                         s.getReceiverName(),
                         s.getDeliveryPincode(),
                         s.getStatus().name(),

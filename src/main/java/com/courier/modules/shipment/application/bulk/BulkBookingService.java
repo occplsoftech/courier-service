@@ -200,7 +200,7 @@ public class BulkBookingService {
     private static String duplicateAwb(Map<String, String> f, Set<String> seen) {
         String awb = f.get(AWB);
         if (awb == null) return null;
-        return seen.add(awb.trim().toUpperCase(Locale.ROOT)) ? null : "AWB No " + awb + " is used on another row of this sheet.";
+        return seen.add(awb.trim().toUpperCase(Locale.ROOT)) ? null : "Shipment No " + awb + " is used on another row of this sheet.";
     }
 
     private static String message(RuntimeException e) {

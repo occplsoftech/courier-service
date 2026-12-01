@@ -53,6 +53,9 @@ public interface ShipmentRepository extends JpaRepository<Shipment, UUID>,
 
     Optional<Shipment> findByCompanyIdAndTrackingNumber(UUID companyId, String trackingNumber);
 
+    /** The shipment number is unique per company (uk_shipments_company_number). */
+    Optional<Shipment> findByCompanyIdAndShipmentNumber(UUID companyId, String shipmentNumber);
+
     /** Bulk Shipment Tracking report: one query for every number pasted in, matched against
      *  either column since the caller can't reliably tell an AWB from a shipment number. */
     @Query("select s from Shipment s where s.companyId = :companyId "

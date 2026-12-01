@@ -1882,21 +1882,29 @@ public class ShipmentServiceImpl implements ShipmentService {
         return ticket.getTicketNumber();
     }
 
-    /** Exact tracking number first; failing that, a label's package id ({@code AWB-002}) resolves
-     *  to its shipment when the package number is within the shipment's {@code numberOfPackages}. */
+    /** The shipment number (what labels and screens show) or the tracking number, exactly; failing that, a label's
+     *  package id ({@code <number>-002}) resolves to its shipment when the package number is within the shipment's
+     *  {@code numberOfPackages}. */
     private Optional<Shipment> findByTrackingOrPackageId(UUID companyId, String scanned) {
-        Optional<Shipment> exact = shipmentRepository.findByCompanyIdAndTrackingNumber(companyId, scanned);
+        Optional<Shipment> exact = byNumber(companyId, scanned);
         if (exact.isPresent()) return exact;
         return PackageId.parse(scanned)
-                .flatMap(p -> shipmentRepository.findByCompanyIdAndTrackingNumber(companyId, p.awb())
+                .flatMap(p -> byNumber(companyId, p.awb())
                         .filter(s -> p.packageNo() <= (s.getNumberOfPackages() == null ? 1 : s.getNumberOfPackages())));
+    }
+
+    private Optional<Shipment> byNumber(UUID companyId, String number) {
+        if (number == null || number.isBlank()) return Optional.empty();
+        String n = number.trim();
+        Optional<Shipment> byShipmentNo = shipmentRepository.findByCompanyIdAndShipmentNumber(companyId, n);
+        return byShipmentNo.isPresent() ? byShipmentNo : shipmentRepository.findByCompanyIdAndTrackingNumber(companyId, n);
     }
 
     private MovementOutcome scanOneIn(UUID companyId, UUID receivingBranchId, String trackingNumber,
                                        String remarks, String photoUrl) {
         Optional<Shipment> found = findByTrackingOrPackageId(companyId, trackingNumber);
         if (found.isEmpty()) {
-            return new MovementOutcome(trackingNumber, false, "No such tracking number.");
+            return new MovementOutcome(trackingNumber, false, "No shipment with this number.");
         }
         Shipment shipment = found.get();
         if (shipment.getStatus() != ShipmentStatus.DISPATCHED) {

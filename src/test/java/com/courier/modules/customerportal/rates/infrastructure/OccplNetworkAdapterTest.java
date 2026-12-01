@@ -268,7 +268,7 @@ class OccplNetworkAdapterTest {
         TrackingResult t = adapter.track(new ShipmentRef(company, customer, "b-1", "PU-7", null, null));
 
         assertThat(t.available()).isTrue();
-        assertThat(t.trackingNumber()).isEqualTo("TRK-1");
+        assertThat(t.trackingNumber()).isEqualTo("SH-1");   // customers see the shipment number
         assertThat(t.status()).isEqualTo("Dispatched");
         assertThat(t.currentLocation()).isEqualTo("Pune Branch");
         assertThat(t.events()).extracting(TrackingEvent::status)
@@ -388,7 +388,7 @@ class OccplNetworkAdapterTest {
         TrackingResult t = adapter.track(new ShipmentRef(company, customer, "b-2", "PU-8", null, null));
 
         assertThat(t.available()).isTrue();
-        assertThat(t.trackingNumber()).isEqualTo("TRK-2");
+        assertThat(t.trackingNumber()).isEqualTo("SH-2");
         assertThat(t.status()).isEqualTo("In Transit");
         assertThat(t.currentLocation()).isEqualTo("Nagpur Hub");
         assertThat(t.events()).extracting(TrackingEvent::status).contains("In Transit", "Handed to Delhivery", "Forwarded");
@@ -426,7 +426,7 @@ class OccplNetworkAdapterTest {
 
         assertThat(t.available()).isTrue();
         assertThat(t.status()).isEqualTo("Handed to Delhivery");
-        assertThat(t.trackingNumber()).isEqualTo("TRK-3");
+        assertThat(t.trackingNumber()).isEqualTo("SH-3");
     }
 
     @Test
@@ -467,7 +467,7 @@ class OccplNetworkAdapterTest {
         var outcome = adapter.book(booking());
 
         assertThat(outcome.result()).isEqualTo(com.courier.modules.customerportal.rates.domain.BookingOutcome.Result.BOOKED);
-        assertThat(outcome.awbNumber()).isEqualTo("261000000042");
+        assertThat(outcome.awbNumber()).isEqualTo("PUN-000001");   // the shipment number, not the tracking number
         var cmd = org.mockito.ArgumentCaptor.forClass(com.courier.modules.shipment.application.command.PortalShipmentCommand.class);
         org.mockito.Mockito.verify(shipmentService).createFromPortalBooking(cmd.capture());
         assertThat(cmd.getValue().chargeableWeight()).isEqualByComparingTo("2");

@@ -419,6 +419,21 @@ class ShipmentMovementServiceImplTest {
     }
 
     @Test
+    @DisplayName("inScan finds a shipment by its shipment number (what labels and screens show), and a package of it")
+    void inScanByShipmentNumber() {
+        Shipment shipment = shipment(ShipmentStatus.DISPATCHED);
+        shipment.setShipmentNumber("115451");
+        when(shipmentRepository.findByCompanyIdAndShipmentNumber(COMPANY, "115451")).thenReturn(Optional.of(shipment));
+
+        var result = service.inScan(DELIVERY_BRANCH, List.of(" 115451 "), null, null, null, null);
+
+        assertThat(result.successCount()).isEqualTo(1);
+        assertThat(shipment.getStatus()).isEqualTo(ShipmentStatus.IN_SCAN);
+        org.mockito.Mockito.verify(shipmentRepository, org.mockito.Mockito.never())
+                .findByCompanyIdAndTrackingNumber(any(), org.mockito.ArgumentMatchers.eq("115451"));
+    }
+
+    @Test
     @DisplayName("inScan moves a DISPATCHED shipment received at its own delivery branch to IN_SCAN")
     void inScanHappyPath() {
         Shipment shipment = shipment(ShipmentStatus.DISPATCHED);
