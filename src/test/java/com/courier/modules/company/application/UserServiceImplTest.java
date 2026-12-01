@@ -475,6 +475,20 @@ class UserServiceImplTest {
     }
 
     @Test
+    @DisplayName("an admin password reset lifts the wrong-password lock and its counter, but not an admin lock")
+    void resetPasswordLiftsSignInLock() {
+        User auto = existing("auto2@x.com");
+        auto.setFailedLoginCount(5);
+        auto.setLockedUntil(java.time.Instant.now().plusSeconds(600));
+        when(userRepository.findByIdWithinCompany(auto.getId(), TENANT)).thenReturn(java.util.Optional.of(auto));
+
+        service.resetPassword(auto.getId(), "N3w-Passw0rd!x", true);
+
+        assertThat(auto.isSignInLocked()).isFalse();
+        assertThat(auto.getFailedLoginCount()).isZero();
+    }
+
+    @Test
     @DisplayName("unlock all: clears the admin lock and the automatic lock of every locked user, and counts them")
     @SuppressWarnings("unchecked")
     void unlockAllLocked() {

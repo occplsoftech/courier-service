@@ -517,6 +517,9 @@ public class UserServiceImpl implements UserService {
         passwordPolicy.validate(newPassword, user.getEmail(), user.getPasswordHash(),
                 passwordEncoder::matches);
         user.setNewPassword(passwordEncoder.encode(newPassword));
+        // A new password from the admin also lifts the wrong-password lock and its counter (not an admin lock).
+        user.setLockedUntil(null);
+        user.setFailedLoginCount(0);
         // An admin reset re-enables a PENDING account: the password is now known and set.
         if (user.getStatus() == UserStatus.PENDING) {
             user.setStatus(UserStatus.ACTIVE);
