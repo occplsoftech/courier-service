@@ -801,6 +801,32 @@ class ShipmentMovementServiceImplTest {
                 .isInstanceOf(BusinessRuleException.class);
     }
 
+    @Test
+    @DisplayName("DRS With Forwarder No.: each number is saved on its shipment once it is out for delivery; bad input assigns nothing")
+    void outForDeliveryWithForwarderNumbers() {
+        Shipment shipment = shipment(ShipmentStatus.IN_SCAN);
+        UUID coLoader = UUID.randomUUID();
+        when(shipmentRepository.findByIdWithinCompany(shipment.getId(), COMPANY)).thenReturn(Optional.of(shipment));
+        when(deliveryAssignmentRepository.findByShipmentIdWithinCompany(shipment.getId(), COMPANY)).thenReturn(Optional.empty());
+        when(deliveryAssignmentRepository.save(any(DeliveryAssignment.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(shipmentRepository.findAllByCompanyIdAndIdIn(any(), any())).thenReturn(List.of(shipment));
+
+        assertThatThrownBy(() -> service.assignOutForDelivery(List.of(shipment.getId()), null, null, null, null, coLoader,
+                java.util.Map.of(UUID.randomUUID(), "FW-1")))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("not on this DRS");
+        assertThatThrownBy(() -> service.assignOutForDelivery(List.of(shipment.getId()), null, null, null, null, coLoader,
+                java.util.Map.of(shipment.getId(), "X".repeat(61))))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("60");
+        assertThat(shipment.getStatus()).isEqualTo(ShipmentStatus.IN_SCAN);   // refused before assigning
+
+        var result = service.assignOutForDelivery(List.of(shipment.getId()), null, null, null, null, coLoader,
+                java.util.Map.of(shipment.getId(), "  FW-778  "));
+
+        assertThat(result.successCount()).isEqualTo(1);
+        assertThat(shipment.getStatus()).isEqualTo(ShipmentStatus.OUT_FOR_DELIVERY);
+        assertThat(shipment.getForwarderNumber()).isEqualTo("FW-778");
+    }
+
     // -------------------------------------------------------------------- deliver
 
     @Test

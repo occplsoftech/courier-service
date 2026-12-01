@@ -8,6 +8,13 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-01 — DRS "With / Without Forwarder No." (as on a manifest)
+
+- `POST /shipments/movement/out-for-delivery` takes optional `forwarderNumbers` (shipment id → the co-loader's own
+  number, max 60): checked before anything is assigned (a number for a shipment not on the DRS, or too long, refuses the
+  whole request), then saved on each shipment that went out for delivery. The DRS detail rows carry `forwarderNumber`
+  so the DRS print shows a FWD No column. Web: Scan → Assign dialog (DRS) and Scan → DRS. No migration.
+
 ## 2026-11-30 — Delete every shipment (V202)
 
 - Owner: delete all shipment orders on the server (the one server, which becomes production), with everything tied to
