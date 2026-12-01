@@ -373,7 +373,7 @@ public class OccplNetworkAdapter implements CourierProviderAdapter {
                 b.delivery().city() == null || b.delivery().city().isBlank() ? null : b.delivery().city(), kind, b.serviceCode(), b.contents(), b.rate().declaredValue(),
                 b.rate().packageCount(), b.rate().actualWeightKg(), b.chargeableWeightKg(), b.rate().lengthCm(), b.rate().breadthCm(), b.rate().heightCm(),
                 freight, fuel, handling, oda, insurance, gst, other, b.customerTotal(),
-                b.rate().cod() ? b.rate().collectAmount() : null, b.returnOf() != null);
+                b.rate().cod() ? b.rate().collectAmount() : null, b.returnOf() != null, b.ucode());
     }
 
     /**

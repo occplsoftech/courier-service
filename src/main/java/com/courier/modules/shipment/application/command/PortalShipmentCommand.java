@@ -35,7 +35,23 @@ public record PortalShipmentCommand(
         /** COD only: the amount to collect from the receiver (the customer's money); null otherwise. */
         BigDecimal codAmount,
         /** A return pickup: collected from the customer's buyer, delivered to the customer (Phase 12.1 B). */
-        boolean returnPickup) {
+        boolean returnPickup,
+        /** U Code (Delivery Challan DLC 2) the customer gave on a bulk sheet row; null when none. */
+        String ucode) {
+
+    /** Without a U Code. */
+    public PortalShipmentCommand(UUID bookingBranchId, UUID businessCustomerId, String reference, String pickupPincode, String deliveryPincode,
+                                 String senderName, String senderAddress, String senderContact, String receiverName, String receiverAddress,
+                                 String receiverContact, String fromCity, String toCity, String paymentKind, String serviceCode, String contents,
+                                 BigDecimal declaredValue, int numberOfPackages, BigDecimal actualWeight, BigDecimal chargeableWeight,
+                                 BigDecimal length, BigDecimal breadth, BigDecimal height, BigDecimal freight, BigDecimal fuel, BigDecimal handling,
+                                 BigDecimal oda, BigDecimal insurance, BigDecimal gst, BigDecimal other, BigDecimal total, BigDecimal codAmount,
+                                 boolean returnPickup) {
+        this(bookingBranchId, businessCustomerId, reference, pickupPincode, deliveryPincode, senderName, senderAddress, senderContact,
+                receiverName, receiverAddress, receiverContact, fromCity, toCity, paymentKind, serviceCode, contents, declaredValue,
+                numberOfPackages, actualWeight, chargeableWeight, length, breadth, height, freight, fuel, handling, oda, insurance, gst,
+                other, total, codAmount, returnPickup, null);
+    }
 
     /** A normal (outbound) portal shipment. */
     public PortalShipmentCommand(UUID bookingBranchId, UUID businessCustomerId, String reference, String pickupPincode, String deliveryPincode,

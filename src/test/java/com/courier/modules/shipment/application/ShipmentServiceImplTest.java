@@ -2171,11 +2171,12 @@ class ShipmentServiceImplTest {
                 "411016", "411004", "Acme", "12 MG Road", "9800000001", "Ravi", "5 Park St", "9800000002", "Pune", "Pune",
                 "PAID", "OCCPL_STD", "Garments", new BigDecimal("2000"), 1, new BigDecimal("3"), new BigDecimal("3"),
                 BigDecimal.TEN, BigDecimal.TEN, BigDecimal.TEN, new BigDecimal("150"), BigDecimal.ZERO, new BigDecimal("10"),
-                BigDecimal.ZERO, BigDecimal.ZERO, new BigDecimal("28.80"), BigDecimal.ZERO, new BigDecimal("189"), null);
+                BigDecimal.ZERO, BigDecimal.ZERO, new BigDecimal("28.80"), BigDecimal.ZERO, new BigDecimal("189"), null, false, " DLC-778899 ");
 
         Shipment saved = service.createFromPortalBooking(command);
 
         assertThat(saved.getTrackingNumber()).isNotBlank();
+        assertThat(saved.getUcode()).isEqualTo("DLC-778899"); // the U Code from the customer's bulk sheet
         assertThat(saved.getShipmentNumber()).startsWith("PUN-");
         assertThat(saved.getStatus()).isEqualTo(ShipmentStatus.BOOKED);
         org.mockito.ArgumentCaptor<com.courier.modules.shipment.domain.ShipmentCharge> cap =
