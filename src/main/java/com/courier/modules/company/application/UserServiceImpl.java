@@ -478,7 +478,8 @@ public class UserServiceImpl implements UserService {
     public User unlock(UUID id) {
         UUID companyId = requireCompany();
         User user = loadWritable(id, companyId);
-        if (!user.isLocked()) {
+        // Either lock: the admin's, or the automatic one after repeated wrong passwords.
+        if (!user.isLocked() && !user.isSignInLocked()) {
             return user;
         }
         user.unlock();
@@ -500,6 +501,8 @@ public class UserServiceImpl implements UserService {
         passwordPolicy.validate(newPassword, user.getEmail(), user.getPasswordHash(),
                 passwordEncoder::matches);
         user.setNewPassword(passwordEncoder.encode(newPassword));
+        // A new password from the admin also lifts the wrong-password lock (as a self-service reset does).
+        user.clearSignInLock();
         // An admin reset re-enables a PENDING account: the password is now known and set.
         if (user.getStatus() == UserStatus.PENDING) {
             user.setStatus(UserStatus.ACTIVE);

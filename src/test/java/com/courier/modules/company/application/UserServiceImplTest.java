@@ -475,6 +475,31 @@ class UserServiceImplTest {
     }
 
     @Test
+    @DisplayName("unlock lifts the automatic lock after wrong passwords too, at once")
+    void unlockClearsWrongPasswordLock() {
+        User user = existing("rohit@legacy.test");
+        user.setFailedLoginCount(5);
+        user.setLockedUntil(java.time.Instant.now().plusSeconds(600));
+        when(userRepository.findByIdWithinCompany(user.getId(), TENANT)).thenReturn(Optional.of(user));
+        assertThat(user.isSignInLocked()).isTrue();
+
+        User unlocked = service.unlock(user.getId());
+
+        assertThat(unlocked.isSignInLocked()).isFalse();
+        assertThat(unlocked.getLockedUntil()).isNull();
+        assertThat(unlocked.getFailedLoginCount()).isZero();
+        assertThat(unlocked.getStatus()).isEqualTo(UserStatus.ACTIVE);
+    }
+
+    @Test
+    @DisplayName("a lock that has already lapsed is not a lock")
+    void lapsedLockIsNotALock() {
+        User user = existing("rohit@legacy.test");
+        user.setLockedUntil(java.time.Instant.now().minusSeconds(1));
+        assertThat(user.isSignInLocked()).isFalse();
+    }
+
+    @Test
     @DisplayName("activate on an already-active, unlocked user is a no-op")
     void activateIdempotent() {
         User user = existing("asha@legacy.test");

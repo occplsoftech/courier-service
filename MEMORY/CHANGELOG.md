@@ -8,6 +8,12 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-01 — Admin Unlock lifts the wrong-password lock
+
+- After 5 wrong passwords a user is locked for 15 minutes (`locked_until`). Users → Unlock (and an admin password reset)
+  only cleared the admin lock, so the user had to wait. Now both clear `locked_until` and the counter at once, and the
+  user shows as Locked (with Unlock) while that lock holds. No migration (the company `User` maps the existing column).
+
 ## 2026-11-30 — Delete every shipment (V202)
 
 - Owner: delete all shipment orders on the server (the one server, which becomes production), with everything tied to

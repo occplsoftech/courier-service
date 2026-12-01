@@ -204,6 +204,13 @@ public class User extends CompanyOwnedEntity {
     @Builder.Default
     private int failedLoginCount = 0;
 
+    /**
+     * Shares auth's {@code locked_until}: the automatic lock after repeated wrong passwords (it lapses on its own).
+     * Mapped here so an admin's Unlock or password reset can clear it at once instead of the user waiting.
+     */
+    @Column(name = "locked_until")
+    private Instant lockedUntil;
+
     // ---------------------------------------------------------------- behaviour
 
     public static String normaliseEmail(String email) {
@@ -266,10 +273,21 @@ public class User extends CompanyOwnedEntity {
      */
     public void unlock() {
         this.locked = false;
-        this.failedLoginCount = 0;
+        clearSignInLock();
         if (this.status == UserStatus.LOCKED) {
             this.status = UserStatus.ACTIVE;
         }
+    }
+
+    /** Locked right now by repeated wrong passwords (auth's automatic lock, not the admin lock). */
+    public boolean isSignInLocked() {
+        return lockedUntil != null && lockedUntil.isAfter(Instant.now());
+    }
+
+    /** Clears the automatic wrong-password lock and its counter. */
+    public void clearSignInLock() {
+        this.failedLoginCount = 0;
+        this.lockedUntil = null;
     }
 
     public void assignBranch(UUID branchId) {
