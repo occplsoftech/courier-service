@@ -8,6 +8,13 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-01 — Business Customer Dashboard: correct amounts
+
+- Old shipments brought in by Import Old Shipments are left out (they were billed in the old software; the invoice run
+  already leaves them out). They had been counted at their old rate in Total Business and Payment Pending.
+- Bookings This Month is by booking date, not by when the record was created (imports all counted as "this month").
+- Bookings are matched to the business customer they were made for; a booking without one (older counter bookings) still
+  matches on the consignor's mobile.
 ## 2026-12-01 — Branch expenses on the User Performance report (V206)
 
 - Owner: a branch manager spends from the cash in hand (petrol, tea). V206 adds `kind` (HANDOVER | EXPENSE) and
