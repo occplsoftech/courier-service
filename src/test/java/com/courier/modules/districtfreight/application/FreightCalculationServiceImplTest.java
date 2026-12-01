@@ -496,18 +496,18 @@ class FreightCalculationServiceImplTest {
     }
 
     @Test
-    @DisplayName("credit client: when neither origin prices the lane, the sender region's card refusal is the error")
-    void customerRefusalFromSenderFallsBackToBranch() {
+    @DisplayName("credit client: a card that applies at the sender but has no rate for the lane is the answer; no fallback to the branch")
+    void customerRefusalAtSenderIsTheAnswer() {
         when(coverageLookup.findByPincode(DESTINATION_PINCODE)).thenReturn(Optional.of(SERVICEABLE_NON_ODA));
         when(branchLookup.findPostalCode(BRANCH, COMPANY)).thenReturn(Optional.of("411030"));
-        when(zoneTariff.price("412303", DESTINATION_PINCODE, SERVICE, PACKAGE, new BigDecimal("5"), 1, null, null, CUSTOMER))
-                .thenThrow(new BusinessRuleException("no AIR rate"));
-        when(zoneTariff.price("411030", DESTINATION_PINCODE, SERVICE, PACKAGE, new BigDecimal("5"), 1, null, null, CUSTOMER))
-                .thenReturn(Optional.empty());
+        when(zoneTariff.price("400059", DESTINATION_PINCODE, SERVICE, PACKAGE, new BigDecimal("5"), 1, null, null, CUSTOMER))
+                .thenThrow(new BusinessRuleException("Rate card CUST-OCCPL0011-MAHARASH has no SRF NON-DOC rate to zone VIDHARBHA."));
 
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.calculate(BRANCH, DESTINATION_PINCODE, null,
-                new BigDecimal("5"), CUSTOMER, null, new FreightCalculationService.TariffInput(SERVICE, PACKAGE, 1, null, "412303")))
-                .hasMessage("no AIR rate");
+                new BigDecimal("5"), CUSTOMER, null, new FreightCalculationService.TariffInput(SERVICE, PACKAGE, 1, null, "400059")))
+                .hasMessageContaining("no SRF NON-DOC rate to zone VIDHARBHA");
+        org.mockito.Mockito.verify(zoneTariff, org.mockito.Mockito.never())
+                .price(org.mockito.ArgumentMatchers.eq("411030"), any(), any(), any(), any(), any(), any(), any(), any());
     }
 
     @Test

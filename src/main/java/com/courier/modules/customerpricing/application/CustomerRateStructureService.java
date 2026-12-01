@@ -167,7 +167,7 @@ public class CustomerRateStructureService {
      * structure for the service. Refuses (rather than falling back) when the structure exists but has no rate for the
      * lane, so a wrong price is never quoted silently.
      */
-    @Transactional(readOnly = true)
+    @Transactional(readOnly = true, noRollbackFor = BusinessRuleException.class)
     @PreAuthorize("isAuthenticated()")
     public Optional<Quote> quote(UUID customerId, UUID serviceTypeId, String originPincode, String destinationPincode,
                                  BigDecimal chargeableWeight) {
