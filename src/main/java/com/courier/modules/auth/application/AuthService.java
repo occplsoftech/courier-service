@@ -14,6 +14,7 @@ import com.courier.modules.auth.domain.UserStatus;
 import com.courier.modules.auth.infrastructure.security.AuthUserDetails;
 import com.courier.shared.audit.application.AuditService;
 import com.courier.shared.audit.domain.AuditAction;
+import com.courier.shared.exception.BusinessRuleException;
 import com.courier.shared.exception.ErrorCode;
 import com.courier.shared.exception.ForbiddenException;
 import com.courier.shared.exception.ResourceNotFoundException;
@@ -125,7 +126,7 @@ public class AuthService {
         // Bind before the first repository call — everything below is company-scoped.
         CompanyContext.setCompanyId(companyId);
 
-        String email = resolveLoginEmail(identifier);
+        String email = resolveLoginEmail(identifier, companyId, command);
 
         loginAttemptService.assertNotThrottled(email, command.ipAddress());
 
@@ -249,7 +250,7 @@ public class AuthService {
      * — no separate error branch, and no timing difference between "no such
      * mobile" and "no such email" for an attacker to distinguish.
      */
-    private String resolveLoginEmail(String identifier) {
+    private String resolveLoginEmail(String identifier, UUID companyId, LoginCommand command) {
         if (identifier != null && !identifier.isBlank() && !identifier.contains("@") && !looksLikeMobile(identifier)) {
             // A username (users from the user list upload sign in with it; many share an email or have none).
             return userRepository.findEmailByUsername(identifier.trim().toLowerCase(java.util.Locale.ROOT))
@@ -258,19 +259,54 @@ public class AuthService {
         if (!looksLikeMobile(identifier)) {
             return User.normaliseEmail(identifier);
         }
-        return userRepository.findFirstByMobileOrderByCreatedAtAsc(identifier)
-                .map(User::getEmail)
-                .orElse(identifier);
+        String last10 = normaliseMobile(identifier);
+        if (last10 == null) {
+            // Not reducible to a ten-digit number: keep the exact-match lookup.
+            return userRepository.findFirstByMobileOrderByCreatedAtAsc(identifier)
+                    .map(User::getEmail)
+                    .orElse(identifier);
+        }
+        List<User> matches = userRepository.findActiveByMobileDigits(companyId, last10);
+        if (matches.size() > 1) {
+            // Several accounts share the number (e.g. a branch's phone): the password cannot say which one is meant,
+            // so ask for the email. Counted as a failed attempt so it cannot be used to probe without limit.
+            loginAttemptService.recordFailure(companyId, null, identifier,
+                    LoginFailureReason.UNKNOWN_USER, command.ipAddress(), command.userAgent());
+            throw new BusinessRuleException("This number belongs to more than one account; sign in with email");
+        }
+        return matches.isEmpty() ? identifier : matches.get(0).getEmail();
     }
 
-    /** Digits only (an optional leading {@code +}), at least 7 of them, no {@code @} —
-     *  deliberately loose since an unmatched identifier degrades gracefully (see
+    /**
+     * The ten digits of a typed mobile number, or {@code null} when it does not reduce to ten. Spaces, {@code +},
+     * {@code -} and brackets are ignored; a {@code 91} country prefix (12 digits) or a trunk {@code 0} (11 digits)
+     * is dropped.
+     */
+    static String normaliseMobile(String typed) {
+        if (typed == null) {
+            return null;
+        }
+        String digits = typed.replaceAll("[\\s+\\-()]", "");
+        if (!digits.chars().allMatch(Character::isDigit)) {
+            return null;
+        }
+        if (digits.length() == 10) {
+            return digits;
+        }
+        if ((digits.length() == 12 && digits.startsWith("91")) || (digits.length() == 11 && digits.startsWith("0"))) {
+            return digits.substring(digits.length() - 10);
+        }
+        return null;
+    }
+
+    /** Digits only, optionally with a leading {@code +} and spaces, {@code -} or brackets between them; at least 7
+     *  digits, no {@code @} — deliberately loose since an unmatched identifier degrades gracefully (see
      *  {@link #resolveLoginEmail}) rather than needing to reject anything up front. */
     private static boolean looksLikeMobile(String identifier) {
         if (identifier == null || identifier.isBlank() || identifier.contains("@")) {
             return false;
         }
-        String digits = identifier.startsWith("+") ? identifier.substring(1) : identifier;
+        String digits = identifier.replaceAll("[\\s+\\-()]", "");
         return digits.length() >= 7 && digits.chars().allMatch(Character::isDigit);
     }
 
