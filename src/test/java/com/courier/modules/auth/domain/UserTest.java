@@ -123,4 +123,25 @@ class UserTest {
         user.setStatus(UserStatus.ACTIVE);
         assertThat(user.isDisabled()).isFalse();
     }
+
+    @Test
+    @DisplayName("login as branch: a manager found through either role table is loaded, oldest first")
+    void branchManagersFromEitherRoleTable() {
+        UserRepository repo = org.mockito.Mockito.mock(UserRepository.class);
+        java.util.UUID company = java.util.UUID.randomUUID(), branch = java.util.UUID.randomUUID();
+        User first = user(), second = user();
+        first.setId(java.util.UUID.randomUUID());
+        second.setId(java.util.UUID.randomUUID());
+        org.mockito.Mockito.when(repo.findByCompanyIdAndBranchIdAndRoleAndStatus(org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any())).thenCallRealMethod();
+        org.mockito.Mockito.when(repo.findBranchUserIdsWithRole(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.eq("BRANCH_MANAGER"), org.mockito.ArgumentMatchers.eq("ACTIVE")))
+                .thenReturn(java.util.List.of(com.courier.shared.domain.TimeOrderedUuid.toBytes(first.getId()),
+                        com.courier.shared.domain.TimeOrderedUuid.toBytes(second.getId())));
+        org.mockito.Mockito.when(repo.findById(first.getId())).thenReturn(java.util.Optional.of(first));
+        org.mockito.Mockito.when(repo.findById(second.getId())).thenReturn(java.util.Optional.of(second));
+
+        assertThat(repo.findByCompanyIdAndBranchIdAndRoleAndStatus(company, branch, Role.BRANCH_MANAGER, UserStatus.ACTIVE))
+                .containsExactly(first, second);
+    }
 }
