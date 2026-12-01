@@ -117,7 +117,7 @@ public class DeliveryAssignment extends CompanyOwnedEntity {
     @Column(name = "otp", length = 10)
     private String otp;
 
-    /** Set only when office staff closed a delivery person's shipment without an app POD (V208). */
+    /** Set only when office staff closed a delivery person's shipment without an app POD (V209). */
     @Enumerated(EnumType.STRING)
     @Column(name = "pod_override_reason", length = 20)
     private PodOverrideReason podOverrideReason;

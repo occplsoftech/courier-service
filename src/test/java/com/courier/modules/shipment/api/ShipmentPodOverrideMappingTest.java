@@ -17,7 +17,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
-/** The shipment response carries the office's POD override (V208), with who made it, or null when none was used. */
+/** The shipment response carries the office's POD override (V209), with who made it, or null when none was used. */
 class ShipmentPodOverrideMappingTest {
 
     private final UserLookupPort users = mock(UserLookupPort.class);

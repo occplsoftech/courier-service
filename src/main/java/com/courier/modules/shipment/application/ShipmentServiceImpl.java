@@ -2834,7 +2834,7 @@ public class ShipmentServiceImpl implements ShipmentService {
     }
 
     /**
-     * The POD rule for closing a delivery (V208):
+     * The POD rule for closing a delivery (V209):
      * <ol>
      *   <li>A caller holding {@code DELIVERY_PERSON} needs the shipment's latest POD verification to be captured by the
      *       app, not {@code FAIL}, and uploaded after the current dispatch ({@link #currentDispatchAt}); they may not

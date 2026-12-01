@@ -1,4 +1,4 @@
--- V206 - DELIVERY_PERSON system role.
+-- V207 - DELIVERY_PERSON system role.
 --
 -- A courier who logs in to the mobile app. Kept in step with DefaultRoleCatalog.
 -- Companies created from now on get it from the catalogue; this backfills every

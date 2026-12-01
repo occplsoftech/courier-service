@@ -1,5 +1,5 @@
 -- =============================================================================
--- V207 — POD capture fields and clock check
+-- V208 — POD capture fields and clock check
 --
 -- Date/time/GPS captured by the delivery app at the moment the POD photo is taken.
 -- Table name is pod_verification (singular) per V48. All columns are nullable (or

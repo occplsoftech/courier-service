@@ -55,7 +55,7 @@ public record ShipmentResponse(
         @Schema(description = "U Code typed at booking (Delivery Challan DLC 2)") String ucode,
         @Schema(description = "Set when office staff delivered a delivery person's shipment without POD") PodOverrideInfo podOverride
 ) {
-    /** Office override of the POD rule (V208): why, the note, who and when. */
+    /** Office override of the POD rule (V209): why, the note, who and when. */
     @Schema(name = "ShipmentPodOverrideInfo")
     public record PodOverrideInfo(@Schema(description = "PHONE_BROKEN, UPLOAD_FAILED or OTHER") String reason, String note,
                                   UUID byUserId, String byName, Instant at) {
