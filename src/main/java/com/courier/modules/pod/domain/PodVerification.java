@@ -17,6 +17,7 @@ import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.annotations.SQLRestriction;
 import org.hibernate.type.SqlTypes;
 
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
@@ -138,6 +139,33 @@ public class PodVerification extends CompanyOwnedEntity {
 
     @Column(name = "review_remarks", length = 1000)
     private String reviewRemarks;
+
+    /** When the delivery app captured the photo (device clock); null for uploads that did not
+     *  come from the app's capture flow. */
+    @Column(name = "captured_at")
+    private Instant capturedAt;
+
+    @Column(name = "latitude", precision = 9, scale = 6)
+    private BigDecimal latitude;
+
+    @Column(name = "longitude", precision = 9, scale = 6)
+    private BigDecimal longitude;
+
+    @Column(name = "accuracy_m")
+    private Integer accuracyM;
+
+    /** Null when the client did not report on location at all. */
+    @Column(name = "location_available")
+    private Boolean locationAvailable;
+
+    /** True when the device's capture time differs from server time by more than 5 minutes. */
+    @Column(name = "clock_mismatch", nullable = false)
+    private boolean clockMismatch;
+
+    /** Captured by the delivery app (carries a device capture timestamp). */
+    public boolean isAppCaptured() {
+        return capturedAt != null;
+    }
 
     public List<String> reasons() {
         if (verificationReasons == null || verificationReasons.isBlank()) {

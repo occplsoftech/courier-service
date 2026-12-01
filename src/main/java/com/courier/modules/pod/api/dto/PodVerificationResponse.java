@@ -1,5 +1,6 @@
 package com.courier.modules.pod.api.dto;
 
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
@@ -35,5 +36,11 @@ public record PodVerificationResponse(
         Instant verifiedAt,
         UUID reviewedBy,
         Instant reviewedAt,
-        String reviewRemarks) {
+        String reviewRemarks,
+        Instant capturedAt,
+        BigDecimal latitude,
+        BigDecimal longitude,
+        Integer accuracyM,
+        Boolean locationAvailable,
+        boolean clockMismatch) {
 }

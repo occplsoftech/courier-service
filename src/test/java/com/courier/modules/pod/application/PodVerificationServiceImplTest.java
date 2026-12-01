@@ -30,6 +30,10 @@ import org.mockito.quality.Strictness;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 
+import java.math.BigDecimal;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -51,6 +55,7 @@ class PodVerificationServiceImplTest {
     private static final UUID COMPANY = UUID.randomUUID();
     private static final UUID CALLER = UUID.randomUUID();
     private static final UUID SHIPMENT_ID = UUID.randomUUID();
+    private static final Instant NOW = Instant.parse("2026-12-01T10:00:00Z");
 
     @Mock private PodVerificationRepository podVerificationRepository;
     @Mock private ShipmentService shipmentService;
@@ -64,7 +69,7 @@ class PodVerificationServiceImplTest {
     void setUp() {
         properties = new PodVerificationProperties();
         service = new PodVerificationServiceImpl(podVerificationRepository, shipmentService, provider,
-                properties, auditService);
+                properties, auditService, Clock.fixed(NOW, ZoneOffset.UTC));
         CompanyContext.setCompanyId(COMPANY);
         signedIn(Roles.BRANCH_MANAGER);
 
@@ -208,6 +213,73 @@ class PodVerificationServiceImplTest {
                 null, null, null, null, null, null, "Ramesh", null, null, null, null)))
                 .isInstanceOf(BusinessRuleException.class);
         verify(provider, never()).analyze(any());
+    }
+
+    // ------------------------------------------------------------------ capture fields
+
+    private PodVerification verifyWithCapture(Instant capturedAt, BigDecimal lat, BigDecimal lng,
+                                              Integer accuracyM, Boolean locationAvailable) {
+        when(provider.analyze(any())).thenReturn(result(90, true, false));
+        return service.verify(SHIPMENT_ID, new PodVerificationService.VerifyPodCommand(
+                photoBytes(), "photo.jpg", "image/jpeg", null, null, null,
+                "Ramesh", "TRK-000001", "SHP-000001", null, null,
+                capturedAt, lat, lng, accuracyM, locationAvailable));
+    }
+
+    @Test
+    @DisplayName("captureFieldsStored")
+    void captureFieldsStored() {
+        Instant capturedAt = NOW.minusSeconds(30);
+        PodVerification saved = verifyWithCapture(capturedAt, new BigDecimal("12.971599"),
+                new BigDecimal("77.594566"), 8, true);
+
+        assertThat(saved.getCapturedAt()).isEqualTo(capturedAt);
+        assertThat(saved.getLatitude()).isEqualByComparingTo("12.971599");
+        assertThat(saved.getLongitude()).isEqualByComparingTo("77.594566");
+        assertThat(saved.getAccuracyM()).isEqualTo(8);
+        assertThat(saved.getLocationAvailable()).isTrue();
+        assertThat(saved.isClockMismatch()).isFalse();
+        assertThat(saved.isAppCaptured()).isTrue();
+    }
+
+    @Test
+    @DisplayName("clockMismatchWhenSixMinutesOff - past and future")
+    void clockMismatchWhenSixMinutesOff() {
+        assertThat(verifyWithCapture(NOW.minusSeconds(360), null, null, null, null).isClockMismatch()).isTrue();
+        assertThat(verifyWithCapture(NOW.plusSeconds(360), null, null, null, null).isClockMismatch()).isTrue();
+    }
+
+    @Test
+    @DisplayName("noClockMismatchWithinFiveMinutes")
+    void noClockMismatchWithinFiveMinutes() {
+        assertThat(verifyWithCapture(NOW.minusSeconds(299), null, null, null, null).isClockMismatch()).isFalse();
+        assertThat(verifyWithCapture(NOW.plusSeconds(300), null, null, null, null).isClockMismatch()).isFalse();
+        assertThat(verifyWithCapture(NOW.minusSeconds(300), null, null, null, null).isClockMismatch()).isFalse();
+    }
+
+    @Test
+    @DisplayName("noLocationStored - locationAvailable=false nulls coordinates even when sent")
+    void noLocationStored() {
+        PodVerification saved = verifyWithCapture(NOW, new BigDecimal("12.971599"),
+                new BigDecimal("77.594566"), 8, false);
+
+        assertThat(saved.getLocationAvailable()).isFalse();
+        assertThat(saved.getLatitude()).isNull();
+        assertThat(saved.getLongitude()).isNull();
+        assertThat(saved.getAccuracyM()).isNull();
+    }
+
+    @Test
+    @DisplayName("legacyUploadWithoutFields")
+    void legacyUploadWithoutFields() {
+        when(provider.analyze(any())).thenReturn(result(90, true, false));
+
+        PodVerification saved = service.verify(SHIPMENT_ID, command("Ramesh"));
+
+        assertThat(saved.getCapturedAt()).isNull();
+        assertThat(saved.isClockMismatch()).isFalse();
+        assertThat(saved.isAppCaptured()).isFalse();
+        assertThat(saved.getLocationAvailable()).isNull();
     }
 
     // ------------------------------------------------------------------ getLatest

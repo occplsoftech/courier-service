@@ -100,7 +100,21 @@ public interface PodVerificationService {
              *  delivery app didn't scan (or couldn't); {@link PodVerificationServiceImpl}
              *  falls back to decoding the QR out of the uploaded photo itself when this is
              *  blank, so the cross-check still runs without a dedicated scan step. */
-            String qrScanValue) {
+            String qrScanValue,
+            /** Capture metadata from the delivery app — all optional. Coordinates and accuracy
+             *  are discarded when {@code locationAvailable} is false. */
+            Instant capturedAt, java.math.BigDecimal latitude, java.math.BigDecimal longitude,
+            Integer accuracyM, Boolean locationAvailable) {
+
+        /** Legacy shape without capture metadata. */
+        public VerifyPodCommand(byte[] photoContent, String photoFilename, String photoContentType,
+                                byte[] signatureContent, String signatureFilename, String signatureContentType,
+                                String receiverName, String awbNumber, String shipmentNumberClaim,
+                                Instant deliveryDateTime, String qrScanValue) {
+            this(photoContent, photoFilename, photoContentType, signatureContent, signatureFilename,
+                    signatureContentType, receiverName, awbNumber, shipmentNumberClaim, deliveryDateTime,
+                    qrScanValue, null, null, null, null, null);
+        }
     }
 
     record ReviewPodCommand(boolean approve, String remarks) {

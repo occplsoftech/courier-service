@@ -19,14 +19,16 @@ import com.courier.shared.exception.BusinessRuleException;
 import com.courier.shared.exception.ResourceNotFoundException;
 import com.courier.shared.security.Roles;
 import com.courier.shared.security.SecurityUtils;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.HexFormat;
 import java.util.List;
@@ -42,8 +44,10 @@ import java.util.UUID;
  */
 @Service
 @Slf4j
-@RequiredArgsConstructor
 public class PodVerificationServiceImpl implements PodVerificationService {
+
+    /** Max device-vs-server clock difference before a capture is flagged. */
+    private static final Duration CLOCK_TOLERANCE = Duration.ofMinutes(5);
 
     private static final String ENTITY = "PodVerification";
 
@@ -63,6 +67,25 @@ public class PodVerificationServiceImpl implements PodVerificationService {
     private final PodVerificationProvider provider;
     private final PodVerificationProperties properties;
     private final AuditService auditService;
+    private final Clock clock;
+
+    @Autowired
+    public PodVerificationServiceImpl(PodVerificationRepository podVerificationRepository,
+                                      ShipmentService shipmentService, PodVerificationProvider provider,
+                                      PodVerificationProperties properties, AuditService auditService) {
+        this(podVerificationRepository, shipmentService, provider, properties, auditService, Clock.systemUTC());
+    }
+
+    PodVerificationServiceImpl(PodVerificationRepository podVerificationRepository,
+                               ShipmentService shipmentService, PodVerificationProvider provider,
+                               PodVerificationProperties properties, AuditService auditService, Clock clock) {
+        this.podVerificationRepository = podVerificationRepository;
+        this.shipmentService = shipmentService;
+        this.provider = provider;
+        this.properties = properties;
+        this.auditService = auditService;
+        this.clock = clock;
+    }
 
     @Override
     @Transactional
@@ -128,9 +151,22 @@ public class PodVerificationServiceImpl implements PodVerificationService {
             shipmentService.attachPodAsset(shipmentId, "SIGNATURE", signatureUrl);
         }
 
+        // Capture metadata is informational: a clock mismatch is flagged, never blocking, and
+        // coordinates are kept only when the app says location was actually available.
+        Instant capturedAt = command.capturedAt();
+        boolean clockMismatch = capturedAt != null
+                && Duration.between(capturedAt, clock.instant()).abs().compareTo(CLOCK_TOLERANCE) > 0;
+        boolean keepLocation = !Boolean.FALSE.equals(command.locationAvailable());
+
         PodVerification verification = PodVerification.builder()
                 .shipmentId(shipmentId)
                 .podDocumentId(photoAsset.getId())
+                .capturedAt(capturedAt)
+                .clockMismatch(clockMismatch)
+                .locationAvailable(command.locationAvailable())
+                .latitude(keepLocation ? command.latitude() : null)
+                .longitude(keepLocation ? command.longitude() : null)
+                .accuracyM(keepLocation ? command.accuracyM() : null)
                 // Always PENDING — the AI score/reasons below are informational only, a
                 // human always makes the PASS/FAIL call via review(). See
                 // PodVerificationStatus's own javadoc.
