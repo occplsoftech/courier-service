@@ -38,8 +38,17 @@ public interface CustomerRepository extends JpaRepository<Customer, UUID>,
 
     /** Exact match, not the {@code search} LIKE — used to find-or-create a customer by the
      *  number typed at booking, so a repeat customer is reused rather than duplicated. */
-    @Query("select c from Customer c where c.companyId = :companyId and c.mobile = :mobile")
-    Optional<Customer> findByCompanyIdAndMobile(@Param("companyId") UUID companyId, @Param("mobile") String mobile);
+    @Query("select c from Customer c where c.companyId = :companyId and c.mobile = :mobile order by c.createdAt asc")
+    java.util.List<Customer> findAllByCompanyIdAndMobile(@Param("companyId") UUID companyId, @Param("mobile") String mobile);
+
+    /** The customer with this number: none for the shared placeholder 9999999999 (it means "no number", many business
+     *  customers carry it), and the oldest when an older number is on more than one customer. */
+    default Optional<Customer> findByCompanyIdAndMobile(UUID companyId, String mobile) {
+        if (mobile == null || Customer.isPlaceholderMobile(mobile)) {
+            return Optional.empty();
+        }
+        return findAllByCompanyIdAndMobile(companyId, mobile).stream().findFirst();
+    }
 
     long countByCompanyId(UUID companyId);
 
