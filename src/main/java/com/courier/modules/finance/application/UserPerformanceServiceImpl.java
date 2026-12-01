@@ -50,7 +50,8 @@ import static com.courier.modules.finance.application.CashHandoverServiceImpl.IS
  * handovers from {@link CashHandoverRepository}.
  *
  * <p><b>Outstanding cash</b> counts from {@code trackingFrom} (V191): cash taken at the counter (Paid bookings paid in
- * cash, not cancelled) plus To-Pay / COD collected on delivery, minus approved handovers (pending ones are shown as
+ * cash, not cancelled) plus To-Pay / COD collected on delivery, minus approved handovers and approved expenses (V206:
+ * cash spent for the branch) (pending ones are shown as
  * awaiting approval and still count as outstanding). Opening = up to the
  * day before the window, closing = up to its last day. UPI and Razorpay counter payments go to the bank and are never
  * outstanding.
@@ -159,7 +160,8 @@ public class UserPerformanceServiceImpl implements UserPerformanceService {
         for (CashHandover h : facts.approvedHandovers) {
             if (w.inPeriod(h.getHandoverDate())) {
                 Acc a = acc.computeIfAbsent(h.getUserId(), k -> new Acc());
-                a.handedOver = a.handedOver.add(h.getAmount());
+                if (h.isExpense()) a.expenses = a.expenses.add(h.getAmount());
+                else a.handedOver = a.handedOver.add(h.getAmount());
             }
         }
         for (CashHandover h : facts.allHandovers) {
@@ -196,7 +198,7 @@ public class UserPerformanceServiceImpl implements UserPerformanceService {
                 ? new Reconciliation(money(walletDebits), money(walletCredits), money(attributedDebits), money(unattributed))
                 : null;
         return new Report(w.branchId, w.from, w.to, w.attribution, w.trackingFrom, team,
-                scope.canApproveHandover(caller), rows, total, reconciliation);
+                scope.canApproveHandover(caller), rows, total, reconciliation, scope.canApproveExpense(caller));
     }
 
     // ------------------------------------------------------------------------------------------------ details
@@ -253,7 +255,7 @@ public class UserPerformanceServiceImpl implements UserPerformanceService {
             case HANDOVERS -> facts.allHandovers.stream()
                     .filter(h -> w.inPeriod(h.getHandoverDate()) && h.getUserId().equals(key))
                     .forEach(h -> out.add(new DetailRow(h.getHandoverDate(), h.getSubmittedAt(), h.getId().toString(),
-                            h.getMode().name(), detailOf(h, w.companyId), h.getStatus().name(),
+                            h.isExpense() ? "EXPENSE" : h.getMode().name(), detailOf(h, w.companyId), h.getStatus().name(),
                             money(h.getAmount()))));
         }
         out.sort(Comparator.comparing(DetailRow::at, Comparator.nullsLast(Comparator.reverseOrder())));
@@ -345,11 +347,12 @@ public class UserPerformanceServiceImpl implements UserPerformanceService {
                 a.delivered, a.deliveryPending, a.failedAttempts, money(a.deliveryCash), success,
                 money(a.walletDebit), money(a.walletRefund), money(a.walletDebit.subtract(a.walletRefund)),
                 money(a.commission), money(collected), money(a.openingOutstanding), money(a.handedOver),
-                money(a.closingOutstanding), money(a.awaitingApproval));
+                money(a.closingOutstanding), money(a.awaitingApproval), money(a.expenses));
     }
 
     private String detailOf(CashHandover h, UUID companyId) {
         StringBuilder sb = new StringBuilder();
+        if (h.isExpense() && h.getExpenseCategory() != null) sb.append(h.getExpenseCategory().label()).append(" · ");
         if (h.getDecidedBy() != null) {
             sb.append(h.getStatus() == com.courier.modules.finance.domain.CashHandoverStatus.REJECTED ? "Rejected by " : "Approved by ")
                     .append(scope.displayName(h.getDecidedBy(), companyId));
@@ -416,13 +419,13 @@ public class UserPerformanceServiceImpl implements UserPerformanceService {
         BigDecimal deliveryCash = BigDecimal.ZERO;
         BigDecimal walletDebit = BigDecimal.ZERO, walletRefund = BigDecimal.ZERO, commission = BigDecimal.ZERO;
         BigDecimal handedOver = BigDecimal.ZERO, openingOutstanding = BigDecimal.ZERO, closingOutstanding = BigDecimal.ZERO;
-        BigDecimal awaitingApproval = BigDecimal.ZERO;
+        BigDecimal awaitingApproval = BigDecimal.ZERO, expenses = BigDecimal.ZERO;
 
         boolean hasAnything() {
             return booked > 0 || delivered > 0 || deliveryPending > 0
                     || walletDebit.signum() != 0 || walletRefund.signum() != 0 || commission.signum() != 0
                     || handedOver.signum() != 0 || openingOutstanding.signum() != 0 || closingOutstanding.signum() != 0
-                    || awaitingApproval.signum() != 0;
+                    || awaitingApproval.signum() != 0 || expenses.signum() != 0;
         }
 
         void add(Acc o) {
@@ -436,7 +439,7 @@ public class UserPerformanceServiceImpl implements UserPerformanceService {
             commission = commission.add(o.commission); handedOver = handedOver.add(o.handedOver);
             openingOutstanding = openingOutstanding.add(o.openingOutstanding);
             closingOutstanding = closingOutstanding.add(o.closingOutstanding);
-            awaitingApproval = awaitingApproval.add(o.awaitingApproval);
+            awaitingApproval = awaitingApproval.add(o.awaitingApproval); expenses = expenses.add(o.expenses);
         }
     }
 }

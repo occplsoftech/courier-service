@@ -1,7 +1,9 @@
 package com.courier.modules.finance.application;
 
 import com.courier.modules.finance.domain.CashHandover;
+import com.courier.modules.finance.domain.CashHandoverKind;
 import com.courier.modules.finance.domain.CashHandoverMode;
+import com.courier.modules.finance.domain.ExpenseCategory;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -26,7 +28,12 @@ public interface CashHandoverService {
      * @param proofImageUrl from {@link #uploadProof}; required
      */
     record SubmitCommand(UUID branchId, BigDecimal amount, CashHandoverMode mode, String reference, String remarks,
-                         LocalDate handoverDate, String proofImageUrl) {
+                         LocalDate handoverDate, String proofImageUrl, CashHandoverKind kind, ExpenseCategory category) {
+        /** A handover (V191). */
+        public SubmitCommand(UUID branchId, BigDecimal amount, CashHandoverMode mode, String reference, String remarks,
+                             LocalDate handoverDate, String proofImageUrl) {
+            this(branchId, amount, mode, reference, remarks, handoverDate, proofImageUrl, CashHandoverKind.HANDOVER, null);
+        }
     }
 
     /** Stores a proof image (JPEG / PNG / WEBP / HEIC) and returns its URL for {@link #submit}. */

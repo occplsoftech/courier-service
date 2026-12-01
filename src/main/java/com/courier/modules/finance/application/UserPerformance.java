@@ -37,9 +37,10 @@ public final class UserPerformance {
      * @param deliveryCash       To-Pay freight and COD collected on delivery
      * @param cashCollected      counterCash + deliveryCash: what the user had in hand in the window
      * @param openingOutstanding cash not yet handed over at the start of the window
-     * @param handedOver         approved handovers dated in the window
-     * @param closingOutstanding cash not yet handed over (approved) at the end of it
-     * @param awaitingApproval   handovers submitted with proof and not yet approved or rejected — still outstanding
+     * @param handedOver         approved handovers dated in the window (expenses not included)
+     * @param closingOutstanding cash not yet handed over or spent (approved) at the end of it
+     * @param awaitingApproval   handovers and expenses submitted and not yet approved or rejected — still outstanding
+     * @param expenses           approved expenses dated in the window: cash spent for the branch (V206)
      * @param successRate        delivered ÷ (delivered + still pending), percent; null with nothing assigned
      */
     public record Row(UUID userId, String userName, boolean system,
@@ -50,7 +51,7 @@ public final class UserPerformance {
                       BigDecimal successRate,
                       BigDecimal walletDebit, BigDecimal walletRefund, BigDecimal walletNet, BigDecimal commission,
                       BigDecimal cashCollected, BigDecimal openingOutstanding, BigDecimal handedOver,
-                      BigDecimal closingOutstanding, BigDecimal awaitingApproval) {
+                      BigDecimal closingOutstanding, BigDecimal awaitingApproval, BigDecimal expenses) {
     }
 
     /**
@@ -74,7 +75,7 @@ public final class UserPerformance {
      */
     public record Report(UUID branchId, LocalDate from, LocalDate to, Attribution attribution,
                          LocalDate trackingFrom, boolean teamView, boolean canApproveHandover,
-                         List<Row> rows, Row total, Reconciliation reconciliation) {
+                         List<Row> rows, Row total, Reconciliation reconciliation, boolean canApproveExpense) {
     }
 
     /**
