@@ -103,4 +103,15 @@ class BranchTest {
         assertThat(b.isDeleted()).isTrue();
         assertThat(b.getDeletedBy()).isEqualTo(actor);
     }
+
+    @org.junit.jupiter.api.Test
+    @org.junit.jupiter.api.DisplayName("a branch shows as name (code) everywhere; just the name when it has no code")
+    void displayName() {
+        Branch b = new Branch();
+        b.setBranchName("HO PUNE");
+        b.setBranchCode("BC0001");
+        org.assertj.core.api.Assertions.assertThat(b.displayName()).isEqualTo("HO PUNE (BC0001)");
+        b.setBranchCode(null);
+        org.assertj.core.api.Assertions.assertThat(b.displayName()).isEqualTo("HO PUNE");
+    }
 }

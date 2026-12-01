@@ -146,7 +146,7 @@ public class DeliveryUpdationService {
 
         String branch(UUID id) {
             return id == null ? null : offices.computeIfAbsent(id, k -> safe(() -> {
-                return branches.findByIdWithinCompany(k, companyId).map(Branch::getBranchName).orElse(null);
+                return branches.findByIdWithinCompany(k, companyId).map(Branch::displayName).orElse(null);
             }));
         }
 

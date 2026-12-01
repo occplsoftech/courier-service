@@ -107,6 +107,7 @@ class DeliveryUpdationServiceTest {
         when(shipments.findAllByCompanyIdAndIdIn(eq(COMPANY), any())).thenReturn(java.util.List.of(s));
         com.courier.modules.company.domain.Branch b = new com.courier.modules.company.domain.Branch();
         b.setBranchName("Pune Test Branch");
+        b.setBranchCode("BC0001");
         when(branches.findByIdWithinCompany(bookingBranch, COMPANY)).thenReturn(java.util.Optional.of(b));
         User r = new User();
         r.setFirstName("Chandrakant");
@@ -118,7 +119,7 @@ class DeliveryUpdationServiceTest {
 
         var row = service.list(DeliveryUpdationService.Tab.PENDING, null, null, 0, 20).getContent().get(0);
 
-        org.assertj.core.api.Assertions.assertThat(row.bookingBranch()).isEqualTo("Pune Test Branch");
+        org.assertj.core.api.Assertions.assertThat(row.bookingBranch()).isEqualTo("Pune Test Branch (BC0001)");
         org.assertj.core.api.Assertions.assertThat(row.deliveryPerson()).isEqualTo("Chandrakant Borse");
         org.assertj.core.api.Assertions.assertThat(row.packageType()).isEqualTo("Non Document");
     }

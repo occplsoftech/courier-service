@@ -357,4 +357,12 @@ public class Branch extends CompanyOwnedEntity {
                     "%s must be between %d and %d.".formatted(label, min, max));
         }
     }
+
+    /** How a branch is shown everywhere: "HO PUNE (BC0001)"; just the name when it has no code. */
+    public String displayName() {
+        String code = branchCode == null || branchCode.isBlank() ? null : branchCode.trim();
+        String name = branchName == null || branchName.isBlank() ? null : branchName.trim();
+        if (name == null) return code;
+        return code == null ? name : name + " (" + code + ")";
+    }
 }
