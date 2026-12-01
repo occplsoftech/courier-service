@@ -133,10 +133,28 @@ public interface UserRepository extends JpaRepository<User, UUID> {
      * <p>Callers must bind {@code CompanyContext} to {@code companyId} first, same as every
      * other method here.
      */
-    @Query("select u from User u join u.roles r where u.companyId = :companyId and u.branchId = :branchId "
-            + "and r = :role and u.status = :status order by u.createdAt asc")
-    List<User> findByCompanyIdAndBranchIdAndRoleAndStatus(@Param("companyId") UUID companyId,
-                                                          @Param("branchId") UUID branchId,
-                                                          @Param("role") Role role,
-                                                          @Param("status") UserStatus status);
+    default List<User> findByCompanyIdAndBranchIdAndRoleAndStatus(UUID companyId, UUID branchId, Role role, UserStatus status) {
+        return findBranchUserIdsWithRole(com.courier.shared.domain.TimeOrderedUuid.toBytes(companyId),
+                        com.courier.shared.domain.TimeOrderedUuid.toBytes(branchId), role.name(), status.name()).stream()
+                .map(com.courier.shared.domain.TimeOrderedUuid::fromBytes)
+                .map(this::findById).flatMap(java.util.Optional::stream).toList();
+    }
+
+    /**
+     * Ids of a branch's users holding {@code role}, oldest first, through either grant: the legacy JWT role
+     * ({@code user_roles}) or a company-role grant ({@code user_company_roles}, what the Users screen and the user
+     * import assign). A user placed at the branch or set as its manager ({@code branches.manager_id}).
+     */
+    @Query(value = """
+            SELECT u.id FROM users u
+            WHERE u.company_id = :companyId AND u.deleted = FALSE AND u.status = :status
+              AND (u.branch_id = :branchId
+                   OR u.id IN (SELECT b.manager_id FROM branches b WHERE b.id = :branchId AND b.deleted = FALSE))
+              AND (EXISTS (SELECT 1 FROM user_roles ur WHERE ur.user_id = u.id AND ur.role = :role)
+                   OR EXISTS (SELECT 1 FROM user_company_roles r
+                              WHERE r.user_id = u.id AND r.deleted = FALSE AND r.role_code = :role))
+            ORDER BY u.created_at ASC
+            """, nativeQuery = true)
+    List<byte[]> findBranchUserIdsWithRole(@Param("companyId") byte[] companyId, @Param("branchId") byte[] branchId,
+                                           @Param("role") String role, @Param("status") String status);
 }
