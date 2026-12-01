@@ -309,7 +309,8 @@ public class CustomerServiceImpl implements CustomerService {
     }
 
     private void requireMobileAvailable(UUID companyId, String mobile, UUID excludeId) {
-        if (mobile != null && repository.isMobileTaken(companyId, mobile, excludeId)) {
+        // The placeholder of a business with no contact number is shared, not owned.
+        if (mobile != null && !Customer.isPlaceholderMobile(mobile) && repository.isMobileTaken(companyId, mobile, excludeId)) {
             throw new DuplicateResourceException(ENTITY, "mobile", mobile);
         }
     }
