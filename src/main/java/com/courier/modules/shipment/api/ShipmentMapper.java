@@ -155,7 +155,20 @@ public class ShipmentMapper {
                 items.stream().map(this::toResponse).toList(),
                 s.getForwardState() == null ? null : new ShipmentResponse.ForwardInfo(s.getForwardProvider(), s.getForwardService(),
                         s.getForwardState(), s.getForwardAwb(), s.getForwardLabelUrl(), s.getForwardCost(), s.getForwardedAt(), s.getForwardNote()),
-                undelivered(s), s.getCodAmount(), s.getCodCollectedAt(), rto(s), s.isReturnPickup(), s.getForwarderNumber(), s.getUcode());
+                undelivered(s), s.getCodAmount(), s.getCodCollectedAt(), rto(s), s.isReturnPickup(), s.getForwarderNumber(), s.getUcode(),
+                podOverride(pod));
+    }
+
+    /** The office's POD override on this delivery, or null when none was used. */
+    private ShipmentResponse.PodOverrideInfo podOverride(DeliveryAssignment pod) {
+        if (pod == null || pod.getPodOverrideReason() == null) {
+            return null;
+        }
+        String byName = userLookup.findUser(pod.getPodOverrideBy(), pod.getCompanyId())
+                .map(UserLookupPort.UserRef::fullName)
+                .orElse(null);
+        return new ShipmentResponse.PodOverrideInfo(pod.getPodOverrideReason().name(), pod.getPodOverrideNote(),
+                pod.getPodOverrideBy(), byName, pod.getPodOverrideAt());
     }
 
     static ShipmentResponse.RtoInfo rto(Shipment s) {

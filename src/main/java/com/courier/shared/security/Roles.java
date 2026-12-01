@@ -34,6 +34,8 @@ public final class Roles {
     public static final String HUB_MANAGER = "HUB_MANAGER";
     public static final String OPERATOR = "OPERATOR";
     public static final String DRIVER = "DRIVER";
+    /** Courier using the mobile app; see DefaultRoleCatalog.DELIVERY_PERSON. */
+    public static final String DELIVERY_PERSON = "DELIVERY_PERSON";
     public static final String CUSTOMER = "CUSTOMER";
 
     /** Read-only access for auditors, finance and support. */

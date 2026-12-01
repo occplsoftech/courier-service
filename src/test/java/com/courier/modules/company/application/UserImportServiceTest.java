@@ -59,7 +59,7 @@ class UserImportServiceTest {
         ho = branch("BC0001", "HO PUNE");
         hadapsar = branch("BC0007", "HADAPSAR BR");
         when(branches.findAllByCompanyIdAndStatusOrderByBranchCodeAsc(company, BranchStatus.ACTIVE)).thenReturn(List.of(ho, hadapsar));
-        for (String code : List.of("DELIVERY_OPERATOR", "BOOKING_OPERATOR", "BRANCH_MANAGER")) {
+        for (String code : List.of("DELIVERY_PERSON", "DELIVERY_OPERATOR", "BOOKING_OPERATOR", "BRANCH_MANAGER")) {
             CompanyRole r = new CompanyRole();
             r.setId(UUID.randomUUID());
             r.setRoleCode(code);
@@ -116,7 +116,10 @@ class UserImportServiceTest {
         assertThat(UserImportService.username("DIRECT VEHICLE - SPECIAL")).isEqualTo("direct.vehicle-special");
         assertThat(UserImportService.username("LU0001")).isEqualTo("lu0001");
         assertThat(UserImportService.username("A")).isNull();
-        assertThat(UserImportService.roleCode("Delivery Boy")).isEqualTo("DELIVERY_OPERATOR");
+        assertThat(UserImportService.roleCode("Delivery Boy")).isEqualTo("DELIVERY_PERSON");
+        assertThat(UserImportService.roleCode("Delivery Person")).isEqualTo("DELIVERY_PERSON");
+        assertThat(UserImportService.roleCode("Rider")).isEqualTo("DELIVERY_PERSON");
+        assertThat(UserImportService.roleCode("Delivery")).isEqualTo("DELIVERY_OPERATOR");
         assertThat(UserImportService.roleCode("Staff")).isEqualTo("BOOKING_OPERATOR");
         assertThat(UserImportService.roleCode("Admin")).isEqualTo("BRANCH_MANAGER");
         assertThat(UserImportService.mobile("9999999999")).isNull();
@@ -164,7 +167,7 @@ class UserImportServiceTest {
         assertThat(first.lastName()).isEqualTo("Inamdar");
         assertThat(first.password()).isEqualTo("Pass@12345");
         assertThat(first.branchId()).isEqualTo(ho.getId());
-        assertThat(first.roleIds()).containsExactly(role("DELIVERY_OPERATOR"));
+        assertThat(first.roleIds()).containsExactly(role("DELIVERY_PERSON"));
         CreateUserCommand admin = c.getAllValues().get(1);
         assertThat(admin.branchId()).isEqualTo(hadapsar.getId());
         assertThat(admin.roleIds()).containsExactly(role("BRANCH_MANAGER"));

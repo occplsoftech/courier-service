@@ -52,6 +52,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anySet;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -158,7 +159,7 @@ class AuthServiceTest {
         when(userRepository.findEmailByUsername("manas.bhalerao")).thenReturn(Optional.of("ops@acme.test"));
         authService.login(new AuthService.LoginCommand(companyId, null, "Manas.Bhalerao", "pw", false, "10.0.0.1", "JUnit",
                 new SessionService.DeviceInfo("dev-1", "JUnit", "API_CLIENT", "10.0.0.1", "JUnit")));
-        verify(authenticationManager).authenticate(org.mockito.ArgumentMatchers.argThat(a -> "ops@acme.test".equals(a.getPrincipal())));
+        verify(authenticationManager).authenticate(argThat(a -> "ops@acme.test".equals(a.getPrincipal())));
     }
 
     @Test
@@ -464,7 +465,7 @@ class AuthServiceTest {
     @DisplayName("a mobile number resolves to its account's own email before authenticating")
     void mobileNumberResolvesToOwnEmail() {
         user.setMobile("9876543210");
-        when(userRepository.findFirstByMobileOrderByCreatedAtAsc("9876543210")).thenReturn(Optional.of(user));
+        when(userRepository.findActiveByMobileDigits(companyId, "9876543210")).thenReturn(List.of(user));
         stubSuccessfulAuthentication();
 
         authService.login(new AuthService.LoginCommand(
@@ -480,13 +481,88 @@ class AuthServiceTest {
     @DisplayName("an unmatched mobile number degrades to the same invalid-credentials response "
             + "as an unknown email, never a separate error")
     void unmatchedMobileNumberDegradesGracefully() {
-        when(userRepository.findFirstByMobileOrderByCreatedAtAsc("9999999999")).thenReturn(Optional.empty());
+        when(userRepository.findActiveByMobileDigits(companyId, "9999999999")).thenReturn(List.of());
         when(authenticationManager.authenticate(any())).thenThrow(new BadCredentialsException("bad"));
 
         UnauthorizedException failure = catchUnauthorized(() -> authService.login(new AuthService.LoginCommand(
                 companyId, null, "9999999999", "pw", false, "10.0.0.1", "JUnit", null)));
 
         assertThat(failure.getErrorCode()).isEqualTo(ErrorCode.INVALID_CREDENTIALS);
+    }
+
+    @Test
+    @DisplayName("normaliseMobile reduces typed numbers to ten digits, or null")
+    void normaliseMobileRules() {
+        assertThat(AuthService.normaliseMobile("+91 98765 43210")).isEqualTo("9876543210");
+        assertThat(AuthService.normaliseMobile("09876543210")).isEqualTo("9876543210");
+        assertThat(AuthService.normaliseMobile("98765-43210")).isEqualTo("9876543210");
+        assertThat(AuthService.normaliseMobile("(98765) 43210")).isEqualTo("9876543210");
+        assertThat(AuthService.normaliseMobile("12345")).isNull();
+        assertThat(AuthService.normaliseMobile(null)).isNull();
+    }
+
+    @Test
+    @DisplayName("a number held only in the phone column still resolves to that user's email")
+    void loginByPhoneFieldResolvesEmail() {
+        user.setPhone("098765 43210");
+        when(userRepository.findActiveByMobileDigits(companyId, "9876543210")).thenReturn(List.of(user));
+        stubSuccessfulAuthentication();
+
+        authService.login(new AuthService.LoginCommand(
+                companyId, null, "+91 98765 43210", "correct-password", false, "10.0.0.1", "JUnit", null));
+
+        ArgumentCaptor<UsernamePasswordAuthenticationToken> token =
+                ArgumentCaptor.forClass(UsernamePasswordAuthenticationToken.class);
+        verify(authenticationManager).authenticate(token.capture());
+        assertThat(token.getValue().getPrincipal()).isEqualTo("ops@acme.test");
+    }
+
+    @Test
+    @DisplayName("a number shared by several accounts is refused with an explicit message, "
+            + "nothing is authenticated and the attempt is recorded")
+    void ambiguousMobileRefused() {
+        User other = User.builder().email("other@acme.test").status(UserStatus.ACTIVE).build();
+        when(userRepository.findActiveByMobileDigits(companyId, "9876543210")).thenReturn(List.of(user, other));
+
+        assertThatThrownBy(() -> authService.login(new AuthService.LoginCommand(
+                companyId, null, "9876543210", "pw", false, "10.0.0.1", "JUnit", null)))
+                .isInstanceOf(BusinessRuleException.class)
+                .hasMessage("This number belongs to more than one account; sign in with email");
+
+        verify(authenticationManager, never()).authenticate(any());
+        verify(loginAttemptService).recordFailure(companyId, null, "9876543210",
+                LoginFailureReason.UNKNOWN_USER, "10.0.0.1", "JUnit");
+    }
+
+    @Test
+    @DisplayName("a throttled identifier gets the throttle error, not the ambiguous-number message")
+    void ambiguousMobileIsThrottled() {
+        User other = User.builder().email("other@acme.test").status(UserStatus.ACTIVE).build();
+        when(userRepository.findActiveByMobileDigits(companyId, "9876543210")).thenReturn(List.of(user, other));
+        org.mockito.Mockito.doThrow(new BusinessRuleException(
+                ErrorCode.RATE_LIMIT_EXCEEDED, "Too many failed sign-in attempts."))
+                .when(loginAttemptService).assertNotThrottled("9876543210", "10.0.0.1");
+
+        assertThatThrownBy(() -> authService.login(new AuthService.LoginCommand(
+                companyId, null, "9876543210", "pw", false, "10.0.0.1", "JUnit", null)))
+                .isInstanceOf(BusinessRuleException.class)
+                .extracting(e -> ((BusinessRuleException) e).getErrorCode())
+                .isEqualTo(ErrorCode.RATE_LIMIT_EXCEEDED);
+        verify(loginAttemptService, never()).recordFailure(any(), any(), anyString(), any(), anyString(), anyString());
+    }
+
+    @Test
+    @DisplayName("a number that does not reduce to ten digits falls back to the exact-match lookup")
+    void shortMobileFallsBackToExactMatch() {
+        when(userRepository.findFirstByMobileOrderByCreatedAtAsc("1234567")).thenReturn(Optional.of(user));
+        stubSuccessfulAuthentication();
+
+        authService.login(new AuthService.LoginCommand(
+                companyId, null, "1234567", "correct-password", false, "10.0.0.1", "JUnit", null));
+
+        verify(userRepository, never()).findActiveByMobileDigits(any(), anyString());
+        verify(authenticationManager).authenticate(argThat(
+                a -> "ops@acme.test".equals(a.getPrincipal())));
     }
 
     @Test

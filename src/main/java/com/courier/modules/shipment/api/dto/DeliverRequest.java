@@ -15,6 +15,11 @@ public record DeliverRequest(
         @Size(max = 1000) String photoUrl,
         @Size(max = 50) String receiverRelation,
         com.courier.modules.shipment.domain.DeliveryProof proofType,
-        java.time.LocalDate deliveredOn
+        java.time.LocalDate deliveredOn,
+        @io.swagger.v3.oas.annotations.media.Schema(description = "Office staff only: why a delivery person's shipment is "
+                + "closed without a POD photo. Required then; a delivery person may never send it.")
+        com.courier.modules.shipment.domain.PodOverrideReason overrideReason,
+        @io.swagger.v3.oas.annotations.media.Schema(description = "Required when overrideReason is OTHER")
+        @Size(max = 255) String overrideNote
 ) {
 }

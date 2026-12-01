@@ -213,6 +213,7 @@ public class CustomerServiceImpl implements CustomerService {
     @Transactional(readOnly = true)
     @PreAuthorize(READERS)
     public Customer getById(UUID id) {
+        denyDeliveryPerson();
         return loadOrThrow(id, requireCompany());
     }
 
@@ -220,8 +221,16 @@ public class CustomerServiceImpl implements CustomerService {
     @Transactional(readOnly = true)
     @PreAuthorize(READERS)
     public Page<Customer> search(CustomerCriteria criteria, Pageable pageable) {
+        denyDeliveryPerson();
         CustomerCriteria safe = criteria == null ? CustomerCriteria.none() : criteria;
         return repository.findAll(CustomerSpecifications.matching(safe), pageable);
+    }
+
+    /** The customer master is office data: a delivery person only sees the shipments assigned to them. */
+    private static void denyDeliveryPerson() {
+        if (SecurityUtils.requireCurrentUser().hasRole(Roles.DELIVERY_PERSON)) {
+            throw new com.courier.shared.exception.ForbiddenException("Delivery people only see their own work.");
+        }
     }
 
     // ---------------------------------------------------------------- lifecycle

@@ -31,7 +31,9 @@ public class PodVerificationMapper {
                 v.getEntryStatus() == null ? null : v.getEntryStatus().name(), v.getRemark(),
                 v.isSignatureDetected(), v.isStampDetected(), v.getImageQuality(),
                 v.getAiProvider(), v.getAiModel(), v.getVerifiedAt(),
-                v.getReviewedBy(), v.getReviewedAt(), v.getReviewRemarks());
+                v.getReviewedBy(), v.getReviewedAt(), v.getReviewRemarks(),
+                v.getCapturedAt(), v.getLatitude(), v.getLongitude(), v.getAccuracyM(),
+                v.getLocationAvailable(), v.isClockMismatch());
     }
 
     /** One Bulk POD Upload result row — {@code verificationResponse} is only passed for a

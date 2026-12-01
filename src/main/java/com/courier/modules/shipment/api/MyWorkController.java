@@ -1,0 +1,89 @@
+package com.courier.modules.shipment.api;
+
+import com.courier.modules.manifest.api.ManifestMapper;
+import com.courier.modules.manifest.api.dto.ManifestResponse;
+import com.courier.modules.manifest.application.ManifestService;
+import com.courier.modules.manifest.domain.Manifest;
+import com.courier.modules.manifest.domain.ManifestShipmentAggregate;
+import com.courier.modules.shipment.api.dto.DrsSummaryResponse;
+import com.courier.modules.shipment.application.ShipmentService;
+import com.courier.modules.shipment.domain.Shipment;
+import com.courier.shared.api.ApiResponse;
+import com.courier.shared.security.SecurityUtils;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.security.SecurityRequirement;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import org.springframework.format.annotation.DateTimeFormat;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.time.Clock;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.stream.Collectors;
+
+/** What the signed-in delivery person has been given to do: their own DRS runs and the THCs they drive. */
+@RestController
+@RequestMapping("/api/v1/me")
+@SecurityRequirement(name = "bearerAuth")
+@Tag(name = "My Work", description = "A delivery person's own runs and load sheets")
+public class MyWorkController {
+
+    private static final ZoneId INDIA = ZoneId.of("Asia/Kolkata");
+
+    private final ShipmentService shipmentService;
+    private final ManifestService manifestService;
+    private final ShipmentMapper shipmentMapper;
+    private final ManifestMapper manifestMapper;
+    private Clock clock = Clock.system(INDIA);
+
+    public MyWorkController(ShipmentService shipmentService, ManifestService manifestService,
+                            ShipmentMapper shipmentMapper, ManifestMapper manifestMapper) {
+        this.shipmentService = shipmentService;
+        this.manifestService = manifestService;
+        this.shipmentMapper = shipmentMapper;
+        this.manifestMapper = manifestMapper;
+    }
+
+    /** Test seam: the day {@code /me/drs} defaults to. */
+    void setClock(Clock clock) {
+        this.clock = clock;
+    }
+
+    @GetMapping("/drs")
+    @PreAuthorize("hasAuthority('DELIVERY_READ')")
+    @Operation(summary = "My DRS runs for a day",
+            description = "The caller's own runs for `date` (defaults to today, Asia/Kolkata). Runs are bucketed by UTC day, "
+                    + "so this returns runs whose runDate is `date` or the day before (an early-morning IST run is stamped "
+                    + "with the previous UTC day), newest runDate first. Pass a run's runDate as-is to /shipment-movement/drs/detail.")
+    public ApiResponse<List<DrsSummaryResponse>> myDrs(
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date) {
+        LocalDate day = date != null ? date : LocalDate.now(clock.withZone(INDIA));
+        UUID me = SecurityUtils.requireCurrentUser().userId();
+        return ApiResponse.success(shipmentService.listDrs(day.minusDays(1), day, null).stream()
+                .filter(r -> me.equals(r.deliveryUserId()))
+                .sorted(java.util.Comparator.comparing(ShipmentService.DrsSummary::runDate).reversed())
+                .map(shipmentMapper::toResponse).toList());
+    }
+
+    @GetMapping("/thc")
+    @PreAuthorize("hasAuthority('DELIVERY_READ') and hasAuthority('MANIFEST_READ')")
+    @Operation(summary = "My dispatched THCs",
+            description = "Dispatched manifests whose driver is the caller; same item shape as GET /api/v1/manifests.")
+    public ApiResponse<List<ManifestResponse>> myThc() {
+        List<Manifest> manifests = manifestService.findDispatchedForCurrentDriver();
+        List<UUID> ids = manifests.stream().map(Manifest::getId).toList();
+        Map<UUID, ManifestShipmentAggregate> aggregates = shipmentService.findByManifestIds(ids).stream()
+                .collect(Collectors.groupingBy(Shipment::getManifestId,
+                        Collectors.collectingAndThen(Collectors.toList(), ManifestShipmentAggregate::of)));
+        return ApiResponse.success(manifests.stream()
+                .map(m -> manifestMapper.toResponse(m, aggregates.getOrDefault(m.getId(), ManifestShipmentAggregate.EMPTY)))
+                .toList());
+    }
+}

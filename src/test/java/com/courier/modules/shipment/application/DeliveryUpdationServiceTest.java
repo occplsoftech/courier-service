@@ -73,6 +73,15 @@ class DeliveryUpdationServiceTest {
     }
 
     @Test
+    @DisplayName("a delivery person cannot read the branch-wide delivery updation list")
+    void deliveryPersonForbidden() {
+        signIn(Roles.DELIVERY_PERSON);
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                        () -> service.list(DeliveryUpdationService.Tab.PENDING, null, null, 0, 20))
+                .isInstanceOf(com.courier.shared.exception.ForbiddenException.class);
+    }
+
+    @Test
     @DisplayName("a branch user sees their own branch, whatever branch they ask for; pending = out for delivery")
     void branchUserScoped() {
         signIn(Roles.BRANCH_MANAGER);

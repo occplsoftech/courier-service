@@ -40,6 +40,7 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
@@ -90,13 +91,20 @@ public class PodVerificationController {
             @RequestParam(value = "shipmentNumber", required = false) String shipmentNumberClaim,
             @RequestParam(value = "deliveryDateTime", required = false)
             @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) Instant deliveryDateTime,
-            @RequestParam(value = "qrScanValue", required = false) String qrScanValue) {
+            @RequestParam(value = "qrScanValue", required = false) String qrScanValue,
+            @RequestParam(value = "capturedAt", required = false)
+            @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) Instant capturedAt,
+            @RequestParam(value = "latitude", required = false) BigDecimal latitude,
+            @RequestParam(value = "longitude", required = false) BigDecimal longitude,
+            @RequestParam(value = "accuracyM", required = false) Integer accuracyM,
+            @RequestParam(value = "locationAvailable", required = false) Boolean locationAvailable) {
 
         var verification = podVerificationService.verify(shipmentId,
                 new PodVerificationService.VerifyPodCommand(
                         readBytes(photo), originalFilename(photo), contentType(photo),
                         readBytes(signature), originalFilename(signature), contentType(signature),
-                        receiverName, awbNumber, shipmentNumberClaim, deliveryDateTime, qrScanValue));
+                        receiverName, awbNumber, shipmentNumberClaim, deliveryDateTime, qrScanValue,
+                        capturedAt, latitude, longitude, accuracyM, locationAvailable));
         return ApiResponse.success(toResponse(verification), "POD verification complete");
     }
 

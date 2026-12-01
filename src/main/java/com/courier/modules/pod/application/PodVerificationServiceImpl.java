@@ -19,14 +19,16 @@ import com.courier.shared.exception.BusinessRuleException;
 import com.courier.shared.exception.ResourceNotFoundException;
 import com.courier.shared.security.Roles;
 import com.courier.shared.security.SecurityUtils;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.HexFormat;
 import java.util.List;
@@ -42,8 +44,10 @@ import java.util.UUID;
  */
 @Service
 @Slf4j
-@RequiredArgsConstructor
 public class PodVerificationServiceImpl implements PodVerificationService {
+
+    /** Max device-vs-server clock difference before a capture is flagged. */
+    private static final Duration CLOCK_TOLERANCE = Duration.ofMinutes(5);
 
     private static final String ENTITY = "PodVerification";
 
@@ -57,18 +61,42 @@ public class PodVerificationServiceImpl implements PodVerificationService {
      *  crediting delivery commission. */
     private static final String REVIEWERS = "hasRole('" + Roles.COMPANY_ADMIN + "')";
     private static final String READERS = "isAuthenticated()";
+    /** {@link #WRITERS} plus the delivery person, for {@link #verify} only (the app's POD upload); a delivery person is
+     *  held to their own shipments through {@code ShipmentService.requireOwnDelivery}. */
+    private static final String DELIVERY_WRITERS = "hasAnyRole('" + Roles.COMPANY_ADMIN + "', '"
+            + Roles.BRANCH_MANAGER + "', '" + Roles.OPERATOR + "', '" + Roles.DELIVERY_PERSON + "')";
 
     private final PodVerificationRepository podVerificationRepository;
     private final ShipmentService shipmentService;
     private final PodVerificationProvider provider;
     private final PodVerificationProperties properties;
     private final AuditService auditService;
+    private final Clock clock;
+
+    @Autowired
+    public PodVerificationServiceImpl(PodVerificationRepository podVerificationRepository,
+                                      ShipmentService shipmentService, PodVerificationProvider provider,
+                                      PodVerificationProperties properties, AuditService auditService) {
+        this(podVerificationRepository, shipmentService, provider, properties, auditService, Clock.systemUTC());
+    }
+
+    PodVerificationServiceImpl(PodVerificationRepository podVerificationRepository,
+                               ShipmentService shipmentService, PodVerificationProvider provider,
+                               PodVerificationProperties properties, AuditService auditService, Clock clock) {
+        this.podVerificationRepository = podVerificationRepository;
+        this.shipmentService = shipmentService;
+        this.provider = provider;
+        this.properties = properties;
+        this.auditService = auditService;
+        this.clock = clock;
+    }
 
     @Override
     @Transactional
-    @PreAuthorize(WRITERS)
+    @PreAuthorize(DELIVERY_WRITERS)
     public PodVerification verify(UUID shipmentId, VerifyPodCommand command) {
         UUID companyId = requireCompany();
+        shipmentService.requireOwnDelivery(shipmentId);
         Shipment shipment = shipmentService.getById(shipmentId);
 
         if (shipment.getStatus() != ShipmentStatus.OUT_FOR_DELIVERY) {
@@ -128,9 +156,24 @@ public class PodVerificationServiceImpl implements PodVerificationService {
             shipmentService.attachPodAsset(shipmentId, "SIGNATURE", signatureUrl);
         }
 
+        // Capture metadata is informational: a clock mismatch is flagged, never blocking, and
+        // coordinates are kept only when the app says location was actually available.
+        // More than 5 minutes off, or ahead of the server by any amount (a photo cannot be taken in the future).
+        Instant capturedAt = command.capturedAt();
+        Instant now = clock.instant();
+        boolean clockMismatch = capturedAt != null
+                && (capturedAt.isAfter(now) || Duration.between(capturedAt, now).abs().compareTo(CLOCK_TOLERANCE) > 0);
+        boolean keepLocation = !Boolean.FALSE.equals(command.locationAvailable());
+
         PodVerification verification = PodVerification.builder()
                 .shipmentId(shipmentId)
                 .podDocumentId(photoAsset.getId())
+                .capturedAt(capturedAt)
+                .clockMismatch(clockMismatch)
+                .locationAvailable(command.locationAvailable())
+                .latitude(keepLocation ? command.latitude() : null)
+                .longitude(keepLocation ? command.longitude() : null)
+                .accuracyM(keepLocation ? command.accuracyM() : null)
                 // Always PENDING — the AI score/reasons below are informational only, a
                 // human always makes the PASS/FAIL call via review(). See
                 // PodVerificationStatus's own javadoc.
@@ -161,6 +204,8 @@ public class PodVerificationServiceImpl implements PodVerificationService {
     @PreAuthorize(READERS)
     public PodVerification getLatest(UUID shipmentId) {
         UUID companyId = requireCompany();
+        // A delivery person reads only their own shipments' POD (404 otherwise, as for the shipment itself).
+        shipmentService.requireOwnDelivery(shipmentId);
         // Confirms the shipment itself is within the caller's company before reading its
         // verification — 404s the same way a direct shipment lookup would.
         shipmentService.getById(shipmentId);

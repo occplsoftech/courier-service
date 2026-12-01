@@ -52,8 +52,15 @@ public record ShipmentResponse(
         @Schema(description = "Set once a return to the sender started") RtoInfo rto,
         @Schema(description = "A return pickup booked by a portal customer: collected from their buyer, delivered to them") boolean returnPickup,
         @Schema(description = "The co-loader's own number for this AWB, given at outscan") String forwarderNumber,
-        @Schema(description = "U Code typed at booking (Delivery Challan DLC 2)") String ucode
+        @Schema(description = "U Code typed at booking (Delivery Challan DLC 2)") String ucode,
+        @Schema(description = "Set when office staff delivered a delivery person's shipment without POD") PodOverrideInfo podOverride
 ) {
+    /** Office override of the POD rule (V209): why, the note, who and when. */
+    @Schema(name = "ShipmentPodOverrideInfo")
+    public record PodOverrideInfo(@Schema(description = "PHONE_BROKEN, UPLOAD_FAILED or OTHER") String reason, String note,
+                                  UUID byUserId, String byName, Instant at) {
+    }
+
     /** Return to the sender: when it started, whether it is back at the booking branch, and when / to whom it was handed back. */
     @Schema(name = "ShipmentRtoInfo")
     public record RtoInfo(Instant startedAt, boolean backAtOrigin, Instant deliveredAt, String handedTo) {

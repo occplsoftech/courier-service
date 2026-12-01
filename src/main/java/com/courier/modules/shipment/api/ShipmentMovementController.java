@@ -194,12 +194,14 @@ public class ShipmentMovementController {
     @PostMapping("/deliver")
     @Operation(summary = "Close a delivery",
             description = "Shipment must be OUT_FOR_DELIVERY. Captures receiver name (required), "
-                    + "remarks, and the optional OTP/signature/photo.")
+                    + "remarks, and the optional OTP/signature/photo. A delivery person needs an app-captured POD "
+                    + "(not FAIL) first. Office staff closing a delivery person's shipment with no POD photo must send "
+                    + "`overrideReason` (PHONE_BROKEN, UPLOAD_FAILED or OTHER with `overrideNote`).")
     public ApiResponse<ShipmentResponse> deliver(@Valid @RequestBody DeliverRequest request) {
         Shipment delivered = shipmentService.deliver(request.shipmentId(),
                 new ShipmentService.DeliverCommand(request.receiverName(), request.remarks(),
                         request.otp(), request.signatureUrl(), request.photoUrl(), request.receiverRelation(),
-                        request.proofType(), request.deliveredOn()));
+                        request.proofType(), request.deliveredOn(), request.overrideReason(), request.overrideNote()));
         return ApiResponse.success(
                 shipmentMapper.toResponse(delivered, shipmentService.getItems(delivered.getId()),
                         shipmentService.getDeliveryAssignment(delivered.getId()),
@@ -389,10 +391,18 @@ public class ShipmentMovementController {
     @Operation(summary = "Upload a POD file",
             description = "Stores a delivery photo or signature capture (JPEG/PNG/WEBP/HEIC image, "
                     + "MP4/MOV video, or PDF) in the configured object store. Returns the URL to pass "
-                    + "into deliver() as signatureUrl/photoUrl.")
+                    + "into deliver() as signatureUrl/photoUrl. Not for delivery people (403): their POD is the "
+                    + "app's upload through /shipments/{id}/pod/verify.")
     public ApiResponse<PodUploadResponse> uploadPodFile(@PathVariable UUID shipmentId,
                                                          @RequestParam("file") MultipartFile file,
                                                          @RequestParam("kind") String kind) {
+        // A delivery person's POD is the app's stamped upload (POST /shipments/{id}/pod/verify), which stores the file
+        // through ShipmentService.uploadPodFile itself; this raw upload would let them swap the displayed POD photo.
+        if (com.courier.shared.security.SecurityUtils.requireCurrentUser()
+                .hasRole(com.courier.shared.security.Roles.DELIVERY_PERSON)) {
+            throw new com.courier.shared.exception.ForbiddenException(
+                    "Delivery people upload POD from the app's POD screen.");
+        }
         byte[] content;
         try {
             content = file.getBytes();

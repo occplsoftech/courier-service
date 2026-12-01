@@ -85,6 +85,7 @@ import com.courier.shared.domain.TimeOrderedUuid;
 import com.courier.shared.exception.BusinessRuleException;
 import com.courier.shared.exception.ErrorCode;
 import com.courier.shared.exception.ResourceNotFoundException;
+import com.courier.shared.security.AuthenticatedUser;
 import com.courier.shared.security.Roles;
 import com.courier.shared.security.SecurityUtils;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -150,6 +151,10 @@ public class ShipmentServiceImpl implements ShipmentService {
     private static final String WRITERS = "hasAnyRole('" + Roles.COMPANY_ADMIN + "', '"
             + Roles.BRANCH_MANAGER + "', '" + Roles.OPERATOR + "')";
     private static final String READERS = "isAuthenticated()";
+    /** {@link #WRITERS} plus the delivery person, for exactly the road actions the app makes: POD upload, deliver and
+     *  a failed attempt. A delivery person is further held to their own shipments ({@link #requireOwnDelivery}). */
+    private static final String DELIVERY_WRITERS = "hasAnyRole('" + Roles.COMPANY_ADMIN + "', '"
+            + Roles.BRANCH_MANAGER + "', '" + Roles.OPERATOR + "', '" + Roles.DELIVERY_PERSON + "')";
 
     /** Narrower than {@link #WRITERS} on purpose — {@link #overrideStatus} bypasses the
      *  normal per-screen flow entirely, so it stays out of an {@code OPERATOR}'s reach. */
@@ -211,6 +216,10 @@ public class ShipmentServiceImpl implements ShipmentService {
     private final ObjectMapper objectMapper;
     private final ShipmentPaymentService shipmentPaymentService;
     private final com.courier.modules.manifest.application.CoLoaderService coLoaderLookup;
+    /** Read-only: the latest POD verification gates delivery-person deliveries (same direct read
+     *  {@code PublicTrackingServiceImpl} and {@code ShipmentPortalQueries} already make). */
+    private final com.courier.modules.pod.domain.PodVerificationRepository podVerificationRepository;
+    private final com.courier.modules.shipment.domain.UserLookupPort userLookup;
 
     // ------------------------------------------------------------------- create
 
@@ -1089,7 +1098,9 @@ public class ShipmentServiceImpl implements ShipmentService {
     // untouched.
     @PreAuthorize("hasAuthority('SHIPMENT_READ')")
     public Shipment getById(UUID id) {
-        return loadOrThrow(id, requireCompany());
+        UUID companyId = requireCompany();
+        requireOwnDeliveryIfDeliveryPerson(id, companyId);
+        return loadOrThrow(id, companyId);
     }
 
     @Override
@@ -1097,14 +1108,19 @@ public class ShipmentServiceImpl implements ShipmentService {
     @PreAuthorize("hasAuthority('SHIPMENT_READ')")
     public Shipment getByTrackingNumber(String trackingNumber) {
         UUID companyId = requireCompany();
-        return findByTrackingOrPackageId(companyId, trackingNumber)
+        Shipment shipment = findByTrackingOrPackageId(companyId, trackingNumber)
                 .orElseThrow(() -> new ResourceNotFoundException(ENTITY, trackingNumber));
+        if (!ownDeliveryOrNotDeliveryPerson(shipment.getId(), companyId)) {
+            throw new ResourceNotFoundException(ENTITY, trackingNumber);
+        }
+        return shipment;
     }
 
     @Override
     @Transactional(readOnly = true)
     @PreAuthorize(READERS)
     public List<Shipment> bulkTrack(Collection<String> numbers) {
+        denyDeliveryPerson();
         return shipmentRepository.findAllByCompanyIdAndTrackingNumberInOrShipmentNumberIn(
                 requireCompany(), numbers);
     }
@@ -1113,8 +1129,10 @@ public class ShipmentServiceImpl implements ShipmentService {
     @Transactional(readOnly = true)
     @PreAuthorize(READERS)
     public DeliveryAssignment getDeliveryAssignment(UUID shipmentId) {
+        UUID companyId = requireCompany();
+        requireOwnDeliveryIfDeliveryPerson(shipmentId, companyId);
         return deliveryAssignmentRepository
-                .findByShipmentIdWithinCompany(shipmentId, requireCompany())
+                .findByShipmentIdWithinCompany(shipmentId, companyId)
                 .orElse(null);
     }
 
@@ -1122,6 +1140,7 @@ public class ShipmentServiceImpl implements ShipmentService {
     @Transactional(readOnly = true)
     @PreAuthorize("hasAuthority('SHIPMENT_READ')")
     public Page<Shipment> search(ShipmentCriteria criteria, Pageable pageable) {
+        denyDeliveryPerson();
         return shipmentRepository.findAll(buildSpecification(criteria), pageable);
     }
 
@@ -1129,6 +1148,7 @@ public class ShipmentServiceImpl implements ShipmentService {
     @Transactional(readOnly = true)
     @PreAuthorize(READERS)
     public ShipmentSummaryStats summaryStats(ShipmentCriteria criteria) {
+        denyDeliveryPerson();
         // Report summary row: aggregates over every matching shipment, not just the current
         // page — unpaged on purpose. This module's data volumes are a company's own shipment
         // history, not a platform-wide table, so an in-memory reduce (matching the existing
@@ -1149,6 +1169,7 @@ public class ShipmentServiceImpl implements ShipmentService {
     @Transactional(readOnly = true)
     @PreAuthorize(READERS)
     public List<BranchCommissionSummary> commissionSummary(ShipmentCriteria criteria) {
+        denyDeliveryPerson();
         List<Shipment> matches = shipmentRepository.findAll(buildSpecification(criteria));
         Map<UUID, ShipmentCharge> charges = chargesFor(matches.stream().map(Shipment::getId).toList());
         return matches.stream()
@@ -1179,6 +1200,7 @@ public class ShipmentServiceImpl implements ShipmentService {
     @Transactional(readOnly = true)
     @PreAuthorize(READERS)
     public List<BranchPerformanceSummary> branchPerformance(ShipmentCriteria criteria) {
+        denyDeliveryPerson();
         List<Shipment> matches = shipmentRepository.findAll(buildSpecification(criteria));
         Map<UUID, BigDecimal> netAmounts = netAmountsFor(matches.stream().map(Shipment::getId).toList());
         return matches.stream()
@@ -1208,6 +1230,7 @@ public class ShipmentServiceImpl implements ShipmentService {
     @Transactional(readOnly = true)
     @PreAuthorize(READERS)
     public List<VendorAuditRow> vendorAudit(ShipmentCriteria criteria) {
+        denyDeliveryPerson();
         List<Shipment> matches = shipmentRepository.findAll(buildSpecification(criteria));
         List<UUID> ids = matches.stream().map(Shipment::getId).toList();
         Map<UUID, ShipmentCharge> charges = chargesFor(ids);
@@ -1395,6 +1418,7 @@ public class ShipmentServiceImpl implements ShipmentService {
     @PreAuthorize(READERS)
     public List<ShipmentItem> getItems(UUID shipmentId) {
         UUID companyId = requireCompany();
+        requireOwnDeliveryIfDeliveryPerson(shipmentId, companyId);
         Shipment shipment = loadOrThrow(shipmentId, companyId);
         return itemRepository.findAllByShipmentIdWithinCompany(shipment.getId(), companyId);
     }
@@ -1404,6 +1428,7 @@ public class ShipmentServiceImpl implements ShipmentService {
     @PreAuthorize(READERS)
     public ShipmentCharges getCharges(UUID shipmentId) {
         UUID companyId = requireCompany();
+        requireOwnDeliveryIfDeliveryPerson(shipmentId, companyId);
         Shipment shipment = loadOrThrow(shipmentId, companyId);
         ShipmentCharge charge = chargeRepository.findByShipmentIdWithinCompany(shipment.getId(), companyId)
                 .orElseThrow(() -> new ResourceNotFoundException("ShipmentCharge", shipmentId));
@@ -1421,6 +1446,7 @@ public class ShipmentServiceImpl implements ShipmentService {
     @PreAuthorize(READERS)
     public List<ShipmentStatusHistory> getHistory(UUID shipmentId) {
         UUID companyId = requireCompany();
+        requireOwnDeliveryIfDeliveryPerson(shipmentId, companyId);
         Shipment shipment = loadOrThrow(shipmentId, companyId);
         return historyRepository.findAllByShipmentIdWithinCompany(shipment.getId(), companyId);
     }
@@ -1430,6 +1456,7 @@ public class ShipmentServiceImpl implements ShipmentService {
     @PreAuthorize(READERS)
     public List<ShipmentDocument> getDocuments(UUID shipmentId) {
         UUID companyId = requireCompany();
+        requireOwnDeliveryIfDeliveryPerson(shipmentId, companyId);
         Shipment shipment = loadOrThrow(shipmentId, companyId);
         return documentRepository.findAllByShipmentIdWithinCompany(shipment.getId(), companyId);
     }
@@ -1439,6 +1466,7 @@ public class ShipmentServiceImpl implements ShipmentService {
     @PreAuthorize(READERS)
     public List<ShipmentAsset> getAssets(UUID shipmentId) {
         UUID companyId = requireCompany();
+        requireOwnDeliveryIfDeliveryPerson(shipmentId, companyId);
         Shipment shipment = loadOrThrow(shipmentId, companyId);
         return shipmentAssetRepository.findAllByShipmentIdWithinCompany(shipment.getId(), companyId);
     }
@@ -1448,6 +1476,7 @@ public class ShipmentServiceImpl implements ShipmentService {
     @PreAuthorize(READERS)
     public Optional<EwayBillService.EwayBillSnapshot> getEwayBill(UUID shipmentId) {
         UUID companyId = requireCompany();
+        requireOwnDeliveryIfDeliveryPerson(shipmentId, companyId);
         Shipment shipment = loadOrThrow(shipmentId, companyId);
         return ewayBillService.findLatestForShipment(shipment.getId());
     }
@@ -2275,9 +2304,10 @@ public class ShipmentServiceImpl implements ShipmentService {
 
     @Override
     @Transactional
-    @PreAuthorize(WRITERS)
+    @PreAuthorize(DELIVERY_WRITERS)
     public Shipment markUndelivered(UUID shipmentId, com.courier.modules.shipment.domain.UndeliveredReason reason, String note) {
         UUID companyId = requireCompany();
+        requireOwnDeliveryIfDeliveryPerson(shipmentId, companyId);
         Shipment shipment = loadOrThrow(shipmentId, companyId);
         if (shipment.getStatus() != ShipmentStatus.OUT_FOR_DELIVERY) {
             throw new BusinessRuleException("Shipment %s is %s — only a shipment out for delivery can be marked not delivered."
@@ -2472,6 +2502,9 @@ public class ShipmentServiceImpl implements ShipmentService {
     @Transactional(readOnly = true)
     @PreAuthorize(READERS)
     public List<Shipment> openReturns() {
+        if (SecurityUtils.requireCurrentUser().hasRole(Roles.DELIVERY_PERSON)) {
+            throw new com.courier.shared.exception.ForbiddenException("Delivery people only see their own work.");
+        }
         UUID companyId = requireCompany();
         List<Shipment> open = shipmentRepository.findOpenReturns(companyId);
         com.courier.shared.security.AuthenticatedUser caller = SecurityUtils.requireCurrentUser();
@@ -2516,9 +2549,10 @@ public class ShipmentServiceImpl implements ShipmentService {
 
     @Override
     @Transactional
-    @PreAuthorize(WRITERS)
+    @PreAuthorize(DELIVERY_WRITERS)
     public Shipment deliver(UUID shipmentId, DeliverCommand command) {
         UUID companyId = requireCompany();
+        requireOwnDeliveryIfDeliveryPerson(shipmentId, companyId);
         Shipment shipment = loadOrThrow(shipmentId, companyId);
 
         if (shipment.isRto()) {
@@ -2530,10 +2564,10 @@ public class ShipmentServiceImpl implements ShipmentService {
                     .formatted(shipment.getShipmentNumber(), shipment.getStatus())
                     + "can be delivered.");
         }
-        requirePodForPartnerDelivery(shipment, companyId, command);
         DeliveryAssignment assignment = deliveryAssignmentRepository
                 .findByShipmentIdWithinCompany(shipmentId, companyId)
                 .orElseThrow(() -> new ResourceNotFoundException("DeliveryAssignment", shipmentId));
+        requirePod(shipment, companyId, command, assignment);
         java.time.ZoneId india = java.time.ZoneId.of("Asia/Kolkata");
         Instant deliveredAt = command.deliveredOn() == null || !command.deliveredOn().isBefore(LocalDate.now(india)) ? null
                 : command.deliveredOn().atTime(12, 0).atZone(india).toInstant();
@@ -2553,6 +2587,16 @@ public class ShipmentServiceImpl implements ShipmentService {
                 shipment.getDeliveryBranchId(), saved.getManifestId(), null);
         auditService.record(AuditAction.SHIPMENT_DELIVERED, ENTITY, saved.getId(),
                 Map.of("shipmentNumber", saved.getShipmentNumber(), "receiverName", command.receiverName()));
+        if (assignment.getPodOverrideReason() != null) {
+            Map<String, Object> details = new java.util.LinkedHashMap<>();
+            details.put("shipmentNumber", saved.getShipmentNumber());
+            details.put("reason", assignment.getPodOverrideReason().name());
+            if (assignment.getPodOverrideNote() != null) {
+                details.put("note", assignment.getPodOverrideNote());
+            }
+            details.put("deliveryUserId", String.valueOf(assignment.getDeliveryUserId()));
+            auditService.record(AuditAction.SHIPMENT_DELIVERED_WITHOUT_POD, ENTITY, saved.getId(), details);
+        }
         eventPublisher.publishEvent(new ShipmentEvent.Delivered(saved.getId(), companyId, Instant.now()));
 
         PaymentMode paymentMode = paymentModeService.getById(saved.getPaymentModeId());
@@ -2615,6 +2659,11 @@ public class ShipmentServiceImpl implements ShipmentService {
     @Transactional
     @PreAuthorize(OVERRIDE_WRITERS)
     public OverrideStatusResult overrideStatus(UUID shipmentId, OverrideStatusCommand command) {
+        // A refused deliver() falls through to a raw status write below, which would let a delivery person skip the
+        // POD rule; they never force a status, whatever other role they also hold.
+        if (SecurityUtils.requireCurrentUser().hasRole(Roles.DELIVERY_PERSON)) {
+            throw new com.courier.shared.exception.ForbiddenException("Delivery people cannot override a shipment's status.");
+        }
         UUID companyId = requireCompany();
         if (!companySettingsService.get().isManualStatusOverrideEnabled()) {
             throw new BusinessRuleException("Manual status override is not enabled for this company "
@@ -2782,6 +2831,138 @@ public class ShipmentServiceImpl implements ShipmentService {
         shipmentRepository.save(shipment);
     }
 
+    @Override
+    @Transactional(readOnly = true)
+    @PreAuthorize(READERS)
+    public void requireOwnDelivery(UUID shipmentId) {
+        requireOwnDeliveryIfDeliveryPerson(shipmentId, requireCompany());
+    }
+
+    /**
+     * A delivery person may act only on a shipment assigned to them: anything else is "not found" (404, not 403), so
+     * other people's shipments are not revealed. No-op for every other caller.
+     */
+    private void requireOwnDeliveryIfDeliveryPerson(UUID shipmentId, UUID companyId) {
+        if (!ownDeliveryOrNotDeliveryPerson(shipmentId, companyId)) {
+            throw new ResourceNotFoundException("Shipment", shipmentId);
+        }
+    }
+
+    /** True for every caller but a delivery person; for one, true only when the shipment is assigned to them. */
+    private boolean ownDeliveryOrNotDeliveryPerson(UUID shipmentId, UUID companyId) {
+        AuthenticatedUser caller = SecurityUtils.requireCurrentUser();
+        if (!caller.hasRole(Roles.DELIVERY_PERSON)) {
+            return true;
+        }
+        return deliveryAssignmentRepository.findByShipmentIdWithinCompany(shipmentId, companyId)
+                .map(a -> caller.userId().equals(a.getDeliveryUserId()))
+                .orElse(false);
+    }
+
+    /** Branch- and company-wide reads (search, reports, bulk tracking) are office work: a delivery person sees only
+     *  their own runs ({@code /me/drs}) and the shipments on them. */
+    private static void denyDeliveryPerson() {
+        if (SecurityUtils.requireCurrentUser().hasRole(Roles.DELIVERY_PERSON)) {
+            throw new com.courier.shared.exception.ForbiddenException("Delivery people only see their own work.");
+        }
+    }
+
+    /**
+     * The POD rule for closing a delivery (V209):
+     * <ol>
+     *   <li>A caller holding {@code DELIVERY_PERSON} needs the shipment's latest POD verification to be captured by the
+     *       app, not {@code FAIL}, and uploaded after the current dispatch ({@link #currentDispatchAt}); they may not
+     *       send a photo or signature url with this call, and they may never override.</li>
+     *   <li>Office staff closing a shipment assigned to a delivery person, with no usable POD photo on file (a POD
+     *       {@code PHOTO} asset, one sent with this call, or a non-{@code FAIL} verification), must give an
+     *       {@code overrideReason} ({@code OTHER} needs a note); it is recorded on the assignment with the caller and
+     *       the time, and {@link #deliver} audits it. The Pickup-Delivery Partner photo rule still applies.</li>
+     *   <li>Everything else: unchanged, including the Pickup-Delivery Partner rule.</li>
+     * </ol>
+     */
+    private void requirePod(Shipment shipment, UUID companyId, DeliverCommand command, DeliveryAssignment assignment) {
+        AuthenticatedUser caller = SecurityUtils.requireCurrentUser();
+        if (caller.hasRole(Roles.DELIVERY_PERSON)) {
+            if (command.overrideReason() != null) {
+                throw new BusinessRuleException("Only office staff can deliver without POD.");
+            }
+            // The app's POD upload is the only POD a delivery person gives: a url sent here would be stored as a POD
+            // asset and shown as the POD photo in place of the stamped one.
+            if (notBlank(command.photoUrl()) || notBlank(command.signatureUrl())) {
+                throw new BusinessRuleException("A delivery person's POD comes from the app upload only: do not send "
+                        + "photoUrl or signatureUrl.");
+            }
+            Instant dispatchedAt = currentDispatchAt(shipment, companyId, assignment);
+            boolean appPod = podVerificationRepository.findLatestByShipmentIdWithinCompany(shipment.getId(), companyId)
+                    .filter(v -> v.isAppCaptured()
+                            && v.getVerificationStatus() != com.courier.modules.pod.domain.PodVerificationStatus.FAIL
+                            && uploadedAfter(v, dispatchedAt))
+                    .isPresent();
+            if (!appPod) {
+                throw new BusinessRuleException("Upload the POD photo from the app before marking %s delivered."
+                        .formatted(shipment.getShipmentNumber()));
+            }
+            return;
+        }
+        if (userLookup.hasRole(assignment.getDeliveryUserId(), companyId, Roles.DELIVERY_PERSON)
+                && !usablePodPhotoOnFile(shipment, companyId, command)) {
+            if (command.overrideReason() == null) {
+                throw new BusinessRuleException(("Shipment %s is with a delivery person and has no POD photo. To deliver "
+                        + "it without POD, give an overrideReason (PHONE_BROKEN, UPLOAD_FAILED or OTHER with an "
+                        + "overrideNote).").formatted(shipment.getShipmentNumber()));
+            }
+            // An override waives the delivery-person POD rule only, never the Pickup-Delivery Partner photo rule.
+            requirePodForPartnerDelivery(shipment, companyId, command);
+            assignment.recordPodOverride(command.overrideReason(), command.overrideNote(), caller.userId(), Instant.now());
+            return;
+        }
+        requirePodForPartnerDelivery(shipment, companyId, command);
+    }
+
+    private static boolean notBlank(String value) {
+        return value != null && !value.isBlank();
+    }
+
+    /**
+     * When the shipment went out on its current delivery attempt: the later of the assignment's {@code assignedAt}
+     * (set on the first Out For Delivery and on every reassignment) and the latest {@code OUT_FOR_DELIVERY} history
+     * entry. The history entry matters when a parcel is added back onto an existing run ({@link #addToDrs}), which
+     * keeps the run's earlier {@code assignedAt}.
+     */
+    private Instant currentDispatchAt(Shipment shipment, UUID companyId, DeliveryAssignment assignment) {
+        Instant at = assignment.getAssignedAt();
+        for (ShipmentStatusHistory h : historyRepository.findAllByShipmentIdWithinCompany(shipment.getId(), companyId)) {
+            if (h.getStatus() == ShipmentStatus.OUT_FOR_DELIVERY && h.getChangedAt() != null
+                    && (at == null || h.getChangedAt().isAfter(at))) {
+                at = h.getChangedAt();
+            }
+        }
+        return at;
+    }
+
+    /** The verification was stored (server time) after {@code dispatchedAt}; one with no time on record does not count. */
+    private static boolean uploadedAfter(com.courier.modules.pod.domain.PodVerification v, Instant dispatchedAt) {
+        Instant uploaded = v.getCreatedAt() != null ? v.getCreatedAt() : v.getVerifiedAt();
+        if (uploaded == null) {
+            return false;
+        }
+        return dispatchedAt == null || uploaded.isAfter(dispatchedAt);
+    }
+
+    /** A POD photo sent with this call or stored as a {@code POD/PHOTO} asset, or a verification that did not fail. */
+    private boolean usablePodPhotoOnFile(Shipment shipment, UUID companyId, DeliverCommand command) {
+        if (command.photoUrl() != null && !command.photoUrl().isBlank()) {
+            return true;
+        }
+        if (shipmentAssetRepository.findAllByShipmentIdWithinCompany(shipment.getId(), companyId).stream()
+                .anyMatch(a -> a.getAssetType() == ShipmentAssetType.POD && "PHOTO".equals(a.getKind()))) {
+            return true;
+        }
+        return podVerificationRepository.findLatestByShipmentIdWithinCompany(shipment.getId(), companyId)
+                .filter(v -> v.getVerificationStatus() != com.courier.modules.pod.domain.PodVerificationStatus.FAIL)
+                .isPresent();
+    }
+
     /**
      * A Pickup-Delivery Partner may only mark a shipment delivered with a POD photo on file —
      * sent with this call, or already captured (POD Auto Verification stores it before
@@ -2833,9 +3014,10 @@ public class ShipmentServiceImpl implements ShipmentService {
 
     @Override
     @Transactional
-    @PreAuthorize(WRITERS)
+    @PreAuthorize(DELIVERY_WRITERS)
     public ShipmentAsset attachPodAsset(UUID shipmentId, String kind, String url) {
         UUID companyId = requireCompany();
+        requireOwnDeliveryIfDeliveryPerson(shipmentId, companyId);
         loadOrThrow(shipmentId, companyId);
         ShipmentAsset asset = ShipmentAsset.builder()
                 .shipmentId(shipmentId)
@@ -2902,9 +3084,10 @@ public class ShipmentServiceImpl implements ShipmentService {
 
     @Override
     @Transactional
-    @PreAuthorize(WRITERS)
+    @PreAuthorize(DELIVERY_WRITERS)
     public String uploadPodFile(UUID shipmentId, UploadPodFileCommand command) {
         UUID companyId = requireCompany();
+        requireOwnDeliveryIfDeliveryPerson(shipmentId, companyId);
         Shipment shipment = loadOrThrow(shipmentId, companyId);
 
         String kind = command.kind() == null ? "" : command.kind().trim().toUpperCase();
@@ -2957,6 +3140,7 @@ public class ShipmentServiceImpl implements ShipmentService {
     @PreAuthorize(READERS)
     public List<TimelineStep> timeline(UUID shipmentId) {
         UUID companyId = requireCompany();
+        requireOwnDeliveryIfDeliveryPerson(shipmentId, companyId);
         Shipment shipment = loadOrThrow(shipmentId, companyId);
         Map<ShipmentStatus, ShipmentStatusHistory> reached = historyRepository
                 .findAllByShipmentIdWithinCompany(shipmentId, companyId).stream()
@@ -2979,13 +3163,22 @@ public class ShipmentServiceImpl implements ShipmentService {
     @PreAuthorize(READERS)
     public List<DrsSummary> listDrs(LocalDate from, LocalDate to, UUID deliveryBranchId) {
         UUID companyId = requireCompany();
+        // A delivery person only ever sees their own runs: the branch argument is ignored.
+        UUID ownOnly = deliveryPersonId();
+        if (ownOnly != null) {
+            deliveryBranchId = null;
+        }
         LocalDate rangeFrom = from != null ? from : LocalDate.now().minusDays(30);
         LocalDate rangeTo = to != null ? to : LocalDate.now();
         List<DeliveryAssignment> rows = deliveryAssignmentRepository.findByCompanyAndAssignedAtBetween(
                 companyId, rangeFrom.atStartOfDay(ZoneOffset.UTC).toInstant(),
                 rangeTo.plusDays(1).atStartOfDay(ZoneOffset.UTC).toInstant());
         if (deliveryBranchId != null) {
-            rows = rows.stream().filter(d -> d.getDeliveryBranchId().equals(deliveryBranchId)).toList();
+            UUID branchFilter = deliveryBranchId;
+            rows = rows.stream().filter(d -> d.getDeliveryBranchId().equals(branchFilter)).toList();
+        }
+        if (ownOnly != null) {
+            rows = rows.stream().filter(d -> ownOnly.equals(d.getDeliveryUserId())).toList();
         }
 
         return rows.stream()
@@ -3026,6 +3219,11 @@ public class ShipmentServiceImpl implements ShipmentService {
     public DrsDetail getDrsDetail(UUID deliveryUserId, UUID coLoaderId, UUID deliveryBranchId, LocalDate runDate,
                                   String drsNumber) {
         UUID companyId = requireCompany();
+        UUID ownOnly = deliveryPersonId();
+        if (ownOnly != null && !ownOnly.equals(deliveryUserId)) {
+            // 404, not 403: a delivery person must not learn whether someone else's run exists.
+            throw new ResourceNotFoundException("DRS", deliveryUserId);
+        }
         boolean byNumber = drsNumber != null && !drsNumber.isBlank();
         List<DeliveryAssignment> assignments = deliveryAssignmentRepository.findByCompanyAndAssignedAtBetween(
                 companyId, runDate.atStartOfDay(ZoneOffset.UTC).toInstant(),
@@ -3061,6 +3259,12 @@ public class ShipmentServiceImpl implements ShipmentService {
                 .toList();
         UUID vehicleId = assignments.stream().map(DeliveryAssignment::getVehicleId).filter(Objects::nonNull).findFirst().orElse(null);
         return new DrsDetail(deliveryUserId, deliveryBranchId, runDate, representativeDrsNumber(assignments), rows, vehicleId);
+    }
+
+    /** The caller's user id when they are a delivery person (own work only), else null. */
+    private static UUID deliveryPersonId() {
+        AuthenticatedUser caller = SecurityUtils.requireCurrentUser();
+        return caller.hasRole(Roles.DELIVERY_PERSON) ? caller.userId() : null;
     }
 
     /** {@code assignments} is already ordered newest-first (the repository query's own

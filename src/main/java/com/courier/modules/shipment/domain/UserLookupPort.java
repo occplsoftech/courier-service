@@ -23,4 +23,7 @@ public interface UserLookupPort {
 
     /** The user, if it exists within this company. Empty for a foreign or unknown id. */
     Optional<UserRef> findUser(UUID userId, UUID companyId);
+
+    /** Whether the user holds this company role code within this company. False for a foreign, unknown or null id. */
+    boolean hasRole(UUID userId, UUID companyId, String roleCode);
 }

@@ -142,7 +142,9 @@ class ShipmentMovementServiceImplTest {
                         new com.fasterxml.jackson.databind.ObjectMapper()),
                 auditService, eventPublisher, fileStoragePort,
                 shipmentAssetRepository, deliveryDispatchOtpRepository, passwordEncoder, companySettingsService,
-                communicationSettingService, smsProvider, objectMapper, shipmentPaymentService, coLoaderLookup);
+                communicationSettingService, smsProvider, objectMapper, shipmentPaymentService, coLoaderLookup,
+                org.mockito.Mockito.mock(com.courier.modules.pod.domain.PodVerificationRepository.class),
+                org.mockito.Mockito.mock(com.courier.modules.shipment.domain.UserLookupPort.class));
         CompanyContext.setCompanyId(COMPANY);
         AuthenticatedUser principal = new AuthenticatedUser(
                 CALLER, COMPANY, "ops@test.com", Set.of(Roles.COMPANY_ADMIN), "jti");

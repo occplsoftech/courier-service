@@ -54,6 +54,28 @@ public interface UserRepository extends JpaRepository<User, UUID> {
      */
     Optional<User> findFirstByMobileOrderByCreatedAtAsc(String mobile);
 
+    /**
+     * Mobile-number login by digits: the company's active users whose {@code mobile} or {@code phone} ends in
+     * {@code last10} once every non-digit is stripped, so "+91 98765 43210" and "098765-43210" both match
+     * {@code 9876543210}. Branch managers and admins are provisioned with their number in {@code phone}, only the
+     * user form fills {@code mobile}, hence both columns. Oldest first; the caller decides what several matches mean.
+     * The company is an explicit predicate, independent of the Hibernate filter.
+     */
+    default List<User> findActiveByMobileDigits(UUID companyId, String last10) {
+        return findActiveIdsByMobileDigits(com.courier.shared.domain.TimeOrderedUuid.toBytes(companyId), last10).stream()
+                .map(com.courier.shared.domain.TimeOrderedUuid::fromBytes)
+                .map(this::findById).flatMap(java.util.Optional::stream).toList();
+    }
+
+    @Query(value = """
+            SELECT u.id FROM users u
+            WHERE u.company_id = :companyId AND u.deleted = 0 AND u.status = 'ACTIVE'
+              AND (RIGHT(REGEXP_REPLACE(u.mobile, '[^0-9]', ''), 10) = :last10
+                   OR RIGHT(REGEXP_REPLACE(u.phone, '[^0-9]', ''), 10) = :last10)
+            ORDER BY u.created_at ASC
+            """, nativeQuery = true)
+    List<byte[]> findActiveIdsByMobileDigits(@Param("companyId") byte[] companyId, @Param("last10") String last10);
+
     /** Sign-in by username: the email of the user with that username (stored lowercased; unique across the platform).
      *  Native: this module's User mapping has no username field. */
     @Query(value = "SELECT email FROM users WHERE username = :username AND deleted = 0 LIMIT 1", nativeQuery = true)

@@ -117,6 +117,21 @@ public class DeliveryAssignment extends CompanyOwnedEntity {
     @Column(name = "otp", length = 10)
     private String otp;
 
+    /** Set only when office staff closed a delivery person's shipment without an app POD (V209). */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "pod_override_reason", length = 20)
+    private PodOverrideReason podOverrideReason;
+
+    @Column(name = "pod_override_note", length = 255)
+    private String podOverrideNote;
+
+    @JdbcTypeCode(SqlTypes.BINARY)
+    @Column(name = "pod_override_by", columnDefinition = "BINARY(16)")
+    private UUID podOverrideBy;
+
+    @Column(name = "pod_override_at")
+    private Instant podOverrideAt;
+
     public void reassign(UUID deliveryUserId, UUID deliveryBranchId) {
         if (status == DeliveryAssignmentStatus.DELIVERED) {
             throw new BusinessRuleException("This shipment has already been delivered.");
@@ -130,6 +145,27 @@ public class DeliveryAssignment extends CompanyOwnedEntity {
     public void reassign(UUID deliveryUserId, UUID coLoaderId, UUID deliveryBranchId) {
         reassign(deliveryUserId, deliveryBranchId);
         this.coLoaderId = coLoaderId;
+    }
+
+    /**
+     * Records that office staff closed this delivery without POD: why, who and when. {@link PodOverrideReason#OTHER}
+     * needs a note; a blank note is stored as null and a longer one is cut to 255.
+     */
+    public void recordPodOverride(PodOverrideReason reason, String note, UUID userId, Instant at) {
+        if (reason == null) {
+            throw new BusinessRuleException("Choose an overrideReason to deliver without POD.");
+        }
+        String clean = note == null || note.isBlank() ? null : note.trim();
+        if (reason == PodOverrideReason.OTHER && clean == null) {
+            throw new BusinessRuleException("Add an overrideNote saying why it is delivered without POD.");
+        }
+        if (clean != null && clean.length() > 255) {
+            clean = clean.substring(0, 255);
+        }
+        this.podOverrideReason = reason;
+        this.podOverrideNote = clean;
+        this.podOverrideBy = userId;
+        this.podOverrideAt = at == null ? Instant.now() : at;
     }
 
     /** Signature/photo capture urls are no longer stored here — see {@code ShipmentAsset}
