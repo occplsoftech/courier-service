@@ -139,7 +139,7 @@ class CustomerServiceImplTest {
     void businessWithoutGstAccepted() {
         Customer created = service.create(command(null, CustomerType.BUSINESS, null, null));
         assertThat(created.getGstNumber()).isNull();
-        assertThat(created.getMobile()).isNull();
+        assertThat(created.getMobile()).isEqualTo("9999999999");   // the placeholder (owner, 2026-12-01)
 
         assertThatThrownBy(() -> service.create(command(null, CustomerType.INDIVIDUAL, null, null)))
                 .isInstanceOf(BusinessRuleException.class)
@@ -160,6 +160,18 @@ class CustomerServiceImplTest {
         Customer created = service.create(command(null, CustomerType.INDIVIDUAL, "9876543210", null));
 
         assertThat(created.getGstNumber()).isNull();
+    }
+
+    @Test
+    @DisplayName("a business with no contact number gets 9999999999, shared with others: never refused as taken")
+    void businessWithoutMobileGetsSharedPlaceholder() {
+        when(repository.isMobileTaken(any(), org.mockito.ArgumentMatchers.eq("9999999999"), any())).thenReturn(true);
+
+        Customer first = service.create(command(null, CustomerType.BUSINESS, null, null));
+        Customer second = service.create(command(null, CustomerType.BUSINESS, "9999999999", null));
+
+        assertThat(first.getMobile()).isEqualTo("9999999999");
+        assertThat(second.getMobile()).isEqualTo("9999999999");
     }
 
     @Test

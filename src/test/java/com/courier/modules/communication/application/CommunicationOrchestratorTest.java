@@ -114,6 +114,24 @@ class CommunicationOrchestratorTest {
     }
 
     @Test
+    void placeholderNumber_isNeverMessaged() {
+        ShipmentSnapshot.Party noNumber = new ShipmentSnapshot.Party(
+                "Business", "9999999999", UUID.randomUUID(), "biz@test.com", true, true, true);
+        when(shipmentDirectoryPort.findSnapshot(COMPANY, SHIPMENT_ID)).thenReturn(Optional.of(new ShipmentSnapshot(
+                SHIPMENT_ID, "SHP-001", "AWB123", "Acme", noNumber, noNumber, "Pune", "Mumbai", new BigDecimal("100.00"),
+                LocalDate.now(), null)));
+
+        orchestrator.handle(COMPANY, SHIPMENT_ID, CommunicationEventType.SHIPMENT_BOOKED);
+
+        ArgumentCaptor<CommunicationLog> captor = ArgumentCaptor.forClass(CommunicationLog.class);
+        verify(logRepository, times(3)).save(captor.capture());
+        assertThat(captor.getAllValues()).filteredOn(r -> r.getChannel() != CommunicationChannel.EMAIL).allSatisfy(row -> {
+            assertThat(row.getStatus()).isEqualTo(CommunicationStatus.CANCELLED);
+            assertThat(row.getRecipient()).isEmpty();
+        });
+    }
+
+    @Test
     void disabledChannel_cancelsWithReason() {
         when(settingService.findEnabled(COMPANY, CommunicationChannel.SMS)).thenReturn(Optional.empty());
 

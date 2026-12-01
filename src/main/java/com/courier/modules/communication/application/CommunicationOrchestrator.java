@@ -126,6 +126,11 @@ public class CommunicationOrchestrator {
         if (recipient == null) {
             return null;
         }
-        return channel == CommunicationChannel.EMAIL ? recipient.email() : recipient.contact();
+        if (channel == CommunicationChannel.EMAIL) {
+            return recipient.email();
+        }
+        // 9999999999 stands in for "no number" on business customers: never message it.
+        String contact = recipient.contact();
+        return contact != null && contact.replaceAll("\\D", "").endsWith("9999999999") ? null : contact;
     }
 }

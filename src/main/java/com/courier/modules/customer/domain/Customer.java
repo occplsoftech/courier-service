@@ -232,6 +232,17 @@ public class Customer extends CompanyOwnedEntity {
         if (customerType == CustomerType.INDIVIDUAL && (mobile == null || mobile.isBlank())) {
             throw new BusinessRuleException("A mobile number is required for an individual customer.");
         }
+        // A business customer with no contact number gets the placeholder (owner, 2026-12-01), shared by all of them.
+        if (customerType == CustomerType.BUSINESS && (mobile == null || mobile.isBlank())) {
+            this.mobile = PLACEHOLDER_MOBILE;
+        }
+    }
+
+    /** The contact number of a business customer that has none; not unique, many customers carry it. */
+    public static final String PLACEHOLDER_MOBILE = "9999999999";
+
+    public static boolean isPlaceholderMobile(String mobile) {
+        return mobile != null && PLACEHOLDER_MOBILE.equals(mobile.trim());
     }
 
     private static String trim(String value) {
