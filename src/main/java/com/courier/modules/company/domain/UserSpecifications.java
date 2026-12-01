@@ -35,7 +35,10 @@ public final class UserSpecifications {
                 predicates.add(root.get("status").in(safe.statuses()));
             }
             if (safe.locked() != null) {
-                predicates.add(cb.equal(root.get("locked"), safe.locked()));
+                // Locked: the admin lock, or the automatic lock after wrong passwords while it lasts.
+                Predicate signInLocked = cb.or(cb.isTrue(root.get("locked")),
+                        cb.greaterThan(root.<java.time.Instant>get("lockedUntil"), java.time.Instant.now()));
+                predicates.add(safe.locked() ? signInLocked : cb.not(signInLocked));
             }
             if (safe.branchId() != null) {
                 predicates.add(cb.equal(root.get("branchId"), safe.branchId()));
