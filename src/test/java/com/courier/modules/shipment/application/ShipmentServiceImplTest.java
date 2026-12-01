@@ -251,9 +251,14 @@ class ShipmentServiceImplTest {
         assertThat(runs).extracting(ShipmentService.DrsSummary::drsNumber).containsExactly("DRS000007", "DRS000006");
         assertThat(runs).extracting(ShipmentService.DrsSummary::shipmentCount).containsExactly(2, 1);
 
-        when(shipmentRepository.findAllByCompanyIdAndIdIn(org.mockito.ArgumentMatchers.eq(COMPANY), any())).thenReturn(List.of());
-        service.getDrsDetail(boy, null, DELIVERY_BRANCH, java.time.LocalDate.now(java.time.ZoneOffset.UTC), "DRS000006");
+        Shipment onRun = existingShipment(ShipmentStatus.OUT_FOR_DELIVERY);
+        onRun.setId(s1);
+        onRun.setForwarderNumber("FW-778");
+        when(shipmentRepository.findAllByCompanyIdAndIdIn(org.mockito.ArgumentMatchers.eq(COMPANY), any())).thenReturn(List.of(onRun));
+        var detail = service.getDrsDetail(boy, null, DELIVERY_BRANCH, java.time.LocalDate.now(java.time.ZoneOffset.UTC), "DRS000006");
         verify(shipmentRepository).findAllByCompanyIdAndIdIn(COMPANY, List.of(s1));
+        // "With Forwarder No." runs: the co-loader's number goes with each row (printed on the DRS).
+        assertThat(detail.shipments()).extracting(ShipmentService.DrsShipmentRow::forwarderNumber).containsExactly("FW-778");
     }
 
     @Test
