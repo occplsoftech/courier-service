@@ -256,6 +256,56 @@ class ShipmentServiceImplTest {
         verify(shipmentRepository).findAllByCompanyIdAndIdIn(COMPANY, List.of(s1));
     }
 
+    private com.courier.modules.shipment.domain.DeliveryAssignment drsRow(UUID user, UUID branch, String no) {
+        return com.courier.modules.shipment.domain.DeliveryAssignment.builder().shipmentId(UUID.randomUUID())
+                .deliveryBranchId(branch).deliveryUserId(user).assignedAt(java.time.Instant.now()).drsNumber(no).build();
+    }
+
+    @Test
+    @DisplayName("deliveryPersonListDrsSeesOnlyOwn: another branch arg and other people's runs are ignored")
+    void deliveryPersonListDrsSeesOnlyOwn() {
+        signedIn(Roles.DELIVERY_PERSON);
+        UUID otherBranch = UUID.randomUUID();
+        when(deliveryAssignmentRepository.findByCompanyAndAssignedAtBetween(org.mockito.ArgumentMatchers.eq(COMPANY), any(), any()))
+                .thenReturn(List.of(drsRow(CALLER, DELIVERY_BRANCH, "DRS1"), drsRow(CALLER, otherBranch, "DRS3"),
+                        drsRow(UUID.randomUUID(), DELIVERY_BRANCH, "DRS2")));
+
+        var runs = service.listDrs(null, null, otherBranch);
+
+        assertThat(runs).extracting(ShipmentService.DrsSummary::drsNumber).containsExactlyInAnyOrder("DRS1", "DRS3");
+        assertThat(runs).extracting(ShipmentService.DrsSummary::deliveryUserId).containsOnly(CALLER);
+    }
+
+    @Test
+    @DisplayName("deliveryPersonOtherRunDetailIs404")
+    void deliveryPersonOtherRunDetailIs404() {
+        signedIn(Roles.DELIVERY_PERSON);
+        UUID other = UUID.randomUUID();
+        when(deliveryAssignmentRepository.findByCompanyAndAssignedAtBetween(org.mockito.ArgumentMatchers.eq(COMPANY), any(), any()))
+                .thenReturn(List.of(drsRow(other, DELIVERY_BRANCH, "DRS2")));
+
+        assertThatThrownBy(() -> service.getDrsDetail(other, null, DELIVERY_BRANCH,
+                java.time.LocalDate.now(java.time.ZoneOffset.UTC), "DRS2"))
+                .isInstanceOf(com.courier.shared.exception.ResourceNotFoundException.class);
+        // A null delivery user (co-loader run) is not theirs either.
+        assertThatThrownBy(() -> service.getDrsDetail(null, null, DELIVERY_BRANCH,
+                java.time.LocalDate.now(java.time.ZoneOffset.UTC), null))
+                .isInstanceOf(com.courier.shared.exception.ResourceNotFoundException.class);
+    }
+
+    @Test
+    @DisplayName("branchManagerListDrsUnchanged: still branch-wide, every user's runs")
+    void branchManagerListDrsUnchanged() {
+        signedIn(Roles.BRANCH_MANAGER);
+        UUID otherBranch = UUID.randomUUID();
+        when(deliveryAssignmentRepository.findByCompanyAndAssignedAtBetween(org.mockito.ArgumentMatchers.eq(COMPANY), any(), any()))
+                .thenReturn(List.of(drsRow(CALLER, DELIVERY_BRANCH, "DRS1"), drsRow(UUID.randomUUID(), DELIVERY_BRANCH, "DRS2"),
+                        drsRow(UUID.randomUUID(), otherBranch, "DRS3")));
+
+        assertThat(service.listDrs(null, null, DELIVERY_BRANCH))
+                .extracting(ShipmentService.DrsSummary::drsNumber).containsExactlyInAnyOrder("DRS1", "DRS2");
+    }
+
     @Test
     @DisplayName("a TO_PAY booking computes weight from the item grid, prices through the "
             + "engine, persists items/charges/history, and never touches the wallet")

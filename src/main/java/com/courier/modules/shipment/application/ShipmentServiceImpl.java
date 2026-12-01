@@ -2945,13 +2945,22 @@ public class ShipmentServiceImpl implements ShipmentService {
     @PreAuthorize(READERS)
     public List<DrsSummary> listDrs(LocalDate from, LocalDate to, UUID deliveryBranchId) {
         UUID companyId = requireCompany();
+        // A delivery person only ever sees their own runs: the branch argument is ignored.
+        UUID ownOnly = deliveryPersonId();
+        if (ownOnly != null) {
+            deliveryBranchId = null;
+        }
         LocalDate rangeFrom = from != null ? from : LocalDate.now().minusDays(30);
         LocalDate rangeTo = to != null ? to : LocalDate.now();
         List<DeliveryAssignment> rows = deliveryAssignmentRepository.findByCompanyAndAssignedAtBetween(
                 companyId, rangeFrom.atStartOfDay(ZoneOffset.UTC).toInstant(),
                 rangeTo.plusDays(1).atStartOfDay(ZoneOffset.UTC).toInstant());
         if (deliveryBranchId != null) {
-            rows = rows.stream().filter(d -> d.getDeliveryBranchId().equals(deliveryBranchId)).toList();
+            UUID branchFilter = deliveryBranchId;
+            rows = rows.stream().filter(d -> d.getDeliveryBranchId().equals(branchFilter)).toList();
+        }
+        if (ownOnly != null) {
+            rows = rows.stream().filter(d -> ownOnly.equals(d.getDeliveryUserId())).toList();
         }
 
         return rows.stream()
@@ -2992,6 +3001,11 @@ public class ShipmentServiceImpl implements ShipmentService {
     public DrsDetail getDrsDetail(UUID deliveryUserId, UUID coLoaderId, UUID deliveryBranchId, LocalDate runDate,
                                   String drsNumber) {
         UUID companyId = requireCompany();
+        UUID ownOnly = deliveryPersonId();
+        if (ownOnly != null && !ownOnly.equals(deliveryUserId)) {
+            // 404, not 403: a delivery person must not learn whether someone else's run exists.
+            throw new ResourceNotFoundException("DRS", deliveryUserId);
+        }
         boolean byNumber = drsNumber != null && !drsNumber.isBlank();
         List<DeliveryAssignment> assignments = deliveryAssignmentRepository.findByCompanyAndAssignedAtBetween(
                 companyId, runDate.atStartOfDay(ZoneOffset.UTC).toInstant(),
@@ -3027,6 +3041,12 @@ public class ShipmentServiceImpl implements ShipmentService {
                 .toList();
         UUID vehicleId = assignments.stream().map(DeliveryAssignment::getVehicleId).filter(Objects::nonNull).findFirst().orElse(null);
         return new DrsDetail(deliveryUserId, deliveryBranchId, runDate, representativeDrsNumber(assignments), rows, vehicleId);
+    }
+
+    /** The caller's user id when they are a delivery person (own work only), else null. */
+    private static UUID deliveryPersonId() {
+        com.courier.shared.security.AuthenticatedUser caller = SecurityUtils.requireCurrentUser();
+        return caller.hasRole(Roles.DELIVERY_PERSON) ? caller.userId() : null;
     }
 
     /** {@code assignments} is already ordered newest-first (the repository query's own

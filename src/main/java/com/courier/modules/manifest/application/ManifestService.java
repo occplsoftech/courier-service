@@ -9,6 +9,7 @@ import org.springframework.data.domain.Pageable;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 
 /**
@@ -31,6 +32,9 @@ public interface ManifestService {
     Manifest getById(UUID id);
 
     Page<Manifest> search(ManifestCriteria criteria, Pageable pageable);
+
+    /** The {@code DISPATCHED} manifests whose driver is {@code driverUserId} (a delivery person's own THCs), newest first. */
+    List<Manifest> findDispatchedByDriver(UUID driverUserId);
 
     /**
      * Unpaged shipment-count/weight/package totals over every manifest matching

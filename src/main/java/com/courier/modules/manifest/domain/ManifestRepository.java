@@ -5,6 +5,7 @@ import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -22,4 +23,8 @@ public interface ManifestRepository extends JpaRepository<Manifest, UUID>,
     /** Backs the Branch Overview "Manifests Awaiting Dispatch" tile: manifests originating
      *  from the caller's own branch specifically, not the whole company. */
     long countByCompanyIdAndBookingBranchIdAndStatus(UUID companyId, UUID bookingBranchId, ManifestStatus status);
+
+    /** A delivery person's own load sheets: the manifests they were dispatched as driver on, newest first. */
+    List<Manifest> findByCompanyIdAndDriverUserIdAndStatusOrderByCreatedAtDesc(
+            UUID companyId, UUID driverUserId, ManifestStatus status);
 }

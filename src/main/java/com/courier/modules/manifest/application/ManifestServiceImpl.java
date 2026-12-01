@@ -188,6 +188,14 @@ public class ManifestServiceImpl implements ManifestService {
         return manifestRepository.findAll(ManifestSpecifications.matching(criteria).and(ownBranchScope()), pageable);
     }
 
+    @Override
+    @Transactional(readOnly = true)
+    @PreAuthorize("hasAuthority('MANIFEST_READ')")
+    public List<Manifest> findDispatchedByDriver(UUID driverUserId) {
+        return manifestRepository.findByCompanyIdAndDriverUserIdAndStatusOrderByCreatedAtDesc(
+                requireCompany(), driverUserId, ManifestStatus.DISPATCHED);
+    }
+
     /** A branch-bound caller (not a company/platform admin) only sees manifests their own
      *  branch books, or dispatched ones addressed to it — never another branch's load sheets. */
     private Specification<Manifest> ownBranchScope() {
