@@ -64,7 +64,7 @@ class BookingSummaryEmailServiceTest {
     }
 
     @Test
-    @DisplayName("one e-mail per business customer listing their bookings — AWB, consignee, destination, pieces, service, status; no rate, no weight")
+    @DisplayName("one e-mail per business customer listing their bookings — shipment no, consignee, destination, pieces, service, status; no rate, no weight")
     void listsBookingsWithoutRateOrWeight() {
         Customer acme = customer("ACME Traders", "orders@acme.test", true);
         Shipment s = shipment(acme.getId(), "26110000029", "E2E Test Receiver", "Pune City", "411030");
@@ -78,7 +78,7 @@ class BookingSummaryEmailServiceTest {
         assertThat(msg.getValue().toEmail()).isEqualTo("orders@acme.test");
         assertThat(msg.getValue().subject()).isEqualTo("Your booking details dated: 28 Nov 2026 - 1 shipment");
         String html = msg.getValue().htmlBody();
-        assertThat(html).contains("Dear ACME Traders", "26110000029", "E2E Test Receiver", "Pune City", "Surface",
+        assertThat(html).contains("Dear ACME Traders", "TEST_BR-000014", "E2E Test Receiver", "Pune City", "Surface",
                 "27 Nov 2026, 11:30 PM", "28 Nov 2026, 11:30 PM", "Thanks,<br>Team OCCPL COURIER");
         // the shipment carries a weight and a price; neither may appear in what the reader sees
         String text = html.replaceAll("<[^>]*>", " ");
@@ -205,7 +205,7 @@ class BookingSummaryEmailServiceTest {
             ArgumentCaptor<EmailProvider.EmailMessage> msg = ArgumentCaptor.forClass(EmailProvider.EmailMessage.class);
             verify(email).send(msg.capture(), any());
             assertThat(msg.getValue().toEmail()).isEqualTo("info@occpllogistics.com");
-            assertThat(msg.getValue().htmlBody()).contains("Dear ACME Traders", "26110000029", "Thanks,<br>Team OCCPL COURIER");
+            assertThat(msg.getValue().htmlBody()).contains("Dear ACME Traders", "TEST_BR-000014", "Thanks,<br>Team OCCPL COURIER");
             verify(logs, never()).save(any());
             verify(logs, never()).saveAndFlush(any());
         } finally {

@@ -261,7 +261,7 @@ public class BookingSummaryEmailService {
                     .append("</tr>");
         }
         String head = "padding:6px 8px;background:#f3f4f6;border-bottom:1px solid #d1d5db;text-align:left;font-weight:600";
-        String header = List.of("#", "AWB No.", "Consignee", "Destination", "Pieces", "Service").stream()
+        String header = List.of("#", "Shipment No.", "Consignee", "Destination", "Pieces", "Service").stream()
                 .map(h -> "<th style=\"" + head + "\">" + esc(h) + "</th>").collect(Collectors.joining());
         String team = company == null || company.isBlank() ? "" : company;
         String logoHtml = logoSrc == null ? "" : "<p style=\"margin:0 0 16px\"><img src=\"" + esc(logoSrc) + "\" alt=\""
@@ -318,9 +318,9 @@ public class BookingSummaryEmailService {
         return null;
     }
 
-    /** The AWB: the tracking number, else the shipment number. */
+    /** The number shown to the client: the shipment number, else the tracking number. */
     static String awb(Shipment s) {
-        return s.getTrackingNumber() != null && !s.getTrackingNumber().isBlank() ? s.getTrackingNumber() : nz(s.getShipmentNumber());
+        return s.getShipmentNumber() != null && !s.getShipmentNumber().isBlank() ? s.getShipmentNumber() : nz(s.getTrackingNumber());
     }
 
     private static String td(String style, String value) {

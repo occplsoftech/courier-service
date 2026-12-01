@@ -45,8 +45,17 @@ public class TemplateRenderer {
      */
     public String render(String content, ShipmentSnapshot shipment, CommunicationEventType eventType,
                           String recipientName) {
-        return substitute(content, variables(shipment, recipientName));
+        return substitute(withoutAwb(content), variables(shipment, recipientName));
     }
+
+    /** " (AWB {{trackingNumber}})" / ", AWB {{trackingNumber}}" in a saved template: the shipment number is the one
+     *  number customers see, so the AWB aside is dropped rather than repeat it. */
+    static String withoutAwb(String content) {
+        return content == null ? null : AWB_ASIDE.matcher(content).replaceAll("");
+    }
+
+    private static final Pattern AWB_ASIDE =
+            Pattern.compile("\\s*\\(AWB \\{\\{\\s*trackingNumber\\s*}}\\)|,\\s*AWB \\{\\{\\s*trackingNumber\\s*}}");
 
     /** Substitutes {@code vars} into {@code content} — for content with no shipment behind it (the
      *  daily summary and its preview). Unknown placeholders stay verbatim, as in {@link #render}. */
@@ -59,13 +68,16 @@ public class TemplateRenderer {
         vars.put("customerName", blank(recipientName));
         vars.put("companyName", blank(shipment.companyName()));
         vars.put("shipmentNumber", blank(shipment.shipmentNumber()));
-        vars.put("trackingNumber", blank(shipment.trackingNumber()));
+        // Customers see one number, the shipment number: {{trackingNumber}} in older templates shows it too.
+        String shown = shipment.shipmentNumber() != null && !shipment.shipmentNumber().isBlank()
+                ? shipment.shipmentNumber() : shipment.trackingNumber();
+        vars.put("trackingNumber", blank(shown));
         vars.put("pickupLocation", blank(shipment.pickupLocation()));
         vars.put("deliveryLocation", blank(shipment.deliveryLocation()));
         vars.put("amount", formatAmount(shipment.amount()));
         vars.put("deliveryDate", formatDate(shipment.deliveryDate()));
         vars.put("receiverName", blank(shipment.receiver() == null ? null : shipment.receiver().name()));
-        vars.put("trackingUrl", trackingUrlTemplate.replace("{trackingNumber}", blank(shipment.trackingNumber())));
+        vars.put("trackingUrl", trackingUrlTemplate.replace("{trackingNumber}", blank(shown)));
         vars.put("podUrl", blank(shipment.podUrl()));
         return vars;
     }

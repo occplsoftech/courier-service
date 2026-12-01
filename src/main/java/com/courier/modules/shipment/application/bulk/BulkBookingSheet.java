@@ -34,7 +34,7 @@ public final class BulkBookingSheet {
     public static final int MAX_ROWS = 200;
 
     public static final String CUSTOMER_CODE = "Customer Code";
-    public static final String AWB = "AWB No";
+    public static final String AWB = "Shipment No";
     public static final String SERVICE = "Service Type";
     public static final String PAYMENT = "Payment Mode";
     public static final String PACKAGE = "Package Type";
@@ -109,7 +109,7 @@ public final class BulkBookingSheet {
                             + " billed to them (Credit / TBB, at their rates); the Customer Code column can then stay empty.",
                     "Customer Code: only when no customer is picked on screen: a business customer's code books that row as"
                             + " Credit (TBB) for them; empty = a cash shipment.",
-                    "AWB No: optional. Filled = that number is used (it must not be in use); empty = the next number is given.",
+                    "Shipment No: optional. Filled = that number is used (it must not be in use); empty = the next number is given.",
                     "Service Type, Payment Mode, Package Type: the code or name as in Masters (e.g. SURFACE, AIR; PAID, TO PAY,"
                             + " TBB, COD). Payment Mode empty = TBB for a customer row, Paid for a cash row.",
                     "Sender columns: may be left empty on a customer row (the customer's name, mobile, billing address and pincode"
@@ -198,7 +198,9 @@ public final class BulkBookingSheet {
     }
 
     static String key(String header) {
-        return header.trim().toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]", "");
+        String k = header.trim().toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]", "");
+        // Sheets made from the older template call the column "AWB No".
+        return k.equals("awbno") || k.equals("awbnumber") ? "shipmentno" : k;
     }
 
     private static String text(Cell c, DataFormatter fmt) {

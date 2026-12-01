@@ -35,11 +35,11 @@ class TemplateRendererTest {
 
         assertThat(rendered)
                 .contains("Hi Rahul from Acme Logistics")
-                .contains("SHP-001/AWB123")
+                .contains("SHP-001/SHP-001")   // customers see the shipment number
                 .contains("Pune Hub->Mumbai Hub")
                 .contains("amount 450")
                 .contains("receiver Priya")
-                .contains("track http://localhost:4200/track/AWB123")
+                .contains("track http://localhost:4200/track/SHP-001")
                 .contains("pod https://store/pod.jpg");
     }
 
@@ -74,5 +74,14 @@ class TemplateRendererTest {
         assertThat(renderer.positionalParameters("{{podUrl}} {{nope}}", vars)).containsExactly("-", "-");
         assertThat(renderer.positionalParameters("no placeholders", vars)).isEmpty();
         assertThat(renderer.positionalParameters(null, vars)).isEmpty();
+    }
+
+    @org.junit.jupiter.api.Test
+    @org.junit.jupiter.api.DisplayName("a saved template's AWB aside is dropped: customers see the shipment number only")
+    void dropsAwbAside() {
+        assertThat(TemplateRenderer.withoutAwb("Your shipment {{shipmentNumber}} (AWB {{trackingNumber}}) was cancelled."))
+                .isEqualTo("Your shipment {{shipmentNumber}} was cancelled.");
+        assertThat(TemplateRenderer.withoutAwb("Shipment {{shipmentNumber}} booked, AWB {{trackingNumber}}. Track"))
+                .isEqualTo("Shipment {{shipmentNumber}} booked. Track");
     }
 }

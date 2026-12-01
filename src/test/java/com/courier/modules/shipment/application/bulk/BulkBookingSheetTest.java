@@ -47,7 +47,12 @@ class BulkBookingSheetTest {
     void editedFieldsAreNormalisedToTemplateOrder() {
         Map<String, String> f = BulkBookingSheet.normalise(Map.of("receiver name", " Anil ", "Unknown", "x", "AWB No", " "));
         assertThat(f.keySet()).containsExactlyElementsOf(BulkBookingSheet.HEADINGS);
-        assertThat(f).containsEntry("Receiver Name", "Anil").containsEntry("AWB No", null).doesNotContainKey("Unknown");
+        assertThat(f).containsEntry("Receiver Name", "Anil").containsEntry("Shipment No", null).doesNotContainKey("Unknown");
+    }
+
+    @Test
+    void olderTemplatesAwbNoColumnFillsShipmentNo() {
+        assertThat(BulkBookingSheet.normalise(Map.of("AWB No", "115451"))).containsEntry("Shipment No", "115451");
     }
 
     @Test

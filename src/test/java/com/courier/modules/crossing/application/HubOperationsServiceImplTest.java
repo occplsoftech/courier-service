@@ -134,7 +134,7 @@ class HubOperationsServiceImplTest {
 
         assertThat(outcomes).hasSize(1);
         assertThat(outcomes.get(0).success()).isFalse();
-        assertThat(outcomes.get(0).message()).contains("No such tracking number");
+        assertThat(outcomes.get(0).message()).contains("No shipment with this number");
         verify(hubOutScanRepository, never()).save(any());
     }
 

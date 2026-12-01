@@ -234,7 +234,7 @@ public class OccplNetworkAdapter implements CourierProviderAdapter {
                 com.courier.modules.shipment.domain.Shipment s = shipmentService.createFromPortalBooking(portalShipment(b, branch));
                 pickups.attachPortalShipment(p.getId(), s.getId(), s.getShipmentNumber(), branch.getId());
                 return BookingOutcome.booked(p.getPickupNo(), s.getTrackingNumber(), null,
-                        "Shipment " + s.getShipmentNumber() + " booked with tracking number " + s.getTrackingNumber() + ". "
+                        "Shipment " + s.getShipmentNumber() + " booked. "
                                 + branch.getBranchName() + " will arrange the pickup (" + p.getPickupNo() + ").");
             }
         } catch (RuntimeException e) {
