@@ -94,6 +94,26 @@ class PodVerificationServiceImplTest {
     // ------------------------------------------------------------------ verify
 
     @Test
+    @DisplayName("deliveryPersonCannotUploadPodForOthersShipment: 404 before anything is analysed or stored")
+    void deliveryPersonCannotUploadPodForOthersShipment() {
+        org.mockito.Mockito.doThrow(new ResourceNotFoundException("Shipment", SHIPMENT_ID))
+                .when(shipmentService).requireOwnDelivery(SHIPMENT_ID);
+
+        assertThatThrownBy(() -> service.verify(SHIPMENT_ID, command("Ramesh")))
+                .isInstanceOf(ResourceNotFoundException.class);
+        verify(provider, never()).analyze(any());
+        verify(shipmentService, never()).uploadPodFile(any(), any());
+        verify(podVerificationRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("verify is open to DELIVERY_PERSON; no other method of this service is")
+    void onlyVerifyAdmitsDeliveryPerson() {
+        assertThat(com.courier.modules.shipment.application.PreAuthorizeScan
+                .methodsAdmitting(PodVerificationServiceImpl.class, Roles.DELIVERY_PERSON)).containsExactly("verify");
+    }
+
+    @Test
     @DisplayName("a high-confidence result still lands PENDING — AI never auto-decides")
     void highScoreStillPending() {
         when(provider.analyze(any())).thenReturn(result(92, false, false));

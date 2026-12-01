@@ -528,6 +528,13 @@ public interface ShipmentService {
     Shipment deliver(UUID shipmentId, DeliverCommand command);
 
     /**
+     * For a delivery person, throws {@code ResourceNotFoundException} unless the shipment is assigned to them (its
+     * {@code DeliveryAssignment.deliveryUserId} is the caller). Does nothing for any other caller. Used by the POD
+     * module before it runs a verification.
+     */
+    void requireOwnDelivery(UUID shipmentId);
+
+    /**
      * Opt-in per company ({@code CompanySettings.manualStatusOverrideEnabled}) manual
      * correction: pushes one shipment to {@code command.targetStatus()} by hand, for a
      * {@code COMPANY_ADMIN}/{@code BRANCH_MANAGER}, from any current status — including one

@@ -61,6 +61,10 @@ public class PodVerificationServiceImpl implements PodVerificationService {
      *  crediting delivery commission. */
     private static final String REVIEWERS = "hasRole('" + Roles.COMPANY_ADMIN + "')";
     private static final String READERS = "isAuthenticated()";
+    /** {@link #WRITERS} plus the delivery person, for {@link #verify} only (the app's POD upload); a delivery person is
+     *  held to their own shipments through {@code ShipmentService.requireOwnDelivery}. */
+    private static final String DELIVERY_WRITERS = "hasAnyRole('" + Roles.COMPANY_ADMIN + "', '"
+            + Roles.BRANCH_MANAGER + "', '" + Roles.OPERATOR + "', '" + Roles.DELIVERY_PERSON + "')";
 
     private final PodVerificationRepository podVerificationRepository;
     private final ShipmentService shipmentService;
@@ -89,9 +93,10 @@ public class PodVerificationServiceImpl implements PodVerificationService {
 
     @Override
     @Transactional
-    @PreAuthorize(WRITERS)
+    @PreAuthorize(DELIVERY_WRITERS)
     public PodVerification verify(UUID shipmentId, VerifyPodCommand command) {
         UUID companyId = requireCompany();
+        shipmentService.requireOwnDelivery(shipmentId);
         Shipment shipment = shipmentService.getById(shipmentId);
 
         if (shipment.getStatus() != ShipmentStatus.OUT_FOR_DELIVERY) {

@@ -151,6 +151,10 @@ public class ShipmentServiceImpl implements ShipmentService {
     private static final String WRITERS = "hasAnyRole('" + Roles.COMPANY_ADMIN + "', '"
             + Roles.BRANCH_MANAGER + "', '" + Roles.OPERATOR + "')";
     private static final String READERS = "isAuthenticated()";
+    /** {@link #WRITERS} plus the delivery person, for exactly the road actions the app makes: POD upload, deliver and
+     *  a failed attempt. A delivery person is further held to their own shipments ({@link #requireOwnDelivery}). */
+    private static final String DELIVERY_WRITERS = "hasAnyRole('" + Roles.COMPANY_ADMIN + "', '"
+            + Roles.BRANCH_MANAGER + "', '" + Roles.OPERATOR + "', '" + Roles.DELIVERY_PERSON + "')";
 
     /** Narrower than {@link #WRITERS} on purpose — {@link #overrideStatus} bypasses the
      *  normal per-screen flow entirely, so it stays out of an {@code OPERATOR}'s reach. */
@@ -2246,9 +2250,10 @@ public class ShipmentServiceImpl implements ShipmentService {
 
     @Override
     @Transactional
-    @PreAuthorize(WRITERS)
+    @PreAuthorize(DELIVERY_WRITERS)
     public Shipment markUndelivered(UUID shipmentId, com.courier.modules.shipment.domain.UndeliveredReason reason, String note) {
         UUID companyId = requireCompany();
+        requireOwnDeliveryIfDeliveryPerson(shipmentId, companyId);
         Shipment shipment = loadOrThrow(shipmentId, companyId);
         if (shipment.getStatus() != ShipmentStatus.OUT_FOR_DELIVERY) {
             throw new BusinessRuleException("Shipment %s is %s — only a shipment out for delivery can be marked not delivered."
@@ -2490,9 +2495,10 @@ public class ShipmentServiceImpl implements ShipmentService {
 
     @Override
     @Transactional
-    @PreAuthorize(WRITERS)
+    @PreAuthorize(DELIVERY_WRITERS)
     public Shipment deliver(UUID shipmentId, DeliverCommand command) {
         UUID companyId = requireCompany();
+        requireOwnDeliveryIfDeliveryPerson(shipmentId, companyId);
         Shipment shipment = loadOrThrow(shipmentId, companyId);
 
         if (shipment.isRto()) {
@@ -2771,6 +2777,30 @@ public class ShipmentServiceImpl implements ShipmentService {
         shipmentRepository.save(shipment);
     }
 
+    @Override
+    @Transactional(readOnly = true)
+    @PreAuthorize(READERS)
+    public void requireOwnDelivery(UUID shipmentId) {
+        requireOwnDeliveryIfDeliveryPerson(shipmentId, requireCompany());
+    }
+
+    /**
+     * A delivery person may act only on a shipment assigned to them: anything else is "not found" (404, not 403), so
+     * other people's shipments are not revealed. No-op for every other caller.
+     */
+    private void requireOwnDeliveryIfDeliveryPerson(UUID shipmentId, UUID companyId) {
+        AuthenticatedUser caller = SecurityUtils.requireCurrentUser();
+        if (!caller.hasRole(Roles.DELIVERY_PERSON)) {
+            return;
+        }
+        boolean own = deliveryAssignmentRepository.findByShipmentIdWithinCompany(shipmentId, companyId)
+                .map(a -> caller.userId().equals(a.getDeliveryUserId()))
+                .orElse(false);
+        if (!own) {
+            throw new ResourceNotFoundException("Shipment", shipmentId);
+        }
+    }
+
     /**
      * The POD rule for closing a delivery (V208):
      * <ol>
@@ -2779,7 +2809,7 @@ public class ShipmentServiceImpl implements ShipmentService {
      *   <li>Office staff closing a shipment assigned to a delivery person, with no usable POD photo on file (a POD
      *       {@code PHOTO} asset, one sent with this call, or a non-{@code FAIL} verification), must give an
      *       {@code overrideReason} ({@code OTHER} needs a note); it is recorded on the assignment with the caller and
-     *       the time, and {@link #deliver} audits it.</li>
+     *       the time, and {@link #deliver} audits it. The Pickup-Delivery Partner photo rule still applies.</li>
      *   <li>Everything else: unchanged, including the Pickup-Delivery Partner rule.</li>
      * </ol>
      */
@@ -2806,6 +2836,8 @@ public class ShipmentServiceImpl implements ShipmentService {
                         + "it without POD, give an overrideReason (PHONE_BROKEN, UPLOAD_FAILED or OTHER with an "
                         + "overrideNote).").formatted(shipment.getShipmentNumber()));
             }
+            // An override waives the delivery-person POD rule only, never the Pickup-Delivery Partner photo rule.
+            requirePodForPartnerDelivery(shipment, companyId, command);
             assignment.recordPodOverride(command.overrideReason(), command.overrideNote(), caller.userId(), Instant.now());
             return;
         }
@@ -2877,9 +2909,10 @@ public class ShipmentServiceImpl implements ShipmentService {
 
     @Override
     @Transactional
-    @PreAuthorize(WRITERS)
+    @PreAuthorize(DELIVERY_WRITERS)
     public ShipmentAsset attachPodAsset(UUID shipmentId, String kind, String url) {
         UUID companyId = requireCompany();
+        requireOwnDeliveryIfDeliveryPerson(shipmentId, companyId);
         loadOrThrow(shipmentId, companyId);
         ShipmentAsset asset = ShipmentAsset.builder()
                 .shipmentId(shipmentId)
@@ -2946,9 +2979,10 @@ public class ShipmentServiceImpl implements ShipmentService {
 
     @Override
     @Transactional
-    @PreAuthorize(WRITERS)
+    @PreAuthorize(DELIVERY_WRITERS)
     public String uploadPodFile(UUID shipmentId, UploadPodFileCommand command) {
         UUID companyId = requireCompany();
+        requireOwnDeliveryIfDeliveryPerson(shipmentId, companyId);
         Shipment shipment = loadOrThrow(shipmentId, companyId);
 
         String kind = command.kind() == null ? "" : command.kind().trim().toUpperCase();

@@ -507,6 +507,94 @@ class ShipmentServiceImplTest {
     }
 
     @Test
+    @DisplayName("deliveryPersonCannotDeliverOthersShipment: 404, even with an app POD on file")
+    void deliveryPersonCannotDeliverOthersShipment() {
+        signedIn(Roles.DELIVERY_PERSON);
+        Shipment s = existingShipment(ShipmentStatus.OUT_FOR_DELIVERY);
+        outForDelivery(s, RIDER);
+        latestPod(s, com.courier.modules.pod.domain.PodVerificationStatus.PASS, true);
+
+        assertThatThrownBy(() -> service.deliver(s.getId(), deliverCmd()))
+                .isInstanceOf(com.courier.shared.exception.ResourceNotFoundException.class);
+        assertThat(s.getStatus()).isEqualTo(ShipmentStatus.OUT_FOR_DELIVERY);
+
+        // No assignment at all is not theirs either.
+        Shipment unassigned = existingShipment(ShipmentStatus.OUT_FOR_DELIVERY);
+        when(shipmentRepository.findByIdWithinCompany(unassigned.getId(), COMPANY)).thenReturn(Optional.of(unassigned));
+        assertThatThrownBy(() -> service.deliver(unassigned.getId(), deliverCmd()))
+                .isInstanceOf(com.courier.shared.exception.ResourceNotFoundException.class);
+    }
+
+    @Test
+    @DisplayName("deliveryPersonCannotMarkOthersUndelivered: 404")
+    void deliveryPersonCannotMarkOthersUndelivered() {
+        signedIn(Roles.DELIVERY_PERSON);
+        Shipment s = existingShipment(ShipmentStatus.OUT_FOR_DELIVERY);
+        outForDelivery(s, RIDER);
+
+        assertThatThrownBy(() -> service.markUndelivered(s.getId(),
+                com.courier.modules.shipment.domain.UndeliveredReason.PREMISES_CLOSED, null))
+                .isInstanceOf(com.courier.shared.exception.ResourceNotFoundException.class);
+        assertThat(s.getStatus()).isEqualTo(ShipmentStatus.OUT_FOR_DELIVERY);
+        assertThat(s.getFailedAttempts()).isZero();
+    }
+
+    @Test
+    @DisplayName("deliveryPersonCanMarkOwnUndelivered")
+    void deliveryPersonCanMarkOwnUndelivered() {
+        signedIn(Roles.DELIVERY_PERSON);
+        Shipment s = existingShipment(ShipmentStatus.OUT_FOR_DELIVERY);
+        outForDelivery(s, CALLER);
+
+        Shipment back = service.markUndelivered(s.getId(),
+                com.courier.modules.shipment.domain.UndeliveredReason.PREMISES_CLOSED, null);
+
+        assertThat(back.getStatus()).isEqualTo(ShipmentStatus.IN_SCAN);
+        assertThat(back.getFailedAttempts()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("deliveryPersonCannotUploadPodForOthersShipment: 404 on the file upload and on attaching the asset")
+    void deliveryPersonCannotUploadPodForOthersShipment() {
+        signedIn(Roles.DELIVERY_PERSON);
+        Shipment s = existingShipment(ShipmentStatus.OUT_FOR_DELIVERY);
+        outForDelivery(s, RIDER);
+
+        assertThatThrownBy(() -> service.uploadPodFile(s.getId(),
+                new ShipmentService.UploadPodFileCommand(new byte[]{1}, "p.jpg", "image/jpeg", "PHOTO")))
+                .isInstanceOf(com.courier.shared.exception.ResourceNotFoundException.class);
+        assertThatThrownBy(() -> service.attachPodAsset(s.getId(), "PHOTO", "https://pod/p.jpg"))
+                .isInstanceOf(com.courier.shared.exception.ResourceNotFoundException.class);
+        verify(fileStoragePort, never()).upload(any());
+        verify(shipmentAssetRepository, never()).save(any());
+        assertThatThrownBy(() -> service.requireOwnDelivery(s.getId()))
+                .isInstanceOf(com.courier.shared.exception.ResourceNotFoundException.class);
+    }
+
+    @Test
+    @DisplayName("officeOverrideStillNeedsPdpPhoto: an override reason does not waive the Pickup-Delivery Partner photo rule")
+    void officeOverrideStillNeedsPdpPhoto() {
+        signedIn(Roles.BRANCH_MANAGER);
+        Shipment s = existingShipment(ShipmentStatus.OUT_FOR_DELIVERY);
+        var a = outForDelivery(s, RIDER);
+        riderIsDeliveryPerson(RIDER, true);
+        when(branchService.getById(DELIVERY_BRANCH)).thenReturn(Branch.builder().branchCode("PDP-1")
+                .branchType(com.courier.modules.company.domain.BranchType.PICKUP_DELIVERY_PARTNER).build());
+
+        assertThatThrownBy(() -> service.deliver(s.getId(),
+                deliverCmd(com.courier.modules.shipment.domain.PodOverrideReason.PHONE_BROKEN, null)))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("POD photo is required");
+        assertThat(s.getStatus()).isEqualTo(ShipmentStatus.OUT_FOR_DELIVERY);
+    }
+
+    @Test
+    @DisplayName("DELIVERY_PERSON is admitted by @PreAuthorize only on deliver, markUndelivered and the POD upload pair")
+    void onlyRoadActionsAdmitDeliveryPerson() {
+        assertThat(PreAuthorizeScan.methodsAdmitting(ShipmentServiceImpl.class, Roles.DELIVERY_PERSON))
+                .containsExactlyInAnyOrder("deliver", "markUndelivered", "uploadPodFile", "attachPodAsset");
+    }
+
+    @Test
     @DisplayName("branchManagerListDrsUnchanged: still branch-wide, every user's runs")
     void branchManagerListDrsUnchanged() {
         signedIn(Roles.BRANCH_MANAGER);
