@@ -193,12 +193,14 @@ public class ShipmentMovementController {
     @PostMapping("/deliver")
     @Operation(summary = "Close a delivery",
             description = "Shipment must be OUT_FOR_DELIVERY. Captures receiver name (required), "
-                    + "remarks, and the optional OTP/signature/photo.")
+                    + "remarks, and the optional OTP/signature/photo. A delivery person needs an app-captured POD "
+                    + "(not FAIL) first. Office staff closing a delivery person's shipment with no POD photo must send "
+                    + "`overrideReason` (PHONE_BROKEN, UPLOAD_FAILED or OTHER with `overrideNote`).")
     public ApiResponse<ShipmentResponse> deliver(@Valid @RequestBody DeliverRequest request) {
         Shipment delivered = shipmentService.deliver(request.shipmentId(),
                 new ShipmentService.DeliverCommand(request.receiverName(), request.remarks(),
                         request.otp(), request.signatureUrl(), request.photoUrl(), request.receiverRelation(),
-                        request.proofType(), request.deliveredOn()));
+                        request.proofType(), request.deliveredOn(), request.overrideReason(), request.overrideNote()));
         return ApiResponse.success(
                 shipmentMapper.toResponse(delivered, shipmentService.getItems(delivered.getId()),
                         shipmentService.getDeliveryAssignment(delivered.getId()),

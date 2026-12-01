@@ -131,6 +131,8 @@ class ShipmentServiceImplTest {
     @Mock private com.courier.modules.communication.application.CommunicationSettingService communicationSettingService;
     @Mock private com.courier.modules.communication.application.provider.SmsProvider smsProvider;
     @Mock private com.fasterxml.jackson.databind.ObjectMapper objectMapper;
+    @Mock private com.courier.modules.pod.domain.PodVerificationRepository podVerificationRepository;
+    @Mock private com.courier.modules.shipment.domain.UserLookupPort userLookup;
 
     private final com.courier.modules.shipment.application.ShipmentPaymentService shipmentPaymentService =
             org.mockito.Mockito.mock(com.courier.modules.shipment.application.ShipmentPaymentService.class);
@@ -161,7 +163,7 @@ class ShipmentServiceImplTest {
                         new com.fasterxml.jackson.databind.ObjectMapper()),
                 auditService, eventPublisher, fileStoragePort, shipmentAssetRepository,
                 deliveryDispatchOtpRepository, passwordEncoder, companySettingsService, communicationSettingService,
-                smsProvider, objectMapper, shipmentPaymentService, coLoaderLookup);
+                smsProvider, objectMapper, shipmentPaymentService, coLoaderLookup, podVerificationRepository, userLookup);
 
         CompanyContext.setCompanyId(COMPANY);
         signedIn(Roles.COMPANY_ADMIN);
@@ -298,6 +300,210 @@ class ShipmentServiceImplTest {
     void deliveryPersonOpenReturnsIsForbidden() {
         signedIn(Roles.DELIVERY_PERSON);
         assertThatThrownBy(() -> service.openReturns()).isInstanceOf(com.courier.shared.exception.ForbiddenException.class);
+    }
+
+    // ------------------------------------------------------------- POD rule (delivery people)
+
+    private static final UUID RIDER = UUID.randomUUID();
+
+    /** An OUT_FOR_DELIVERY shipment assigned to {@code deliveryUser}, ready for deliver(). */
+    private com.courier.modules.shipment.domain.DeliveryAssignment outForDelivery(Shipment s, UUID deliveryUser) {
+        when(shipmentRepository.findByIdWithinCompany(s.getId(), COMPANY)).thenReturn(Optional.of(s));
+        var a = com.courier.modules.shipment.domain.DeliveryAssignment.builder().shipmentId(s.getId())
+                .deliveryBranchId(DELIVERY_BRANCH).deliveryUserId(deliveryUser)
+                .assignedAt(java.time.Instant.now().minusSeconds(3600)).build();
+        when(deliveryAssignmentRepository.findByShipmentIdWithinCompany(s.getId(), COMPANY)).thenReturn(Optional.of(a));
+        when(deliveryAssignmentRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        return a;
+    }
+
+    private void riderIsDeliveryPerson(UUID user, boolean yes) {
+        when(userLookup.hasRole(user, COMPANY, Roles.DELIVERY_PERSON)).thenReturn(yes);
+    }
+
+    private void latestPod(Shipment s, com.courier.modules.pod.domain.PodVerificationStatus status, boolean appCaptured) {
+        var v = com.courier.modules.pod.domain.PodVerification.builder().shipmentId(s.getId())
+                .verificationStatus(status).capturedAt(appCaptured ? java.time.Instant.now() : null).build();
+        when(podVerificationRepository.findLatestByShipmentIdWithinCompany(s.getId(), COMPANY)).thenReturn(Optional.of(v));
+    }
+
+    private void podPhotoAsset(Shipment s) {
+        var asset = com.courier.modules.shipment.domain.ShipmentAsset.builder().shipmentId(s.getId())
+                .assetType(com.courier.modules.shipment.domain.ShipmentAssetType.POD).kind("PHOTO").assetUrl("https://pod/p.jpg").build();
+        when(shipmentAssetRepository.findAllByShipmentIdWithinCompany(s.getId(), COMPANY)).thenReturn(List.of(asset));
+    }
+
+    private static ShipmentService.DeliverCommand deliverCmd(com.courier.modules.shipment.domain.PodOverrideReason reason, String note) {
+        return new ShipmentService.DeliverCommand("Rahul Verma", null, null, null, null, null, null, null, reason, note);
+    }
+
+    private static ShipmentService.DeliverCommand deliverCmd() {
+        return new ShipmentService.DeliverCommand("Rahul Verma", null, null, null, null);
+    }
+
+    @Test
+    @DisplayName("deliveryPersonWithAppPodDelivers")
+    void deliveryPersonWithAppPodDelivers() {
+        signedIn(Roles.DELIVERY_PERSON);
+        Shipment s = existingShipment(ShipmentStatus.OUT_FOR_DELIVERY);
+        outForDelivery(s, CALLER);
+        latestPod(s, com.courier.modules.pod.domain.PodVerificationStatus.PENDING, true);
+
+        assertThat(service.deliver(s.getId(), deliverCmd()).getStatus()).isEqualTo(ShipmentStatus.DELIVERED);
+    }
+
+    @Test
+    @DisplayName("deliveryPersonWithoutPodIsRefused, even with a photo url sent on the deliver call")
+    void deliveryPersonWithoutPodIsRefused() {
+        signedIn(Roles.DELIVERY_PERSON);
+        Shipment s = existingShipment(ShipmentStatus.OUT_FOR_DELIVERY);
+        outForDelivery(s, CALLER);
+
+        assertThatThrownBy(() -> service.deliver(s.getId(),
+                new ShipmentService.DeliverCommand("Rahul Verma", null, null, null, "https://pod/p.jpg")))
+                .isInstanceOf(BusinessRuleException.class)
+                .hasMessage("Upload the POD photo from the app before marking SHP2607300000001 delivered.");
+        assertThat(s.getStatus()).isEqualTo(ShipmentStatus.OUT_FOR_DELIVERY);
+    }
+
+    @Test
+    @DisplayName("deliveryPersonPodWithoutCaptureIsRefused: a legacy (non-app) upload does not count")
+    void deliveryPersonPodWithoutCaptureIsRefused() {
+        signedIn(Roles.DELIVERY_PERSON);
+        Shipment s = existingShipment(ShipmentStatus.OUT_FOR_DELIVERY);
+        outForDelivery(s, CALLER);
+        latestPod(s, com.courier.modules.pod.domain.PodVerificationStatus.PASS, false);
+        podPhotoAsset(s);
+
+        assertThatThrownBy(() -> service.deliver(s.getId(), deliverCmd()))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("Upload the POD photo from the app");
+    }
+
+    @Test
+    @DisplayName("failedPodDoesNotCount")
+    void failedPodDoesNotCount() {
+        signedIn(Roles.DELIVERY_PERSON);
+        Shipment s = existingShipment(ShipmentStatus.OUT_FOR_DELIVERY);
+        outForDelivery(s, CALLER);
+        latestPod(s, com.courier.modules.pod.domain.PodVerificationStatus.FAIL, true);
+
+        assertThatThrownBy(() -> service.deliver(s.getId(), deliverCmd()))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("Upload the POD photo from the app");
+    }
+
+    @Test
+    @DisplayName("deliveryPersonCannotOverride")
+    void deliveryPersonCannotOverride() {
+        signedIn(Roles.DELIVERY_PERSON);
+        Shipment s = existingShipment(ShipmentStatus.OUT_FOR_DELIVERY);
+        var a = outForDelivery(s, CALLER);
+        latestPod(s, com.courier.modules.pod.domain.PodVerificationStatus.PASS, true);
+
+        assertThatThrownBy(() -> service.deliver(s.getId(),
+                deliverCmd(com.courier.modules.shipment.domain.PodOverrideReason.PHONE_BROKEN, null)))
+                .isInstanceOf(BusinessRuleException.class).hasMessage("Only office staff can deliver without POD.");
+        assertThat(a.getPodOverrideReason()).isNull();
+    }
+
+    @Test
+    @DisplayName("deliveryPersonCannotForceDeliveredThroughStatusOverride")
+    void deliveryPersonCannotForceDeliveredThroughStatusOverride() {
+        signedIn(Roles.DELIVERY_PERSON);
+        Shipment s = existingShipment(ShipmentStatus.OUT_FOR_DELIVERY);
+        outForDelivery(s, CALLER);
+        when(companySettingsService.get()).thenReturn(com.courier.modules.company.domain.CompanySettings.builder()
+                .toPayCharge(BigDecimal.ZERO).manualStatusOverrideEnabled(true).build());
+
+        assertThatThrownBy(() -> service.overrideStatus(s.getId(), new ShipmentService.OverrideStatusCommand(
+                ShipmentStatus.DELIVERED, "phone dead", null, null, null, null, "Rahul Verma", null, null, null)))
+                .isInstanceOf(com.courier.shared.exception.ForbiddenException.class);
+        assertThat(s.getStatus()).isEqualTo(ShipmentStatus.OUT_FOR_DELIVERY);
+    }
+
+    @Test
+    @DisplayName("officeDeliversDeliveryPersonShipmentWithOverride: reason, note, caller and time stored, audited")
+    void officeDeliversDeliveryPersonShipmentWithOverride() {
+        signedIn(Roles.BRANCH_MANAGER);
+        Shipment s = existingShipment(ShipmentStatus.OUT_FOR_DELIVERY);
+        var a = outForDelivery(s, RIDER);
+        riderIsDeliveryPerson(RIDER, true);
+        java.time.Instant before = java.time.Instant.now();
+
+        Shipment delivered = service.deliver(s.getId(),
+                deliverCmd(com.courier.modules.shipment.domain.PodOverrideReason.PHONE_BROKEN, "  rider's phone fell  "));
+
+        assertThat(delivered.getStatus()).isEqualTo(ShipmentStatus.DELIVERED);
+        assertThat(a.getPodOverrideReason()).isEqualTo(com.courier.modules.shipment.domain.PodOverrideReason.PHONE_BROKEN);
+        assertThat(a.getPodOverrideNote()).isEqualTo("rider's phone fell");
+        assertThat(a.getPodOverrideBy()).isEqualTo(CALLER);
+        assertThat(a.getPodOverrideAt()).isBetween(before, java.time.Instant.now());
+        verify(auditService).record(org.mockito.ArgumentMatchers.eq(com.courier.shared.audit.domain.AuditAction.SHIPMENT_DELIVERED_WITHOUT_POD),
+                org.mockito.ArgumentMatchers.eq("Shipment"), org.mockito.ArgumentMatchers.eq(s.getId()),
+                org.mockito.ArgumentMatchers.argThat(m -> "PHONE_BROKEN".equals(m.get("reason"))
+                        && RIDER.toString().equals(m.get("deliveryUserId"))));
+    }
+
+    @Test
+    @DisplayName("officeWithoutOverrideIsRefused: the message names overrideReason")
+    void officeWithoutOverrideIsRefused() {
+        signedIn(Roles.OPERATOR);
+        Shipment s = existingShipment(ShipmentStatus.OUT_FOR_DELIVERY);
+        outForDelivery(s, RIDER);
+        riderIsDeliveryPerson(RIDER, true);
+        latestPod(s, com.courier.modules.pod.domain.PodVerificationStatus.FAIL, true);
+
+        assertThatThrownBy(() -> service.deliver(s.getId(), deliverCmd()))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("overrideReason");
+        assertThat(s.getStatus()).isEqualTo(ShipmentStatus.OUT_FOR_DELIVERY);
+    }
+
+    @Test
+    @DisplayName("otherOverrideNeedsNote")
+    void otherOverrideNeedsNote() {
+        signedIn(Roles.COMPANY_ADMIN);
+        Shipment s = existingShipment(ShipmentStatus.OUT_FOR_DELIVERY);
+        var a = outForDelivery(s, RIDER);
+        riderIsDeliveryPerson(RIDER, true);
+
+        assertThatThrownBy(() -> service.deliver(s.getId(),
+                deliverCmd(com.courier.modules.shipment.domain.PodOverrideReason.OTHER, "   ")))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("overrideNote");
+
+        service.deliver(s.getId(), deliverCmd(com.courier.modules.shipment.domain.PodOverrideReason.OTHER, "receiver signed paper"));
+        assertThat(a.getPodOverrideNote()).isEqualTo("receiver signed paper");
+    }
+
+    @Test
+    @DisplayName("officeWithPodNeedsNoOverride: a POD photo on file (or a non-FAIL verification) is enough")
+    void officeWithPodNeedsNoOverride() {
+        signedIn(Roles.BRANCH_MANAGER);
+        Shipment s = existingShipment(ShipmentStatus.OUT_FOR_DELIVERY);
+        var a = outForDelivery(s, RIDER);
+        riderIsDeliveryPerson(RIDER, true);
+        podPhotoAsset(s);
+
+        assertThat(service.deliver(s.getId(), deliverCmd()).getStatus()).isEqualTo(ShipmentStatus.DELIVERED);
+        assertThat(a.getPodOverrideReason()).isNull();
+
+        Shipment s2 = existingShipment(ShipmentStatus.OUT_FOR_DELIVERY);
+        s2.setId(UUID.randomUUID());
+        outForDelivery(s2, RIDER);
+        latestPod(s2, com.courier.modules.pod.domain.PodVerificationStatus.PENDING, false);
+        assertThat(service.deliver(s2.getId(), deliverCmd()).getStatus()).isEqualTo(ShipmentStatus.DELIVERED);
+        verify(auditService, never()).record(org.mockito.ArgumentMatchers.eq(com.courier.shared.audit.domain.AuditAction.SHIPMENT_DELIVERED_WITHOUT_POD),
+                any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("operatorAssignedShipmentUnchanged: the delivery user is not a delivery person, so no POD or override is needed")
+    void operatorAssignedShipmentUnchanged() {
+        signedIn(Roles.OPERATOR);
+        Shipment s = existingShipment(ShipmentStatus.OUT_FOR_DELIVERY);
+        var a = outForDelivery(s, RIDER);
+        riderIsDeliveryPerson(RIDER, false);
+
+        assertThat(service.deliver(s.getId(), deliverCmd()).getStatus()).isEqualTo(ShipmentStatus.DELIVERED);
+        assertThat(a.getPodOverrideReason()).isNull();
     }
 
     @Test

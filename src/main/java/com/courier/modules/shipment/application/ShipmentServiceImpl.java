@@ -212,6 +212,10 @@ public class ShipmentServiceImpl implements ShipmentService {
     private final ObjectMapper objectMapper;
     private final ShipmentPaymentService shipmentPaymentService;
     private final com.courier.modules.manifest.application.CoLoaderService coLoaderLookup;
+    /** Read-only: the latest POD verification gates delivery-person deliveries (same direct read
+     *  {@code PublicTrackingServiceImpl} and {@code ShipmentPortalQueries} already make). */
+    private final com.courier.modules.pod.domain.PodVerificationRepository podVerificationRepository;
+    private final com.courier.modules.shipment.domain.UserLookupPort userLookup;
 
     // ------------------------------------------------------------------- create
 
@@ -2500,10 +2504,10 @@ public class ShipmentServiceImpl implements ShipmentService {
                     .formatted(shipment.getShipmentNumber(), shipment.getStatus())
                     + "can be delivered.");
         }
-        requirePodForPartnerDelivery(shipment, companyId, command);
         DeliveryAssignment assignment = deliveryAssignmentRepository
                 .findByShipmentIdWithinCompany(shipmentId, companyId)
                 .orElseThrow(() -> new ResourceNotFoundException("DeliveryAssignment", shipmentId));
+        requirePod(shipment, companyId, command, assignment);
         java.time.ZoneId india = java.time.ZoneId.of("Asia/Kolkata");
         Instant deliveredAt = command.deliveredOn() == null || !command.deliveredOn().isBefore(LocalDate.now(india)) ? null
                 : command.deliveredOn().atTime(12, 0).atZone(india).toInstant();
@@ -2523,6 +2527,16 @@ public class ShipmentServiceImpl implements ShipmentService {
                 shipment.getDeliveryBranchId(), saved.getManifestId(), null);
         auditService.record(AuditAction.SHIPMENT_DELIVERED, ENTITY, saved.getId(),
                 Map.of("shipmentNumber", saved.getShipmentNumber(), "receiverName", command.receiverName()));
+        if (assignment.getPodOverrideReason() != null) {
+            Map<String, Object> details = new java.util.LinkedHashMap<>();
+            details.put("shipmentNumber", saved.getShipmentNumber());
+            details.put("reason", assignment.getPodOverrideReason().name());
+            if (assignment.getPodOverrideNote() != null) {
+                details.put("note", assignment.getPodOverrideNote());
+            }
+            details.put("deliveryUserId", String.valueOf(assignment.getDeliveryUserId()));
+            auditService.record(AuditAction.SHIPMENT_DELIVERED_WITHOUT_POD, ENTITY, saved.getId(), details);
+        }
         eventPublisher.publishEvent(new ShipmentEvent.Delivered(saved.getId(), companyId, Instant.now()));
 
         PaymentMode paymentMode = paymentModeService.getById(saved.getPaymentModeId());
@@ -2585,6 +2599,11 @@ public class ShipmentServiceImpl implements ShipmentService {
     @Transactional
     @PreAuthorize(OVERRIDE_WRITERS)
     public OverrideStatusResult overrideStatus(UUID shipmentId, OverrideStatusCommand command) {
+        // A refused deliver() falls through to a raw status write below, which would let a delivery person skip the
+        // POD rule; they never force a status, whatever other role they also hold.
+        if (SecurityUtils.requireCurrentUser().hasRole(Roles.DELIVERY_PERSON)) {
+            throw new com.courier.shared.exception.ForbiddenException("Delivery people cannot override a shipment's status.");
+        }
         UUID companyId = requireCompany();
         if (!companySettingsService.get().isManualStatusOverrideEnabled()) {
             throw new BusinessRuleException("Manual status override is not enabled for this company "
@@ -2750,6 +2769,61 @@ public class ShipmentServiceImpl implements ShipmentService {
 
         shipment.setCommissionCredited(true);
         shipmentRepository.save(shipment);
+    }
+
+    /**
+     * The POD rule for closing a delivery (V208):
+     * <ol>
+     *   <li>A caller holding {@code DELIVERY_PERSON} needs the shipment's latest POD verification to be captured by the
+     *       app and not {@code FAIL}; a photo url sent with this call does not count, and they may never override.</li>
+     *   <li>Office staff closing a shipment assigned to a delivery person, with no usable POD photo on file (a POD
+     *       {@code PHOTO} asset, one sent with this call, or a non-{@code FAIL} verification), must give an
+     *       {@code overrideReason} ({@code OTHER} needs a note); it is recorded on the assignment with the caller and
+     *       the time, and {@link #deliver} audits it.</li>
+     *   <li>Everything else: unchanged, including the Pickup-Delivery Partner rule.</li>
+     * </ol>
+     */
+    private void requirePod(Shipment shipment, UUID companyId, DeliverCommand command, DeliveryAssignment assignment) {
+        AuthenticatedUser caller = SecurityUtils.requireCurrentUser();
+        if (caller.hasRole(Roles.DELIVERY_PERSON)) {
+            if (command.overrideReason() != null) {
+                throw new BusinessRuleException("Only office staff can deliver without POD.");
+            }
+            boolean appPod = podVerificationRepository.findLatestByShipmentIdWithinCompany(shipment.getId(), companyId)
+                    .filter(v -> v.isAppCaptured()
+                            && v.getVerificationStatus() != com.courier.modules.pod.domain.PodVerificationStatus.FAIL)
+                    .isPresent();
+            if (!appPod) {
+                throw new BusinessRuleException("Upload the POD photo from the app before marking %s delivered."
+                        .formatted(shipment.getShipmentNumber()));
+            }
+            return;
+        }
+        if (userLookup.hasRole(assignment.getDeliveryUserId(), companyId, Roles.DELIVERY_PERSON)
+                && !usablePodPhotoOnFile(shipment, companyId, command)) {
+            if (command.overrideReason() == null) {
+                throw new BusinessRuleException(("Shipment %s is with a delivery person and has no POD photo. To deliver "
+                        + "it without POD, give an overrideReason (PHONE_BROKEN, UPLOAD_FAILED or OTHER with an "
+                        + "overrideNote).").formatted(shipment.getShipmentNumber()));
+            }
+            assignment.recordPodOverride(command.overrideReason(), command.overrideNote(), caller.userId(), Instant.now());
+            return;
+        }
+        requirePodForPartnerDelivery(shipment, companyId, command);
+    }
+
+    /** A POD photo sent with this call or stored as a {@code POD/PHOTO} asset, or a verification that did not fail. */
+    private boolean usablePodPhotoOnFile(Shipment shipment, UUID companyId, DeliverCommand command) {
+        if (command.photoUrl() != null && !command.photoUrl().isBlank()) {
+            return true;
+        }
+        if (shipmentAssetRepository.findAllByShipmentIdWithinCompany(shipment.getId(), companyId).stream()
+                .anyMatch(a -> a.getAssetType() == ShipmentAssetType.POD && "PHOTO".equals(a.getKind()))) {
+            return true;
+        }
+        return podVerificationRepository.findLatestByShipmentIdWithinCompany(shipment.getId(), companyId)
+                .filter(v -> v.getVerificationStatus() != com.courier.modules.pod.domain.PodVerificationStatus.FAIL)
+                .isPresent();
     }
 
     /**

@@ -2,6 +2,7 @@ package com.courier.modules.company.infrastructure;
 
 import com.courier.modules.company.domain.CompanyUserRepository;
 import com.courier.modules.company.domain.User;
+import com.courier.modules.company.domain.UserRoleRepository;
 import com.courier.modules.shipment.domain.UserLookupPort;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
@@ -21,6 +22,7 @@ import java.util.UUID;
 public class CompanyShipmentUserDirectory implements UserLookupPort {
 
     private final CompanyUserRepository userRepository;
+    private final UserRoleRepository userRoleRepository;
 
     @Override
     @Transactional(readOnly = true)
@@ -29,6 +31,18 @@ public class CompanyShipmentUserDirectory implements UserLookupPort {
             return Optional.empty();
         }
         return userRepository.findByIdWithinCompany(userId, companyId).map(this::toRef);
+    }
+
+    /** Reads the role grants straight off {@code user_company_roles}, not through {@code UserService.listRoles}: that
+     *  checks whether the caller may see the user, and a refusal would mark the caller's transaction rollback-only. */
+    @Override
+    @Transactional(readOnly = true)
+    public boolean hasRole(UUID userId, UUID companyId, String roleCode) {
+        if (userId == null || companyId == null || roleCode == null) {
+            return false;
+        }
+        return userRoleRepository.findAllByUserIdOrderByRoleCodeAsc(userId).stream()
+                .anyMatch(r -> companyId.equals(r.getCompanyId()) && roleCode.equals(r.getRoleCode()));
     }
 
     private UserRef toRef(User user) {
