@@ -45,9 +45,14 @@ public class ShipmentActivityService {
     private static final String STAFF = "isAuthenticated() and !hasAnyRole('CUSTOMER', 'DELIVERY_PERSON')";
 
     /** A user's name as people know it. */
-    private static String name(String alias) {
+    private static String plainName(String alias) {
         return "COALESCE(NULLIF(" + alias + ".display_name, ''), NULLIF(TRIM(CONCAT_WS(' ', " + alias + ".first_name, "
                 + alias + ".last_name)), ''), " + alias + ".email)";
+    }
+
+    /** The user as "&lt;hex id&gt;|&lt;name&gt;": {@link #withUsers} then turns it into the name and the user's details. */
+    private static String name(String alias) {
+        return "CONCAT(HEX(" + alias + ".id), '|', COALESCE(" + plainName(alias) + ", ''))";
     }
 
     /**
@@ -56,7 +61,27 @@ public class ShipmentActivityService {
      * number the step belongs to.
      */
     public record Activity(Instant at, String kind, String title, String details, String user, String branch,
-                           String reference, String vehicle) {
+                           String reference, String vehicle, UserDetails userDetails, String device) {
+        Activity(Instant at, String kind, String title, String details, String user, String branch, String reference,
+                 String vehicle) {
+            this(at, kind, title, details, user, branch, reference, vehicle, null, null);
+        }
+
+        Activity with(String user, UserDetails userDetails, String device) {
+            return new Activity(at, kind, title, details, user, branch, reference, vehicle, userDetails, device);
+        }
+    }
+
+    /**
+     * Who did a step: their employee code, roles, home branch, designation, mobile and e-mail (as on their user record
+     * now). {@code device} on the step: where it was done from (web browser or app, and IP), when the audit log has it.
+     */
+    public record UserDetails(String name, String employeeCode, String roles, String designation, String branch,
+                              String mobile, String email) {
+    }
+
+    /** One audit entry's who / where-from, to put on the history line of the same step. */
+    private record Origin(Instant at, String userHex, String device) {
     }
 
     /** Audit actions whose step the status history already shows (the history line has the branch and manifest). */
@@ -108,9 +133,10 @@ public class ShipmentActivityService {
         byte[] c = TimeOrderedUuid.toBytes(companyId), s = TimeOrderedUuid.toBytes(shipment.getId());
         List<Activity> out = new ArrayList<>();
         Map<String, String> riders = new LinkedHashMap<>();
+        List<Origin> origins = new ArrayList<>();
 
         safely("status history", () -> history(c, s, out));
-        safely("audit log", () -> audit(c, s, out, riders));
+        safely("audit log", () -> audit(c, s, out, riders, origins));
         safely("hub out-scans", () -> rows("""
                 SELECT h.scanned_at, hb.branch_name, m.manifest_number, %s
                 FROM hub_out_scans h LEFT JOIN branches hb ON hb.id = h.hub_branch_id LEFT JOIN manifests m ON m.id = h.manifest_id
@@ -224,12 +250,13 @@ public class ShipmentActivityService {
                 String rider = nearest(riders, a.at());
                 if (rider != null) {
                     out.set(i, new Activity(a.at(), a.kind(), a.title(), join(" · ", a.details(), rider), a.user(), a.branch(),
-                            a.reference(), a.vehicle()));
+                            a.reference(), a.vehicle(), a.userDetails(), a.device()));
                 }
             }
         }
-        out.sort(Comparator.comparing(Activity::at, Comparator.nullsLast(Comparator.naturalOrder())));
-        return out;
+        List<Activity> done = withUsers(out, origins);
+        done.sort(Comparator.comparing(Activity::at, Comparator.nullsLast(Comparator.naturalOrder())));
+        return done;
     }
 
     // ------------------------------------------------------------------ sources
@@ -264,17 +291,22 @@ public class ShipmentActivityService {
         });
     }
 
-    private void audit(byte[] c, byte[] s, List<Activity> out, Map<String, String> riders) {
+    private void audit(byte[] c, byte[] s, List<Activity> out, Map<String, String> riders, List<Origin> origins) {
         rows("""
-                SELECT a.occurred_at, a.action, a.details, COALESCE(%s, a.actor_email)
+                SELECT a.occurred_at, a.action, a.details, COALESCE(%s, CONCAT('|', a.actor_email)), a.ip_address, a.user_agent
                 FROM audit_logs a LEFT JOIN users u ON u.id = a.actor_id
                 WHERE a.company_id = :c AND a.entity_type = 'Shipment' AND a.entity_id = :s AND a.success = 1
                 ORDER BY a.occurred_at""".formatted(name("u")), c, s, r -> {
             String action = str(r[1]);
             Map<String, Object> details = details(str(r[2]));
+            String device = device(str(r[5]), str(r[4]));
+            String who = str(r[3]);
+            if (device != null && who != null) {
+                origins.add(new Origin(at(r[0]), who.substring(0, who.indexOf('|') + 1), device));
+            }
             if ("SHIPMENT_OUT_FOR_DELIVERY_ASSIGNED".equals(action)) {
-                String who = person(details);
-                if (who != null) riders.put(at(r[0]).toString(), who);
+                String rider = person(details);
+                if (rider != null) riders.put(at(r[0]).toString(), rider);
                 return;
             }
             if (action == null || SHOWN_BY_HISTORY.contains(action)) {
@@ -285,7 +317,7 @@ public class ShipmentActivityService {
                 if (details.containsKey("paymentModeTo")) title = "Payment mode changed";
                 else if (details.containsKey("ratePerKg")) title = "Rate/kg changed";
             }
-            out.add(new Activity(at(r[0]), kindOfAudit(action), title, describe(details), str(r[3]), null, null, null));
+            out.add(new Activity(at(r[0]), kindOfAudit(action), title, describe(details), who, null, null, null, null, device));
         });
     }
 
@@ -293,7 +325,7 @@ public class ShipmentActivityService {
     private String person(Map<String, Object> d) {
         try {
             if (d.get("deliveryUserId") != null) {
-                Object n = single("SELECT " + name("u") + " FROM users u WHERE u.id = :id",
+                Object n = single("SELECT " + plainName("u") + " FROM users u WHERE u.id = :id",
                         TimeOrderedUuid.toBytes(UUID.fromString(d.get("deliveryUserId").toString())));
                 return n == null ? null : "Rider: " + n;
             }
@@ -326,6 +358,77 @@ public class ShipmentActivityService {
             }
         }
         return best;
+    }
+
+    // ------------------------------------------------------------------ users
+
+    /**
+     * Turns each step's "&lt;hex id&gt;|&lt;name&gt;" into the name and the user's details (one query for all of them), and gives a
+     * step with no device the device of the nearest audit entry by the same user within three seconds (a status step and its audit
+     * entry are one action).
+     */
+    private List<Activity> withUsers(List<Activity> list, List<Origin> origins) {
+        Map<String, UserDetails> users = new java.util.HashMap<>();
+        List<String> ids = list.stream().map(Activity::user).filter(u -> u != null && u.indexOf('|') > 0)
+                .map(u -> u.substring(0, u.indexOf('|'))).distinct().toList();
+        if (!ids.isEmpty()) {
+            safely("users", () -> rows("""
+                    SELECT HEX(u.id), %s, u.employee_code, u.mobile, u.email, b.branch_name, u.designation,
+                           (SELECT GROUP_CONCAT(DISTINCT cr.role_name ORDER BY cr.role_name SEPARATOR ', ')
+                              FROM user_company_roles ucr JOIN company_roles cr ON cr.id = ucr.role_id
+                             WHERE ucr.user_id = u.id AND ucr.deleted = 0),
+                           (SELECT GROUP_CONCAT(DISTINCT ur.role ORDER BY ur.role SEPARATOR ',') FROM user_roles ur WHERE ur.user_id = u.id)
+                    FROM users u LEFT JOIN branches b ON b.id = u.branch_id
+                    WHERE HEX(u.id) IN (:ids)""".formatted(plainName("u")), Map.of("ids", ids), r -> users.put(str(r[0]),
+                    new UserDetails(str(r[1]), str(r[2]), roles(str(r[7]), str(r[8])), str(r[6]), str(r[5]), str(r[3]), str(r[4])))));
+        }
+        List<Activity> out = new ArrayList<>(list.size());
+        for (Activity a : list) {
+            String packed = a.user();
+            if (packed == null || packed.indexOf('|') < 0) {
+                out.add(a);
+                continue;
+            }
+            String hex = packed.substring(0, packed.indexOf('|'));
+            String plain = packed.substring(packed.indexOf('|') + 1);
+            UserDetails details = hex.isEmpty() ? null : users.get(hex);
+            String device = a.device();
+            if (device == null && a.at() != null && !hex.isEmpty()) {
+                long when = a.at().toEpochMilli();
+                device = origins.stream().filter(o -> o.userHex().equals(hex + "|") && o.at() != null
+                                && Math.abs(o.at().toEpochMilli() - when) <= 3000)
+                        .min(Comparator.comparingLong(o -> Math.abs(o.at().toEpochMilli() - when)))
+                        .map(Origin::device).orElse(null);
+            }
+            out.add(a.with(plain.isEmpty() ? null : plain, details, device));
+        }
+        return out;
+    }
+
+    /** The company's role names when set, else the system roles ("BRANCH_MANAGER" → "Branch manager"). */
+    static String roles(String companyRoles, String systemRoles) {
+        if (companyRoles != null && !companyRoles.isBlank()) return companyRoles;
+        if (systemRoles == null || systemRoles.isBlank()) return null;
+        List<String> names = new ArrayList<>();
+        for (String r : systemRoles.split(",")) names.add(humanise(r));
+        return String.join(", ", names);
+    }
+
+    /** "Chrome on Windows · 49.36.10.2", "Android app · …": where a step was done from, from the browser's User-Agent. */
+    static String device(String userAgent, String ip) {
+        String what = null;
+        if (userAgent != null && !userAgent.isBlank()) {
+            String ua = userAgent.toLowerCase(Locale.ROOT);
+            String os = ua.contains("android") ? "Android" : ua.contains("iphone") || ua.contains("ipad") ? "iPhone"
+                    : ua.contains("windows") ? "Windows" : ua.contains("mac os") ? "Mac" : ua.contains("linux") ? "Linux" : null;
+            boolean app = ua.contains("okhttp") || ua.contains("dart") || ua.contains("cfnetwork") || ua.contains("expo")
+                    || ua.contains("reactnative");
+            String browser = ua.contains("edg/") ? "Edge" : ua.contains("chrome/") ? "Chrome" : ua.contains("firefox/") ? "Firefox"
+                    : ua.contains("safari/") ? "Safari" : null;
+            what = app ? (os == null ? "Mobile app" : os + " app")
+                    : browser != null ? browser + (os == null ? "" : " on " + os) : os;
+        }
+        return join(" · ", what, ip == null || ip.isBlank() ? null : "IP " + ip.trim());
     }
 
     // ------------------------------------------------------------------ helpers

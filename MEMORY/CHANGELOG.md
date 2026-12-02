@@ -21,7 +21,10 @@ All notable changes to this project. Format based on
   logged and skipped.
 - Recorded better from now on: the DRS history line keeps the DRS number (and vehicle) — a re-assignment overwrites the
   assignment row; the DRS audit keeps the DRS number; a shipment edit's audit lists what changed, old → new.
-- Web: Activity card on the shipment page (filter, newest / oldest first, CSV).
+- Each step's user (owner: "store user details as well"): `userDetails` = name, employee code, roles (company role names,
+  else system roles), designation, home branch, mobile, e-mail — from the user record as it is now — and `device`: browser
+  or app and IP from the audit log's User-Agent / IP (a status step takes its own audit entry's, same user within 3 s).
+- Web: Activity card on the shipment page (filter, newest / oldest first, CSV with the user columns).
 
 ## 2026-12-02 — Release: the jar is built outside `docker build`
 

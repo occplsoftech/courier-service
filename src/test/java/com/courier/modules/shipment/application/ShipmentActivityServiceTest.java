@@ -58,4 +58,17 @@ class ShipmentActivityServiceTest {
         assertThat(ShipmentActivityService.humanise("UPI_QR")).isEqualTo("Upi qr");
         assertThat(ShipmentActivityService.humanise(null)).isNull();
     }
+
+    @Test
+    @DisplayName("who did a step: the company's role names, else the system roles; where from: browser or app, and IP")
+    void userAndDevice() {
+        assertThat(ShipmentActivityService.roles("Branch Clerk", "OPERATOR")).isEqualTo("Branch Clerk");
+        assertThat(ShipmentActivityService.roles(null, "BRANCH_MANAGER,OPERATOR")).isEqualTo("Branch manager, Operator");
+        assertThat(ShipmentActivityService.roles(null, null)).isNull();
+        assertThat(ShipmentActivityService.device(
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36", "49.36.10.2"))
+                .isEqualTo("Chrome on Windows · IP 49.36.10.2");
+        assertThat(ShipmentActivityService.device("okhttp/4.12.0 (Linux; Android 14)", null)).isEqualTo("Android app");
+        assertThat(ShipmentActivityService.device(null, null)).isNull();
+    }
 }
