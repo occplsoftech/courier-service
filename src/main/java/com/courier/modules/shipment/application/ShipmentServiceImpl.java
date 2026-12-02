@@ -764,6 +764,7 @@ public class ShipmentServiceImpl implements ShipmentService {
                 weight.actualWeight(), totalQuantity(items));
 
         ServiceType serviceType = serviceTypeService.getById(command.serviceTypeId());
+        Map<String, String> before = editSnapshot(shipment);
 
         shipment.setToCity(freightCalc.destinationCityName());
         shipment.setPickupPincode(command.pickupPincode());
@@ -829,8 +830,9 @@ public class ShipmentServiceImpl implements ShipmentService {
 
         log.info("Shipment {} ({}) updated in company {} by {}", saved.getShipmentNumber(),
                 saved.getId(), companyId, currentActor());
+        String changes = editChanges(before, editSnapshot(saved));
         auditService.record(AuditAction.SHIPMENT_UPDATED, ENTITY, saved.getId(),
-                Map.of("shipmentNumber", saved.getShipmentNumber(),
+                Map.of("shipmentNumber", saved.getShipmentNumber(), "changes", changes,
                         "netAmount", netAmountWithOtherCharges(priced, otherCharges, command.odaCharge(), bookingBranch,
                                 freightCalc, command.ratePerKgOverride(), appointmentDeliveryCharge, insuranceApplicable,
                                 doorDeliveryCharge, toPayCharge, codCharge,
@@ -2135,15 +2137,15 @@ public class ShipmentServiceImpl implements ShipmentService {
         shipment.setUndeliveredOpen(false); // a failed attempt, if any, was acted on: it is out again
         Shipment saved = shipmentRepository.save(shipment);
         appendHistory(saved, companyId, previous, ShipmentStatus.OUT_FOR_DELIVERY,
-                localDelivery ? "DRS (local delivery from the booking branch)" : "DRS",
-                shipment.getDeliveryBranchId(), saved.getManifestId(), null);
+                // The DRS number is kept on the history line: a later re-assignment overwrites the assignment row.
+                (localDelivery ? "DRS (local delivery from the booking branch)" : "DRS")
+                        + (drsNumber == null || drsNumber.isBlank() ? "" : " " + drsNumber),
+                shipment.getDeliveryBranchId(), saved.getManifestId(), vehicleId);
         if (localDelivery) {
             settleArrivalAtDeliveryBranch(saved, companyId, saved.getBookingBranchId());
         }
         auditService.record(AuditAction.SHIPMENT_OUT_FOR_DELIVERY_ASSIGNED, ENTITY, saved.getId(),
-                deliveryUserId != null
-                        ? Map.of("shipmentNumber", saved.getShipmentNumber(), "deliveryUserId", deliveryUserId.toString())
-                        : Map.of("shipmentNumber", saved.getShipmentNumber(), "coLoaderId", coLoaderId.toString()));
+                drsAudit(saved.getShipmentNumber(), drsNumber, deliveryUserId, coLoaderId));
         eventPublisher.publishEvent(new ShipmentEvent.OutForDelivery(saved.getId(), companyId, Instant.now()));
         return new MovementOutcome(saved.getShipmentNumber(), true, null);
     }
@@ -4007,6 +4009,65 @@ public class ShipmentServiceImpl implements ShipmentService {
      * @param manifestId which manifest this transition belongs to — set from MANIFEST_CREATED onward
      * @param vehicleId  which vehicle carried it — set only on the DISPATCHED entry
      */
+    /** The fields an edit can change, as people read them, for the edit's audit entry (Activity on the shipment page). */
+    static Map<String, String> editSnapshot(Shipment s) {
+        Map<String, String> m = new java.util.LinkedHashMap<>();
+        m.put("Sender", s.getSenderName());
+        m.put("Sender mobile", s.getSenderContact());
+        m.put("Sender address", s.getSenderAddress());
+        m.put("Pickup pincode", s.getPickupPincode());
+        m.put("Receiver", s.getReceiverName());
+        m.put("Receiver mobile", s.getReceiverContact());
+        m.put("Receiver address", s.getReceiverAddress());
+        m.put("Delivery pincode", s.getDeliveryPincode());
+        m.put("Booking date", s.getBookingDate() == null ? null : s.getBookingDate().toString());
+        m.put("Weight (kg)", plain(s.getActualWeight()));
+        m.put("Chargeable weight (kg)", plain(s.getChargeableWeight()));
+        m.put("Pieces", s.getNumberOfPackages() == null ? null : s.getNumberOfPackages().toString());
+        m.put("Declared value", plain(s.getDeclaredValue()));
+        m.put("Invoice value", plain(s.getInvoiceValue()));
+        m.put("Service type", s.getServiceTypeId() == null ? null : s.getServiceTypeId().toString());
+        m.put("Package type", s.getPackageTypeId() == null ? null : s.getPackageTypeId().toString());
+        m.put("Payment mode", s.getPaymentModeId() == null ? null : s.getPaymentModeId().toString());
+        m.put("Delivery type", s.getDeliveryType() == null ? null : s.getDeliveryType().name());
+        m.put("Remarks", s.getRemarks());
+        return m;
+    }
+
+    private static String plain(BigDecimal v) {
+        return v == null ? null : v.stripTrailingZeros().toPlainString();
+    }
+
+    /** "Receiver: A → B; Weight (kg): 2 → 3"; a type (an id) shows as just "Service type changed". Empty when nothing changed. */
+    static String editChanges(Map<String, String> before, Map<String, String> after) {
+        List<String> out = new ArrayList<>();
+        for (Map.Entry<String, String> e : after.entrySet()) {
+            String was = before.get(e.getKey()), now = e.getValue();
+            if (Objects.equals(blankToNull(was), blankToNull(now))) continue;
+            if (e.getKey().endsWith(" type") && !e.getKey().startsWith("Delivery") || e.getKey().equals("Payment mode")) {
+                out.add(e.getKey() + " changed");
+            } else {
+                out.add(e.getKey() + ": " + (blankToNull(was) == null ? "—" : was) + " → " + (blankToNull(now) == null ? "—" : now));
+            }
+        }
+        String text = String.join("; ", out);
+        return text.length() > 900 ? text.substring(0, 900) + "…" : text;
+    }
+
+    private static String blankToNull(String v) {
+        return v == null || v.isBlank() ? null : v.trim();
+    }
+
+    /** What a DRS assignment's audit entry keeps: the DRS number and who takes it out (rider or co-loader). */
+    static Map<String, Object> drsAudit(String shipmentNumber, String drsNumber, UUID deliveryUserId, UUID coLoaderId) {
+        Map<String, Object> d = new java.util.LinkedHashMap<>();
+        d.put("shipmentNumber", shipmentNumber);
+        if (drsNumber != null && !drsNumber.isBlank()) d.put("drsNumber", drsNumber);
+        if (deliveryUserId != null) d.put("deliveryUserId", deliveryUserId.toString());
+        if (coLoaderId != null) d.put("coLoaderId", coLoaderId.toString());
+        return d;
+    }
+
     private void appendHistory(Shipment shipment, UUID companyId, ShipmentStatus previous,
                                ShipmentStatus status, String remarks, UUID branchId, UUID manifestId,
                                UUID vehicleId) {

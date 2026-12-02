@@ -87,6 +87,7 @@ public class ShipmentController {
 
     private final ShipmentService shipmentService;
     private final ShipmentMapper mapper;
+    private final com.courier.modules.shipment.application.ShipmentActivityService activityService;
 
     @PostMapping
     @Operation(summary = "Book a shipment",
@@ -352,6 +353,16 @@ public class ShipmentController {
         List<ShipmentStatusHistoryResponse> history = shipmentService.getHistory(id).stream()
                 .map(mapper::toResponse).toList();
         return ApiResponse.success(history);
+    }
+
+    @GetMapping("/{id}/activity")
+    @Operation(summary = "Everything that happened to a shipment",
+            description = "Oldest first: every status step (booking, manifest, dispatch, in-scan, DRS, delivery, return) with its "
+                    + "branch, manifest / DRS number, vehicle and user, plus edits, payments, wallet entries, e-way bill, documents, "
+                    + "POD, hub out-scans and exceptions, messages sent, follow-ups, tickets, pickup and invoice. Staff only.")
+    public ApiResponse<List<com.courier.modules.shipment.application.ShipmentActivityService.Activity>> getActivity(
+            @PathVariable UUID id) {
+        return ApiResponse.success(activityService.activity(id));
     }
 
     @GetMapping("/{id}/documents")
