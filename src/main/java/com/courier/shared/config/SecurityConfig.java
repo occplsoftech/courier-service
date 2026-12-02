@@ -50,6 +50,8 @@ public class SecurityConfig {
     private final JwtAuthenticationFilter jwtAuthenticationFilter;
     private final CompanyResolutionFilter companyResolutionFilter;
     private final ActivityLoggingFilter activityLoggingFilter;
+    /** Partner API (/api/partner/**): access key + HMAC signature instead of a token; see PartnerAuthFilter. */
+    private final com.courier.modules.partnerapi.api.PartnerAuthFilter partnerAuthFilter;
     private final CorsProperties corsProperties;
     private final ObjectMapper objectMapper;
 
@@ -162,6 +164,8 @@ public class SecurityConfig {
                 // The order is load-bearing: CompanyResolutionFilter reads the SecurityContext.
                 .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class)
                 .addFilterAfter(companyResolutionFilter, JwtAuthenticationFilter.class)
+                // Signs in a partner API call before the company is resolved, so its company is bound like any login's.
+                .addFilterBefore(partnerAuthFilter, CompanyResolutionFilter.class)
                 // A CUSTOMER principal may reach only the customer portal and auth endpoints.
                 .addFilterAfter(new CustomerScopeFilter(objectMapper), CompanyResolutionFilter.class)
                 // Last in the chain: by the time it runs, the principal and company are

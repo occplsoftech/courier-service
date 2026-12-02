@@ -3070,7 +3070,9 @@ public class ShipmentServiceImpl implements ShipmentService {
                 .kind(kind)
                 .assetUrl(url.trim())
                 .build();
-        return shipmentAssetRepository.save(asset);
+        ShipmentAsset saved = shipmentAssetRepository.save(asset);
+        eventPublisher.publishEvent(new ShipmentEvent.PodAttached(shipmentId, companyId, Instant.now()));
+        return saved;
     }
 
     private static final Set<String> BOOKING_IMAGE_EXTENSIONS = Set.of("jpg", "jpeg", "png", "webp", "heic");
@@ -4225,6 +4227,9 @@ public class ShipmentServiceImpl implements ShipmentService {
                 .build();
         entry.setCompanyId(companyId);
         historyRepository.save(entry);
+        // Inside this transaction (not after commit): the partner API writes its status update (outbox) from it.
+        eventPublisher.publishEvent(new ShipmentEvent.StatusRecorded(shipment.getId(), companyId, status, previous, remarks,
+                branchId != null ? branchId : shipment.getCurrentLocationId(), entry.getChangedAt()));
     }
 
     /**

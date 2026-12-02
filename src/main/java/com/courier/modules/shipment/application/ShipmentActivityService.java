@@ -264,7 +264,7 @@ public class ShipmentActivityService {
     private void history(byte[] c, byte[] s, List<Activity> out) {
         rows("""
                 SELECT h.changed_at, h.status, h.previous_status, h.remarks, h.manual_override, b.branch_name, m.manifest_number,
-                       v.vehicle_number, %s
+                       v.vehicle_number, COALESCE(%s, CONCAT(HEX(h.changed_by), '|'))
                 FROM shipment_status_history h LEFT JOIN branches b ON b.id = h.branch_id LEFT JOIN manifests m ON m.id = h.manifest_id
                 LEFT JOIN vehicles v ON v.id = h.vehicle_id LEFT JOIN users u ON u.id = h.changed_by
                 WHERE h.company_id = :c AND h.shipment_id = :s AND h.deleted = 0
@@ -293,7 +293,7 @@ public class ShipmentActivityService {
 
     private void audit(byte[] c, byte[] s, List<Activity> out, Map<String, String> riders, List<Origin> origins) {
         rows("""
-                SELECT a.occurred_at, a.action, a.details, COALESCE(%s, CONCAT('|', a.actor_email)), a.ip_address, a.user_agent
+                SELECT a.occurred_at, a.action, a.details, COALESCE(%s, CONCAT(COALESCE(HEX(a.actor_id), ''), '|', COALESCE(a.actor_email, ''))), a.ip_address, a.user_agent
                 FROM audit_logs a LEFT JOIN users u ON u.id = a.actor_id
                 WHERE a.company_id = :c AND a.entity_type = 'Shipment' AND a.entity_id = :s AND a.success = 1
                 ORDER BY a.occurred_at""".formatted(name("u")), c, s, r -> {
@@ -382,6 +382,13 @@ public class ShipmentActivityService {
                     WHERE HEX(u.id) IN (:ids)""".formatted(plainName("u")), Map.of("ids", ids), r -> users.put(str(r[0]),
                     new UserDetails(str(r[1]), str(r[2]), roles(str(r[7]), str(r[8])), str(r[6]), str(r[5]), str(r[3]), str(r[4])))));
         }
+        // A step done through the partner API is by the API key (no user): "API: GrandSpeed".
+        List<String> apiIds = ids.stream().filter(id -> !users.containsKey(id)).toList();
+        Map<String, String> apiNames = new java.util.HashMap<>();
+        if (!apiIds.isEmpty()) {
+            safely("API keys", () -> rows("SELECT HEX(id), name FROM partner_api_keys WHERE HEX(id) IN (:ids)", Map.of("ids", apiIds),
+                    r -> apiNames.put(str(r[0]), "API: " + str(r[1]))));
+        }
         List<Activity> out = new ArrayList<>(list.size());
         for (Activity a : list) {
             String packed = a.user();
@@ -400,6 +407,7 @@ public class ShipmentActivityService {
                         .min(Comparator.comparingLong(o -> Math.abs(o.at().toEpochMilli() - when)))
                         .map(Origin::device).orElse(null);
             }
+            if (apiNames.containsKey(hex)) plain = apiNames.get(hex);
             out.add(a.with(plain.isEmpty() ? null : plain, details, device));
         }
         return out;

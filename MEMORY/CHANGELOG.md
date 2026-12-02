@@ -8,6 +8,29 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-02 — Partner API for business customers (GrandSpeed) (V215)
+
+- Owner: GrandSpeed books through our API and gets the AWB at once; credit at their rates; picked up at Shaniwarpeth Pune
+  hub; AWB = customer code + serial; serviceable only to pincodes / cities assigned to them; our standard status updates
+  with the POD on delivery; one access key + secret, no login; no volume limit.
+- **V215**: `partner_api_settings` (per customer: on/off, booking branch, AWB prefix + next serial, webhook URL, encrypted
+  signing secret, on/off), `partner_api_keys` (access key + encrypted secret), `partner_serviceable_areas` (PINCODE or
+  CITY), `partner_orders` (their order number → shipment, unique: idempotent booking), `partner_webhook_events` (outbox).
+- `/api/partner/v1/**` (PartnerAuthFilter, before CompanyResolutionFilter): headers X-Access-Key, X-Timestamp (Unix s,
+  ±5 min), X-Signature = hex HMAC-SHA256(secret, ts\nMETHOD\npath?query\nbody). The call runs as the key (company admin
+  role only inside these calls: booking reads the hub branch); PartnerCaller binds the customer. Endpoints: ping,
+  serviceability, pincodes, rates/cards, rates/quote (booking run and rolled back: exact), shipments (book, idempotent on
+  orderNumber; AWB taken under a row lock and flushed at once), shipments/bulk (≤100), shipments/{awb} | ?orderNumber=,
+  cancel (before it leaves the hub), pod (presigned links, 7 days), label (hand-written 4x6 PDF, Code 128).
+- Status updates: ShipmentServiceImpl.appendHistory publishes ShipmentEvent.StatusRecorded (in the transaction);
+  PartnerWebhooks writes the outbox row; a job (15 s) POSTs signed JSON (X-OCCPL-Signature = HMAC(secret, ts\nbody)),
+  retries 1m/5m/15m/1h/6h/24h then FAILED; attachPodAsset publishes PodAttached → POD_UPLOADED. Public codes:
+  PartnerStatus. Webhook URLs must be https on a public address (SSRF guard).
+- Admin (`/api/v1/partner-api/customers/{id}`): settings, webhook secret (shown once), webhook test, keys (secret shown
+  once) / revoke, areas add/remove, update log + resend. Shipment Activity names API steps "API: <key name>".
+- Needs `SECRETS_ENCRYPTION_KEY` on the server (secrets are stored encrypted).
+- Guide for the partner: docs/partner-api-guide.md.
+
 ## 2026-12-02 — Shipment Activity: every step of a shipment in one list
 
 - Owner: "store every shipment related activity against every shipment and manifest and delivery, every step"; shown on
