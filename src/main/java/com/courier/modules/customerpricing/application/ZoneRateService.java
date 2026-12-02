@@ -48,7 +48,17 @@ public interface ZoneRateService {
                        BigDecimal packCharge, BigDecimal odaCharge, BigDecimal fuelSurchargePercent,
                        BigDecimal fovPercent, LocalDate effectiveFrom, LocalDate effectiveTo,
                        List<SlabInput> slabs, Long expectedVersion, BigDecimal minFreight,
-                       com.courier.modules.customerpricing.domain.SlabMode slabMode) {
+                       com.courier.modules.customerpricing.domain.SlabMode slabMode, BigDecimal ratePerPackage) {
+
+        /** Priced by weight slab (no per-package rate). */
+        public SaveCommand(BigDecimal minChargeableWeight, BigDecimal docketCharge, BigDecimal mathadiCharge,
+                           BigDecimal packCharge, BigDecimal odaCharge, BigDecimal fuelSurchargePercent,
+                           BigDecimal fovPercent, LocalDate effectiveFrom, LocalDate effectiveTo,
+                           List<SlabInput> slabs, Long expectedVersion, BigDecimal minFreight,
+                           com.courier.modules.customerpricing.domain.SlabMode slabMode) {
+            this(minChargeableWeight, docketCharge, mathadiCharge, packCharge, odaCharge, fuelSurchargePercent, fovPercent,
+                    effectiveFrom, effectiveTo, slabs, expectedVersion, minFreight, slabMode, null);
+        }
 
         /** Without a minimum freight, pricing the whole weight at one slab (as before 11.6). */
         public SaveCommand(BigDecimal minChargeableWeight, BigDecimal docketCharge, BigDecimal mathadiCharge,
@@ -68,8 +78,20 @@ public interface ZoneRateService {
         }
     }
 
+    /** {@code packages}: the number of packages, for a per-package card (null or below 1 counts as 1). */
     record QuoteCommand(UUID customerId, UUID districtId, UUID cityId, BigDecimal actualWeight,
-                        BigDecimal declaredValue, boolean odaApplicable, LocalDate bookingDate, UUID serviceTypeId) {
+                        BigDecimal declaredValue, boolean odaApplicable, LocalDate bookingDate, UUID serviceTypeId,
+                        Integer packages) {
+
+        /** Without a package count: one package. */
+        public QuoteCommand(UUID customerId, UUID districtId, UUID cityId, BigDecimal actualWeight,
+                            BigDecimal declaredValue, boolean odaApplicable, LocalDate bookingDate, UUID serviceTypeId) {
+            this(customerId, districtId, cityId, actualWeight, declaredValue, odaApplicable, bookingDate, serviceTypeId, null);
+        }
+
+        public int packageCount() {
+            return packages == null || packages < 1 ? 1 : packages;
+        }
 
         /** Without a service type: the zone's "all services" card. */
         public QuoteCommand(UUID customerId, UUID districtId, UUID cityId, BigDecimal actualWeight,
@@ -82,7 +104,21 @@ public interface ZoneRateService {
                  BigDecimal ratePerKg, BigDecimal freight, BigDecimal docketCharge, BigDecimal mathadiCharge,
                  BigDecimal packCharge, BigDecimal odaCharge, BigDecimal fuelSurcharge, BigDecimal fovCharge,
                  BigDecimal total, boolean fixedRate, BigDecimal minChargeableWeight, boolean tiered,
-                 boolean minFreightApplied) {
+                 boolean minFreightApplied, BigDecimal ratePerPackage, Integer packages) {
+
+        /** Priced by weight (no per-package rate). */
+        public Quote(UUID zoneId, String zoneName, BigDecimal actualWeight, BigDecimal chargeableWeight, BigDecimal ratePerKg,
+                     BigDecimal freight, BigDecimal docketCharge, BigDecimal mathadiCharge, BigDecimal packCharge, BigDecimal odaCharge,
+                     BigDecimal fuelSurcharge, BigDecimal fovCharge, BigDecimal total, boolean fixedRate, BigDecimal minChargeableWeight,
+                     boolean tiered, boolean minFreightApplied) {
+            this(zoneId, zoneName, actualWeight, chargeableWeight, ratePerKg, freight, docketCharge, mathadiCharge, packCharge,
+                    odaCharge, fuelSurcharge, fovCharge, total, fixedRate, minChargeableWeight, tiered, minFreightApplied, null, null);
+        }
+
+        /** True when the freight is packages x {@link #ratePerPackage}. */
+        public boolean perPackage() {
+            return ratePerPackage != null;
+        }
 
         /** Whole-weight pricing, no minimum freight applied. */
         public Quote(UUID zoneId, String zoneName, BigDecimal actualWeight, BigDecimal chargeableWeight, BigDecimal ratePerKg,

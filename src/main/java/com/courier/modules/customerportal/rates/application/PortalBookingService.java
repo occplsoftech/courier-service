@@ -386,7 +386,8 @@ public class PortalBookingService {
                 str(pkg.get("contents")), booking.getTotalAmount(),
                 RateComparisonService.lines(option).stream().map(l -> new com.courier.modules.customerportal.rates.domain.ChargeLine(
                         l.label(), l.label(), component(l.component()), l.amount())).toList(),
-                option.getChargeableWeightKg(), null, returnOf(snapshot), str(pkg.get("ucode")));
+                option.getChargeableWeightKg(), null, returnOf(snapshot), str(pkg.get("ucode")),
+                Boolean.TRUE.equals(snapshot.get("installationRequired")));
     }
 
     /** The delivered booking a return pickup brings back, as stored on its quote (Phase 12.1 B). */

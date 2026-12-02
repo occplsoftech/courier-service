@@ -17,6 +17,8 @@ public enum BookingChargeCode {
     INSURANCE("Insurance Charges"),
     APPOINTMENT("Appointment Charges"),
     TO_PAY("To-Pay Charges"),
+    /** Charged when the delivery person records the installation a portal customer asked for (V218). */
+    INSTALLATION("Installation Charges"),
     /** Not a clerk charge: the customer's automatic fuel surcharge, kept as a booking line (V195). */
     FUEL("Fuel Surcharge", false);
 

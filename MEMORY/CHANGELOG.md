@@ -8,6 +8,26 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-02 — Per-package customer rate (V217) and installation at delivery (V218)
+
+- **Per-package rate.** A business customer's zone rate card can carry `ratePerPackage` (`customer_zone_rates.rate_per_package`).
+  When set, freight = packages × rate (e.g. 3 × 125 = 375) instead of the weight slabs, which may then be empty; the card's minimum
+  freight, fuel %, FOV %, docket/mathadi/pack and ODA still apply. Blank or 0 = weight pricing, so every existing card is unchanged.
+  `ZoneRateService.QuoteCommand.packages` (staff booking: `TariffInput.pieces`; portal: `RateRequest.packageCount`; the all-rates
+  calculator has no package count and prices one). `PUT /customer-rates/zone/{id}` takes `ratePerPackage`; `/calculate` takes
+  `packages` and returns `ratePerPackage` / `packages`.
+- **Installation at delivery.** Portal compare takes `installationRequired` (single booking) and the bulk sheet has an optional
+  `Installation Required (YES/NO)` column. It is offered by OCCPL Network only (outside couriers are not asked), kept on the quote,
+  and set on the shipment (`shipments.installation_required`).
+- The delivery person records it: `POST /shipments/deliver` `installed` (true/false), or later `POST /shipments/{id}/installation`
+  (`DELIVERY_WRITERS`, own shipment for a delivery person; once; DELIVERED only). Installed: the Charges Master's new
+  **Installation Charges** (`BookingChargeCode.INSTALLATION`; fixed / per package / per kg / % of freight, company-wide or the
+  customer's own) plus GST is added to the shipment's other charges, GST and net amount, with a booking-charge line. No active
+  Installation Charges = recorded with nothing charged (history says so).
+- Billing follows the booking: `ShipmentEvent.InstallationCharged` → `PortalInstallationChargeService` debits the customer's wallet
+  (`SubTransactionType.INS`, once per booking, may go below zero like RTO) when the booking was paid from it (wallet payment on,
+  not To Pay, not a Credit customer); otherwise the charge stays on the shipment for the invoice.
+- `ShipmentResponse.installation` {status, charge, recordedAt}; null when not booked with installation.
 ## 2026-12-02 — Partner API for business customers (GrandSpeed) (V215)
 
 - Owner: GrandSpeed books through our API and gets the AWB at once; credit at their rates; picked up at Shaniwarpeth Pune

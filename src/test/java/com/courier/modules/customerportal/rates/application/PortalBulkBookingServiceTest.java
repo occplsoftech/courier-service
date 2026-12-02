@@ -102,7 +102,9 @@ class PortalBulkBookingServiceTest {
         PortalBulkBookingService service = svc(mock(RateComparisonService.class), mock(PortalBookingService.class));
         try (var wb = new org.apache.poi.xssf.usermodel.XSSFWorkbook(new ByteArrayInputStream(service.template()))) {
             var head = wb.getSheetAt(0).getRow(0);
-            assertThat(head.getCell(head.getLastCellNum() - 1).getStringCellValue()).isEqualTo("U Code");
+            java.util.List<String> names = new java.util.ArrayList<>();
+            head.forEach(c -> names.add(c.getStringCellValue()));
+            assertThat(names).contains("U Code");
         }
         RateComparisonService comparison = mock(RateComparisonService.class);
         service = svc(comparison, mock(PortalBookingService.class));
@@ -136,6 +138,29 @@ class PortalBulkBookingServiceTest {
         f.put("Delivery Name", "Ravi"); f.put("Delivery Phone", "9800000002"); f.put("Delivery Address", "5 Park Street");
         f.put("Delivery Pincode", "400001"); f.put("Weight (kg)", "2");
         return f;
+    }
+
+    @Test
+    void installationColumnAsksForInstallationAndRefusesOtherValues() throws Exception {
+        PortalBulkBookingService service = svc(mock(RateComparisonService.class), mock(PortalBookingService.class));
+        try (var wb = new org.apache.poi.xssf.usermodel.XSSFWorkbook(new ByteArrayInputStream(service.template()))) {
+            var head = wb.getSheetAt(0).getRow(0);
+            assertThat(head.getCell(head.getLastCellNum() - 1).getStringCellValue()).isEqualTo("Installation Required (YES/NO)");
+        }
+        RateComparisonService comparison = mock(RateComparisonService.class);
+        service = svc(comparison, mock(PortalBookingService.class));
+        java.util.Map<String, String> f = new java.util.HashMap<>();
+        f.put("Delivery Name", "Ravi"); f.put("Delivery Phone", "9800000002"); f.put("Delivery Address", "5 Park Street");
+        f.put("Delivery Pincode", "400001"); f.put("Weight (kg)", "2"); f.put("Installation Required (YES/NO)", "yes");
+        service.checkRow(2, f);
+        var cap = org.mockito.ArgumentCaptor.forClass(RateComparisonService.CompareCommand.class);
+        org.mockito.Mockito.verify(comparison).compareForBulk(cap.capture());
+        assertThat(cap.getValue().installationRequired()).isTrue();
+
+        f.put("Installation Required (YES/NO)", "maybe");
+        var bad = service.checkRow(3, f);
+        assertThat(bad.ok()).isFalse();
+        assertThat(bad.error()).contains("YES or NO");
     }
 
     @Test

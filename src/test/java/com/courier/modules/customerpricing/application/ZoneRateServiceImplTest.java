@@ -225,6 +225,55 @@ class ZoneRateServiceImplTest {
         assertThatThrownBy(() -> service.save(zone.getId(), null, bad)).isInstanceOf(BusinessRuleException.class).hasMessageContaining("Minimum freight");
     }
 
+    @Test
+    @DisplayName("per-package card: freight = packages x rate (3 x 125 = 375) whatever the weight; minimum freight and fuel % still apply")
+    void perPackageCard() {
+        ZoneRate card = ZoneRate.builder().zoneId(zone.getId()).customerId(CUSTOMER).serviceTypeId(CARGO)
+                .ratePerPackage(new BigDecimal("125")).fuelSurchargePercent(BigDecimal.TEN).build();
+        card.setId(UUID.randomUUID());
+        when(rates.findByZoneAndServiceType(COMPANY, zone.getId(), CARGO)).thenReturn(Optional.of(card));
+
+        ZoneRateService.Quote three = service.calculate(new QuoteCommand(CUSTOMER, DISTRICT, null, new BigDecimal("40"), BigDecimal.ZERO,
+                false, LocalDate.now(), CARGO, 3));
+        assertThat(three.freight()).isEqualByComparingTo("375");
+        assertThat(three.perPackage()).isTrue();
+        assertThat(three.packages()).isEqualTo(3);
+        assertThat(three.ratePerPackage()).isEqualByComparingTo("125");
+        assertThat(three.fuelSurcharge()).isEqualByComparingTo("37.50");
+        assertThat(three.total()).isEqualByComparingTo("412.50");
+
+        // no package count = one package; a minimum freight above it wins
+        card.setMinFreight(new BigDecimal("200"));
+        ZoneRateService.Quote one = service.calculate(new QuoteCommand(CUSTOMER, DISTRICT, null, new BigDecimal("2"), BigDecimal.ZERO,
+                false, LocalDate.now(), CARGO));
+        assertThat(one.freight()).isEqualByComparingTo("200");
+        assertThat(one.minFreightApplied()).isTrue();
+        org.mockito.Mockito.verify(slabs, org.mockito.Mockito.never()).findByRate(any(), any());
+    }
+
+    @Test
+    @DisplayName("a per-package card saves without weight slabs; with neither a rate per package nor a slab it is refused")
+    void perPackageCardSavesWithoutSlabs() {
+        when(zones.findByIdWithinCompany(zone.getId(), COMPANY)).thenReturn(Optional.of(zone));
+        when(rates.findByZoneAndServiceType(COMPANY, zone.getId(), null)).thenReturn(Optional.empty());
+        org.mockito.ArgumentCaptor<ZoneRate> saved = org.mockito.ArgumentCaptor.forClass(ZoneRate.class);
+        when(rates.save(saved.capture())).thenThrow(new IllegalStateException("stored"));
+        ZoneRateService.SaveCommand perPackage = new ZoneRateService.SaveCommand(BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO,
+                BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, null, null, List.of(), null, null, null, new BigDecimal("125"));
+        assertThatThrownBy(() -> service.save(zone.getId(), null, perPackage)).hasMessage("stored");
+        assertThat(saved.getValue().getRatePerPackage()).isEqualByComparingTo("125");
+
+        ZoneRateService.SaveCommand nothing = new ZoneRateService.SaveCommand(BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO,
+                BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, null, null, List.of(), null, null, null, BigDecimal.ZERO);
+        assertThatThrownBy(() -> service.save(zone.getId(), null, nothing)).isInstanceOf(BusinessRuleException.class)
+                .hasMessageContaining("rate per package");
+        ZoneRateService.SaveCommand negative = new ZoneRateService.SaveCommand(BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO,
+                BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, null, null, List.of(slab("0", null, "40")), null, null, null,
+                new BigDecimal("-5"));
+        assertThatThrownBy(() -> service.save(zone.getId(), null, negative)).isInstanceOf(BusinessRuleException.class)
+                .hasMessageContaining("Rate per package");
+    }
+
     private ZoneRateService.SaveCommand save(BigDecimal minChargeable, ZoneRateService.SlabInput... slabs) {
         return new ZoneRateService.SaveCommand(minChargeable, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO,
                 BigDecimal.ZERO, BigDecimal.ZERO, null, null, List.of(slabs), null);

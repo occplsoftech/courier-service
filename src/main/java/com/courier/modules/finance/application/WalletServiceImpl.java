@@ -739,6 +739,33 @@ public class WalletServiceImpl implements WalletService {
         return entry;
     }
 
+    @Override
+    @Transactional
+    public WalletTransaction debitInstallationForCustomer(
+            com.courier.modules.finance.application.command.CustomerInstallationChargeCommand command) {
+        UUID companyId = requireCompany();
+        BigDecimal amount = requirePositiveAmount(command.amount());
+        String ref = command.bookingId().toString();
+        customerWallets.provisionForCustomer(companyId, command.customerId());
+        // Locked first so a repeated signal for one booking serialises and sees the first debit.
+        Wallet wallet = lockOwned(Owner.customer(command.customerId()), companyId);
+        Optional<WalletTransaction> already = transactionRepository
+                .findSettledByReferenceWithinCompany(ReferenceType.PORTAL_BOOKING, ref, companyId).stream()
+                .filter(t -> t.getSubTransactionType() == SubTransactionType.INS && wallet.getId().equals(t.getWalletId()))
+                .findFirst();
+        if (already.isPresent()) {
+            return already.get();
+        }
+        WalletTransaction entry = post(wallet, companyId, TransactionType.DR, SubTransactionType.INS, amount,
+                ReferenceType.PORTAL_BOOKING, ref, "Installation charge for " + command.reference(), null, null);
+        log.info("Wallet {} debited {} {} installation charge for portal booking {}", wallet.getWalletNumber(), wallet.getCurrency(),
+                amount.toPlainString(), ref);
+        auditService.record(AuditAction.WALLET_DEBITED, ENTITY, wallet.getId(), ledgerDetails(wallet, entry));
+        eventPublisher.publishEvent(new WalletEvent.WalletDebited(wallet.getId(), companyId, null, entry.getId(),
+                SubTransactionType.INS, amount, entry.getBalanceAfter(), Instant.now()));
+        return entry;
+    }
+
     // ------------------------------------------------------ customer wallets (money out)
 
     @Override
