@@ -298,6 +298,9 @@ public interface ShipmentService {
     /** Every proof photo of the shipment (all attempts), newest first. */
     List<ShipmentAsset> proofPhotos(UUID shipmentId);
 
+    /** Ids of the proof photos stored after the shipment's current dispatch (the current attempt). */
+    java.util.Set<UUID> currentAttemptProofIds(UUID shipmentId);
+
     /**
      * Stores a shipment photo — taken during booking, before the shipment leaves the
      * branch — in the configured object store and records it as a {@code BOOKING} asset.

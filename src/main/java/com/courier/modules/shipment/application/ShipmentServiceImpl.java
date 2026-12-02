@@ -1483,6 +1483,27 @@ public class ShipmentServiceImpl implements ShipmentService {
                 .filter(ShipmentServiceImpl::isProofPhoto).toList();
     }
 
+    private static boolean inAttempt(ShipmentAsset a, Instant dispatchedAt) {
+        return dispatchedAt == null || (a.getCreatedAt() != null && a.getCreatedAt().isAfter(dispatchedAt));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    @PreAuthorize(READERS)
+    public Set<UUID> currentAttemptProofIds(UUID shipmentId) {
+        UUID companyId = requireCompany();
+        requireOwnDeliveryIfDeliveryPerson(shipmentId, companyId);
+        Shipment shipment = loadOrThrow(shipmentId, companyId);
+        Optional<DeliveryAssignment> assignment = deliveryAssignmentRepository.findByShipmentIdWithinCompany(shipmentId, companyId);
+        if (assignment.isEmpty()) {
+            return Set.of();
+        }
+        Instant dispatchedAt = currentDispatchAt(shipment, companyId, assignment.get());
+        return shipmentAssetRepository.findAllByShipmentIdWithinCompany(shipmentId, companyId).stream()
+                .filter(ShipmentServiceImpl::isProofPhoto).filter(a -> inAttempt(a, dispatchedAt))
+                .map(ShipmentAsset::getId).collect(Collectors.toSet());
+    }
+
     /** A proof photo is a {@code POD} asset of kind {@code PROOF}; it is never the POD {@code PHOTO}. */
     private static boolean isProofPhoto(ShipmentAsset a) {
         return a.getAssetType() == ShipmentAssetType.POD && "PROOF".equals(a.getKind());
@@ -3151,16 +3172,22 @@ public class ShipmentServiceImpl implements ShipmentService {
                     "Only JPEG/PNG/WEBP/HEIC images are accepted for a proof photo.");
         }
 
-        // This attempt's proof photos: stored after the current dispatch, so a fresh attempt starts from zero.
         DeliveryAssignment assignment = deliveryAssignmentRepository.findByShipmentIdWithinCompany(shipmentId, companyId)
                 .orElseThrow(() -> new BusinessRuleException("This shipment has no delivery assignment."));
         Instant dispatchedAt = currentDispatchAt(shipment, companyId, assignment);
-        List<ShipmentAsset> attempt = new ArrayList<>(
-                shipmentAssetRepository.findAllByShipmentIdWithinCompany(shipmentId, companyId).stream()
-                        .filter(ShipmentServiceImpl::isProofPhoto)
-                        .filter(a -> dispatchedAt == null
-                                || (a.getCreatedAt() != null && a.getCreatedAt().isAfter(dispatchedAt)))
-                        .toList());
+        List<ShipmentAsset> allProofs = shipmentAssetRepository.findAllByShipmentIdWithinCompany(shipmentId, companyId)
+                .stream().filter(ShipmentServiceImpl::isProofPhoto).toList();
+        // This attempt's proof photos (newest first): stored after the current dispatch, so a fresh attempt starts from zero.
+        List<ShipmentAsset> attempt = new ArrayList<>(allProofs.stream()
+                .filter(a -> inAttempt(a, dispatchedAt)).toList());
+
+        // Idempotent on (shipment, capturedAt) at millisecond precision: a retried upload is not stored or counted twice.
+        Instant capturedMs = command.capturedAt().truncatedTo(java.time.temporal.ChronoUnit.MILLIS);
+        if (allProofs.stream().anyMatch(a -> a.getCapturedAt() != null
+                && a.getCapturedAt().truncatedTo(java.time.temporal.ChronoUnit.MILLIS).equals(capturedMs))) {
+            Collections.reverse(attempt);
+            return attempt;
+        }
         if (attempt.size() >= MAX_PROOF_PHOTOS) {
             throw new BusinessRuleException("Up to 5 proof photos per delivery.");
         }

@@ -64,9 +64,9 @@ public class PodVerificationMapper {
                 v == null ? null : v.getAiProvider(), v == null ? null : v.getAiModel());
     }
 
-    public ProofPhotoResponse toProofPhoto(ShipmentAsset a) {
+    public ProofPhotoResponse toProofPhoto(ShipmentAsset a, boolean currentAttempt) {
         return new ProofPhotoResponse(a.getId(), links.of(a.getAssetUrl()), a.getCapturedAt(), a.getLatitude(),
-                a.getLongitude(), a.getAccuracyM(), a.getLocationAvailable(), a.getCreatedAt());
+                a.getLongitude(), a.getAccuracyM(), a.getLocationAvailable(), a.getCreatedAt(), currentAttempt);
     }
 
     private String latestAssetUrl(List<ShipmentAsset> assets, String kind) {

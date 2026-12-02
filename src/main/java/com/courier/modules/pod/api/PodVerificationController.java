@@ -113,7 +113,8 @@ public class PodVerificationController {
     @Operation(summary = "Add an optional proof photo to this delivery attempt",
             description = "Shipment must be OUT_FOR_DELIVERY; up to 5 per attempt. The photo is stamped with the "
                     + "time it was taken (capturedAt, required) and, when available, the location. A proof photo "
-                    + "never counts as the POD photo. Returns this attempt's proof photos, oldest first.")
+                    + "never counts as the POD photo. Idempotent on capturedAt (millisecond precision): a repeat is not "
+                    + "stored or counted again. Returns this attempt's proof photos, oldest first.")
     public ApiResponse<List<ProofPhotoResponse>> addProofPhoto(
             @PathVariable UUID shipmentId,
             @RequestParam("photo") MultipartFile photo,
@@ -125,13 +126,13 @@ public class PodVerificationController {
         var photos = shipmentService.addProofPhoto(shipmentId, new ShipmentService.AddProofPhotoCommand(
                 readBytes(photo), originalFilename(photo), contentType(photo),
                 capturedAt, latitude, longitude, accuracyM, locationAvailable));
-        return ApiResponse.success(photos.stream().map(mapper::toProofPhoto).toList(), "Proof photo added");
+        return ApiResponse.success(toProofResponses(shipmentId, photos), "Proof photo added");
     }
 
     @GetMapping("/api/v1/shipments/{shipmentId}/pod/proof-photos")
     @Operation(summary = "Every proof photo of the shipment, newest first")
     public ApiResponse<List<ProofPhotoResponse>> proofPhotos(@PathVariable UUID shipmentId) {
-        return ApiResponse.success(shipmentService.proofPhotos(shipmentId).stream().map(mapper::toProofPhoto).toList());
+        return ApiResponse.success(toProofResponses(shipmentId, shipmentService.proofPhotos(shipmentId)));
     }
 
     @GetMapping("/api/v1/shipments/{shipmentId}/pod/verification")
@@ -241,6 +242,11 @@ public class PodVerificationController {
         return ApiResponse.success(PageResponse.from(page, s -> mapper.toDeliveredRow(
                 s, verifications.get(s.getId()), receivedAt.get(s.getId()), deliveredAt.get(s.getId()),
                 podAssets.getOrDefault(s.getId(), List.of()))));
+    }
+
+    private List<ProofPhotoResponse> toProofResponses(UUID shipmentId, List<ShipmentAsset> photos) {
+        Set<UUID> current = shipmentService.currentAttemptProofIds(shipmentId);
+        return photos.stream().map(a -> mapper.toProofPhoto(a, current.contains(a.getId()))).toList();
     }
 
     private Pageable sanitise(Pageable pageable) {

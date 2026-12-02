@@ -2121,6 +2121,67 @@ class ShipmentServiceImplTest {
         assertThat(s.getStatus()).isEqualTo(ShipmentStatus.OUT_FOR_DELIVERY);
     }
 
+    private static com.courier.modules.shipment.domain.ShipmentAsset proofAt(Shipment s, java.time.Instant createdAt,
+                                                                             java.time.Instant capturedAt) {
+        var a = proofAsset(s, createdAt);
+        a.setCapturedAt(capturedAt);
+        return a;
+    }
+
+    @Test
+    @DisplayName("currentAttemptFlagSet: false before the re-dispatch, true after")
+    void currentAttemptFlagSet() {
+        signedIn(Roles.DELIVERY_PERSON);
+        Shipment s = existingShipment(ShipmentStatus.OUT_FOR_DELIVERY);
+        var a = outForDelivery(s, CALLER);
+        var before = proofAsset(s, a.getAssignedAt().minusSeconds(60));
+        var after = proofAsset(s, a.getAssignedAt().plusSeconds(60));
+        assetsOnFile(s, after, before);
+
+        assertThat(service.currentAttemptProofIds(s.getId())).containsExactly(after.getId());
+    }
+
+    @Test
+    @DisplayName("duplicateCapturedAtNotStoredTwice")
+    void duplicateCapturedAtNotStoredTwice() {
+        signedIn(Roles.DELIVERY_PERSON);
+        Shipment s = existingShipment(ShipmentStatus.OUT_FOR_DELIVERY);
+        var a = outForDelivery(s, CALLER);
+        storageReturns();
+
+        var first = service.addProofPhoto(s.getId(), proofCmd());
+        assertThat(first).hasSize(1);
+        // the stored row now exists, with sub-millisecond noise the DB would keep (DATETIME(6))
+        var stored = first.get(0);
+        stored.setCapturedAt(java.time.Instant.parse("2026-12-02T05:00:00.000123Z"));
+        stored.setCreatedAt(a.getAssignedAt().plusSeconds(10));
+        assetsOnFile(s, stored);
+
+        var second = service.addProofPhoto(s.getId(), proofCmd());
+
+        assertThat(second).containsExactly(stored);
+        verify(shipmentAssetRepository, org.mockito.Mockito.times(1)).save(any());
+        verify(fileStoragePort, org.mockito.Mockito.times(1)).upload(any());
+    }
+
+    @Test
+    @DisplayName("duplicateAtCapNotRefused")
+    void duplicateAtCapNotRefused() {
+        signedIn(Roles.DELIVERY_PERSON);
+        Shipment s = existingShipment(ShipmentStatus.OUT_FOR_DELIVERY);
+        var a = outForDelivery(s, CALLER);
+        java.time.Instant cap = java.time.Instant.parse("2026-12-02T05:00:00Z");
+        java.time.Instant after = a.getAssignedAt().plusSeconds(60);
+        assetsOnFile(s, proofAt(s, after.plusSeconds(4), cap), proofAt(s, after.plusSeconds(3), cap.minusSeconds(1)),
+                proofAt(s, after.plusSeconds(2), cap.minusSeconds(2)), proofAt(s, after.plusSeconds(1), cap.minusSeconds(3)),
+                proofAt(s, after, cap.minusSeconds(4)));
+        storageReturns();
+
+        assertThat(service.addProofPhoto(s.getId(), proofCmd())).hasSize(5);
+        verify(shipmentAssetRepository, never()).save(any());
+        verify(fileStoragePort, never()).upload(any());
+    }
+
     @Test
     @DisplayName("proofPhotosListNewestFirstOwnOnly: PROOF only, newest first; another rider's shipment is a 404")
     void proofPhotosListNewestFirstOwnOnly() {
