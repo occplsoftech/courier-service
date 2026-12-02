@@ -195,11 +195,42 @@ public class TariffQuoteServiceImpl implements TariffQuoteService {
                 .formatted(from.zone().getCode(), dateOf(in))));
     }
 
+    /**
+     * The cards for a pickup in {@code from} (the pickup pincode's Region). A business customer with no card from the
+     * Region is priced from their card for the pickup pincode's Zone (NORTH, SOUTH, EAST, WEST, CENTRAL), the same "first
+     * the Region, then the zone" rule as the destination: a reverse-pickup customer's rates from CENTRAL to PUNE price a
+     * pickup in Nagpur (owner, 2026-12-02).
+     */
     private Optional<Origin> originAt(UUID companyId, TariffZoneService.Resolution from, QuoteInput in) {
         LocalDate date = dateOf(in);
         TariffRateCard company = activeCard(companyId, from, date).orElse(null);
+        TariffZoneService.Resolution at = from;
         TariffRateCard customer = customerCard(companyId, in.customerId(), from, date).orElse(null);
-        return company == null && customer == null ? Optional.empty() : Optional.of(new Origin(companyId, from, company, customer));
+        if (customer == null && in.customerId() != null) {
+            TariffZoneService.Resolution zone = originZone(companyId, from, in.originPincode());
+            if (zone != null) {
+                customer = customerCard(companyId, in.customerId(), zone, date).orElse(null);
+                if (customer != null) {
+                    at = zone;
+                }
+            }
+        }
+        return company == null && customer == null ? Optional.empty() : Optional.of(new Origin(companyId, at, company, customer));
+    }
+
+    /** The from zone the pickup pincode master's Zone names (NORTH, SOUTH…), when it is an active from zone other than {@code from}. */
+    private TariffZoneService.Resolution originZone(UUID companyId, TariffZoneService.Resolution from, String pincode) {
+        if (pincode == null || pincode.isBlank()) {
+            return null;
+        }
+        return pincodeService.location(pincode.trim())
+                .map(PincodeLocation::zone)
+                .filter(z -> z != null && !z.isBlank())
+                .flatMap(z -> zoneRepository.findActiveByCode(companyId, z.trim().toUpperCase(java.util.Locale.ROOT)).stream()
+                        .filter(t -> t.getZoneUsage().coversFrom() && !t.getId().equals(from.zone().getId()))
+                        .findFirst())
+                .map(t -> new TariffZoneService.Resolution(t, from.matchedBy(), from.place()))
+                .orElse(null);
     }
 
     /**

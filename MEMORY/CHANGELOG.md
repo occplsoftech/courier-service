@@ -8,6 +8,22 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-02 — Customer rate upload: several From zones in one sheet; pickups priced by their zone (V210)
+
+- Owner: Taco Air's reverse-pickup sheets name CENTRAL as the From zone ("No active from zone matches CENTRAL"); one upload
+  may carry several From zones and several To zones. `CustomerTariffImportService`: with no from zone chosen, the rows are
+  grouped by From zone and each gets the customer's own card (created on first upload, `CUST-<code>-<zone>`); all cards
+  import together, all or nothing. A From zone no zone matches is a row error. Choosing a from zone keeps the old
+  one-card behaviour. `UploadResult.cards` lists each card; `LanePreview.fromZoneCode` added.
+- A new card from a zone the company has no card for (CENTRAL) copies GST, rounding and charges from the company's other
+  active card.
+- **V210**: NORTH, SOUTH, EAST, WEST, CENTRAL, METRO become From and To zones (were To only). They have no places, so a
+  pincode still resolves to its Region zone.
+- Pricing (`TariffQuoteServiceImpl.originAt`): a business customer with no card from the pickup pincode's Region is priced
+  from their card for the pickup pincode's Zone (pincode master Zone column), like deliveries: Bhopal (CENTRAL) → Bhosari
+  uses the CENTRAL card.
+- Web: Upload Rates shows each lane's From zone, one "new rate card" line per zone and an Open button per card.
+
 ## 2026-12-01 — Nightly booking summary e-mail switched off
 
 - Owner: do not send the 23:30 IST booking summary e-mail to business customers. `app.booking-summary-email.enabled`

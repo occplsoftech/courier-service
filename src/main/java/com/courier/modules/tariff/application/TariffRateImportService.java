@@ -94,7 +94,8 @@ public class TariffRateImportService {
 
     /** What one lane of the file becomes. {@code replaces}: the card already has rates for it. */
     public record LanePreview(UUID toZoneId, String toZoneCode, UUID serviceTypeId, String serviceTypeCode,
-                              UUID packageTypeId, String packageTypeCode, int slabCount, String summary, boolean replaces) {
+                              UUID packageTypeId, String packageTypeCode, int slabCount, String summary, boolean replaces,
+                              String fromZoneCode) {
     }
 
     public record Result(String rateCardCode, String fromZoneCode, int rowsRead, int duplicateRows, int skippedRows,
@@ -175,7 +176,7 @@ public class TariffRateImportService {
         Result result(boolean imported) {
             List<LanePreview> previews = lanes.values().stream().map(l -> new LanePreview(l.toZone.getId(), l.toZone.getCode(),
                     l.serviceType.getId(), l.serviceType.getCode(), l.packageType.getId(), l.packageType.getCode(),
-                    l.slabs.size(), summary(l.slabs), l.replaces)).toList();
+                    l.slabs.size(), summary(l.slabs), l.replaces, fromZone == null ? null : fromZone.getCode())).toList();
             return new Result(card.getCode(), fromZone == null ? null : fromZone.getCode(), rowsRead, duplicates, skipped,
                     previews, List.copyOf(errors), List.copyOf(warnings), imported);
         }
