@@ -3,6 +3,7 @@ package com.courier.modules.pod.api;
 import com.courier.modules.pod.api.dto.BulkPodUploadRowResponse;
 import com.courier.modules.pod.api.dto.DeliveredShipmentPodResponse;
 import com.courier.modules.pod.api.dto.PodVerificationResponse;
+import com.courier.modules.pod.api.dto.ProofPhotoResponse;
 import com.courier.modules.pod.application.PodVerificationService;
 import com.courier.modules.pod.domain.PodVerification;
 import com.courier.modules.shipment.domain.Shipment;
@@ -61,6 +62,11 @@ public class PodVerificationMapper {
                 v == null ? null : v.reasons(),
                 latestAssetUrl(podAssets, "PHOTO"), latestAssetUrl(podAssets, "SIGNATURE"),
                 v == null ? null : v.getAiProvider(), v == null ? null : v.getAiModel());
+    }
+
+    public ProofPhotoResponse toProofPhoto(ShipmentAsset a, boolean currentAttempt) {
+        return new ProofPhotoResponse(a.getId(), links.of(a.getAssetUrl()), a.getCapturedAt(), a.getLatitude(),
+                a.getLongitude(), a.getAccuracyM(), a.getLocationAvailable(), a.getCreatedAt(), currentAttempt);
     }
 
     private String latestAssetUrl(List<ShipmentAsset> assets, String kind) {
