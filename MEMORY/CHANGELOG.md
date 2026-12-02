@@ -8,6 +8,14 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-02 — Release: the jar is built outside `docker build`
+
+- The Release's Publish image step failed three times: `docker build` ran `mvn package`, which downloads from Maven Central,
+  and Central answered 429 Too Many Requests to the shared runner. The image job now builds the jar with
+  `actions/setup-java` (cached Maven repository, like the test job) and builds the image with `JAR_SOURCE=prebuilt`: the
+  Dockerfile's `prebuilt` stage (FROM scratch) copies `target/*.jar` and the Maven stage is never run.
+- A plain `docker build .` still builds the jar inside the image (JAR_SOURCE defaults to `build`).
+
 ## 2026-12-02 — Customer rate upload: several From zones in one sheet; pickups priced by their zone (V210)
 
 - Owner: Taco Air's reverse-pickup sheets name CENTRAL as the From zone ("No active from zone matches CENTRAL"); one upload
