@@ -2193,8 +2193,10 @@ class ShipmentServiceImplTest {
 
         service.addProofPhoto(s.getId(), proofCmd());
 
-        var order = org.mockito.Mockito.inOrder(shipmentRepository, shipmentAssetRepository, fileStoragePort);
+        var order = org.mockito.Mockito.inOrder(shipmentRepository, deliveryAssignmentRepository,
+                shipmentAssetRepository, fileStoragePort);
         order.verify(shipmentRepository).findByIdWithinCompanyForUpdate(s.getId(), COMPANY);
+        order.verify(deliveryAssignmentRepository, org.mockito.Mockito.atLeastOnce()).findByShipmentIdWithinCompany(s.getId(), COMPANY);
         order.verify(shipmentAssetRepository).findAllByShipmentIdWithinCompany(s.getId(), COMPANY);
         order.verify(fileStoragePort).upload(any());
         order.verify(shipmentAssetRepository).save(any());

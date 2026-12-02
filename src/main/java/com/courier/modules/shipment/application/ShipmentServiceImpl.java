@@ -3157,10 +3157,13 @@ public class ShipmentServiceImpl implements ShipmentService {
     @PreAuthorize(DELIVERY_WRITERS)
     public List<ShipmentAsset> addProofPhoto(UUID shipmentId, AddProofPhotoCommand command) {
         UUID companyId = requireCompany();
-        requireOwnDeliveryIfDeliveryPerson(shipmentId, companyId);
-        // Locked for the transaction: the dedupe check, the cap check and the insert run one at a time per shipment.
+        // The lock must be the first statement of the transaction. On InnoDB (REPEATABLE READ) the first plain read
+        // fixes the transaction's snapshot; a read made before the lock would keep seeing the old data after the lock
+        // wait ends, and miss a photo the other request just committed. So no ownership or other lookup comes before it.
+        // The dedupe check, the cap check and the insert then run one at a time per shipment.
         Shipment shipment = shipmentRepository.findByIdWithinCompanyForUpdate(shipmentId, companyId)
                 .orElseThrow(() -> new ResourceNotFoundException(ENTITY, shipmentId));
+        requireOwnDeliveryIfDeliveryPerson(shipmentId, companyId);
 
         if (shipment.getStatus() != ShipmentStatus.OUT_FOR_DELIVERY) {
             throw new BusinessRuleException("Proof photos can only be added while the shipment is out for delivery.");
