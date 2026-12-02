@@ -4,6 +4,8 @@ import com.courier.modules.customer.application.CustomerPortalLookup;
 import com.courier.modules.customer.domain.Customer;
 import com.courier.modules.customerpricing.application.CustomerRateSourceService;
 import com.courier.modules.tariff.application.TariffRateCardService.ChargeInput;
+import com.courier.modules.tariff.application.TariffRateImportService.Issue;
+import com.courier.modules.tariff.application.TariffRateImportService.LanePreview;
 import com.courier.modules.tariff.application.TariffRateImportService.Options;
 import com.courier.modules.tariff.application.TariffRateImportService.Plan;
 import com.courier.modules.tariff.application.TariffRateImportService.Result;
@@ -35,12 +37,15 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -93,7 +98,15 @@ public class CustomerTariffImportService {
      * import creates (created) the card; {@code chargesFrom}: the company card whose charges a new card copies.
      */
     public record UploadResult(UUID customerId, String customerName, UUID rateCardId, boolean newCard, UUID fromZoneId,
-                               BigDecimal additionStepKg, String chargesFrom, Result sheet) {
+                               BigDecimal additionStepKg, String chargesFrom, Result sheet, List<CardUpload> cards) {
+    }
+
+    /**
+     * One from zone of the upload: the customer's card for it ({@code rateCardId} null on a preview before it exists),
+     * whether the upload creates it, the company card whose charges it copies, and how many lanes the file puts on it.
+     */
+    public record CardUpload(UUID fromZoneId, String fromZoneCode, UUID rateCardId, String rateCardCode, boolean newCard,
+                             String chargesFrom, int lanes) {
     }
 
     /** One of the customer's cards, for their row and the upload screen. */
@@ -117,56 +130,100 @@ public class CustomerTariffImportService {
     @Transactional(readOnly = true)
     @PreAuthorize(WRITE)
     public UploadResult preview(UUID customerId, UploadOptions options, MultipartFile file) {
-        Prepared p = prepare(customerId, options, file);
-        return p.result(p.plan.result(false));
+        return prepare(customerId, options, file).result(false);
     }
 
     @Transactional
     @PreAuthorize(WRITE)
     public UploadResult importFile(UUID customerId, UploadOptions options, MultipartFile file) {
         Prepared p = prepare(customerId, options, file);
-        if (!p.plan.errors.isEmpty()) {
+        int errors = p.issues.size() + p.parts.stream().mapToInt(x -> x.plan.errors.size()).sum();
+        if (errors > 0) {
             throw new BusinessRuleException("The sheet has %d problem(s); nothing was imported. Check it to see them, fix the sheet, then upload it again."
-                    .formatted(p.plan.errors.size()));
+                    .formatted(errors));
         }
-        if (p.plan.lanes.isEmpty()) {
-            throw new BusinessRuleException("No rates from zone %s were found in the sheet.".formatted(p.fromZone.getCode()));
+        if (p.parts.stream().allMatch(x -> x.plan.lanes.isEmpty())) {
+            throw new BusinessRuleException("No rates from zone %s were found in the sheet.".formatted(p.fromCodes()));
         }
-        if (p.newCard) {
-            TariffRateCard saved = cards.save(p.card);
-            p.card = saved;
-            p.plan.card = saved;
-            if (p.chargesFrom != null) {
-                copyCharges(p.companyId, p.chargesFrom, saved.getId());
+        for (Part part : p.parts) {
+            if (part.plan.lanes.isEmpty()) {
+                continue;
             }
-            log.info("Rate card {} created for business customer {} by upload", saved.getCode(), customerId);
-            auditService.record(AuditAction.TARIFF_RATE_CARD_CREATED, "TariffRateCard", saved.getId(),
-                    Map.of("code", saved.getCode(), "customerId", customerId.toString()));
-        }
-        importer.save(p.plan, file.getOriginalFilename());
-        if (!p.card.isActive()) {
-            rateCardService.activate(p.card.getId());
+            if (part.newCard) {
+                TariffRateCard saved = cards.save(part.card);
+                part.card = saved;
+                part.plan.card = saved;
+                if (part.chargesFrom != null) {
+                    copyCharges(p.companyId, part.chargesFrom, saved.getId());
+                }
+                log.info("Rate card {} created for business customer {} by upload", saved.getCode(), customerId);
+                auditService.record(AuditAction.TARIFF_RATE_CARD_CREATED, "TariffRateCard", saved.getId(),
+                        Map.of("code", saved.getCode(), "customerId", customerId.toString()));
+            }
+            importer.save(part.plan, file.getOriginalFilename());
+            if (!part.card.isActive()) {
+                rateCardService.activate(part.card.getId());
+            }
         }
         rateSource.set(customerId, true);
-        return p.result(p.plan.result(true));
+        return p.result(true);
     }
 
     // ------------------------------------------------------------------ helpers
 
-    private final class Prepared {
-        UUID companyId;
-        Customer customer;
+    /** One from zone of the upload and the customer's card for it. */
+    private static final class Part {
         TariffZone fromZone;
         TariffRateCard card;
         boolean newCard;
         TariffRateCard chargesFrom;
-        BigDecimal step;
         Plan plan;
 
-        UploadResult result(Result sheet) {
-            UUID cardId = newCard && !sheet.imported() ? null : card.getId();
-            return new UploadResult(customer.getId(), customer.displayName(), cardId, newCard, fromZone.getId(), step,
-                    chargesFrom == null ? null : chargesFrom.getCode(), sheet);
+        CardUpload view(boolean imported) {
+            boolean exists = !newCard || imported && !plan.lanes.isEmpty();
+            return new CardUpload(fromZone.getId(), fromZone.getCode(), exists ? card.getId() : null, card.getCode(), newCard,
+                    chargesFrom == null ? null : chargesFrom.getCode(), plan.lanes.size());
+        }
+    }
+
+    private final class Prepared {
+        UUID companyId;
+        Customer customer;
+        BigDecimal step;
+        int rowsRead;
+        /** Sheet-level problems (a From zone no zone matches), before any card. */
+        final List<Issue> issues = new ArrayList<>();
+        final List<Issue> notes = new ArrayList<>();
+        int skipped;
+        final List<Part> parts = new ArrayList<>();
+
+        String fromCodes() {
+            return parts.stream().map(x -> x.fromZone.getCode()).collect(Collectors.joining(", "));
+        }
+
+        UploadResult result(boolean imported) {
+            boolean many = parts.size() > 1;
+            List<LanePreview> lanes = new ArrayList<>();
+            List<Issue> errors = new ArrayList<>(issues);
+            List<Issue> warnings = new ArrayList<>(notes);
+            int duplicates = 0;
+            for (Part x : parts) {
+                Result r = x.plan.result(imported);
+                lanes.addAll(r.lanes());
+                duplicates += r.duplicateRows();
+                String tag = many ? "From " + x.fromZone.getCode() + ": " : "";
+                r.errors().forEach(i -> errors.add(i.row() == null ? new Issue(null, tag + i.message()) : i));
+                r.warnings().forEach(i -> warnings.add(new Issue(i.row(), tag + i.message())));
+            }
+            Part first = parts.get(0);
+            String codes = parts.stream().map(x -> x.card.getCode()).collect(Collectors.joining(", "));
+            Result sheet = new Result(codes, fromCodes(), rowsRead, duplicates, skipped, lanes, errors, warnings, imported);
+            List<CardUpload> views = parts.stream().map(x -> x.view(imported)).toList();
+            String charges = parts.stream().map(x -> x.chargesFrom).filter(java.util.Objects::nonNull)
+                    .map(TariffRateCard::getCode).distinct().collect(Collectors.joining(", "));
+            return new UploadResult(customer.getId(), customer.displayName(), views.get(0).rateCardId(),
+                    parts.stream().anyMatch(x -> x.newCard), first.fromZone.getId(), step, charges.isEmpty() ? null : charges,
+                    sheet, views);
         }
     }
 
@@ -180,69 +237,120 @@ public class CustomerTariffImportService {
             throw new BusinessRuleException("\"Addition 500GM\" adds per 0.5 kg or per 1 kg.");
         }
         List<SheetRow> rows = importer.read(file);
-        p.fromZone = fromZone(p.companyId, options == null ? null : options.fromZoneId(), rows);
-
-        Optional<TariffRateCard> existing = cards.findByCustomer(p.companyId, customerId, p.fromZone.getId(), null).stream()
-                .max(Comparator.comparing((TariffRateCard c) -> c.isActive()).thenComparing(TariffRateCard::getEffectiveFrom));
-        if (existing.isPresent()) {
-            p.card = existing.get();
-        } else {
-            p.newCard = true;
-            LocalDate start = rows.stream().map(SheetRow::applicableFrom).map(CustomerTariffImportService::date)
-                    .filter(java.util.Objects::nonNull).findFirst().orElse(LocalDate.now(INDIA));
-            p.chargesFrom = cards.findByFromZone(p.companyId, p.fromZone.getId(), TariffStatus.ACTIVE).stream()
-                    .filter(c -> c.covers(LocalDate.now(INDIA)))
-                    .max(Comparator.comparing(TariffRateCard::getEffectiveFrom)).orElse(null);
-            p.card = TariffRateCard.builder()
-                    .customerId(customerId)
-                    .code(code(p.companyId, p.customer, p.fromZone))
-                    .name(truncate(p.customer.displayName() + " rates", 100))
-                    .fromZoneId(p.fromZone.getId())
-                    .effectiveFrom(start)
-                    .gstPercent(p.chargesFrom == null ? new BigDecimal("18.00") : p.chargesFrom.getGstPercent())
-                    .volumetricDivisor(p.chargesFrom == null ? null : p.chargesFrom.getVolumetricDivisor())
-                    .totalRounding(p.chargesFrom == null ? TotalRounding.NEAREST_RUPEE : p.chargesFrom.getTotalRounding())
-                    .description("Business customer's own rates, uploaded from Excel")
-                    .status(TariffStatus.INACTIVE)
-                    .build();
-            p.card.applyInvariants();
-        }
-        p.plan = importer.plan(p.card, p.companyId, new Options(p.step, true), rows);
-        return p;
-    }
-
-    /** The chosen from zone, else the one most rows name. */
-    private TariffZone fromZone(UUID companyId, UUID chosen, List<SheetRow> rows) {
+        p.rowsRead = rows.size();
+        UUID chosen = options == null ? null : options.fromZoneId();
         if (chosen != null) {
-            TariffZone z = zones.findByIdWithinCompany(chosen, companyId)
-                    .orElseThrow(() -> new ResourceNotFoundException("TariffZone", chosen));
-            if (!z.getZoneUsage().coversFrom()) {
-                throw new BusinessRuleException("Zone " + z.getCode() + " is a to zone only; choose a from zone.");
-            }
-            return z;
+            // One card: the rows for other from zones are skipped (the importer says how many).
+            p.parts.add(part(p, chosen(p.companyId, chosen), rows));
+            p.skipped = p.parts.get(0).plan.skipped;
+            return p;
         }
         Map<String, TariffZone> fromZones = new HashMap<>();
-        zones.search(companyId, null, TariffZoneStatus.ACTIVE, null).stream()
+        zones.search(p.companyId, null, TariffZoneStatus.ACTIVE, null).stream()
                 .filter(z -> z.getZoneUsage().coversFrom())
                 .forEach(z -> { fromZones.putIfAbsent(TariffRateImportService.key(z.getCode()), z);
                     fromZones.putIfAbsent(TariffRateImportService.key(z.getName()), z); });
-        Map<String, Long> named = rows.stream().map(r -> TariffRateImportService.key(r.fromZone())).filter(k -> !k.isEmpty())
-                .collect(Collectors.groupingBy(Function.identity(), Collectors.counting()));
-        String top = named.entrySet().stream().max(Map.Entry.comparingByValue()).map(Map.Entry::getKey)
-                .orElseThrow(() -> new BusinessRuleException("The sheet names no From zone. Choose the from zone."));
-        TariffZone z = TariffRateImportService.zone(fromZones, top);
-        if (z == null) {
-            throw new BusinessRuleException("No active from zone matches \"%s\" from the sheet. Create it or choose the from zone.".formatted(top));
+        Map<UUID, TariffZone> zoneOf = new LinkedHashMap<>();
+        Map<UUID, List<SheetRow>> rowsOf = new LinkedHashMap<>();
+        Map<String, List<Integer>> unknown = new LinkedHashMap<>();
+        int blank = 0;
+        for (SheetRow r : rows) {
+            String key = TariffRateImportService.key(r.fromZone());
+            if (key.isEmpty()) {
+                blank++;
+                continue;
+            }
+            TariffZone z = TariffRateImportService.zone(fromZones, key);
+            if (z == null) {
+                unknown.computeIfAbsent(r.fromZone().trim(), k -> new ArrayList<>()).add(r.row());
+                continue;
+            }
+            zoneOf.putIfAbsent(z.getId(), z);
+            rowsOf.computeIfAbsent(z.getId(), k -> new ArrayList<>()).add(r);
+        }
+        if (zoneOf.isEmpty() && unknown.isEmpty()) {
+            throw new BusinessRuleException("The sheet names no From zone. Choose the from zone.");
+        }
+        unknown.forEach((name, at) -> p.issues.add(new Issue(at.get(0), (at.size() == 1
+                ? "No active from zone matches \"%s\". Create it (Zone Tariff → Zones, used as From) or choose the from zone."
+                : "No active from zone matches \"%s\" (" + at.size() + " rows). Create it (Zone Tariff → Zones, used as From) or choose the from zone.")
+                .formatted(name))));
+        if (blank > 0) {
+            p.skipped = blank;
+            p.notes.add(new Issue(null, blank + " row(s) with no From zone were skipped."));
+        }
+        if (zoneOf.isEmpty()) {
+            throw new BusinessRuleException(p.issues.get(0).message());
+        }
+        zoneOf.forEach((id, z) -> p.parts.add(part(p, z, rowsOf.get(id))));
+        return p;
+    }
+
+    /** The customer's card from {@code fromZone} (a new, unsaved one when they have none) and the rows planned onto it. */
+    private Part part(Prepared p, TariffZone fromZone, List<SheetRow> rows) {
+        Part part = new Part();
+        part.fromZone = fromZone;
+        Optional<TariffRateCard> existing = cards.findByCustomer(p.companyId, p.customer.getId(), fromZone.getId(), null).stream()
+                .max(Comparator.comparing((TariffRateCard c) -> c.isActive()).thenComparing(TariffRateCard::getEffectiveFrom));
+        if (existing.isPresent()) {
+            part.card = existing.get();
+        } else {
+            part.newCard = true;
+            LocalDate start = rows.stream().map(SheetRow::applicableFrom).map(CustomerTariffImportService::date)
+                    .filter(java.util.Objects::nonNull).findFirst().orElse(LocalDate.now(INDIA));
+            part.chargesFrom = chargesFrom(p.companyId, fromZone);
+            part.card = TariffRateCard.builder()
+                    .customerId(p.customer.getId())
+                    .code(code(p.companyId, p.customer, fromZone, p.parts))
+                    .name(truncate(p.customer.displayName() + " rates", 100))
+                    .fromZoneId(fromZone.getId())
+                    .effectiveFrom(start)
+                    .gstPercent(part.chargesFrom == null ? new BigDecimal("18.00") : part.chargesFrom.getGstPercent())
+                    .volumetricDivisor(part.chargesFrom == null ? null : part.chargesFrom.getVolumetricDivisor())
+                    .totalRounding(part.chargesFrom == null ? TotalRounding.NEAREST_RUPEE : part.chargesFrom.getTotalRounding())
+                    .description("Business customer's own rates, uploaded from Excel")
+                    .status(TariffStatus.INACTIVE)
+                    .build();
+            part.card.applyInvariants();
+        }
+        part.plan = importer.plan(part.card, p.companyId, new Options(p.step, true), rows);
+        return part;
+    }
+
+    /**
+     * The company card a new customer card copies GST, rounding and charges from: the company's active card from the same
+     * zone, else (a from zone the company itself never books from, e.g. CENTRAL for a reverse pickup) its other active cards.
+     */
+    private TariffRateCard chargesFrom(UUID companyId, TariffZone fromZone) {
+        LocalDate today = LocalDate.now(INDIA);
+        Optional<TariffRateCard> same = cards.findByFromZone(companyId, fromZone.getId(), TariffStatus.ACTIVE).stream()
+                .filter(c -> c.covers(today))
+                .max(Comparator.comparing(TariffRateCard::getEffectiveFrom));
+        if (same.isPresent()) {
+            return same.get();
+        }
+        return cards.search(companyId, null, TariffStatus.ACTIVE, null).stream()
+                .filter(c -> c.covers(today))
+                .max(Comparator.comparing(TariffRateCard::getEffectiveFrom)).orElse(null);
+    }
+
+    /** The chosen from zone. */
+    private TariffZone chosen(UUID companyId, UUID chosen) {
+        TariffZone z = zones.findByIdWithinCompany(chosen, companyId)
+                .orElseThrow(() -> new ResourceNotFoundException("TariffZone", chosen));
+        if (!z.getZoneUsage().coversFrom()) {
+            throw new BusinessRuleException("Zone " + z.getCode() + " is a to zone only; choose a from zone.");
         }
         return z;
     }
 
     /** CUST-&lt;customer code&gt;-&lt;from zone&gt;, at most 30 characters, made unique with a number. */
-    private String code(UUID companyId, Customer customer, TariffZone from) {
+    private String code(UUID companyId, Customer customer, TariffZone from, List<Part> planned) {
         String who = clean(customer.getCustomerCode() != null ? customer.getCustomerCode() : customer.displayName());
         String base = truncate("CUST-" + truncate(who, 16) + "-" + truncate(clean(from.getCode()), 8), 27);
+        Set<String> taken = planned.stream().map(x -> x.card.getCode()).collect(Collectors.toSet());
         String code = base;
-        for (int n = 2; cards.existsByCode(companyId, code, null); n++) {
+        for (int n = 2; taken.contains(code) || cards.existsByCode(companyId, code, null); n++) {
             code = base + "-" + n;
         }
         return code;

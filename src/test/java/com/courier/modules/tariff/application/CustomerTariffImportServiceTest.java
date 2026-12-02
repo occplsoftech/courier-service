@@ -86,6 +86,7 @@ class CustomerTariffImportServiceTest {
     private final TariffZone pune = zone("PUNE", "Pune city", ZoneUsage.BOTH);
     private final TariffZone central = zone("CENTRAL", "Central", ZoneUsage.TO);
     private final TariffZone east = zone("EAST", "East", ZoneUsage.TO);
+    private final TariffZone west = zone("WEST", "West", ZoneUsage.BOTH);
 
     private final ServiceType air = serviceType("AIR", "By Air");
     private final ServiceType surface = serviceType("SURFACE", "Surface");
@@ -130,11 +131,13 @@ class CustomerTariffImportServiceTest {
         when(customers.findActiveBusinessCustomer(COMPANY, customer.getId())).thenReturn(Optional.of(customer));
 
         when(zones.findByIdWithinCompany(pune.getId(), COMPANY)).thenReturn(Optional.of(pune));
-        when(zones.search(eq(COMPANY), any(), any(), any())).thenReturn(List.of(pune, central, east));
+        when(zones.findByIdWithinCompany(west.getId(), COMPANY)).thenReturn(Optional.of(west));
+        when(zones.search(eq(COMPANY), any(), any(), any())).thenReturn(List.of(pune, central, east, west));
         when(serviceTypeService.search(any(), any())).thenReturn(new PageImpl<>(List.of(air, surface, premium, surfaceCargo, airCargo)));
         when(packageTypeService.search(any(), any())).thenReturn(new PageImpl<>(List.of(doc, nondoc, laptop)));
         when(slabs.findLane(any(), any(), any(), any(), any())).thenReturn(List.of());
-        when(cards.findByCustomer(eq(COMPANY), eq(customer.getId()), any(), any())).thenAnswer(i -> List.copyOf(saved));
+        when(cards.findByCustomer(eq(COMPANY), eq(customer.getId()), any(), any())).thenAnswer(i -> saved.stream()
+                .filter(c -> i.getArgument(2) == null || i.getArgument(2).equals(c.getFromZoneId())).toList());
         when(cards.save(any(TariffRateCard.class))).thenAnswer(i -> {
             saved.add(i.getArgument(0));
             return i.getArgument(0);
@@ -303,5 +306,55 @@ class CustomerTariffImportServiceTest {
         assertThatThrownBy(() -> service.preview(someone, new UploadOptions(null, null), sheet(goodRows())))
                 .isInstanceOf(BusinessRuleException.class).hasMessageContaining("business customer");
         verify(cards, never()).findByCustomer(any(), any(), isNull(), any());
+    }
+
+    private static Object[] from(String fromZone, Object[] row) {
+        Object[] copy = row.clone();
+        copy[2] = fromZone;
+        return copy;
+    }
+
+    @Test
+    @DisplayName("several from zones in one sheet: one card per from zone, all imported together")
+    void severalFromZones() throws IOException {
+        Object[][] rows = {
+                row(1, "CENTRAL", "SURFACE", "Document", 0.001, 0.5, 60, "Fixed"),
+                from("WEST", row(2, "PUNE", "SURFACE", "Document", 0.001, 0.5, 70, "Fixed")),
+                from("WEST", row(3, "EAST", "SURFACE", "Document", 0.001, 0.5, 90, "Fixed"))};
+
+        UploadResult preview = service.preview(customer.getId(), new UploadOptions(null, null), sheet(rows));
+        assertThat(preview.cards()).extracting(CustomerTariffImportService.CardUpload::fromZoneCode).containsExactly("PUNE", "WEST");
+        assertThat(preview.cards()).extracting(CustomerTariffImportService.CardUpload::lanes).containsExactly(1, 2);
+        assertThat(preview.sheet().lanes()).extracting(TariffRateImportService.LanePreview::fromZoneCode)
+                .containsExactly("PUNE", "WEST", "WEST");
+        assertThat(preview.sheet().skippedRows()).isZero();
+        assertThat(preview.sheet().errors()).isEmpty();
+
+        UploadResult r = service.importFile(customer.getId(), new UploadOptions(null, null), sheet(rows));
+
+        assertThat(saved).extracting(TariffRateCard::getCode).containsExactly("CUST-CUS-00042-PUNE", "CUST-CUS-00042-WEST");
+        assertThat(saved).extracting(TariffRateCard::getFromZoneId).containsExactly(pune.getId(), west.getId());
+        verify(rateCardService, times(1)).saveLane(eq(saved.get(0).getId()), any());
+        verify(rateCardService, times(2)).saveLane(eq(saved.get(1).getId()), any());
+        verify(rateCardService).activate(saved.get(0).getId());
+        verify(rateCardService).activate(saved.get(1).getId());
+        assertThat(r.cards()).allSatisfy(c -> assertThat(c.rateCardId()).isNotNull());
+    }
+
+    @Test
+    @DisplayName("a From zone no zone matches is a row error and nothing is imported")
+    void unknownFromZone() throws IOException {
+        Object[][] rows = {
+                row(1, "CENTRAL", "SURFACE", "Document", 0.001, 0.5, 60, "Fixed"),
+                from("NOWHERE", row(2, "PUNE", "SURFACE", "Document", 0.001, 0.5, 70, "Fixed"))};
+
+        UploadResult preview = service.preview(customer.getId(), new UploadOptions(null, null), sheet(rows));
+        assertThat(preview.sheet().errors()).singleElement().satisfies(e -> {
+            assertThat(e.row()).isEqualTo(4);
+            assertThat(e.message()).contains("\"NOWHERE\"");
+        });
+        assertThatThrownBy(() -> service.importFile(customer.getId(), new UploadOptions(null, null), sheet(rows)))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("1 problem");
+        verify(cards, never()).save(any());
     }
 }

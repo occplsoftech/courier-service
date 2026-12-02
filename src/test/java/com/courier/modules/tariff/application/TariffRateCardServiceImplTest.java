@@ -613,6 +613,40 @@ class TariffRateCardServiceImplTest {
     }
 
     @Test
+    @DisplayName("customer card: a pickup with no card from its Region is priced from the card for its Zone (reverse pickup CENTRAL → PUNE)")
+    void customerCardFromPickupZone() {
+        TariffZone restOfIndia = zone("REST_OF_INDIA", ZoneUsage.BOTH);
+        TariffZone centralFrom = zone("CENTRAL", ZoneUsage.BOTH);
+        TariffRateCard reverse = TariffRateCard.builder().customerId(CUSTOMER).code("CUST-A-CENTRAL").name("A rates")
+                .fromZoneId(centralFrom.getId()).effectiveFrom(LocalDate.of(2025, 4, 1)).status(TariffStatus.INACTIVE).build();
+        reverse.applyInvariants();
+        cards.save(reverse);
+        service.saveLane(reverse.getId(), new LaneInput(pune.getId(), air.getId(), doc.getId(), List.of(
+                new SlabInput(new BigDecimal("0.001"), new BigDecimal("5"), SlabRateType.FIXED, new BigDecimal("75"), null))));
+        service.activate(reverse.getId());
+        when(zoneService.resolve(eq("462001"), eq(ZoneUsage.FROM))).thenReturn(Optional.of(resolution(restOfIndia, MP)));
+        when(zoneService.resolve(eq("411030"), eq(ZoneUsage.TO))).thenReturn(Optional.of(resolution(pune, MAHARASHTRA)));
+        when(pincodeService.location("462001")).thenReturn(Optional.of(new PincodeLocation(UUID.randomUUID(), null, null, null,
+                true, true, false, null, null, null, null, "CENTRAL")));
+        when(pincodeService.location("411030")).thenReturn(Optional.of(new PincodeLocation(UUID.randomUUID(), null, null, null,
+                true, true, false)));
+        when(zones.findActiveByCode(COMPANY, "CENTRAL")).thenReturn(List.of(centralFrom));
+        TariffQuoteService.QuoteInput pickup = new TariffQuoteService.QuoteInput("462001", "411030", air.getId(), doc.getId(),
+                new BigDecimal("1"), null, null, null, null, null, false, LocalDate.of(2025, 6, 1), CUSTOMER);
+
+        businessRates(true);
+        TariffQuoteService.Quote q = quotes.quote(pickup);
+        assertThat(q.card().getId()).isEqualTo(reverse.getId());
+        assertThat(q.from().zone().getCode()).isEqualTo("CENTRAL");
+        assertThat(q.price().freight().amount()).isEqualByComparingTo("75");
+
+        // Not on business rates: no card from the pickup's Region, so no rate.
+        businessRates(false);
+        assertThatThrownBy(() -> quotes.quote(pickup)).isInstanceOf(BusinessRuleException.class)
+                .hasMessageContaining("No active rate card for from zone REST_OF_INDIA");
+    }
+
+    @Test
     @DisplayName("customer card: a metro city uses its METRO lane before the Region; the company card keeps the Region")
     void customerCardMetroFirst() {
         TariffZone maharashtra = zone("MAHARASHTRA", ZoneUsage.TO);
