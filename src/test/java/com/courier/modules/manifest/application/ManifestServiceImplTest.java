@@ -107,6 +107,20 @@ class ManifestServiceImplTest {
     }
 
     @Test
+    @DisplayName("deliveryPersonCannotListOrSummariseManifests: branch-wide reads are office work")
+    void deliveryPersonCannotListOrSummariseManifests() {
+        AuthenticatedUser dp = new AuthenticatedUser(CALLER, COMPANY, "dp@test.com", Set.of(Roles.DELIVERY_PERSON), "jti");
+        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(dp, null, dp.authorities()));
+
+        assertThatThrownBy(() -> service.summaryStats(com.courier.modules.manifest.domain.ManifestCriteria.none()))
+                .isInstanceOf(com.courier.shared.exception.ForbiddenException.class);
+        assertThatThrownBy(() -> service.search(com.courier.modules.manifest.domain.ManifestCriteria.none(),
+                org.springframework.data.domain.Pageable.unpaged()))
+                .isInstanceOf(com.courier.shared.exception.ForbiddenException.class);
+        verify(manifestRepository, never()).findAll(any(org.springframework.data.jpa.domain.Specification.class));
+    }
+
+    @Test
     @DisplayName("deliveryPersonReadsOnlyManifestsTheyDrive: 404 for any other manifest")
     void deliveryPersonReadsOnlyManifestsTheyDrive() {
         AuthenticatedUser dp = new AuthenticatedUser(CALLER, COMPANY, "dp@test.com", Set.of(Roles.DELIVERY_PERSON), "jti");

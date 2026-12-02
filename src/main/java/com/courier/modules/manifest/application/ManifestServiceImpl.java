@@ -191,6 +191,7 @@ public class ManifestServiceImpl implements ManifestService {
     @Transactional(readOnly = true)
     @PreAuthorize("hasAuthority('MANIFEST_READ')")
     public Page<Manifest> search(ManifestCriteria criteria, Pageable pageable) {
+        denyDeliveryPerson();
         return manifestRepository.findAll(ManifestSpecifications.matching(criteria).and(ownBranchScope()), pageable);
     }
 
@@ -200,6 +201,14 @@ public class ManifestServiceImpl implements ManifestService {
     public List<Manifest> findDispatchedForCurrentDriver() {
         return manifestRepository.findByCompanyIdAndDriverUserIdAndStatusOrderByCreatedAtDesc(
                 requireCompany(), SecurityUtils.requireCurrentUser().userId(), ManifestStatus.DISPATCHED);
+    }
+
+    /** Branch-wide manifest lists and summaries are office work: a delivery person reads only the THCs they drive
+     *  ({@code /me/thc} and {@link #getById}). */
+    private static void denyDeliveryPerson() {
+        if (SecurityUtils.requireCurrentUser().hasRole(Roles.DELIVERY_PERSON)) {
+            throw new com.courier.shared.exception.ForbiddenException("Delivery people only see their own work.");
+        }
     }
 
     /** A branch-bound caller (not a company/platform admin) only sees manifests their own
@@ -224,6 +233,7 @@ public class ManifestServiceImpl implements ManifestService {
     @Transactional(readOnly = true)
     @PreAuthorize(READERS)
     public ManifestSummaryStats summaryStats(ManifestCriteria criteria) {
+        denyDeliveryPerson();
         List<Manifest> matches = manifestRepository.findAll(ManifestSpecifications.matching(criteria));
         List<UUID> ids = matches.stream().map(Manifest::getId).toList();
         ManifestShipmentAggregate aggregate = ManifestShipmentAggregate.of(shipmentService.findByManifestIds(ids));

@@ -204,6 +204,7 @@ public class HubOperationsServiceImpl implements HubOperationsService {
     @Transactional(readOnly = true)
     @PreAuthorize("hasAuthority('HUB_EXCEPTION_MANAGE') or hasAuthority('HUB_READ')")
     public ShipmentException getException(UUID id) {
+        denyDeliveryPerson();
         UUID companyId = requireCompany();
         return exceptionRepository.findByIdWithinCompany(id, companyId)
                 .orElseThrow(() -> new ResourceNotFoundException(EXCEPTION_ENTITY, id));
@@ -213,6 +214,7 @@ public class HubOperationsServiceImpl implements HubOperationsService {
     @Transactional(readOnly = true)
     @PreAuthorize("hasAuthority('HUB_EXCEPTION_MANAGE') or hasAuthority('HUB_READ')")
     public Page<ShipmentException> searchExceptions(ShipmentExceptionCriteria criteria, Pageable pageable) {
+        denyDeliveryPerson();
         UUID companyId = requireCompany();
         ShipmentExceptionCriteria safe =
                 (criteria == null ? ShipmentExceptionCriteria.none() : criteria).scopedTo(companyId);
@@ -223,6 +225,7 @@ public class HubOperationsServiceImpl implements HubOperationsService {
     @Transactional(readOnly = true)
     @PreAuthorize("hasAuthority('HUB_READ')")
     public HubDashboardStats dashboard(UUID hubBranchId) {
+        denyDeliveryPerson();
         UUID companyId = requireCompany();
         LocalDate today = LocalDate.now(ZoneOffset.UTC);
         Instant from = today.atStartOfDay(ZoneOffset.UTC).toInstant();
@@ -274,6 +277,13 @@ public class HubOperationsServiceImpl implements HubOperationsService {
     private ShipmentCriteria atLocation(UUID currentLocationId, UUID nextLocationId, Set<ShipmentStatus> statuses) {
         return new ShipmentCriteria(statuses, null, null, currentLocationId, nextLocationId, null,
                 null, null, null, null, null, null, null, null);
+    }
+
+    /** Exceptions and the hub dashboard are hub-office reads: a delivery person only sees their own work. */
+    private static void denyDeliveryPerson() {
+        if (SecurityUtils.requireCurrentUser().hasRole(com.courier.shared.security.Roles.DELIVERY_PERSON)) {
+            throw new com.courier.shared.exception.ForbiddenException("Delivery people only see their own work.");
+        }
     }
 
     private UUID requireCompany() {

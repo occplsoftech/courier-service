@@ -1729,10 +1729,19 @@ public class ShipmentServiceImpl implements ShipmentService {
     @Transactional(readOnly = true)
     @PreAuthorize(READERS)
     public List<String> findEligibleDestinationCities(UUID currentLocationId) {
+        denyDeliveryPerson();
         UUID companyId = requireCompany();
         return shipmentRepository.findDistinctToCityByCompanyIdAndCurrentLocationIdAndStatusIn(
                 companyId, currentLocationId,
                 java.util.Set.of(ShipmentStatus.BOOKED, ShipmentStatus.READY_FOR_MANIFEST));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    @PreAuthorize(READERS)
+    public long countOnManifest(UUID manifestId, java.util.Set<ShipmentStatus> statuses) {
+        return shipmentRepository.findAllByCompanyIdAndManifestIdIn(requireCompany(), List.of(manifestId)).stream()
+                .filter(s -> statuses.contains(s.getStatus())).count();
     }
 
     @Override
@@ -2893,12 +2902,14 @@ public class ShipmentServiceImpl implements ShipmentService {
                         + "photoUrl or signatureUrl.");
             }
             Instant dispatchedAt = currentDispatchAt(shipment, companyId, assignment);
-            boolean appPod = podVerificationRepository.findLatestByShipmentIdWithinCompany(shipment.getId(), companyId)
+            var usable = podVerificationRepository.findLatestByShipmentIdWithinCompany(shipment.getId(), companyId)
                     .filter(v -> v.isAppCaptured()
-                            && v.getVerificationStatus() != com.courier.modules.pod.domain.PodVerificationStatus.FAIL
-                            && uploadedAfter(v, dispatchedAt))
-                    .isPresent();
-            if (!appPod) {
+                            && v.getVerificationStatus() != com.courier.modules.pod.domain.PodVerificationStatus.FAIL);
+            if (usable.isPresent() && !uploadedAfter(usable.get(), dispatchedAt)) {
+                throw new BusinessRuleException(("The POD photo on file is from an earlier delivery attempt. "
+                        + "Take a new POD photo for %s.").formatted(shipment.getShipmentNumber()));
+            }
+            if (usable.isEmpty()) {
                 throw new BusinessRuleException("Upload the POD photo from the app before marking %s delivered."
                         .formatted(shipment.getShipmentNumber()));
             }
@@ -3190,13 +3201,37 @@ public class ShipmentServiceImpl implements ShipmentService {
                 .map(e -> {
                     long delivered = e.getValue().stream()
                             .filter(d -> d.getStatus() == DeliveryAssignmentStatus.DELIVERED).count();
+                    int failed = failedOnRun(e.getValue(), companyId);
                     return new DrsSummary(e.getKey().deliveryUserId(), e.getKey().deliveryBranchId(),
                             e.getKey().runDate(), representativeDrsNumber(e.getValue()), e.getValue().size(),
-                            (int) delivered, e.getValue().size() - (int) delivered, e.getKey().coLoaderId());
+                            (int) delivered, e.getValue().size() - (int) delivered - failed, e.getKey().coLoaderId(),
+                            failed);
                 })
                 .sorted(Comparator.comparing(DrsSummary::runDate)
                         .thenComparing(DrsSummary::drsNumber, Comparator.nullsFirst(Comparator.naturalOrder())).reversed())
                 .toList();
+    }
+
+    /**
+     * Parcels on this run marked "not delivered" during it. {@link #markUndelivered} leaves the assignment
+     * {@code ASSIGNED} and stamps {@code undeliveredAt} on the shipment (moving it back to IN_SCAN), so a failed parcel
+     * is an undelivered assignment whose shipment is no longer out for delivery and whose {@code undeliveredAt} is not
+     * before the run's {@code assignedAt}. A re-dispatch refreshes {@code assignedAt} and puts the shipment back out for
+     * delivery, so an earlier attempt's marker never counts.
+     */
+    private int failedOnRun(List<DeliveryAssignment> run, UUID companyId) {
+        List<DeliveryAssignment> open = run.stream().filter(d -> d.getStatus() != DeliveryAssignmentStatus.DELIVERED).toList();
+        if (open.isEmpty()) {
+            return 0;
+        }
+        Map<UUID, DeliveryAssignment> byShipment = new java.util.HashMap<>();
+        open.forEach(d -> byShipment.put(d.getShipmentId(), d));
+        return (int) shipmentRepository.findAllByCompanyIdAndIdIn(companyId, byShipment.keySet()).stream()
+                .filter(s -> s.getStatus() != ShipmentStatus.OUT_FOR_DELIVERY && s.getStatus() != ShipmentStatus.DELIVERED)
+                .filter(s -> s.getUndeliveredAt() != null && byShipment.get(s.getId()) != null
+                        && byShipment.get(s.getId()).getAssignedAt() != null
+                        && !s.getUndeliveredAt().isBefore(byShipment.get(s.getId()).getAssignedAt()))
+                .count();
     }
 
     @Override

@@ -646,7 +646,7 @@ class ShipmentServiceImplTest {
         latestPod(s, com.courier.modules.pod.domain.PodVerificationStatus.PENDING, true, a.getAssignedAt().minusSeconds(60));
 
         assertThatThrownBy(() -> service.deliver(s.getId(), deliverCmd()))
-                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("Upload the POD photo from the app");
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("from an earlier delivery attempt");
 
         latestPod(s, com.courier.modules.pod.domain.PodVerificationStatus.PENDING, true, a.getAssignedAt().plusSeconds(60));
         assertThat(service.deliver(s.getId(), deliverCmd()).getStatus()).isEqualTo(ShipmentStatus.DELIVERED);
@@ -668,10 +668,94 @@ class ShipmentServiceImplTest {
         assertThat(reDispatched.minusSeconds(300)).isAfter(a.getAssignedAt());
 
         assertThatThrownBy(() -> service.deliver(s.getId(), deliverCmd()))
-                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("Upload the POD photo from the app");
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("from an earlier delivery attempt");
 
         latestPod(s, com.courier.modules.pod.domain.PodVerificationStatus.PENDING, true, reDispatched.plusSeconds(60));
         assertThat(service.deliver(s.getId(), deliverCmd()).getStatus()).isEqualTo(ShipmentStatus.DELIVERED);
+    }
+
+    @Test
+    @DisplayName("stalePodMessage: an app POD from before the current dispatch says so, with the shipment number")
+    void stalePodMessage() {
+        signedIn(Roles.DELIVERY_PERSON);
+        Shipment s = existingShipment(ShipmentStatus.OUT_FOR_DELIVERY);
+        var a = outForDelivery(s, CALLER);
+        latestPod(s, com.courier.modules.pod.domain.PodVerificationStatus.PENDING, true, a.getAssignedAt().minusSeconds(60));
+
+        assertThatThrownBy(() -> service.deliver(s.getId(), deliverCmd()))
+                .isInstanceOf(BusinessRuleException.class)
+                .hasMessage("The POD photo on file is from an earlier delivery attempt. Take a new POD photo for SHP2607300000001.");
+    }
+
+    @Test
+    @DisplayName("noPodMessageUnchanged: no usable verification at all keeps the original message")
+    void noPodMessageUnchanged() {
+        signedIn(Roles.DELIVERY_PERSON);
+        Shipment s = existingShipment(ShipmentStatus.OUT_FOR_DELIVERY);
+        var a = outForDelivery(s, CALLER);
+        // A FAIL or non-app verification is not "a POD on file from an earlier attempt".
+        latestPod(s, com.courier.modules.pod.domain.PodVerificationStatus.FAIL, true, a.getAssignedAt().minusSeconds(60));
+
+        assertThatThrownBy(() -> service.deliver(s.getId(), deliverCmd()))
+                .isInstanceOf(BusinessRuleException.class)
+                .hasMessage("Upload the POD photo from the app before marking SHP2607300000001 delivered.");
+    }
+
+    @Test
+    @DisplayName("countOnManifest: counts a manifest's shipments in the given statuses, with no delivery-person refusal")
+    void countOnManifestIgnoresDeliveryPersonGuard() {
+        signedIn(Roles.DELIVERY_PERSON); // a user holding an office role as well as DELIVERY_PERSON
+        UUID manifestId = UUID.randomUUID();
+        Shipment dispatched = existingShipment(ShipmentStatus.DISPATCHED);
+        Shipment inScan = existingShipment(ShipmentStatus.IN_SCAN);
+        Shipment created = existingShipment(ShipmentStatus.MANIFEST_CREATED);
+        when(shipmentRepository.findAllByCompanyIdAndManifestIdIn(COMPANY, List.of(manifestId)))
+                .thenReturn(List.of(dispatched, inScan, created));
+
+        assertThat(service.countOnManifest(manifestId, java.util.Set.of(ShipmentStatus.DISPATCHED, ShipmentStatus.IN_SCAN)))
+                .isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("listDrs failedCount: parcels undelivered on this run are counted as failed, not pending")
+    void listDrsFailedCount() {
+        UUID boy = UUID.randomUUID();
+        java.time.Instant assigned = java.time.Instant.now().minusSeconds(3600);
+        java.util.function.Function<UUID, com.courier.modules.shipment.domain.DeliveryAssignment> da = sid ->
+                com.courier.modules.shipment.domain.DeliveryAssignment.builder().shipmentId(sid).deliveryBranchId(DELIVERY_BRANCH)
+                        .deliveryUserId(boy).assignedAt(assigned).drsNumber("DRS000042").build();
+        Shipment delivered = existingShipment(ShipmentStatus.DELIVERED);
+        Shipment failed = existingShipment(ShipmentStatus.IN_SCAN);
+        failed.setUndeliveredAt(assigned.plusSeconds(600));
+        Shipment stillOut = existingShipment(ShipmentStatus.OUT_FOR_DELIVERY);
+        Shipment failedBeforeThisRun = existingShipment(ShipmentStatus.OUT_FOR_DELIVERY);
+        failedBeforeThisRun.setUndeliveredAt(assigned.minusSeconds(7200)); // earlier attempt, re-dispatched since
+        delivered.setId(UUID.randomUUID());
+        failed.setId(UUID.randomUUID());
+        stillOut.setId(UUID.randomUUID());
+        failedBeforeThisRun.setId(UUID.randomUUID());
+        var deliveredRow = da.apply(delivered.getId());
+        deliveredRow.setStatus(com.courier.modules.shipment.domain.DeliveryAssignmentStatus.DELIVERED);
+        when(deliveryAssignmentRepository.findByCompanyAndAssignedAtBetween(org.mockito.ArgumentMatchers.eq(COMPANY), any(), any()))
+                .thenReturn(List.of(deliveredRow, da.apply(failed.getId()), da.apply(stillOut.getId()),
+                        da.apply(failedBeforeThisRun.getId())));
+        when(shipmentRepository.findAllByCompanyIdAndIdIn(org.mockito.ArgumentMatchers.eq(COMPANY), any()))
+                .thenReturn(List.of(failed, stillOut, failedBeforeThisRun));
+
+        var run = service.listDrs(null, null, DELIVERY_BRANCH).get(0);
+
+        assertThat(run.shipmentCount()).isEqualTo(4);
+        assertThat(run.deliveredCount()).isEqualTo(1);
+        assertThat(run.failedCount()).isEqualTo(1);
+        assertThat(run.pendingCount()).isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("deliveryPersonCannotListEligibleDestinations")
+    void deliveryPersonCannotListEligibleDestinations() {
+        signedIn(Roles.DELIVERY_PERSON);
+        assertThatThrownBy(() -> service.findEligibleDestinationCities(DELIVERY_BRANCH))
+                .isInstanceOf(com.courier.shared.exception.ForbiddenException.class);
     }
 
     @Test

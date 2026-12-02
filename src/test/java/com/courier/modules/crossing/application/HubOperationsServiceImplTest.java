@@ -123,6 +123,21 @@ class HubOperationsServiceImplTest {
     // --- out-scan ---------------------------------------------------------
 
     @Test
+    @DisplayName("deliveryPersonCannotReadExceptions: list, get and dashboard are refused")
+    void deliveryPersonCannotReadExceptions() {
+        AuthenticatedUser dp = new AuthenticatedUser(CALLER, COMPANY, "dp@test.com", Set.of(Roles.DELIVERY_PERSON), "jti");
+        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(dp, null, dp.authorities()));
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.searchExceptions(null, PageRequest.of(0, 20)))
+                .isInstanceOf(com.courier.shared.exception.ForbiddenException.class);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.getException(UUID.randomUUID()))
+                .isInstanceOf(com.courier.shared.exception.ForbiddenException.class);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.dashboard(HUB))
+                .isInstanceOf(com.courier.shared.exception.ForbiddenException.class);
+        org.mockito.Mockito.verifyNoInteractions(exceptionRepository);
+    }
+
+    @Test
     @DisplayName("outScan rejects a tracking number that does not exist for this company")
     void outScanRejectsUnknownTrackingNumber() {
         Manifest manifest = manifest(UUID.randomUUID(), ManifestStatus.CREATED);

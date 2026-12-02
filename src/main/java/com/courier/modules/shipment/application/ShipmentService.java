@@ -411,6 +411,10 @@ public interface ShipmentService {
      *  never appears here — it is attached the old, branch-matching way instead. */
     List<String> findEligibleDestinationCities(UUID currentLocationId);
 
+    /** How many shipments on a manifest are in one of {@code statuses}. A plain count with no caller-role refusal, for
+     *  the response of an action the caller has already been allowed to do (dispatch). */
+    long countOnManifest(UUID manifestId, java.util.Set<com.courier.modules.shipment.domain.ShipmentStatus> statuses);
+
     /** Hub Dashboard's "Today's Inbound Shipments" — count of arrivals (final in-scan or
      *  a crossing hop) recorded at {@code branchId} within {@code [from, to)}. */
     long countArrivalsAt(UUID branchId, Instant from, Instant to);
@@ -643,10 +647,17 @@ public interface ShipmentService {
     /** One row per DRS number (delivery user + branch + day + number); rows from before DRS numbers existed
      *  (pre-V31, number null) still group by delivery user + delivery branch + calendar day. */
     record DrsSummary(UUID deliveryUserId, UUID deliveryBranchId, java.time.LocalDate runDate,
-                      String drsNumber, int shipmentCount, int deliveredCount, int pendingCount, UUID coLoaderId) {
+                      String drsNumber, int shipmentCount, int deliveredCount, int pendingCount, UUID coLoaderId,
+                      int failedCount) {
+        public DrsSummary(UUID deliveryUserId, UUID deliveryBranchId, java.time.LocalDate runDate,
+                          String drsNumber, int shipmentCount, int deliveredCount, int pendingCount, UUID coLoaderId) {
+            this(deliveryUserId, deliveryBranchId, runDate, drsNumber, shipmentCount, deliveredCount, pendingCount,
+                    coLoaderId, 0);
+        }
+
         public DrsSummary(UUID deliveryUserId, UUID deliveryBranchId, java.time.LocalDate runDate,
                           String drsNumber, int shipmentCount, int deliveredCount, int pendingCount) {
-            this(deliveryUserId, deliveryBranchId, runDate, drsNumber, shipmentCount, deliveredCount, pendingCount, null);
+            this(deliveryUserId, deliveryBranchId, runDate, drsNumber, shipmentCount, deliveredCount, pendingCount, null, 0);
         }
     }
 
