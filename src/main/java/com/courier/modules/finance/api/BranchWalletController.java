@@ -91,6 +91,8 @@ public class BranchWalletController {
                     + "is created on first access if the branch predates this module.")
     public ApiResponse<WalletResponse> get(
             @org.springframework.web.bind.annotation.RequestParam(required = false) UUID branchId) {
+        // Guarded here, not in WalletService.getForBranch: booking and payment flows call that internally.
+        com.courier.shared.security.SecurityUtils.denyDeliveryPerson();
         return ApiResponse.success(mapper.toResponse(service.getForBranch(branchId)));
     }
 

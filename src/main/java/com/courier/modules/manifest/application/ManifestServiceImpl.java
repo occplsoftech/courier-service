@@ -1,5 +1,6 @@
 package com.courier.modules.manifest.application;
 
+import static com.courier.shared.security.SecurityUtils.denyDeliveryPerson;
 import com.courier.modules.communication.application.CommunicationConfigJson;
 import com.courier.modules.communication.application.CommunicationSettingService;
 import com.courier.modules.communication.application.provider.ProviderSendException;
@@ -191,6 +192,7 @@ public class ManifestServiceImpl implements ManifestService {
     @Transactional(readOnly = true)
     @PreAuthorize("hasAuthority('MANIFEST_READ')")
     public Page<Manifest> search(ManifestCriteria criteria, Pageable pageable) {
+        denyDeliveryPerson();
         return manifestRepository.findAll(ManifestSpecifications.matching(criteria).and(ownBranchScope()), pageable);
     }
 
@@ -224,6 +226,7 @@ public class ManifestServiceImpl implements ManifestService {
     @Transactional(readOnly = true)
     @PreAuthorize(READERS)
     public ManifestSummaryStats summaryStats(ManifestCriteria criteria) {
+        denyDeliveryPerson();
         List<Manifest> matches = manifestRepository.findAll(ManifestSpecifications.matching(criteria));
         List<UUID> ids = matches.stream().map(Manifest::getId).toList();
         ManifestShipmentAggregate aggregate = ManifestShipmentAggregate.of(shipmentService.findByManifestIds(ids));

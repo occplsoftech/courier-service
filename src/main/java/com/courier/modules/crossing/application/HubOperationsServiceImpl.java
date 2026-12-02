@@ -1,5 +1,6 @@
 package com.courier.modules.crossing.application;
 
+import static com.courier.shared.security.SecurityUtils.denyDeliveryPerson;
 import com.courier.modules.crossing.domain.HubOutScan;
 import com.courier.modules.crossing.domain.HubOutScanRepository;
 import com.courier.modules.crossing.domain.ShipmentException;
@@ -204,6 +205,7 @@ public class HubOperationsServiceImpl implements HubOperationsService {
     @Transactional(readOnly = true)
     @PreAuthorize("hasAuthority('HUB_EXCEPTION_MANAGE') or hasAuthority('HUB_READ')")
     public ShipmentException getException(UUID id) {
+        denyDeliveryPerson();
         UUID companyId = requireCompany();
         return exceptionRepository.findByIdWithinCompany(id, companyId)
                 .orElseThrow(() -> new ResourceNotFoundException(EXCEPTION_ENTITY, id));
@@ -213,6 +215,7 @@ public class HubOperationsServiceImpl implements HubOperationsService {
     @Transactional(readOnly = true)
     @PreAuthorize("hasAuthority('HUB_EXCEPTION_MANAGE') or hasAuthority('HUB_READ')")
     public Page<ShipmentException> searchExceptions(ShipmentExceptionCriteria criteria, Pageable pageable) {
+        denyDeliveryPerson();
         UUID companyId = requireCompany();
         ShipmentExceptionCriteria safe =
                 (criteria == null ? ShipmentExceptionCriteria.none() : criteria).scopedTo(companyId);
@@ -223,6 +226,7 @@ public class HubOperationsServiceImpl implements HubOperationsService {
     @Transactional(readOnly = true)
     @PreAuthorize("hasAuthority('HUB_READ')")
     public HubDashboardStats dashboard(UUID hubBranchId) {
+        denyDeliveryPerson();
         UUID companyId = requireCompany();
         LocalDate today = LocalDate.now(ZoneOffset.UTC);
         Instant from = today.atStartOfDay(ZoneOffset.UTC).toInstant();

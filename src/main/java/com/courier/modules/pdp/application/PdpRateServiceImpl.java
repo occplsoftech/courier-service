@@ -1,5 +1,6 @@
 package com.courier.modules.pdp.application;
 
+import static com.courier.shared.security.SecurityUtils.denyDeliveryPerson;
 import com.courier.modules.company.application.BranchService;
 import com.courier.modules.company.application.UserService;
 import com.courier.modules.company.domain.Branch;
@@ -87,6 +88,7 @@ public class PdpRateServiceImpl implements PdpRateService {
     @Transactional(readOnly = true)
     @PreAuthorize(READ)
     public PdpRateView get(UUID id) {
+        denyDeliveryPerson();
         UUID companyId = requireCompany();
         PdpRateCard card = load(id, companyId);
         UUID own = ownPartnerScope();
@@ -100,6 +102,7 @@ public class PdpRateServiceImpl implements PdpRateService {
     @Transactional(readOnly = true)
     @PreAuthorize(READ)
     public List<PdpRateView> search(UUID branchId, PdpRateType rateType) {
+        denyDeliveryPerson();
         UUID companyId = requireCompany();
         UUID own = ownPartnerScope();
         return rates.search(companyId, own != null ? own : branchId, rateType).stream()

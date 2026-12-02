@@ -1,5 +1,6 @@
 package com.courier.modules.company.application;
 
+import static com.courier.shared.security.SecurityUtils.denyDeliveryPerson;
 import com.courier.modules.auth.application.PasswordPolicy;
 import com.courier.modules.company.application.command.CreateUserCommand;
 import com.courier.modules.company.application.command.UpdateUserCommand;
@@ -336,6 +337,7 @@ public class UserServiceImpl implements UserService {
     @Transactional(readOnly = true)
     @PreAuthorize(READERS)
     public java.util.Map<UUID, Integer> roleCounts(java.util.Collection<UUID> userIds) {
+        denyDeliveryPerson();
         if (userIds == null || userIds.isEmpty()) {
             return Map.of();
         }
@@ -367,6 +369,7 @@ public class UserServiceImpl implements UserService {
     @Transactional(readOnly = true)
     @PreAuthorize(READERS)
     public Page<User> search(UserCriteria criteria, Pageable pageable) {
+        denyDeliveryPerson();
         UserCriteria safe = criteria == null ? UserCriteria.none() : criteria;
         AuthenticatedUser caller = SecurityUtils.requireCurrentUser();
 

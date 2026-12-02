@@ -1,5 +1,6 @@
 package com.courier.modules.finance.application;
 
+import static com.courier.shared.security.SecurityUtils.denyDeliveryPerson;
 import com.courier.modules.finance.application.command.CustomerRechargeOrderCommand;
 import com.courier.modules.finance.application.command.CustomerBookingDebitCommand;
 import com.courier.modules.finance.application.command.CustomerBookingRefundCommand;
@@ -222,6 +223,7 @@ public class WalletServiceImpl implements WalletService {
     @Transactional
     @PreAuthorize(AUTHENTICATED)
     public WalletSummary summarise(UUID branchId) {
+        denyDeliveryPerson();
         UUID companyId = requireCompany();
         UUID resolved = resolveBranchForRead(branchId, companyId);
         return summariseResolved(resolved, companyId);
@@ -231,6 +233,7 @@ public class WalletServiceImpl implements WalletService {
     @Transactional
     @PreAuthorize(FINANCE_READERS)
     public List<WalletSummary> companySummary() {
+        denyDeliveryPerson();
         UUID companyId = requireCompany();
         return branchDirectory.listBranches(companyId).stream()
                 .map(b -> summariseResolved(b.branchId(), companyId))
@@ -283,6 +286,7 @@ public class WalletServiceImpl implements WalletService {
     public Page<WalletTransaction> searchTransactions(UUID branchId,
                                                       WalletTransactionCriteria criteria,
                                                       Pageable pageable) {
+        denyDeliveryPerson();
         UUID companyId = requireCompany();
         UUID resolved = resolveBranchForRead(branchId, companyId);
         Wallet wallet = getOrCreateForBranch(resolved);
@@ -308,6 +312,7 @@ public class WalletServiceImpl implements WalletService {
     public Page<RechargeOrder> searchRechargeAttempts(UUID branchId, PaymentStatus status, RechargeMode mode,
                                                       java.time.LocalDate fromDate, java.time.LocalDate toDate,
                                                       String search, Pageable pageable) {
+        denyDeliveryPerson();
         UUID companyId = requireCompany();
         AuthenticatedUser caller = SecurityUtils.requireCurrentUser();
         boolean companyWide = isAdmin(caller) || caller.hasRole(

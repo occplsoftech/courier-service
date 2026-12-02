@@ -1,5 +1,6 @@
 package com.courier.modules.pickup.application;
 
+import static com.courier.shared.security.SecurityUtils.denyDeliveryPerson;
 import com.courier.modules.company.application.BranchPincodeMappingService;
 import com.courier.modules.company.application.BranchService;
 import com.courier.modules.districtfreight.domain.PincodeCoverageLookupPort;
@@ -146,6 +147,7 @@ public class PickupServiceImpl implements PickupService {
     @Transactional(readOnly = true)
     @PreAuthorize(READ)
     public Page<PickupRequest> search(PickupStatus status, UUID pdpBranchId, UUID bookingBranchId, String search, Pageable pageable) {
+        denyDeliveryPerson();
         Scope own = scope();
         String term = search == null || search.isBlank() ? null : search.trim();
         return pickups.search(requireCompany(), status, own.pdp() != null ? own.pdp() : pdpBranchId,
@@ -156,6 +158,7 @@ public class PickupServiceImpl implements PickupService {
     @Transactional(readOnly = true)
     @PreAuthorize(READ)
     public Map<PickupStatus, Long> stats(UUID bookingBranchId) {
+        denyDeliveryPerson();
         Map<PickupStatus, Long> out = new EnumMap<>(PickupStatus.class);
         for (PickupStatus s : PickupStatus.values()) {
             out.put(s, 0L);

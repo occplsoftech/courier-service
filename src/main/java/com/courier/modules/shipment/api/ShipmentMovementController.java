@@ -108,11 +108,10 @@ public class ShipmentMovementController {
         // IN_SCAN, in this same call (see ManifestServiceImpl.dispatch/
         // ShipmentServiceImpl.markPickedUpForDirectDelivery — no delivery branch exists to
         // receive them later), so both statuses count as "dispatched" here.
-        ShipmentCriteria dispatchedOnThisManifest = new ShipmentCriteria(
-                Set.of(ShipmentStatus.DISPATCHED, ShipmentStatus.IN_SCAN), null, null, null, null, manifest.getId(),
-                null, null, null, null, null, null, null, null);
-        int dispatchedCount = (int) shipmentService.search(dispatchedOnThisManifest, Pageable.unpaged())
-                .getTotalElements();
+        // Counted directly, not through search(): search refuses DELIVERY_PERSON, and a user holding an office role
+        // as well would get a 403 for a dispatch that has already committed.
+        int dispatchedCount = (int) shipmentService.countOnManifest(manifest.getId(),
+                Set.of(ShipmentStatus.DISPATCHED, ShipmentStatus.IN_SCAN));
         return ApiResponse.success(new DispatchManifestResponse(
                 manifest.getId(), manifest.getManifestNumber(), manifest.getStatus(),
                 manifest.getVehicleId(), manifest.getDriverUserId(), manifest.getDispatchedAt(),

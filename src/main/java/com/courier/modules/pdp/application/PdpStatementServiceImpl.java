@@ -1,5 +1,6 @@
 package com.courier.modules.pdp.application;
 
+import static com.courier.shared.security.SecurityUtils.denyDeliveryPerson;
 import com.courier.modules.company.application.BranchService;
 import com.courier.modules.company.application.UserService;
 import com.courier.modules.company.domain.Branch;
@@ -98,6 +99,7 @@ public class PdpStatementServiceImpl implements PdpStatementService {
     @Transactional(readOnly = true)
     @PreAuthorize(READ)
     public Page<PdpStatement> search(UUID branchId, PdpStatementStatus status, Pageable pageable) {
+        denyDeliveryPerson();
         UUID own = ownPartnerScope();
         Page<PdpStatement> page = statements.search(requireCompany(), own != null ? own : branchId, status, pageable);
         // A partner only sees statements the company has approved, never a draft in progress.
@@ -110,6 +112,7 @@ public class PdpStatementServiceImpl implements PdpStatementService {
     @Transactional(readOnly = true)
     @PreAuthorize(READ)
     public StatementView get(UUID id) {
+        denyDeliveryPerson();
         UUID companyId = requireCompany();
         PdpStatement s = load(id, companyId);
         UUID own = ownPartnerScope();

@@ -1,5 +1,6 @@
 package com.courier.modules.pdp.application;
 
+import static com.courier.shared.security.SecurityUtils.denyDeliveryPerson;
 import com.courier.modules.company.application.UserService;
 import com.courier.modules.districtfreight.domain.PincodeCoverageLookupPort;
 import com.courier.modules.districtfreight.domain.PincodeCoverageLookupPort.CoverageRef;
@@ -96,6 +97,7 @@ public class PdpEarningServiceImpl implements PdpEarningService {
     @PreAuthorize("isAuthenticated()")
     public Page<PdpEarning> search(UUID branchId, PdpEarningType type, PdpEarningStatus status, LocalDate from,
                                    LocalDate to, Pageable pageable) {
+        denyDeliveryPerson();
         UUID own = ownPartnerScope();
         return earnings.search(requireCompany(), own != null ? own : branchId, type, status, from, to, pageable);
     }

@@ -1,5 +1,6 @@
 package com.courier.shared.security;
 
+import com.courier.shared.exception.ForbiddenException;
 import com.courier.shared.exception.UnauthorizedException;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -44,5 +45,12 @@ public final class SecurityUtils {
 
     public static boolean isPlatformAdmin() {
         return getCurrentUser().map(AuthenticatedUser::isPlatformAdmin).orElse(false);
+    }
+
+    /** Branch- and company-wide reads are office work: a delivery person sees only their own runs and shipments. */
+    public static void denyDeliveryPerson() {
+        if (requireCurrentUser().hasRole(Roles.DELIVERY_PERSON)) {
+            throw new ForbiddenException("Delivery people only see their own work.");
+        }
     }
 }

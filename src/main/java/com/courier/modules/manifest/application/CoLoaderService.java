@@ -1,5 +1,6 @@
 package com.courier.modules.manifest.application;
 
+import static com.courier.shared.security.SecurityUtils.denyDeliveryPerson;
 import com.courier.modules.manifest.domain.CoLoader;
 import com.courier.modules.manifest.domain.CoLoaderRepository;
 import com.courier.shared.company.CompanyContext;
@@ -25,6 +26,7 @@ public class CoLoaderService {
     @Transactional(readOnly = true)
     @PreAuthorize("isAuthenticated()")
     public List<CoLoader> list(boolean includeInactive) {
+        denyDeliveryPerson();
         return repository.list(CompanyContext.requireCompanyId(), includeInactive);
     }
 
