@@ -156,7 +156,13 @@ public class ShipmentMapper {
                 s.getForwardState() == null ? null : new ShipmentResponse.ForwardInfo(s.getForwardProvider(), s.getForwardService(),
                         s.getForwardState(), s.getForwardAwb(), s.getForwardLabelUrl(), s.getForwardCost(), s.getForwardedAt(), s.getForwardNote()),
                 undelivered(s), s.getCodAmount(), s.getCodCollectedAt(), rto(s), s.isReturnPickup(), s.getForwarderNumber(), s.getUcode(),
-                podOverride(pod));
+                podOverride(pod), installation(s));
+    }
+
+    private static ShipmentResponse.InstallationInfo installation(Shipment s) {
+        return !s.isInstallationRequired() ? null : new ShipmentResponse.InstallationInfo(
+                s.getInstallationStatus() == null ? null : s.getInstallationStatus().name(), s.getInstallationCharge(),
+                s.getInstallationRecordedAt());
     }
 
     /** The office's POD override on this delivery, or null when none was used. */

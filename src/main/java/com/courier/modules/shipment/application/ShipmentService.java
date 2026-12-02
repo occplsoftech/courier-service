@@ -537,6 +537,13 @@ public interface ShipmentService {
     Shipment deliver(UUID shipmentId, DeliverCommand command);
 
     /**
+     * Records whether the installation the customer asked for was done (V212): once, on a DELIVERED shipment that needs it, by its
+     * delivery person or office staff. Installed: the Charges Master's Installation Charges (the customer's own rate, else the
+     * company's) plus GST is added to the shipment's charges, and a portal booking paid from the wallet is debited it.
+     */
+    Shipment recordInstallation(UUID shipmentId, boolean installed);
+
+    /**
      * For a delivery person, throws {@code ResourceNotFoundException} unless the shipment is assigned to them (its
      * {@code DeliveryAssignment.deliveryUserId} is the caller). Does nothing for any other caller. Used by the POD
      * module before it runs a verification.
@@ -677,7 +684,16 @@ public interface ShipmentService {
     record DeliverCommand(String receiverName, String remarks, String otp, String signatureUrl,
                           String photoUrl, String receiverRelation, com.courier.modules.shipment.domain.DeliveryProof proof,
                           java.time.LocalDate deliveredOn,
-                          com.courier.modules.shipment.domain.PodOverrideReason overrideReason, String overrideNote) {
+                          com.courier.modules.shipment.domain.PodOverrideReason overrideReason, String overrideNote,
+                          /** Installation done (true) or not (false), for a shipment that needs it; null = not recorded now. */
+                          Boolean installed) {
+
+        public DeliverCommand(String receiverName, String remarks, String otp, String signatureUrl,
+                              String photoUrl, String receiverRelation, com.courier.modules.shipment.domain.DeliveryProof proof,
+                              java.time.LocalDate deliveredOn,
+                              com.courier.modules.shipment.domain.PodOverrideReason overrideReason, String overrideNote) {
+            this(receiverName, remarks, otp, signatureUrl, photoUrl, receiverRelation, proof, deliveredOn, overrideReason, overrideNote, null);
+        }
 
         public DeliverCommand(String receiverName, String remarks, String otp, String signatureUrl, String photoUrl) {
             this(receiverName, remarks, otp, signatureUrl, photoUrl, null, null, null);

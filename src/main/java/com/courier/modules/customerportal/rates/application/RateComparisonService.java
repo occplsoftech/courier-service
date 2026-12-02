@@ -143,6 +143,10 @@ public class RateComparisonService {
             // A return pickup is collected by our own network only (outside couriers come later).
             allowed = Set.of(OCCPL_NETWORK);
         }
+        if (c.installationRequired()) {
+            // Installation is done by our own delivery people: outside couriers cannot offer it.
+            allowed = allowed.contains(OCCPL_NETWORK) ? Set.of(OCCPL_NETWORK) : Set.of();
+        }
         BigDecimal volumetric = request.lengthCm().multiply(request.breadthCm()).multiply(request.heightCm())
                 .multiply(BigDecimal.valueOf(request.packageCount()))
                 .divide(BigDecimal.valueOf(properties.getVolumetricDivisor()), 3, RoundingMode.HALF_UP);
@@ -453,6 +457,9 @@ public class RateComparisonService {
         if (c.orderId() != null) {
             m.put("orderId", c.orderId().toString());
         }
+        if (c.installationRequired()) {
+            m.put("installationRequired", true);
+        }
         return m;
     }
 
@@ -550,7 +557,13 @@ public class RateComparisonService {
     }
 
     /** {@code returnOf}: the customer's delivered booking this return pickup brings back (Phase 12.1 B); null for a normal booking. */
-    public record CompareCommand(PartyInput pickup, PartyInput delivery, PackageInput pkg, UUID returnOf, UUID orderId) {
+    public record CompareCommand(PartyInput pickup, PartyInput delivery, PackageInput pkg, UUID returnOf, UUID orderId,
+                                 /** The customer asks for installation at delivery (V212): only OCCPL Network does it. */
+                                 boolean installationRequired) {
+
+        public CompareCommand(PartyInput pickup, PartyInput delivery, PackageInput pkg, UUID returnOf, UUID orderId) {
+            this(pickup, delivery, pkg, returnOf, orderId, false);
+        }
 
         public CompareCommand(PartyInput pickup, PartyInput delivery, PackageInput pkg) {
             this(pickup, delivery, pkg, null, null);

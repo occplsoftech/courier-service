@@ -43,7 +43,8 @@ public class CustomerPortalRatesController {
                     + "stored as a quote valid for `app.customer-portal.quote-validity` (30 minutes by default).")
     public ApiResponse<QuoteView> compare(@Valid @RequestBody CompareRequest request) {
         return ApiResponse.success(service.compare(new CompareCommand(request.pickup().toInput(),
-                request.delivery().toInput(), request.pkg().toInput(), request.returnOfBookingId(), request.orderId())));
+                request.delivery().toInput(), request.pkg().toInput(), request.returnOfBookingId(), request.orderId(),
+                Boolean.TRUE.equals(request.installationRequired()))));
     }
 
     @PostMapping("/rates/estimate")
@@ -117,6 +118,8 @@ public class CustomerPortalRatesController {
                                  /** A return pickup of this delivered booking (OCCPL Network, prepaid); omit for a normal booking. */
                                  UUID returnOfBookingId,
                                  /** The inbox order this booking is for (13.3): marked booked when the booking succeeds. */
-                                 UUID orderId) {
+                                 UUID orderId,
+                                 /** Installation at delivery (V212): only OCCPL Network is offered; charged at delivery if installed. */
+                                 Boolean installationRequired) {
     }
 }

@@ -201,13 +201,30 @@ public class ShipmentMovementController {
         Shipment delivered = shipmentService.deliver(request.shipmentId(),
                 new ShipmentService.DeliverCommand(request.receiverName(), request.remarks(),
                         request.otp(), request.signatureUrl(), request.photoUrl(), request.receiverRelation(),
-                        request.proofType(), request.deliveredOn(), request.overrideReason(), request.overrideNote()));
+                        request.proofType(), request.deliveredOn(), request.overrideReason(), request.overrideNote(),
+                        request.installed()));
         return ApiResponse.success(
                 shipmentMapper.toResponse(delivered, shipmentService.getItems(delivered.getId()),
                         shipmentService.getDeliveryAssignment(delivered.getId()),
                         shipmentService.getAssets(delivered.getId()),
                         shipmentService.getEwayBill(delivered.getId()).orElse(null)),
                 "Shipment delivered");
+    }
+
+    public record InstallationRequest(@jakarta.validation.constraints.NotNull Boolean installed) {
+    }
+
+    @PostMapping("/{shipmentId}/installation")
+    @Operation(summary = "Record the installation of a delivered shipment",
+            description = "For a shipment the customer booked with installation, once delivered: `installed` true adds the Charges "
+                    + "Master's Installation Charges (plus GST) to the shipment, and debits a wallet-paid portal booking; false records "
+                    + "it as not installed. Once only. The shipment's own delivery person or office staff.")
+    public ApiResponse<ShipmentResponse> recordInstallation(@PathVariable UUID shipmentId, @Valid @RequestBody InstallationRequest request) {
+        Shipment s = shipmentService.recordInstallation(shipmentId, request.installed());
+        return ApiResponse.success(
+                shipmentMapper.toResponse(s, shipmentService.getItems(s.getId()), shipmentService.getDeliveryAssignment(s.getId()),
+                        shipmentService.getAssets(s.getId()), shipmentService.getEwayBill(s.getId()).orElse(null)),
+                "Installation recorded");
     }
 
     public record UndeliveredRequest(@jakarta.validation.constraints.NotNull com.courier.modules.shipment.domain.UndeliveredReason reason,

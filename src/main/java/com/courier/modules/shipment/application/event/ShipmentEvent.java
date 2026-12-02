@@ -238,6 +238,14 @@ public sealed interface ShipmentEvent {
     }
 
     /**
+     * The delivery person recorded the installation as done and it was charged: {@code amount} is the charge with GST, already on the
+     * shipment's charges. A portal booking paid from the wallet is debited it (V212).
+     */
+    record InstallationCharged(UUID shipmentId, UUID companyId, String shipmentNumber, java.math.BigDecimal amount,
+                               Instant occurredAt) implements ShipmentEvent {
+    }
+
+    /**
      * A shipment delivered by a Pickup-Delivery Partner is DELIVERED with its POD approved — the
      * moment the partner's delivery rate card applies. Published instead of the branch
      * delivery-commission events (a partner is paid from its rate card, not the branch commission

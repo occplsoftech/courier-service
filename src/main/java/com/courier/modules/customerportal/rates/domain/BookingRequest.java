@@ -23,7 +23,17 @@ public record BookingRequest(UUID companyId,
                              BigDecimal chargeableWeightKg,
                              String pickupLocation,
                              /** The delivered booking this return pickup brings back (Phase 12.1 B); null for a normal booking. */
-                             UUID returnOf) {
+                             UUID returnOf,
+                             /** The customer asked for installation at delivery (V212). */
+                             boolean installationRequired) {
+
+    /** Without installation. */
+    public BookingRequest(UUID companyId, UUID customerId, String reference, String serviceCode, RateRequest rate, Party pickup,
+                          Party delivery, String contents, BigDecimal customerTotal, List<ChargeLine> charges,
+                          BigDecimal chargeableWeightKg, String pickupLocation, UUID returnOf) {
+        this(companyId, customerId, reference, serviceCode, rate, pickup, delivery, contents, customerTotal, charges, chargeableWeightKg,
+                pickupLocation, returnOf, false);
+    }
 
     /** Not a return pickup. */
     public BookingRequest(UUID companyId, UUID customerId, String reference, String serviceCode, RateRequest rate, Party pickup,

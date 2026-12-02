@@ -37,10 +37,13 @@ public final class CustomerRateDtos {
             @DecimalMin("0") @DecimalMax("100") BigDecimal fovPercent,
             LocalDate effectiveFrom,
             LocalDate effectiveTo,
-            @NotNull @Valid List<SlabRequest> slabs,
+            @Valid List<SlabRequest> slabs,
             @PositiveOrZero Long version,
             @DecimalMin("0") BigDecimal minFreight,
-            com.courier.modules.customerpricing.domain.SlabMode slabMode) {
+            com.courier.modules.customerpricing.domain.SlabMode slabMode,
+            @io.swagger.v3.oas.annotations.media.Schema(description = "Freight per package: when set (> 0), freight = packages x this "
+                    + "rate instead of the weight slabs (which may then be empty). Blank or 0 = price by weight.")
+            @DecimalMin("0") BigDecimal ratePerPackage) {
     }
 
     public record SlabResponse(UUID id, BigDecimal minWeight, BigDecimal maxWeight, BigDecimal ratePerKg, boolean fixedRate) {
@@ -53,7 +56,7 @@ public final class CustomerRateDtos {
             LocalDate effectiveFrom, LocalDate effectiveTo, ZoneStatus status,
             UUID serviceTypeId, String serviceTypeCode, String serviceTypeName,
             List<SlabResponse> slabs, Instant createdDate, Instant updatedDate, Long version,
-            BigDecimal minFreight, com.courier.modules.customerpricing.domain.SlabMode slabMode) {
+            BigDecimal minFreight, com.courier.modules.customerpricing.domain.SlabMode slabMode, BigDecimal ratePerPackage) {
     }
 
     public record CalculateRequest(
@@ -64,13 +67,16 @@ public final class CustomerRateDtos {
             @DecimalMin("0") BigDecimal declaredValue,
             boolean odaApplicable,
             LocalDate bookingDate,
-            UUID serviceTypeId) {
+            UUID serviceTypeId,
+            @io.swagger.v3.oas.annotations.media.Schema(description = "Number of packages (a per-package card); default 1")
+            @jakarta.validation.constraints.Min(1) Integer packages) {
     }
 
     public record CalculateResponse(
             UUID zoneId, String zoneName, BigDecimal actualWeight, BigDecimal chargeableWeight,
             BigDecimal ratePerKg, BigDecimal freight, BigDecimal docketCharge, BigDecimal mathadiCharge,
             BigDecimal packCharge, BigDecimal odaCharge, BigDecimal fuelSurcharge, BigDecimal fovCharge,
-            BigDecimal total, boolean fixedRate, boolean tiered, boolean minFreightApplied) {
+            BigDecimal total, boolean fixedRate, boolean tiered, boolean minFreightApplied,
+            BigDecimal ratePerPackage, Integer packages) {
     }
 }

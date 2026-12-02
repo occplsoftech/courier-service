@@ -20,6 +20,9 @@ public record DeliverRequest(
                 + "closed without a POD photo. Required then; a delivery person may never send it.")
         com.courier.modules.shipment.domain.PodOverrideReason overrideReason,
         @io.swagger.v3.oas.annotations.media.Schema(description = "Required when overrideReason is OTHER")
-        @Size(max = 255) String overrideNote
+        @Size(max = 255) String overrideNote,
+        @io.swagger.v3.oas.annotations.media.Schema(description = "For a shipment booked with installation: true = installed (the "
+                + "Installation Charges are added), false = not installed. Omit to record it later (POST /shipments/{id}/installation).")
+        Boolean installed
 ) {
 }

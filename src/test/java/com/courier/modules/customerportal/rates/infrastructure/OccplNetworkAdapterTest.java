@@ -101,6 +101,21 @@ class OccplNetworkAdapterTest {
     }
 
     @Test
+    @DisplayName("the parcel's package count goes to the rate card, so a per-package card prices packages x rate")
+    void packageCountReachesTheRateCard() {
+        served();
+        when(zoneRates.calculateEach(any())).thenReturn(List.of(new ZoneRateService.ServiceQuote(null, null, null, quote("588.00"))));
+        when(tariff.quoteOptions(any(), org.mockito.ArgumentMatchers.eq(false))).thenReturn(List.of());
+
+        RateRequest r = request();
+        adapter.getRates(r);
+
+        var cap = org.mockito.ArgumentCaptor.forClass(ZoneRateService.QuoteCommand.class);
+        org.mockito.Mockito.verify(zoneRates).calculateEach(cap.capture());
+        assertThat(cap.getValue().packages()).isEqualTo(r.packageCount());
+    }
+
+    @Test
     @DisplayName("a card with a minimum chargeable weight above 1 kg carries a note saying so, whatever the parcel weighs")
     void minimumChargeableWeightNote() {
         served();
@@ -475,7 +490,16 @@ class OccplNetworkAdapterTest {
         assertThat(cmd.getValue().gst()).isEqualByComparingTo("45");
         assertThat(cmd.getValue().total()).isEqualByComparingTo("295");
         assertThat(cmd.getValue().paymentKind()).isEqualTo("PAID");
+        assertThat(cmd.getValue().installationRequired()).isFalse();
         org.mockito.Mockito.verify(pickups).attachPortalShipment(pickup.getId(), shipment.getId(), "PUN-000001", branch.getId());
+
+        // a booking with installation issues a shipment that needs it
+        var b = booking();
+        adapter.book(new com.courier.modules.customerportal.rates.domain.BookingRequest(b.companyId(), b.customerId(), b.reference(),
+                b.serviceCode(), b.rate(), b.pickup(), b.delivery(), b.contents(), b.customerTotal(), b.charges(), b.chargeableWeightKg(),
+                null, null, true));
+        org.mockito.Mockito.verify(shipmentService, org.mockito.Mockito.times(2)).createFromPortalBooking(cmd.capture());
+        assertThat(cmd.getValue().installationRequired()).isTrue();
     }
 
     @Test

@@ -257,6 +257,23 @@ public class Shipment extends CompanyOwnedEntity {
     @Column(name = "remarks", length = 500)
     private String remarks;
 
+    /** The customer asked for installation when booking in the portal (V212). */
+    @Column(name = "installation_required", nullable = false)
+    @Builder.Default
+    private boolean installationRequired = false;
+
+    /** What the delivery person recorded: INSTALLED or NOT_INSTALLED; null until recorded (V212). */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "installation_status", length = 20)
+    private InstallationStatus installationStatus;
+
+    /** The installation charge before GST, from the Charges Master, when installed (V212). */
+    @Column(name = "installation_charge", precision = 19, scale = 4)
+    private BigDecimal installationCharge;
+
+    @Column(name = "installation_recorded_at")
+    private Instant installationRecordedAt;
+
     /** U Code typed at booking, printed on the Delivery Challan DLC 2 (V201). */
     @Column(name = "u_code", length = 50)
     private String ucode;

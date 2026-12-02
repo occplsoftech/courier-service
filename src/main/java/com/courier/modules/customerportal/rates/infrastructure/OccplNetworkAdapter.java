@@ -115,7 +115,8 @@ public class OccplNetworkAdapter implements CourierProviderAdapter {
             return unavailable("Cash on delivery is not available at " + r.deliveryPincode() + " on OCCPL network.");
         }
         List<ZoneRateService.ServiceQuote> cards = zoneRates.calculateEach(new QuoteCommand(r.customerId(), delivery.districtId(),
-                delivery.cityId(), r.actualWeightKg(), r.declaredValue(), delivery.odaApplicable(), LocalDate.now()));
+                delivery.cityId(), r.actualWeightKg(), r.declaredValue(), delivery.odaApplicable(), LocalDate.now(), null,
+                r.packageCount()));
         if (cards.isEmpty()) {
             // No zone / no active card / no slab for this weight: the customer has no contract price here.
             log.debug("No OCCPL network rate for customer {} to {}", r.customerId(), r.deliveryPincode());
@@ -373,7 +374,7 @@ public class OccplNetworkAdapter implements CourierProviderAdapter {
                 b.delivery().city() == null || b.delivery().city().isBlank() ? null : b.delivery().city(), kind, b.serviceCode(), b.contents(), b.rate().declaredValue(),
                 b.rate().packageCount(), b.rate().actualWeightKg(), b.chargeableWeightKg(), b.rate().lengthCm(), b.rate().breadthCm(), b.rate().heightCm(),
                 freight, fuel, handling, oda, insurance, gst, other, b.customerTotal(),
-                b.rate().cod() ? b.rate().collectAmount() : null, b.returnOf() != null);
+                b.rate().cod() ? b.rate().collectAmount() : null, b.returnOf() != null, b.installationRequired());
     }
 
     /**
