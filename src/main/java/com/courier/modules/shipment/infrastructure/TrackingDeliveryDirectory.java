@@ -45,18 +45,28 @@ public class TrackingDeliveryDirectory implements DeliveryActivityPort {
         if (userIds == null || userIds.isEmpty()) {
             return Map.of();
         }
-        Map<UUID, List<DeliveryAssignment>> byUser = assignmentRepository.findForUsersAssignedBetween(companyId, userIds,
-                        start(dayIst), start(dayIst.plusDays(1))).stream()
+        Instant from = start(dayIst);
+        Instant to = start(dayIst.plusDays(1));
+        Map<UUID, List<DeliveryAssignment>> open = assignmentRepository.findOpenForUsers(companyId, userIds).stream()
+                .collect(Collectors.groupingBy(DeliveryAssignment::getDeliveryUserId));
+        Map<UUID, Long> delivered = assignmentRepository.findDeliveredForUsersBetween(companyId, userIds, from, to).stream()
+                .collect(Collectors.groupingBy(DeliveryAssignment::getDeliveryUserId, Collectors.counting()));
+        Map<UUID, List<DeliveryAssignment>> assignedToday = assignmentRepository
+                .findForUsersAssignedBetween(companyId, userIds, from, to).stream()
                 .collect(Collectors.groupingBy(DeliveryAssignment::getDeliveryUserId));
         Map<UUID, DayCounts> counts = new HashMap<>();
-        byUser.forEach((userId, rows) -> {
-            int delivered = (int) rows.stream().filter(d -> d.getStatus() == DeliveryAssignmentStatus.DELIVERED).count();
-            String current = rows.stream()
-                    .filter(d -> d.getStatus() == DeliveryAssignmentStatus.ASSIGNED && d.getDrsNumber() != null)
-                    .max(Comparator.comparing(DeliveryAssignment::getAssignedAt))
-                    .map(DeliveryAssignment::getDrsNumber).orElse(null);
-            counts.put(userId, new DayCounts(current, delivered, rows.size() - delivered));
-        });
+        for (UUID userId : userIds) {
+            List<DeliveryAssignment> openRows = open.getOrDefault(userId, List.of());
+            long done = delivered.getOrDefault(userId, 0L);
+            // Newest run that still has an open parcel; else the newest run assigned today; else none.
+            String current = newestDrs(openRows);
+            if (current == null) {
+                current = newestDrs(assignedToday.getOrDefault(userId, List.of()));
+            }
+            if (!openRows.isEmpty() || done > 0 || current != null) {
+                counts.put(userId, new DayCounts(current, (int) done, openRows.size()));
+            }
+        }
         return counts;
     }
 
@@ -80,6 +90,12 @@ public class TrackingDeliveryDirectory implements DeliveryActivityPort {
                 .map(v -> new PodPoint(trackingNumbers.get(v.getShipmentId()), v.getCapturedAt(),
                         v.getLatitude(), v.getLongitude()))
                 .toList();
+    }
+
+    private static String newestDrs(List<DeliveryAssignment> rows) {
+        return rows.stream().filter(d -> d.getDrsNumber() != null)
+                .max(Comparator.comparing(DeliveryAssignment::getAssignedAt))
+                .map(DeliveryAssignment::getDrsNumber).orElse(null);
     }
 
     private static Instant start(LocalDate day) {

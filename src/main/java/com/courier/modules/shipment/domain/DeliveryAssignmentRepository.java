@@ -86,4 +86,18 @@ public interface DeliveryAssignmentRepository extends JpaRepository<DeliveryAssi
             + "and ((d.assignedAt >= :from and d.assignedAt < :to) or (d.deliveredAt >= :from and d.deliveredAt < :to))")
     List<DeliveryAssignment> findForUserTouchingBetween(@Param("companyId") UUID companyId, @Param("userId") UUID userId,
                                                        @Param("from") Instant from, @Param("to") Instant to);
+
+    /** Every still-open (ASSIGNED) assignment of these users, whatever day it went out. */
+    @Query("select d from DeliveryAssignment d where d.companyId = :companyId and d.deliveryUserId in :userIds "
+            + "and d.status = com.courier.modules.shipment.domain.DeliveryAssignmentStatus.ASSIGNED")
+    List<DeliveryAssignment> findOpenForUsers(@Param("companyId") UUID companyId,
+                                              @Param("userIds") Collection<UUID> userIds);
+
+    /** These users' deliveries closed in {@code [from, to)}. */
+    @Query("select d from DeliveryAssignment d where d.companyId = :companyId and d.deliveryUserId in :userIds "
+            + "and d.status = com.courier.modules.shipment.domain.DeliveryAssignmentStatus.DELIVERED "
+            + "and d.deliveredAt >= :from and d.deliveredAt < :to")
+    List<DeliveryAssignment> findDeliveredForUsersBetween(@Param("companyId") UUID companyId,
+                                                          @Param("userIds") Collection<UUID> userIds,
+                                                          @Param("from") Instant from, @Param("to") Instant to);
 }
