@@ -51,6 +51,12 @@ public interface ShipmentRepository extends JpaRepository<Shipment, UUID>,
     @Query("select s from Shipment s where s.id = :id and s.companyId = :companyId")
     Optional<Shipment> findByIdWithinCompany(@Param("id") UUID id, @Param("companyId") UUID companyId);
 
+    /** As {@link #findByIdWithinCompany}, taking a write lock on the row until the transaction ends — serialises
+     *  work that checks then inserts per shipment (proof photo dedupe and cap). */
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @Query("select s from Shipment s where s.id = :id and s.companyId = :companyId")
+    Optional<Shipment> findByIdWithinCompanyForUpdate(@Param("id") UUID id, @Param("companyId") UUID companyId);
+
     Optional<Shipment> findByCompanyIdAndTrackingNumber(UUID companyId, String trackingNumber);
 
     /** The shipment number is unique per company (uk_shipments_company_number). */

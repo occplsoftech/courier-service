@@ -3158,7 +3158,9 @@ public class ShipmentServiceImpl implements ShipmentService {
     public List<ShipmentAsset> addProofPhoto(UUID shipmentId, AddProofPhotoCommand command) {
         UUID companyId = requireCompany();
         requireOwnDeliveryIfDeliveryPerson(shipmentId, companyId);
-        Shipment shipment = loadOrThrow(shipmentId, companyId);
+        // Locked for the transaction: the dedupe check, the cap check and the insert run one at a time per shipment.
+        Shipment shipment = shipmentRepository.findByIdWithinCompanyForUpdate(shipmentId, companyId)
+                .orElseThrow(() -> new ResourceNotFoundException(ENTITY, shipmentId));
 
         if (shipment.getStatus() != ShipmentStatus.OUT_FOR_DELIVERY) {
             throw new BusinessRuleException("Proof photos can only be added while the shipment is out for delivery.");
@@ -3175,15 +3177,16 @@ public class ShipmentServiceImpl implements ShipmentService {
         DeliveryAssignment assignment = deliveryAssignmentRepository.findByShipmentIdWithinCompany(shipmentId, companyId)
                 .orElseThrow(() -> new BusinessRuleException("This shipment has no delivery assignment."));
         Instant dispatchedAt = currentDispatchAt(shipment, companyId, assignment);
-        List<ShipmentAsset> allProofs = shipmentAssetRepository.findAllByShipmentIdWithinCompany(shipmentId, companyId)
-                .stream().filter(ShipmentServiceImpl::isProofPhoto).toList();
-        // This attempt's proof photos (newest first): stored after the current dispatch, so a fresh attempt starts from zero.
-        List<ShipmentAsset> attempt = new ArrayList<>(allProofs.stream()
-                .filter(a -> inAttempt(a, dispatchedAt)).toList());
 
-        // Idempotent on (shipment, capturedAt) at millisecond precision: a retried upload is not stored or counted twice.
+        // This attempt's proof photos (newest first): stored after the current dispatch, so a fresh attempt starts from zero.
+        List<ShipmentAsset> attempt = new ArrayList<>(
+                shipmentAssetRepository.findAllByShipmentIdWithinCompany(shipmentId, companyId).stream()
+                        .filter(ShipmentServiceImpl::isProofPhoto)
+                        .filter(a -> inAttempt(a, dispatchedAt)).toList());
+
+        // Idempotent on (shipment, capturedAt) within this attempt, at millisecond precision: a retried upload is not stored or counted twice.
         Instant capturedMs = command.capturedAt().truncatedTo(java.time.temporal.ChronoUnit.MILLIS);
-        if (allProofs.stream().anyMatch(a -> a.getCapturedAt() != null
+        if (attempt.stream().anyMatch(a -> a.getCapturedAt() != null
                 && a.getCapturedAt().truncatedTo(java.time.temporal.ChronoUnit.MILLIS).equals(capturedMs))) {
             Collections.reverse(attempt);
             return attempt;

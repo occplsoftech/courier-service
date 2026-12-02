@@ -315,6 +315,7 @@ class ShipmentServiceImplTest {
     /** An OUT_FOR_DELIVERY shipment assigned to {@code deliveryUser}, ready for deliver(). */
     private com.courier.modules.shipment.domain.DeliveryAssignment outForDelivery(Shipment s, UUID deliveryUser) {
         when(shipmentRepository.findByIdWithinCompany(s.getId(), COMPANY)).thenReturn(Optional.of(s));
+        when(shipmentRepository.findByIdWithinCompanyForUpdate(s.getId(), COMPANY)).thenReturn(Optional.of(s));
         var a = com.courier.modules.shipment.domain.DeliveryAssignment.builder().shipmentId(s.getId())
                 .deliveryBranchId(DELIVERY_BRANCH).deliveryUserId(deliveryUser)
                 .assignedAt(java.time.Instant.now().minusSeconds(3600)).build();
@@ -2180,6 +2181,36 @@ class ShipmentServiceImplTest {
         assertThat(service.addProofPhoto(s.getId(), proofCmd())).hasSize(5);
         verify(shipmentAssetRepository, never()).save(any());
         verify(fileStoragePort, never()).upload(any());
+    }
+
+    @Test
+    @DisplayName("proofUploadLocksShipmentBeforeCheckingAndStoring")
+    void proofUploadLocksShipmentBeforeCheckingAndStoring() {
+        signedIn(Roles.DELIVERY_PERSON);
+        Shipment s = existingShipment(ShipmentStatus.OUT_FOR_DELIVERY);
+        outForDelivery(s, CALLER);
+        storageReturns();
+
+        service.addProofPhoto(s.getId(), proofCmd());
+
+        var order = org.mockito.Mockito.inOrder(shipmentRepository, shipmentAssetRepository, fileStoragePort);
+        order.verify(shipmentRepository).findByIdWithinCompanyForUpdate(s.getId(), COMPANY);
+        order.verify(shipmentAssetRepository).findAllByShipmentIdWithinCompany(s.getId(), COMPANY);
+        order.verify(fileStoragePort).upload(any());
+        order.verify(shipmentAssetRepository).save(any());
+    }
+
+    @Test
+    @DisplayName("duplicateCapturedAtFromEarlierAttemptStillStored: the dedupe is per attempt")
+    void duplicateCapturedAtFromEarlierAttemptStillStored() {
+        signedIn(Roles.DELIVERY_PERSON);
+        Shipment s = existingShipment(ShipmentStatus.OUT_FOR_DELIVERY);
+        var a = outForDelivery(s, CALLER);
+        assetsOnFile(s, proofAt(s, a.getAssignedAt().minusSeconds(60), java.time.Instant.parse("2026-12-02T05:00:00Z")));
+        storageReturns();
+
+        assertThat(service.addProofPhoto(s.getId(), proofCmd())).hasSize(1);
+        verify(shipmentAssetRepository).save(any());
     }
 
     @Test
