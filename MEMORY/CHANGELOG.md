@@ -8,6 +8,21 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-02 — Shipment Activity: every step of a shipment in one list
+
+- Owner: "store every shipment related activity against every shipment and manifest and delivery, every step"; shown on
+  the shipment page (Track opens it), staff only, old shipments included.
+- `GET /api/v1/shipments/{id}/activity` (`ShipmentActivityService`, staff: not CUSTOMER / DELIVERY_PERSON): read together,
+  oldest first, from where each step is already stored — status history (booking, manifest, dispatch, in-scan, DRS,
+  delivery, returns, with branch, manifest / DRS no., vehicle, user), the shipment's audit log (edits, payment-mode and
+  rate changes, documents, photos, POD files, forwarding failures, office POD override), hub out-scans, hub exceptions,
+  payments, wallet entries (by shipment number), e-way bill, POD checks, messages sent, follow-ups, tickets, SLA breaches,
+  pickup request, customer invoice. No new table, so every existing shipment has its activity. A source that fails is
+  logged and skipped.
+- Recorded better from now on: the DRS history line keeps the DRS number (and vehicle) — a re-assignment overwrites the
+  assignment row; the DRS audit keeps the DRS number; a shipment edit's audit lists what changed, old → new.
+- Web: Activity card on the shipment page (filter, newest / oldest first, CSV).
+
 ## 2026-12-02 — Release: the jar is built outside `docker build`
 
 - The Release's Publish image step failed three times: `docker build` ran `mvn package`, which downloads from Maven Central,

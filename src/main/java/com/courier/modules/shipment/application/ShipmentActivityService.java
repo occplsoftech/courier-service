@@ -1,0 +1,474 @@
+package com.courier.modules.shipment.application;
+
+import com.courier.modules.shipment.domain.Shipment;
+import com.courier.shared.company.CompanyContext;
+import com.courier.shared.domain.TimeOrderedUuid;
+import com.courier.shared.exception.BusinessRuleException;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.stereotype.Service;
+
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.function.Consumer;
+
+/**
+ * Everything that happened to one shipment, oldest first, for the Activity list on the shipment page (owner,
+ * 2026-12-02: "store every shipment related activity … every step related to that shipment").
+ *
+ * <p>Nothing is copied into a new table: every step is already stored where it happens, and this reads them together —
+ * the status history (booking, manifest, dispatch, in-scan, DRS, delivery, returns), the audit log of the shipment
+ * (edits, payment-mode and rate changes, documents, photos, POD files, forwarding), hub out-scans, hub exceptions,
+ * payments, wallet entries, the e-way bill, POD checks, messages sent, follow-ups, tickets, SLA breaches, the pickup
+ * request and the customer invoice. So shipments booked before this screen existed have their activity too.
+ *
+ * <p>Staff only: a customer or a delivery person never sees it (user names, charges and internal remarks).
+ */
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class ShipmentActivityService {
+
+    private static final String STAFF = "isAuthenticated() and !hasAnyRole('CUSTOMER', 'DELIVERY_PERSON')";
+
+    /** A user's name as people know it. */
+    private static String name(String alias) {
+        return "COALESCE(NULLIF(" + alias + ".display_name, ''), NULLIF(TRIM(CONCAT_WS(' ', " + alias + ".first_name, "
+                + alias + ".last_name)), ''), " + alias + ".email)";
+    }
+
+    /**
+     * One step. {@code kind}: BOOKING, MOVEMENT, DELIVERY, EDIT, PAYMENT, WALLET, DOCUMENT, EWAY_BILL, POD, MESSAGE,
+     * EXCEPTION, TICKET, FOLLOW_UP, BILLING, PICKUP, FORWARDING; {@code reference}: the manifest, DRS, invoice, ticket…
+     * number the step belongs to.
+     */
+    public record Activity(Instant at, String kind, String title, String details, String user, String branch,
+                           String reference, String vehicle) {
+    }
+
+    /** Audit actions whose step the status history already shows (the history line has the branch and manifest). */
+    private static final Set<String> SHOWN_BY_HISTORY = Set.of("SHIPMENT_BOOKED", "SHIPMENT_CANCELLED", "SHIPMENT_IN_SCANNED",
+            "SHIPMENT_DELIVERED", "SHIPMENT_RETURNED", "SHIPMENT_FORWARDED", "SHIPMENT_STATUS_OVERRIDDEN",
+            "SHIPMENT_DELIVERY_FAILED", "SHIPMENT_DELIVERY_CHOICE", "SHIPMENT_OUT_FOR_DELIVERY_ASSIGNED", "HUB_OUT_SCANNED",
+            "SHIPMENT_OUT_SCANNED");
+
+    /** History remarks that only repeat the step's title. */
+    private static final Set<String> GENERIC_REMARKS = Set.of("shipment booked", "added to manifest", "manifest dispatched",
+            "in scan", "drs", "drs (local delivery from the booking branch)");
+
+    private static final Map<String, String> STATUS_TITLES = Map.ofEntries(
+            Map.entry("BOOKED", "Booked"), Map.entry("READY_FOR_MANIFEST", "Ready for manifest"),
+            Map.entry("MANIFEST_CREATED", "Added to manifest"), Map.entry("DISPATCHED", "Dispatched"),
+            Map.entry("IN_TRANSIT", "In transit"), Map.entry("IN_SCAN", "Received (in-scan)"),
+            Map.entry("OUT_FOR_DELIVERY", "Out for delivery"), Map.entry("DELIVERED", "Delivered"),
+            Map.entry("UNDELIVERED", "Delivery attempt failed"), Map.entry("CANCELLED", "Cancelled"),
+            Map.entry("RETURNED", "Returned"), Map.entry("RTO", "Return to origin"), Map.entry("FORWARDED", "Forwarded"),
+            Map.entry("PICKED_UP", "Picked up"));
+
+    private static final Map<String, String> AUDIT_TITLES = Map.ofEntries(
+            Map.entry("SHIPMENT_UPDATED", "Edited"), Map.entry("SHIPMENT_DOCUMENT_UPLOADED", "Document added"),
+            Map.entry("SHIPMENT_IMAGE_UPLOADED", "Photo added"), Map.entry("SHIPMENT_POD_UPLOADED", "POD file uploaded"),
+            Map.entry("SHIPMENT_FORWARD_FAILED", "Forwarding failed"), Map.entry("SHIPMENT_BUS_CROSSING_SET", "Bus crossing set"),
+            Map.entry("SHIPMENT_DELIVERED_WITHOUT_POD", "Closed as delivered without POD (office)"),
+            Map.entry("CROSSING_CREATED", "Crossing added"), Map.entry("SHIPMENT_PAYMENT_RECEIVED", "Payment received"));
+
+    /** Audit detail keys as people read them; the rest (ids, the shipment's own number) are left out. */
+    private static final Map<String, String> DETAIL_LABELS = Map.ofEntries(
+            Map.entry("changes", ""), Map.entry("netAmount", "Net amount"), Map.entry("previousNetAmount", "was"),
+            Map.entry("ratePerKg", "Rate/kg"), Map.entry("paymentModeFrom", "Payment mode from"),
+            Map.entry("paymentModeTo", "to"), Map.entry("documentType", "Type"), Map.entry("fileName", "File"),
+            Map.entry("reason", "Reason"), Map.entry("note", "Note"), Map.entry("remarks", "Remarks"),
+            Map.entry("receiverName", "Receiver"), Map.entry("provider", "Provider"), Map.entry("providerCode", "Provider"),
+            Map.entry("error", "Error"), Map.entry("route", "Route"), Map.entry("kind", "Kind"));
+
+    private final ShipmentService shipmentService;
+    private final ObjectMapper objectMapper;
+
+    @PersistenceContext
+    private EntityManager em;
+
+    // Not one transaction: a source that fails (and marks a transaction rollback-only) must not fail the others.
+    @PreAuthorize(STAFF)
+    public List<Activity> activity(UUID shipmentId) {
+        Shipment shipment = shipmentService.getById(shipmentId); // company and branch scoping, 404
+        UUID companyId = CompanyContext.getCompanyId().orElseThrow(() -> new BusinessRuleException("No company is bound to this request."));
+        byte[] c = TimeOrderedUuid.toBytes(companyId), s = TimeOrderedUuid.toBytes(shipment.getId());
+        List<Activity> out = new ArrayList<>();
+        Map<String, String> riders = new LinkedHashMap<>();
+
+        safely("status history", () -> history(c, s, out));
+        safely("audit log", () -> audit(c, s, out, riders));
+        safely("hub out-scans", () -> rows("""
+                SELECT h.scanned_at, hb.branch_name, m.manifest_number, %s
+                FROM hub_out_scans h LEFT JOIN branches hb ON hb.id = h.hub_branch_id LEFT JOIN manifests m ON m.id = h.manifest_id
+                LEFT JOIN users u ON u.id = h.scanned_by
+                WHERE h.company_id = :c AND h.shipment_id = :s AND h.deleted = 0""".formatted(name("u")), c, s,
+                r -> out.add(new Activity(at(r[0]), "MOVEMENT", "Hub out-scan", null, str(r[3]), str(r[1]), str(r[2]), null))));
+        safely("hub exceptions", () -> rows("""
+                SELECT e.raised_at, e.exception_type, e.remarks, %s, hb.branch_name, e.resolved_at, e.resolution_remarks, %s
+                FROM shipment_exceptions e LEFT JOIN branches hb ON hb.id = e.hub_branch_id
+                LEFT JOIN users u ON u.id = e.raised_by LEFT JOIN users r ON r.id = e.resolved_by
+                WHERE e.company_id = :c AND e.shipment_id = :s AND e.deleted = 0""".formatted(name("u"), name("r")), c, s, r -> {
+            out.add(new Activity(at(r[0]), "EXCEPTION", "Exception raised: " + humanise(str(r[1])), str(r[2]), str(r[3]), str(r[4]), null, null));
+            if (r[5] != null) {
+                out.add(new Activity(at(r[5]), "EXCEPTION", "Exception resolved", str(r[6]), str(r[7]), str(r[4]), null, null));
+            }
+        }));
+        safely("payments", () -> rows("""
+                SELECT p.created_at, p.method, p.status, p.amount, p.paid_amount, p.paid_at, p.reference, p.gateway_payment_id, %s
+                FROM shipment_payments p LEFT JOIN users u ON u.id = p.created_by
+                WHERE p.company_id = :c AND p.shipment_id = :s AND p.deleted = 0""".formatted(name("u")), c, s, r -> {
+            String method = humanise(str(r[1]));
+            if (r[5] != null) {
+                out.add(new Activity(at(r[5]), "PAYMENT", "Payment received " + rupees(r[4] != null ? r[4] : r[3]),
+                        join(" · ", method, ref(str(r[6]), str(r[7]))), str(r[8]), null, null, null));
+            } else {
+                out.add(new Activity(at(r[0]), "PAYMENT", "Payment requested " + rupees(r[3]),
+                        join(" · ", method, humanise(str(r[2]))), str(r[8]), null, null, null));
+            }
+        }));
+        safely("wallet", () -> rows("""
+                SELECT t.created_at, t.transaction_type, t.sub_transaction_type, t.amount, t.balance_after, t.remarks, w.wallet_number, %s
+                FROM wallet_transactions t JOIN wallets w ON w.id = t.wallet_id LEFT JOIN users u ON u.id = t.created_by
+                WHERE t.company_id = :c AND t.reference_type = 'SHIPMENT' AND t.reference_id = :n AND t.deleted = 0""".formatted(name("u")),
+                Map.of("c", c, "n", shipment.getShipmentNumber()), r -> out.add(new Activity(at(r[0]), "WALLET",
+                        ("CR".equals(str(r[1])) ? "Wallet credit " : "Wallet debit ") + rupees(r[3]),
+                        join(" · ", walletType(str(r[2])), str(r[5]), r[4] == null ? null : "balance " + rupees(r[4])),
+                        str(r[7]), null, str(r[6]), null))));
+        safely("e-way bill", () -> rows("""
+                SELECT b.created_at, b.eway_bill_number, b.status, b.part_a_generated_at, b.part_b_generated_at, b.last_error,
+                       b.updated_at, b.vehicle_number, %s
+                FROM eway_bill b LEFT JOIN users u ON u.id = b.created_by
+                WHERE b.company_id = :c AND b.shipment_id = :s AND b.deleted = 0""".formatted(name("u")), c, s, r -> {
+            out.add(new Activity(at(r[0]), "EWAY_BILL", "E-way bill details added", null, str(r[8]), null, null, null));
+            if (r[3] != null) {
+                out.add(new Activity(at(r[3]), "EWAY_BILL", "E-way bill generated", null, null, null, str(r[1]), null));
+            }
+            if (r[4] != null) {
+                out.add(new Activity(at(r[4]), "EWAY_BILL", "E-way bill vehicle updated (Part B)", null, null, null, str(r[1]), str(r[7])));
+            }
+            if ("CANCELLED".equals(str(r[2]))) {
+                out.add(new Activity(at(r[6]), "EWAY_BILL", "E-way bill cancelled", null, null, null, str(r[1]), null));
+            } else if (r[5] != null && r[3] == null) {
+                out.add(new Activity(at(r[6]), "EWAY_BILL", "E-way bill not generated", str(r[5]), null, null, null, null));
+            }
+        }));
+        safely("POD checks", () -> rows("""
+                SELECT p.verified_at, p.verification_status, p.verification_score, p.reviewed_at, p.review_remarks, %s, p.created_at
+                FROM pod_verification p LEFT JOIN users u ON u.id = p.reviewed_by
+                WHERE p.company_id = :c AND p.shipment_id = :s AND p.deleted = 0""".formatted(name("u")), c, s, r -> {
+            out.add(new Activity(at(r[0] != null ? r[0] : r[6]), "POD", "POD checked: " + humanise(str(r[1])),
+                    r[2] == null ? null : "score " + plain(r[2]), null, null, null, null));
+            if (r[3] != null) {
+                out.add(new Activity(at(r[3]), "POD", "POD reviewed: " + humanise(str(r[1])), str(r[4]), str(r[5]), null, null, null));
+            }
+        }));
+        safely("messages", () -> rows("""
+                SELECT COALESCE(m.sent_at, m.created_at), m.channel, m.event_type, m.recipient, m.status, m.error_message
+                FROM communication_log m WHERE m.company_id = :c AND m.shipment_id = :s AND m.deleted = 0""", c, s,
+                r -> out.add(new Activity(at(r[0]), "MESSAGE", humanise(str(r[1])) + " " + humanise(str(r[2])).toLowerCase(Locale.ROOT),
+                        join(" · ", "to " + str(r[3]), humanise(str(r[4])), str(r[5])), null, null, null, null))));
+        safely("follow-ups", () -> rows("""
+                SELECT f.created_at, f.title, f.status, f.completed_at, %s, %s
+                FROM follow_up f LEFT JOIN users u ON u.id = f.created_by LEFT JOIN users d ON d.id = f.completed_by
+                WHERE f.company_id = :c AND f.shipment_id = :s AND f.deleted = 0""".formatted(name("u"), name("d")), c, s, r -> {
+            out.add(new Activity(at(r[0]), "FOLLOW_UP", "Follow-up: " + str(r[1]), humanise(str(r[2])), str(r[4]), null, null, null));
+            if (r[3] != null) {
+                out.add(new Activity(at(r[3]), "FOLLOW_UP", "Follow-up done: " + str(r[1]), null, str(r[5]), null, null, null));
+            }
+        }));
+        safely("tickets", () -> rows("""
+                SELECT t.created_at, t.ticket_number, t.subject, t.status, t.resolved_at, t.closed_at, %s
+                FROM tickets t LEFT JOIN users u ON u.id = t.created_by_user_id
+                WHERE t.company_id = :c AND t.related_shipment_id = :s AND t.deleted = 0""".formatted(name("u")), c, s, r -> {
+            out.add(new Activity(at(r[0]), "TICKET", "Ticket opened: " + str(r[2]), humanise(str(r[3])), str(r[6]), null, str(r[1]), null));
+            if (r[4] != null) out.add(new Activity(at(r[4]), "TICKET", "Ticket resolved", null, null, null, str(r[1]), null));
+            if (r[5] != null) out.add(new Activity(at(r[5]), "TICKET", "Ticket closed", null, null, null, str(r[1]), null));
+        }));
+        safely("SLA", () -> rows("""
+                SELECT b.detected_at, b.stage, b.hours_elapsed FROM shipment_sla_breaches b
+                WHERE b.company_id = :c AND b.shipment_id = :s AND b.deleted = 0""", c, s,
+                r -> out.add(new Activity(at(r[0]), "EXCEPTION", "Late: " + humanise(str(r[1])),
+                        r[2] == null ? null : plain(r[2]) + " h", null, null, null, null))));
+        safely("pickup", () -> rows("""
+                SELECT p.created_at, p.pickup_no, p.picked_up_at, p.status, %s
+                FROM pickup_requests p LEFT JOIN users u ON u.id = p.created_by
+                WHERE p.company_id = :c AND p.shipment_id = :s AND p.deleted = 0""".formatted(name("u")), c, s, r -> {
+            out.add(new Activity(at(r[0]), "PICKUP", "Pickup requested", humanise(str(r[3])), str(r[4]), null, str(r[1]), null));
+            if (r[2] != null) out.add(new Activity(at(r[2]), "PICKUP", "Picked up from the customer", null, null, null, str(r[1]), null));
+        }));
+        safely("invoice", () -> rows("""
+                SELECT i.created_at, i.invoice_number, i.invoice_date, l.amount, %s
+                FROM customer_invoice_lines l JOIN customer_invoices i ON i.id = l.invoice_id LEFT JOIN users u ON u.id = i.created_by
+                WHERE l.company_id = :c AND l.shipment_id = :s AND l.deleted = 0 AND i.deleted = 0""".formatted(name("u")), c, s,
+                r -> out.add(new Activity(at(r[0]), "BILLING", "Billed to the customer " + rupees(r[3]),
+                        r[2] == null ? null : "invoice date " + r[2], str(r[4]), null, str(r[1]), null))));
+
+        // The rider (or co-loader) of each DRS line, from its assignment's audit entry.
+        for (int i = 0; i < out.size(); i++) {
+            Activity a = out.get(i);
+            if ("Out for delivery".equals(a.title())) {
+                String rider = nearest(riders, a.at());
+                if (rider != null) {
+                    out.set(i, new Activity(a.at(), a.kind(), a.title(), join(" · ", a.details(), rider), a.user(), a.branch(),
+                            a.reference(), a.vehicle()));
+                }
+            }
+        }
+        out.sort(Comparator.comparing(Activity::at, Comparator.nullsLast(Comparator.naturalOrder())));
+        return out;
+    }
+
+    // ------------------------------------------------------------------ sources
+
+    private void history(byte[] c, byte[] s, List<Activity> out) {
+        rows("""
+                SELECT h.changed_at, h.status, h.previous_status, h.remarks, h.manual_override, b.branch_name, m.manifest_number,
+                       v.vehicle_number, %s
+                FROM shipment_status_history h LEFT JOIN branches b ON b.id = h.branch_id LEFT JOIN manifests m ON m.id = h.manifest_id
+                LEFT JOIN vehicles v ON v.id = h.vehicle_id LEFT JOIN users u ON u.id = h.changed_by
+                WHERE h.company_id = :c AND h.shipment_id = :s AND h.deleted = 0
+                ORDER BY h.changed_at, h.id""".formatted(name("u")), c, s, r -> {
+            String status = str(r[1]);
+            String remarks = str(r[3]);
+            String title = STATUS_TITLES.getOrDefault(status, humanise(status));
+            if (status != null && status.equals(str(r[2])) && remarks != null) {
+                title = remarks.length() > 80 ? title : remarks;   // a note on the same status (e.g. a delivery choice)
+                remarks = remarks.length() > 80 ? remarks : null;
+            }
+            if (truthy(r[4])) {
+                title += " (status changed by hand)";
+            }
+            String reference = str(r[6]);
+            String drs = drsOf(remarks);
+            if (drs != null) {
+                reference = drs;
+                remarks = remarks.contains("local delivery") ? "Local delivery from the booking branch" : null;
+            } else if (remarks != null && GENERIC_REMARKS.contains(remarks.trim().toLowerCase(Locale.ROOT))) {
+                remarks = null;   // says no more than the title
+            }
+            out.add(new Activity(at(r[0]), kindOf(status), title, remarks, str(r[8]), str(r[5]), reference, str(r[7])));
+        });
+    }
+
+    private void audit(byte[] c, byte[] s, List<Activity> out, Map<String, String> riders) {
+        rows("""
+                SELECT a.occurred_at, a.action, a.details, COALESCE(%s, a.actor_email)
+                FROM audit_logs a LEFT JOIN users u ON u.id = a.actor_id
+                WHERE a.company_id = :c AND a.entity_type = 'Shipment' AND a.entity_id = :s AND a.success = 1
+                ORDER BY a.occurred_at""".formatted(name("u")), c, s, r -> {
+            String action = str(r[1]);
+            Map<String, Object> details = details(str(r[2]));
+            if ("SHIPMENT_OUT_FOR_DELIVERY_ASSIGNED".equals(action)) {
+                String who = person(details);
+                if (who != null) riders.put(at(r[0]).toString(), who);
+                return;
+            }
+            if (action == null || SHOWN_BY_HISTORY.contains(action)) {
+                return;
+            }
+            String title = AUDIT_TITLES.getOrDefault(action, humanise(action.replaceFirst("^SHIPMENT_", "")));
+            if ("SHIPMENT_UPDATED".equals(action)) {
+                if (details.containsKey("paymentModeTo")) title = "Payment mode changed";
+                else if (details.containsKey("ratePerKg")) title = "Rate/kg changed";
+            }
+            out.add(new Activity(at(r[0]), kindOfAudit(action), title, describe(details), str(r[3]), null, null, null));
+        });
+    }
+
+    /** "Rider: Name" / "Co-loader: Name" for an assignment's audit details. */
+    private String person(Map<String, Object> d) {
+        try {
+            if (d.get("deliveryUserId") != null) {
+                Object n = single("SELECT " + name("u") + " FROM users u WHERE u.id = :id",
+                        TimeOrderedUuid.toBytes(UUID.fromString(d.get("deliveryUserId").toString())));
+                return n == null ? null : "Rider: " + n;
+            }
+            if (d.get("coLoaderId") != null) {
+                Object n = single("SELECT name FROM co_loaders WHERE id = :id",
+                        TimeOrderedUuid.toBytes(UUID.fromString(d.get("coLoaderId").toString())));
+                return n == null ? null : "Co-loader: " + n;
+            }
+        } catch (RuntimeException e) {
+            log.debug("Activity: no rider name: {}", e.getMessage());
+        }
+        return null;
+    }
+
+    private Object single(String sql, byte[] id) {
+        List<?> r = em.createNativeQuery(sql).setParameter("id", id).getResultList();
+        return r.isEmpty() ? null : r.get(0);
+    }
+
+    /** The rider recorded within two minutes of a DRS line. */
+    private static String nearest(Map<String, String> riders, Instant at) {
+        if (at == null) return null;
+        String best = null;
+        long bestGap = 120;
+        for (Map.Entry<String, String> e : riders.entrySet()) {
+            long gap = Math.abs(Instant.parse(e.getKey()).getEpochSecond() - at.getEpochSecond());
+            if (gap <= bestGap) {
+                bestGap = gap;
+                best = e.getValue();
+            }
+        }
+        return best;
+    }
+
+    // ------------------------------------------------------------------ helpers
+
+    @SuppressWarnings("unchecked")
+    private void rows(String sql, byte[] c, byte[] s, Consumer<Object[]> each) {
+        rows(sql, Map.of("c", c, "s", s), each);
+    }
+
+    @SuppressWarnings("unchecked")
+    private void rows(String sql, Map<String, Object> params, Consumer<Object[]> each) {
+        var q = em.createNativeQuery(sql);
+        params.forEach(q::setParameter);
+        for (Object row : q.getResultList()) {
+            each.accept(row instanceof Object[] a ? a : new Object[]{row});
+        }
+    }
+
+    /** One source failing (a table a company's database lacks) leaves the others. */
+    private static void safely(String what, Runnable read) {
+        try {
+            read.run();
+        } catch (RuntimeException e) {
+            log.warn("Shipment activity: could not read {}: {}", what, e.getMessage());
+        }
+    }
+
+    private Map<String, Object> details(String json) {
+        if (json == null || json.isBlank()) return Map.of();
+        try {
+            return objectMapper.readValue(json, new TypeReference<LinkedHashMap<String, Object>>() { });
+        } catch (Exception e) {
+            return Map.of();
+        }
+    }
+
+    /** "Receiver: A → B; Weight (kg): 2 → 3 · Net amount 590 (was 520)". */
+    static String describe(Map<String, Object> d) {
+        List<String> parts = new ArrayList<>();
+        for (Map.Entry<String, Object> e : d.entrySet()) {
+            String label = DETAIL_LABELS.get(e.getKey());
+            Object v = e.getValue();
+            if (label == null || v == null || v.toString().isBlank()) continue;
+            if (e.getKey().equals("previousNetAmount")) continue;
+            String text = label.isEmpty() ? v.toString() : label + " " + number(v);
+            if (e.getKey().equals("netAmount") && d.get("previousNetAmount") != null
+                    && !number(d.get("previousNetAmount")).equals(number(v))) {
+                text += " (was " + number(d.get("previousNetAmount")) + ")";
+            }
+            parts.add(text);
+        }
+        return parts.isEmpty() ? null : String.join(" · ", parts);
+    }
+
+    /** "DRS DRS-00012" → "DRS-00012": the DRS number a history line names (V… onward; older lines say just "DRS"). */
+    static String drsOf(String remarks) {
+        if (remarks == null) return null;
+        var m = java.util.regex.Pattern.compile("^(?:DRS|Taken off DRS)(?: \\(local delivery from the booking branch\\))? (\\S+)$")
+                .matcher(remarks.trim());
+        return m.matches() ? m.group(1) : null;
+    }
+
+    private static String kindOf(String status) {
+        if (status == null) return "MOVEMENT";
+        return switch (status) {
+            case "BOOKED" -> "BOOKING";
+            case "OUT_FOR_DELIVERY", "DELIVERED", "UNDELIVERED", "RETURNED", "RTO" -> "DELIVERY";
+            case "CANCELLED" -> "BOOKING";
+            case "FORWARDED" -> "FORWARDING";
+            default -> "MOVEMENT";
+        };
+    }
+
+    private static String kindOfAudit(String action) {
+        return switch (action) {
+            case "SHIPMENT_UPDATED" -> "EDIT";
+            case "SHIPMENT_DOCUMENT_UPLOADED", "SHIPMENT_IMAGE_UPLOADED" -> "DOCUMENT";
+            case "SHIPMENT_POD_UPLOADED", "SHIPMENT_DELIVERED_WITHOUT_POD" -> "POD";
+            case "SHIPMENT_FORWARD_FAILED" -> "FORWARDING";
+            case "SHIPMENT_PAYMENT_RECEIVED" -> "PAYMENT";
+            default -> "MOVEMENT";
+        };
+    }
+
+    /** The wallet entry's type as Wallet screens name it (SBK → Shipment Booking). */
+    private static String walletType(String code) {
+        try {
+            return code == null ? null : com.courier.modules.finance.domain.SubTransactionType.valueOf(code).getLabel();
+        } catch (IllegalArgumentException e) {
+            return humanise(code);
+        }
+    }
+
+    /** "105.0000" → "105"; text stays as it is. */
+    static String number(Object v) {
+        String t = String.valueOf(v);
+        try {
+            return new BigDecimal(t).stripTrailingZeros().toPlainString();
+        } catch (NumberFormatException e) {
+            return t;
+        }
+    }
+
+    static String humanise(String code) {
+        if (code == null || code.isBlank()) return null;
+        String s = code.trim().replace('_', ' ').toLowerCase(Locale.ROOT);
+        return Character.toUpperCase(s.charAt(0)) + s.substring(1);
+    }
+
+    private static Instant at(Object v) {
+        if (v == null) return null;
+        if (v instanceof Instant i) return i;
+        if (v instanceof java.sql.Timestamp t) return t.toInstant();
+        if (v instanceof java.time.LocalDateTime l) return l.toInstant(java.time.ZoneOffset.UTC);
+        if (v instanceof java.time.OffsetDateTime o) return o.toInstant();
+        return null;
+    }
+
+    private static String str(Object v) {
+        if (v == null) return null;
+        String s = v.toString();
+        return s.isBlank() ? null : s;
+    }
+
+    private static boolean truthy(Object v) {
+        return v instanceof Boolean b ? b : v instanceof Number n && n.intValue() != 0;
+    }
+
+    private static String plain(Object v) {
+        return v instanceof BigDecimal b ? b.stripTrailingZeros().toPlainString() : String.valueOf(v);
+    }
+
+    private static String rupees(Object v) {
+        return v == null ? "" : "₹" + (v instanceof BigDecimal b ? b.setScale(2, java.math.RoundingMode.HALF_UP).toPlainString() : v);
+    }
+
+    private static String ref(String a, String b) {
+        return a != null ? "ref " + a : b != null ? "ref " + b : null;
+    }
+
+    private static String join(String sep, String... parts) {
+        List<String> kept = new ArrayList<>();
+        for (String p : parts) if (p != null && !p.isBlank()) kept.add(p);
+        return kept.isEmpty() ? null : String.join(sep, kept);
+    }
+}
