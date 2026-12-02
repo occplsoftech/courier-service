@@ -163,6 +163,10 @@ public final class DefaultPermissionCatalog {
         MATRIX.put(PermissionModule.DELIVERY,
                 EnumSet.of(CREATE, READ, UPDATE, SEARCH, ASSIGN, UPLOAD, DISPATCH, DELIVER));
 
+        // Duty tracking: managers read where delivery people are and where they went. The points
+        // themselves come from the app, so there is nothing to create or edit.
+        MATRIX.put(PermissionModule.DELIVERY_TRACKING, EnumSet.of(READ));
+
         // Fleet.
         MATRIX.put(PermissionModule.DRIVER,
                 EnumSet.of(CREATE, READ, UPDATE, DELETE, SEARCH, EXPORT, ASSIGN, ACTIVATE, DEACTIVATE));

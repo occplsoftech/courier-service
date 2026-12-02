@@ -73,4 +73,39 @@ public interface DeliveryAssignmentRepository extends JpaRepository<DeliveryAssi
     List<DeliveryAssignment> findForBranchAssignedOrDeliveredBetween(@Param("companyId") UUID companyId,
                                                                     @Param("branchId") UUID branchId,
                                                                     @Param("from") Instant from, @Param("to") Instant to);
+
+    /** A delivery person's runs assigned in {@code [from, to)} — the live map's per-day counts. */
+    @Query("select d from DeliveryAssignment d where d.companyId = :companyId and d.deliveryUserId in :userIds "
+            + "and d.assignedAt >= :from and d.assignedAt < :to")
+    List<DeliveryAssignment> findForUsersAssignedBetween(@Param("companyId") UUID companyId,
+                                                        @Param("userIds") Collection<UUID> userIds,
+                                                        @Param("from") Instant from, @Param("to") Instant to);
+
+    /** One delivery person's assignments assigned or delivered in {@code [from, to)} — the shipments whose POD points belong to that day. */
+    @Query("select d from DeliveryAssignment d where d.companyId = :companyId and d.deliveryUserId = :userId "
+            + "and ((d.assignedAt >= :from and d.assignedAt < :to) or (d.deliveredAt >= :from and d.deliveredAt < :to))")
+    List<DeliveryAssignment> findForUserTouchingBetween(@Param("companyId") UUID companyId, @Param("userId") UUID userId,
+                                                       @Param("from") Instant from, @Param("to") Instant to);
+
+    /**
+     * Every still-open assignment of these users, whatever day it went out: the row is ASSIGNED and its shipment is
+     * actually {@code OUT_FOR_DELIVERY}. The shipment check matters because a failed attempt (markUndelivered) moves the
+     * shipment back to IN_SCAN but leaves the assignment row ASSIGNED. Company-scoped on both tables. Same join as
+     * {@link #searchForUpdation}. Note: this JPQL has not been run against a database (no Docker); only its text is tested.
+     */
+    @Query("select d from DeliveryAssignment d, com.courier.modules.shipment.domain.Shipment s"
+            + " where s.id = d.shipmentId and d.companyId = :companyId and s.companyId = :companyId"
+            + " and d.deliveryUserId in :userIds"
+            + " and d.status = com.courier.modules.shipment.domain.DeliveryAssignmentStatus.ASSIGNED"
+            + " and s.status = com.courier.modules.shipment.domain.ShipmentStatus.OUT_FOR_DELIVERY")
+    List<DeliveryAssignment> findOpenForUsers(@Param("companyId") UUID companyId,
+                                              @Param("userIds") Collection<UUID> userIds);
+
+    /** These users' deliveries closed in {@code [from, to)}. */
+    @Query("select d from DeliveryAssignment d where d.companyId = :companyId and d.deliveryUserId in :userIds "
+            + "and d.status = com.courier.modules.shipment.domain.DeliveryAssignmentStatus.DELIVERED "
+            + "and d.deliveredAt >= :from and d.deliveredAt < :to")
+    List<DeliveryAssignment> findDeliveredForUsersBetween(@Param("companyId") UUID companyId,
+                                                          @Param("userIds") Collection<UUID> userIds,
+                                                          @Param("from") Instant from, @Param("to") Instant to);
 }

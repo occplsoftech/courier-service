@@ -48,6 +48,8 @@ public enum ErrorCode {
     QUOTE_EXPIRED(HttpStatus.CONFLICT, "These rates have expired. Refresh them before booking."),
     QUOTE_ALREADY_BOOKED(HttpStatus.CONFLICT, "This quote already has a booking."),
     IDEMPOTENCY_KEY_REUSED(HttpStatus.CONFLICT, "This request key was already used for a different booking."),
+    // Delivery-person app clears its location queue when it sees this (V212).
+    NOT_ON_DUTY(HttpStatus.CONFLICT, "Not on duty"),
     CONCURRENT_MODIFICATION(HttpStatus.CONFLICT, "Resource was modified by another request"),
     FILE_TOO_LARGE(HttpStatus.PAYLOAD_TOO_LARGE, "Uploaded file exceeds the maximum allowed size"),
     UNSUPPORTED_MEDIA_TYPE(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "Unsupported media type"),

@@ -182,6 +182,8 @@ public final class DefaultRoleCatalog {
                             // 9-10. Out for delivery, then delivered.
                             "DELIVERY_READ", "DELIVERY_SEARCH", "DELIVERY_CREATE", "DELIVERY_UPDATE",
                             "DELIVERY_ASSIGN", "DELIVERY_DISPATCH", "DELIVERY_DELIVER", "DELIVERY_UPLOAD",
+                            // Live map and day routes of the branch's delivery people.
+                            "DELIVERY_TRACKING_READ",
                             "PICKUP_READ", "PICKUP_CREATE", "PICKUP_ASSIGN",
                             "TRACKING_CREATE", "TRACKING_READ", "TRACKING_SEARCH",
                             // 11. Reports.

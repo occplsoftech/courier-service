@@ -95,6 +95,12 @@ public enum PermissionModule {
     PICKUP("Pickups", 160),
     DELIVERY("Deliveries", 170),
 
+    /**
+     * The live map and day routes of delivery people (the mobile app's duty tracking). Read-only:
+     * the points are written by the delivery person's own app, never edited from the office.
+     */
+    DELIVERY_TRACKING("Delivery Tracking", 175),
+
     DRIVER("Drivers", 180),
     VEHICLE("Vehicles", 190),
     VENDOR("Vendors", 200),
