@@ -153,4 +153,18 @@ public interface CompanyUserRepository extends JpaRepository<User, UUID>, JpaSpe
     java.util.List<byte[]> findActiveIdsWithAnyRole(@Param("companyId") byte[] companyId,
                                                     @Param("branchId") byte[] branchId,
                                                     @Param("roleCodes") java.util.Collection<String> roleCodes);
+
+    /**
+     * Whether this (non-deleted, any status) user of the company holds any of the role codes, by the same rule as
+     * {@link #findActiveIdsWithAnyRole}: a company-role grant or the legacy JWT role. Count, not boolean: see the note above.
+     */
+    @Query(value = """
+            SELECT COUNT(*) FROM users u
+            WHERE u.id = :userId AND u.company_id = :companyId AND u.deleted = FALSE
+              AND (EXISTS (SELECT 1 FROM user_company_roles r
+                           WHERE r.user_id = u.id AND r.deleted = FALSE AND r.role_code IN (:roleCodes))
+                   OR EXISTS (SELECT 1 FROM user_roles ur WHERE ur.user_id = u.id AND ur.role IN (:roleCodes)))
+            """, nativeQuery = true)
+    long countWithAnyRole(@Param("companyId") byte[] companyId, @Param("userId") byte[] userId,
+                          @Param("roleCodes") java.util.Collection<String> roleCodes);
 }

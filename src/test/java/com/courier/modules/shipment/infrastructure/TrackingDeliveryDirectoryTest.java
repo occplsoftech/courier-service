@@ -80,4 +80,17 @@ class TrackingDeliveryDirectoryTest {
                 List.of(row("DRS3", d3, DeliveryAssignmentStatus.DELIVERED, d3)));
         assertThat(directory.countsOn(COMPANY, List.of(USER), DAY).get(USER).currentDrsNumber()).isEqualTo("DRS3");
     }
+
+    @Test
+    void openQueryCountsOnlyOutForDeliveryShipments() throws Exception {
+        // An ASSIGNED row whose shipment went back to IN_SCAN after a failed attempt must not count as pending.
+        // Without Docker the JPQL cannot run, so assert the query text carries the shipment join and both company scopes.
+        String q = DeliveryAssignmentRepository.class
+                .getMethod("findOpenForUsers", UUID.class, java.util.Collection.class)
+                .getAnnotation(org.springframework.data.jpa.repository.Query.class).value();
+        assertThat(q).contains("s.id = d.shipmentId")
+                .contains("s.status = com.courier.modules.shipment.domain.ShipmentStatus.OUT_FOR_DELIVERY")
+                .contains("d.companyId = :companyId").contains("s.companyId = :companyId")
+                .contains("DeliveryAssignmentStatus.ASSIGNED");
+    }
 }

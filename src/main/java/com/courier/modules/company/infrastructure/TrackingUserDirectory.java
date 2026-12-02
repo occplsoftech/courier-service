@@ -2,7 +2,6 @@ package com.courier.modules.company.infrastructure;
 
 import com.courier.modules.company.domain.CompanyUserRepository;
 import com.courier.modules.company.domain.User;
-import com.courier.modules.company.domain.UserRoleRepository;
 import com.courier.shared.domain.TimeOrderedUuid;
 import com.courier.shared.security.Roles;
 import com.courier.modules.tracking.domain.DutyUserPort;
@@ -21,7 +20,6 @@ import java.util.UUID;
 public class TrackingUserDirectory implements DutyUserPort {
 
     private final CompanyUserRepository userRepository;
-    private final UserRoleRepository userRoleRepository;
 
     @Override
     @Transactional(readOnly = true)
@@ -48,10 +46,9 @@ public class TrackingUserDirectory implements DutyUserPort {
         if (userId == null || companyId == null) {
             return Optional.empty();
         }
-        // Role rows read directly (as CompanyShipmentUserDirectory does): no caller-visibility check to roll the tx back.
-        boolean isDeliveryPerson = userRoleRepository.findAllByUserIdOrderByRoleCodeAsc(userId).stream()
-                .anyMatch(r -> companyId.equals(r.getCompanyId()) && Roles.DELIVERY_PERSON.equals(r.getRoleCode()));
-        if (!isDeliveryPerson) {
+        // Same role rule as activeDeliveryPeople (company-role grant or legacy JWT role), so anyone on the map has a route.
+        if (userRepository.countWithAnyRole(TimeOrderedUuid.toBytes(companyId), TimeOrderedUuid.toBytes(userId),
+                List.of(Roles.DELIVERY_PERSON)) == 0) {
             return Optional.empty();
         }
         return userRepository.findByIdWithinCompany(userId, companyId).map(TrackingUserDirectory::toStaff);
