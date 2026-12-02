@@ -402,17 +402,24 @@ public class PartnerApiService {
         return new Prepared(cmd);
     }
 
-    /** The next AWB of the customer's series, taken under a row lock in the booking's transaction (rolled back with it). */
+    /**
+     * The next AWB of the customer's series, taken under a row lock in the booking's transaction (rolled back with it).
+     * Plain SQL on purpose: the settings entity was already read (unlocked) for this request, so a locking JPA query would
+     * hand back that same stale copy and the write would fail on its version whenever two bookings overlap.
+     */
     private String nextAwb(PartnerApiSettings settings) {
-        PartnerApiSettings locked = settingsRepository.lockById(settings.getId()).orElseThrow();
-        for (int guard = 0; guard < 1000; guard++) {
-            long n = locked.getAwbNext();
-            locked.setAwbNext(n + 1);
-            String awb = awbOf(locked.getAwbPrefix(), n);
-            if (!shipmentRepository.existsByCompanyIdAndShipmentNumber(locked.getCompanyId(), awb)) {
-                // Written now: booking briefly binds another company context (pricing on global masters), and a pending
-                // update flushed in it would be refused as cross-company.
-                settingsRepository.saveAndFlush(locked);
+        String id = settings.getId().toString().replace("-", "");
+        Object[] row = (Object[]) em.createNativeQuery(
+                        "SELECT awb_next, awb_prefix FROM partner_api_settings WHERE id = UNHEX(:id) FOR UPDATE")
+                .setParameter("id", id).getSingleResult();
+        long n = ((Number) row[0]).longValue();
+        String prefix = (String) row[1];
+        for (int guard = 0; guard < 1000; guard++, n++) {
+            String awb = awbOf(prefix, n);
+            if (!shipmentRepository.existsByCompanyIdAndShipmentNumber(settings.getCompanyId(), awb)) {
+                // version + 1 so an admin save made from an older read of the settings cannot put the counter back.
+                em.createNativeQuery("UPDATE partner_api_settings SET awb_next = :next, version = version + 1 WHERE id = UNHEX(:id)")
+                        .setParameter("next", n + 1).setParameter("id", id).executeUpdate();
                 return awb;
             }
         }
