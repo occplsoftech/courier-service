@@ -8,6 +8,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 public interface LocationPointRepository extends JpaRepository<LocationPoint, UUID> {
@@ -17,6 +18,12 @@ public interface LocationPointRepository extends JpaRepository<LocationPoint, UU
             + "and p.recordedAt >= :from and p.recordedAt < :to order by p.recordedAt, p.id")
     List<LocationPoint> findBetween(@Param("companyId") UUID companyId, @Param("userId") UUID userId,
                                     @Param("from") Instant from, @Param("to") Instant to);
+
+    /** Timestamps already stored for a session within [from, to], used to skip points a retried batch repeats. */
+    @Query("select p.recordedAt from LocationPoint p where p.dutySessionId = :sessionId "
+            + "and p.recordedAt >= :from and p.recordedAt <= :to")
+    Set<Instant> findRecordedAtBySession(@Param("sessionId") UUID sessionId,
+                                         @Param("from") Instant from, @Param("to") Instant to);
 
     /**
      * Cross-company purge step: removes up to {@code limit} expired rows and returns how many went. Native

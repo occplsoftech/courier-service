@@ -29,6 +29,8 @@ CREATE TABLE location_points (
 
     PRIMARY KEY (id),
     KEY idx_location_points_company_user_recorded (company_id, user_id, recorded_at),
+    -- A retried batch must not store a point twice (the service also filters; this is the backstop)
+    UNIQUE KEY uk_location_points_session_recorded (duty_session_id, recorded_at),
     -- Lets the nightly purge find expired rows without scanning the table
     KEY idx_location_points_recorded (recorded_at)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci

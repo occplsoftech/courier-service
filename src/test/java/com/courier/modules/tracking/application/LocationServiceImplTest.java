@@ -101,6 +101,31 @@ class LocationServiceImplTest {
     }
 
     @Test
+    void retriedBatchNotStoredTwice() {
+        Instant t1 = NOW.minusSeconds(120);
+        Instant t2 = NOW.minusSeconds(60);
+        when(repo.findRecordedAtBySession(eq(session.getId()), any(), any())).thenReturn(Set.of(t1, t2));
+
+        var result = service.ingest(List.of(sample(t1, "12.9", "77.5"), sample(t2, "12.9", "77.5")));
+
+        assertThat(result.accepted()).isEqualTo(2);
+        assertThat(result.dropped()).isZero();
+        verify(repo, never()).saveAll(any());
+    }
+
+    @Test
+    void duplicateWithinBatchStoredOnce() {
+        var result = service.ingest(List.of(
+                sample(NOW.minusSeconds(60), "12.9", "77.5"),
+                sample(NOW.minusSeconds(60), "12.9", "77.5"),
+                sample(NOW.minusSeconds(30), "12.9", "77.5")));
+
+        assertThat(result.accepted()).isEqualTo(3);
+        assertThat(saved()).extracting(LocationPoint::getRecordedAt)
+                .containsExactly(NOW.minusSeconds(60), NOW.minusSeconds(30));
+    }
+
+    @Test
     void notOnDuty409() {
         when(duty.openSession(COMPANY, ME)).thenReturn(Optional.empty());
 

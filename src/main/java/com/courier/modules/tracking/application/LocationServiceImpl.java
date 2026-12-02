@@ -22,7 +22,10 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.ArrayList;
+import java.time.temporal.ChronoUnit;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 @Slf4j
@@ -66,16 +69,30 @@ public class LocationServiceImpl implements LocationService {
 
         Instant now = clock.instant();
         Instant latest = now.plus(FUTURE_TOLERANCE);
-        List<LocationPoint> keep = new ArrayList<>(samples.size());
+        List<Sample> valid = new ArrayList<>(samples.size());
         for (Sample s : samples) {
-            if (!isAcceptable(s, session.getStartedAt(), latest)) {
+            if (isAcceptable(s, session.getStartedAt(), latest)) {
+                valid.add(s);
+            }
+        }
+        // Retries: the app resends a batch after a timeout. Points already stored for this session (or repeated
+        // inside this batch) are not stored again but still count as accepted so the client clears them.
+        Set<Instant> seen = new HashSet<>();
+        if (!valid.isEmpty()) {
+            Instant min = valid.stream().map(s -> micros(s.at())).min(Instant::compareTo).orElseThrow();
+            Instant max = valid.stream().map(s -> micros(s.at())).max(Instant::compareTo).orElseThrow();
+            seen.addAll(repository.findRecordedAtBySession(session.getId(), min, max));
+        }
+        List<LocationPoint> keep = new ArrayList<>(valid.size());
+        for (Sample s : valid) {
+            if (!seen.add(micros(s.at()))) {
                 continue;
             }
             LocationPoint p = new LocationPoint();
             p.setCompanyId(caller.companyId());
             p.setUserId(caller.userId());
             p.setDutySessionId(session.getId());
-            p.setRecordedAt(s.at());
+            p.setRecordedAt(micros(s.at()));
             p.setReceivedAt(now);
             p.setLat(s.latitude().setScale(6, RoundingMode.HALF_UP));
             p.setLng(s.longitude().setScale(6, RoundingMode.HALF_UP));
@@ -87,7 +104,7 @@ public class LocationServiceImpl implements LocationService {
         if (!keep.isEmpty()) {
             repository.saveAll(keep);
         }
-        return new IngestResult(keep.size(), samples.size() - keep.size());
+        return new IngestResult(valid.size(), samples.size() - valid.size());
     }
 
     @Override
@@ -114,6 +131,11 @@ public class LocationServiceImpl implements LocationService {
             log.info("Location purge: {} point(s) older than {} deleted", total, RETENTION);
         }
         return total;
+    }
+
+    /** Column is DATETIME(6): compare and store at microsecond precision. */
+    private static Instant micros(Instant at) {
+        return at.truncatedTo(ChronoUnit.MICROS);
     }
 
     private static boolean isAcceptable(Sample s, Instant sessionStart, Instant latest) {
