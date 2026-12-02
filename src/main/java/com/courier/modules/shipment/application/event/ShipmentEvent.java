@@ -1,5 +1,6 @@
 package com.courier.modules.shipment.application.event;
 
+import com.courier.modules.shipment.domain.ShipmentStatus;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.UUID;
@@ -235,6 +236,18 @@ public sealed interface ShipmentEvent {
     }
 
     record Delivered(UUID shipmentId, UUID companyId, Instant occurredAt) implements ShipmentEvent {
+    }
+
+    /**
+     * Every status-history line, as it is written (inside the change's transaction, not after commit): the partner API's
+     * status updates are written to their outbox from it, so an update is kept exactly when the change is.
+     */
+    record StatusRecorded(UUID shipmentId, UUID companyId, ShipmentStatus status, ShipmentStatus previousStatus,
+                          String remarks, UUID branchId, Instant occurredAt) implements ShipmentEvent {
+    }
+
+    /** A POD file (photo, signature, stamp) was attached to the shipment. */
+    record PodAttached(UUID shipmentId, UUID companyId, Instant occurredAt) implements ShipmentEvent {
     }
 
     /**
