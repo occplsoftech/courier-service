@@ -1,5 +1,6 @@
 package com.courier.modules.shipment.application;
 
+import static com.courier.shared.security.SecurityUtils.denyDeliveryPerson;
 import com.courier.modules.communication.application.CommunicationConfigJson;
 import com.courier.modules.communication.application.CommunicationSettingService;
 import com.courier.modules.communication.application.provider.ProviderSendException;
@@ -2866,14 +2867,6 @@ public class ShipmentServiceImpl implements ShipmentService {
         return deliveryAssignmentRepository.findByShipmentIdWithinCompany(shipmentId, companyId)
                 .map(a -> caller.userId().equals(a.getDeliveryUserId()))
                 .orElse(false);
-    }
-
-    /** Branch- and company-wide reads (search, reports, bulk tracking) are office work: a delivery person sees only
-     *  their own runs ({@code /me/drs}) and the shipments on them. */
-    private static void denyDeliveryPerson() {
-        if (SecurityUtils.requireCurrentUser().hasRole(Roles.DELIVERY_PERSON)) {
-            throw new com.courier.shared.exception.ForbiddenException("Delivery people only see their own work.");
-        }
     }
 
     /**

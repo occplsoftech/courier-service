@@ -1,5 +1,6 @@
 package com.courier.modules.crossing.application;
 
+import static com.courier.shared.security.SecurityUtils.denyDeliveryPerson;
 import com.courier.modules.crossing.domain.CrossingBranchDirectoryPort;
 import com.courier.modules.crossing.domain.CrossingDetail;
 import com.courier.modules.crossing.domain.CrossingDetailCriteria;
@@ -124,6 +125,7 @@ public class CrossingServiceImpl implements CrossingService {
     @Transactional
     @PreAuthorize(READERS)
     public CrossingDetail getById(UUID id) {
+        denyDeliveryPerson();
         UUID companyId = requireCompany();
         return repository.findByIdWithinCompany(id, companyId)
                 .orElseThrow(() -> new ResourceNotFoundException(ENTITY, id));
@@ -133,6 +135,7 @@ public class CrossingServiceImpl implements CrossingService {
     @Transactional
     @PreAuthorize(READERS)
     public Page<CrossingDetail> search(CrossingDetailCriteria criteria, Pageable pageable) {
+        denyDeliveryPerson();
         UUID companyId = requireCompany();
         CrossingDetailCriteria safe =
                 (criteria == null ? CrossingDetailCriteria.none() : criteria).scopedTo(companyId);

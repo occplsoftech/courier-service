@@ -1,5 +1,6 @@
 package com.courier.modules.crossing.application;
 
+import static com.courier.shared.security.SecurityUtils.denyDeliveryPerson;
 import com.courier.modules.crossing.domain.HubOutScan;
 import com.courier.modules.crossing.domain.HubOutScanRepository;
 import com.courier.modules.crossing.domain.ShipmentException;
@@ -277,13 +278,6 @@ public class HubOperationsServiceImpl implements HubOperationsService {
     private ShipmentCriteria atLocation(UUID currentLocationId, UUID nextLocationId, Set<ShipmentStatus> statuses) {
         return new ShipmentCriteria(statuses, null, null, currentLocationId, nextLocationId, null,
                 null, null, null, null, null, null, null, null);
-    }
-
-    /** Exceptions and the hub dashboard are hub-office reads: a delivery person only sees their own work. */
-    private static void denyDeliveryPerson() {
-        if (SecurityUtils.requireCurrentUser().hasRole(com.courier.shared.security.Roles.DELIVERY_PERSON)) {
-            throw new com.courier.shared.exception.ForbiddenException("Delivery people only see their own work.");
-        }
     }
 
     private UUID requireCompany() {

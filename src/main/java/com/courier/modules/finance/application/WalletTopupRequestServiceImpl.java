@@ -1,5 +1,6 @@
 package com.courier.modules.finance.application;
 
+import static com.courier.shared.security.SecurityUtils.denyDeliveryPerson;
 import com.courier.modules.finance.application.command.CustomerCreditCommand;
 import com.courier.modules.finance.application.command.CreateTopupRequestCommand;
 import com.courier.modules.finance.application.command.CreditCommand;
@@ -108,6 +109,7 @@ public class WalletTopupRequestServiceImpl implements WalletTopupRequestService 
     @Transactional
     @PreAuthorize(BRANCH_WRITERS)
     public WalletTopupRequest getById(UUID id) {
+        denyDeliveryPerson();
         UUID companyId = requireCompany();
         WalletTopupRequest request = repository.findByIdWithinCompany(id, companyId)
                 .orElseThrow(() -> new ResourceNotFoundException(ENTITY, id));
@@ -119,6 +121,7 @@ public class WalletTopupRequestServiceImpl implements WalletTopupRequestService 
     @Transactional
     @PreAuthorize(BRANCH_WRITERS)
     public Page<WalletTopupRequest> search(WalletTopupRequestCriteria criteria, Pageable pageable) {
+        denyDeliveryPerson();
         UUID companyId = requireCompany();
         AuthenticatedUser caller = SecurityUtils.requireCurrentUser();
 

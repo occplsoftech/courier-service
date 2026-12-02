@@ -1,5 +1,6 @@
 package com.courier.modules.manifest.application;
 
+import static com.courier.shared.security.SecurityUtils.denyDeliveryPerson;
 import com.courier.modules.communication.application.CommunicationConfigJson;
 import com.courier.modules.communication.application.CommunicationSettingService;
 import com.courier.modules.communication.application.provider.ProviderSendException;
@@ -201,14 +202,6 @@ public class ManifestServiceImpl implements ManifestService {
     public List<Manifest> findDispatchedForCurrentDriver() {
         return manifestRepository.findByCompanyIdAndDriverUserIdAndStatusOrderByCreatedAtDesc(
                 requireCompany(), SecurityUtils.requireCurrentUser().userId(), ManifestStatus.DISPATCHED);
-    }
-
-    /** Branch-wide manifest lists and summaries are office work: a delivery person reads only the THCs they drive
-     *  ({@code /me/thc} and {@link #getById}). */
-    private static void denyDeliveryPerson() {
-        if (SecurityUtils.requireCurrentUser().hasRole(Roles.DELIVERY_PERSON)) {
-            throw new com.courier.shared.exception.ForbiddenException("Delivery people only see their own work.");
-        }
     }
 
     /** A branch-bound caller (not a company/platform admin) only sees manifests their own

@@ -1,5 +1,6 @@
 package com.courier.modules.dashboard.application;
 
+import static com.courier.shared.security.SecurityUtils.denyDeliveryPerson;
 import com.courier.modules.dashboard.api.dto.BranchOverviewResponse;
 import com.courier.modules.dashboard.api.dto.ChartPointResponse;
 import com.courier.modules.dashboard.api.dto.ChartSeriesResponse;
@@ -158,6 +159,7 @@ public class DashboardServiceImpl implements DashboardService {
      */
     @Override
     public DashboardSummaryResponse summary(UUID branchId) {
+        denyDeliveryPerson();
         AuthenticatedUser caller = SecurityUtils.requireCurrentUser();
         boolean crossTenant = caller.isSuperAdmin();
         // A SUPER_ADMIN's own JWT still carries a (sentinel) company id — CompanyContext

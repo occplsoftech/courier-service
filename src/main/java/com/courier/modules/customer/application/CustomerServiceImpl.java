@@ -1,5 +1,6 @@
 package com.courier.modules.customer.application;
 
+import static com.courier.shared.security.SecurityUtils.denyDeliveryPerson;
 import com.courier.modules.customer.application.command.CreateCustomerCommand;
 import com.courier.modules.customer.application.command.UpdateCustomerCommand;
 import com.courier.modules.customer.domain.Customer;
@@ -224,13 +225,6 @@ public class CustomerServiceImpl implements CustomerService {
         denyDeliveryPerson();
         CustomerCriteria safe = criteria == null ? CustomerCriteria.none() : criteria;
         return repository.findAll(CustomerSpecifications.matching(safe), pageable);
-    }
-
-    /** The customer master is office data: a delivery person only sees the shipments assigned to them. */
-    private static void denyDeliveryPerson() {
-        if (SecurityUtils.requireCurrentUser().hasRole(Roles.DELIVERY_PERSON)) {
-            throw new com.courier.shared.exception.ForbiddenException("Delivery people only see their own work.");
-        }
     }
 
     // ---------------------------------------------------------------- lifecycle

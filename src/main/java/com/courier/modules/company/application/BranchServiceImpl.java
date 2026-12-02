@@ -1,5 +1,6 @@
 package com.courier.modules.company.application;
 
+import static com.courier.shared.security.SecurityUtils.denyDeliveryPerson;
 import com.courier.modules.auth.application.UserProvisioningService;
 import com.courier.modules.auth.application.UserProvisioningService.ProvisionedBranchUser;
 import com.courier.modules.auth.domain.Role;
@@ -400,6 +401,7 @@ public class BranchServiceImpl implements BranchService {
     @Transactional(readOnly = true)
     @PreAuthorize(READERS)
     public Page<Branch> search(BranchCriteria criteria, Pageable pageable) {
+        denyDeliveryPerson();
         BranchCriteria safe = criteria == null ? BranchCriteria.none() : criteria;
         AuthenticatedUser caller = SecurityUtils.requireCurrentUser();
 
