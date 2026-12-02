@@ -446,6 +446,9 @@ public class RateComparisonService {
         if (p.codAmount() != null) {
             pkg.put("codAmount", p.codAmount());
         }
+        if (p.ucode() != null && !p.ucode().isBlank()) {
+            pkg.put("ucode", truncate(p.ucode().trim(), 50));
+        }
         m.put("package", pkg);
         if (c.returnOf() != null) {
             m.put("returnOf", c.returnOf().toString());
@@ -530,7 +533,15 @@ public class RateComparisonService {
 
     public record PackageInput(BigDecimal actualWeightKg, BigDecimal length, BigDecimal breadth, BigDecimal height,
                                String dimensionUnit, Integer packageCount, String contents, BigDecimal declaredValue,
-                               String paymentMode, BigDecimal codAmount) {
+                               String paymentMode, BigDecimal codAmount,
+                               /** U Code (Delivery Challan DLC 2), from a bulk sheet; null when not given. */
+                               String ucode) {
+
+        /** Without a U Code. */
+        public PackageInput(BigDecimal actualWeightKg, BigDecimal length, BigDecimal breadth, BigDecimal height, String dimensionUnit,
+                            Integer packageCount, String contents, BigDecimal declaredValue, String paymentMode, BigDecimal codAmount) {
+            this(actualWeightKg, length, breadth, height, dimensionUnit, packageCount, contents, declaredValue, paymentMode, codAmount, null);
+        }
 
         /** Without a separate COD amount. */
         public PackageInput(BigDecimal actualWeightKg, BigDecimal length, BigDecimal breadth, BigDecimal height, String dimensionUnit,

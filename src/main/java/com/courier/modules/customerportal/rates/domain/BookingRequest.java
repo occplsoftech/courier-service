@@ -23,7 +23,17 @@ public record BookingRequest(UUID companyId,
                              BigDecimal chargeableWeightKg,
                              String pickupLocation,
                              /** The delivered booking this return pickup brings back (Phase 12.1 B); null for a normal booking. */
-                             UUID returnOf) {
+                             UUID returnOf,
+                             /** U Code (Delivery Challan DLC 2) given on a bulk sheet row; null when none. */
+                             String ucode) {
+
+    /** Without a U Code. */
+    public BookingRequest(UUID companyId, UUID customerId, String reference, String serviceCode, RateRequest rate, Party pickup,
+                          Party delivery, String contents, BigDecimal customerTotal, List<ChargeLine> charges,
+                          BigDecimal chargeableWeightKg, String pickupLocation, UUID returnOf) {
+        this(companyId, customerId, reference, serviceCode, rate, pickup, delivery, contents, customerTotal, charges, chargeableWeightKg,
+                pickupLocation, returnOf, null);
+    }
 
     /** Not a return pickup. */
     public BookingRequest(UUID companyId, UUID customerId, String reference, String serviceCode, RateRequest rate, Party pickup,

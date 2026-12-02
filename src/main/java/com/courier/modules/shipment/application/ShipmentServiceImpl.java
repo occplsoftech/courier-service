@@ -636,6 +636,7 @@ public class ShipmentServiceImpl implements ShipmentService {
                 .declaredValue(c.declaredValue())
                 .codAmount(c.codAmount() != null && c.codAmount().signum() > 0 ? c.codAmount() : null)
                 .returnPickup(c.returnPickup())
+                .ucode(c.ucode() == null || c.ucode().isBlank() ? null : c.ucode().trim())
                 .numberOfPackages(Math.max(1, c.numberOfPackages()))
                 .status(ShipmentStatus.BOOKED)
                 .remarks(("Customer portal booking " + c.reference() + (c.contents() == null ? "" : ". Contents: " + c.contents())))

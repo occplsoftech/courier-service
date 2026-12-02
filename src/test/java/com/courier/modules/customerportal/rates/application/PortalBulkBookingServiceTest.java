@@ -98,6 +98,47 @@ class PortalBulkBookingServiceTest {
     }
 
     @Test
+    void templateHasAnOptionalUCodeColumnThatReachesTheQuote() throws Exception {
+        PortalBulkBookingService service = svc(mock(RateComparisonService.class), mock(PortalBookingService.class));
+        try (var wb = new org.apache.poi.xssf.usermodel.XSSFWorkbook(new ByteArrayInputStream(service.template()))) {
+            var head = wb.getSheetAt(0).getRow(0);
+            assertThat(head.getCell(head.getLastCellNum() - 1).getStringCellValue()).isEqualTo("U Code");
+        }
+        RateComparisonService comparison = mock(RateComparisonService.class);
+        service = svc(comparison, mock(PortalBookingService.class));
+        java.util.Map<String, String> f = row();
+        f.put("U Code", "  DLC-778899 ");
+        service.checkRow(2, f);
+        var cap = org.mockito.ArgumentCaptor.forClass(RateComparisonService.CompareCommand.class);
+        org.mockito.Mockito.verify(comparison).compareForBulk(cap.capture());
+        assertThat(cap.getValue().pkg().ucode()).isEqualTo("DLC-778899");
+    }
+
+    @Test
+    void blankUCodeIsNullAndTooLongIsARowError() {
+        RateComparisonService comparison = mock(RateComparisonService.class);
+        PortalBulkBookingService service = svc(comparison, mock(PortalBookingService.class));
+        service.checkRow(2, row());
+        var cap = org.mockito.ArgumentCaptor.forClass(RateComparisonService.CompareCommand.class);
+        org.mockito.Mockito.verify(comparison).compareForBulk(cap.capture());
+        assertThat(cap.getValue().pkg().ucode()).isNull();
+
+        java.util.Map<String, String> f = row();
+        f.put("U Code", "X".repeat(51));
+        var bad = service.checkRow(3, f);
+        assertThat(bad.ok()).isFalse();
+        assertThat(bad.error()).contains("U Code");
+        assertThat(bad.fields()).containsEntry("U Code", "X".repeat(51));
+    }
+
+    private static java.util.Map<String, String> row() {
+        java.util.Map<String, String> f = new java.util.HashMap<>();
+        f.put("Delivery Name", "Ravi"); f.put("Delivery Phone", "9800000002"); f.put("Delivery Address", "5 Park Street");
+        f.put("Delivery Pincode", "400001"); f.put("Weight (kg)", "2");
+        return f;
+    }
+
+    @Test
     void junkFileIsRefusedWithAMessage() {
         PortalBulkBookingService service = svc(mock(RateComparisonService.class), mock(PortalBookingService.class));
         assertThatThrownBy(() -> service.preview(new ByteArrayInputStream("not excel".getBytes())))

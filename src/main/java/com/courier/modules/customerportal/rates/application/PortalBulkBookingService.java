@@ -57,8 +57,11 @@ public class PortalBulkBookingService {
 
     /** Optional: the amount to collect from the receiver on a COD row (blank means the declared value). Sheets without it still work. */
     static final String COD_AMOUNT = "COD Amount (if COD)";
+    /** Optional: the U Code printed on the Delivery Challan (DLC 2), at most 50 characters. Sheets without it still work. */
+    static final String U_CODE = "U Code";
+    static final int MAX_UCODE = 50;
     /** Every column the template has and the reader accepts: the required ones, then the optional ones. */
-    private static final String[] COLUMNS = java.util.stream.Stream.concat(java.util.Arrays.stream(HEADERS), java.util.stream.Stream.of(COD_AMOUNT))
+    private static final String[] COLUMNS = java.util.stream.Stream.concat(java.util.Arrays.stream(HEADERS), java.util.stream.Stream.of(COD_AMOUNT, U_CODE))
             .toArray(String[]::new);
 
     /** Parcel size is not asked: every shipment is priced at 10 x 10 x 10 cm, so the weight (not volume) sets the charge. */
@@ -127,7 +130,7 @@ public class PortalBulkBookingService {
             }
             String[] sample = {
                     "Ravi Kumar", "9800000002", "5 Park Street, Mumbai", "400001",
-                    "2.5", "1", "Garments", "PREPAID", ""};
+                    "2.5", "1", "Garments", "PREPAID", "", ""};
             Row r = sheet.createRow(1);
             for (int i = 0; i < sample.length; i++) {
                 r.createCell(i).setCellValue(sample[i]);
@@ -137,6 +140,7 @@ public class PortalBulkBookingService {
                     "Pickup name, phone and address are your own contact person, mobile and default pickup address from your profile; you do not enter them. One row per shipment, starting on row 2 of the Shipments sheet (replace the sample row). Up to " + MAX_ROWS + " rows.",
                     "Pincodes are 6 digits. Phone numbers are 10 digits. Weight is in kg, for the whole shipment.",
                     "Payment mode: PREPAID, COD or TOPAY (left blank means PREPAID). For COD, put the amount to collect from the receiver in COD Amount (blank means the shipment value).",
+                    "U Code (optional): your reference printed on the Delivery Challan (DLC 2), up to " + MAX_UCODE + " characters.",
                     "Parcel size is not needed: every shipment is priced by its weight.",
                     "Each row is priced at your business rate when you have one for that destination, otherwise at the cheapest courier you are allowed to use.",
                     "After upload you see every row checked, with its price. Nothing is booked until you confirm."};
@@ -269,11 +273,15 @@ public class PortalBulkBookingService {
                         require(v, "Delivery Name", "Delivery name");
             phone(v.get("Delivery Phone"), "Delivery phone");
             require(v, "Delivery Address", "Delivery address");
+            String ucode = blank(v.get(U_CODE)) ? null : v.get(U_CODE).trim();
+            if (ucode != null && ucode.length() > MAX_UCODE) {
+                throw new BusinessRuleException("U Code must be at most " + MAX_UCODE + " characters.");
+            }
             PackageInput pkg = new PackageInput(weight, DEFAULT_DIMENSION_CM, DEFAULT_DIMENSION_CM, DEFAULT_DIMENSION_CM, "CM",
                     blank(v.get("Packages")) ? 1 : integer(v.get("Packages"), "Packages"),
                     blank(v.get("Contents")) ? "General goods" : v.get("Contents"),
                     DEFAULT_DECLARED_VALUE, mode,
-                    "COD".equals(mode) && !blank(v.get(COD_AMOUNT)) ? decimal(v.get(COD_AMOUNT), "COD amount") : null);
+                    "COD".equals(mode) && !blank(v.get(COD_AMOUNT)) ? decimal(v.get(COD_AMOUNT), "COD amount") : null, ucode);
             CompareCommand cmd = new CompareCommand(
                     new PartyInput(contact.name(), contact.phone(), contact.address(), contact.pincode(), null, null),
                     new PartyInput(dName, v.get("Delivery Phone"), v.get("Delivery Address"), dPin, city(dPin), state(dPin)),
