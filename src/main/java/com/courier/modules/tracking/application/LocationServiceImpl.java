@@ -25,6 +25,7 @@ import java.util.ArrayList;
 import java.time.temporal.ChronoUnit;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
@@ -105,6 +106,11 @@ public class LocationServiceImpl implements LocationService {
             repository.saveAll(keep);
         }
         return new IngestResult(valid.size(), samples.size() - valid.size());
+    }
+
+    @Override
+    public Optional<LocationPoint> latestPoint(UUID companyId, UUID userId) {
+        return repository.findFirstByCompanyIdAndUserIdOrderByRecordedAtDesc(companyId, userId);
     }
 
     @Override

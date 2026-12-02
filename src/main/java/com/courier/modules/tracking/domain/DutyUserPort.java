@@ -1,5 +1,6 @@
 package com.courier.modules.tracking.domain;
 
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -18,4 +19,14 @@ public interface DutyUserPort {
 
     record LockedUser(UUID userId, UUID branchId) {
     }
+
+    /** A delivery person as the live map shows them. */
+    record StaffUser(UUID userId, String name, String mobile, UUID branchId) {
+    }
+
+    /** The user if they exist in the company and hold the DELIVERY_PERSON role (any status), else empty. */
+    Optional<StaffUser> findDeliveryPerson(UUID userId, UUID companyId);
+
+    /** Active DELIVERY_PERSON users of the company, placed at {@code branchId} when given (null = every branch), by name. */
+    List<StaffUser> activeDeliveryPeople(UUID companyId, UUID branchId);
 }

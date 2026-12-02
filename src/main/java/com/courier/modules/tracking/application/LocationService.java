@@ -6,6 +6,7 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 public interface LocationService {
@@ -27,6 +28,9 @@ public interface LocationService {
 
     /** Points recorded on the given IST calendar day, oldest first. */
     List<LocationPoint> pointsOn(UUID companyId, UUID userId, LocalDate dayIst);
+
+    /** The most recent point ever recorded for the user, if any (within retention). */
+    Optional<LocationPoint> latestPoint(UUID companyId, UUID userId);
 
     /** Hard-deletes points older than the retention window, in batches; returns the number deleted. */
     long purgeExpired();

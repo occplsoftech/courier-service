@@ -73,4 +73,17 @@ public interface DeliveryAssignmentRepository extends JpaRepository<DeliveryAssi
     List<DeliveryAssignment> findForBranchAssignedOrDeliveredBetween(@Param("companyId") UUID companyId,
                                                                     @Param("branchId") UUID branchId,
                                                                     @Param("from") Instant from, @Param("to") Instant to);
+
+    /** A delivery person's runs assigned in {@code [from, to)} — the live map's per-day counts. */
+    @Query("select d from DeliveryAssignment d where d.companyId = :companyId and d.deliveryUserId in :userIds "
+            + "and d.assignedAt >= :from and d.assignedAt < :to")
+    List<DeliveryAssignment> findForUsersAssignedBetween(@Param("companyId") UUID companyId,
+                                                        @Param("userIds") Collection<UUID> userIds,
+                                                        @Param("from") Instant from, @Param("to") Instant to);
+
+    /** One delivery person's assignments assigned or delivered in {@code [from, to)} — the shipments whose POD points belong to that day. */
+    @Query("select d from DeliveryAssignment d where d.companyId = :companyId and d.deliveryUserId = :userId "
+            + "and ((d.assignedAt >= :from and d.assignedAt < :to) or (d.deliveredAt >= :from and d.deliveredAt < :to))")
+    List<DeliveryAssignment> findForUserTouchingBetween(@Param("companyId") UUID companyId, @Param("userId") UUID userId,
+                                                       @Param("from") Instant from, @Param("to") Instant to);
 }

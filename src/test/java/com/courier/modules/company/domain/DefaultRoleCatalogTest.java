@@ -214,6 +214,15 @@ class DefaultRoleCatalogTest {
     }
 
     @Test
+    @DisplayName("a branch manager and a company admin can read delivery tracking; a delivery person cannot")
+    void branchManagerHasTrackingRead() {
+        assertThat(definition("BRANCH_MANAGER").permissions()).contains("DELIVERY_TRACKING_READ");
+        assertThat(definition("COMPANY_ADMIN").permissions()).contains("DELIVERY_TRACKING_READ");
+        assertThat(definition("DELIVERY_PERSON").permissions()).doesNotContain("DELIVERY_TRACKING_READ");
+        assertThat(DefaultPermissionCatalog.requiredFeatureFlag("DELIVERY_TRACKING_READ")).isNull();
+    }
+
+    @Test
     @DisplayName("a branch manager may assign DELIVERY_PERSON")
     void branchManagerMayAssignDeliveryPerson() {
         assertThat(DefaultRoleCatalog.isBranchAssignable("DELIVERY_PERSON", true)).isTrue();

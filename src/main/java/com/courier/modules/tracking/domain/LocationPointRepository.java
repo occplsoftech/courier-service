@@ -8,6 +8,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
@@ -18,6 +19,8 @@ public interface LocationPointRepository extends JpaRepository<LocationPoint, UU
             + "and p.recordedAt >= :from and p.recordedAt < :to order by p.recordedAt, p.id")
     List<LocationPoint> findBetween(@Param("companyId") UUID companyId, @Param("userId") UUID userId,
                                     @Param("from") Instant from, @Param("to") Instant to);
+
+    Optional<LocationPoint> findFirstByCompanyIdAndUserIdOrderByRecordedAtDesc(UUID companyId, UUID userId);
 
     /** Timestamps already stored for a session within [from, to], used to skip points a retried batch repeats. */
     @Query("select p.recordedAt from LocationPoint p where p.dutySessionId = :sessionId "
