@@ -100,6 +100,16 @@ class DeliveryPersonReadDenialTest {
     }
 
     @Test
+    @DisplayName("GET /branch-wallet: refused before the wallet is read")
+    void branchWalletGet() {
+        com.courier.modules.finance.application.WalletService service =
+                org.mockito.Mockito.mock(com.courier.modules.finance.application.WalletService.class);
+        var controller = new com.courier.modules.finance.api.BranchWalletController(service, null, null);
+        denied(() -> controller.get(null));
+        org.mockito.Mockito.verifyNoInteractions(service);
+    }
+
+    @Test
     @DisplayName("users list, role counts, branches list, co-loaders list")
     void directories() {
         UserServiceImpl u = bare(UserServiceImpl.class);
