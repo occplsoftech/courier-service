@@ -3,6 +3,9 @@
 # Build context is this directory (backend/).
 # =============================================================================
 
+# Which stage the jar comes from: build (default: built here) or prebuilt (see Stage 1b).
+ARG JAR_SOURCE=build
+
 # --- Stage 1: build ----------------------------------------------------------
 FROM maven:3.9-eclipse-temurin-21 AS build
 
@@ -16,6 +19,15 @@ RUN mvn -B dependency:go-offline
 COPY src ./src
 RUN mvn -B clean package -DskipTests
 
+# --- Stage 1b: a jar built before `docker build` (the release workflow) -------
+# The release workflow builds the jar with its cached Maven repository, then passes JAR_SOURCE=prebuilt: the image then
+# downloads nothing from Maven Central, which rate-limits (HTTP 429) shared CI runners. Stage 1 is then never run.
+FROM scratch AS prebuilt
+WORKDIR /build
+COPY target/*.jar target/
+
+FROM ${JAR_SOURCE} AS jar
+
 # --- Stage 2: runtime --------------------------------------------------------
 FROM eclipse-temurin:21-jre-alpine AS runtime
 
@@ -23,7 +35,7 @@ FROM eclipse-temurin:21-jre-alpine AS runtime
 RUN addgroup -S courier && adduser -S courier -G courier
 
 WORKDIR /app
-COPY --from=build --chown=courier:courier /build/target/*.jar app.jar
+COPY --from=jar --chown=courier:courier /build/target/*.jar app.jar
 
 USER courier
 EXPOSE 8080

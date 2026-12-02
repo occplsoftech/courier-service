@@ -91,6 +91,14 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
+      # The jar is built here, from the cached Maven repository, not inside `docker build`, which downloaded every
+      # dependency from Maven Central and failed when Central rate-limited the runner (HTTP 429, 2026-12-02).
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+      - run: mvn -B -ntp clean package -DskipTests
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
         with:
@@ -100,6 +108,7 @@ jobs:
       - uses: docker/build-push-action@v6
         with:
           context: .
+          build-args: JAR_SOURCE=prebuilt
           push: true
           tags: |
             ghcr.io/${{ github.repository_owner }}/courier-service:${{ needs.plan.outputs.release }}
