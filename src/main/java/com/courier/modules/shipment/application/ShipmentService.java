@@ -290,6 +290,15 @@ public interface ShipmentService {
     List<ShipmentAsset> getAssets(UUID shipmentId);
 
     /**
+     * Adds one optional, stamped proof photo to the shipment's current delivery attempt (at most 5 per attempt).
+     * Never counts as the POD photo. Returns this attempt's proof photos, oldest first.
+     */
+    List<ShipmentAsset> addProofPhoto(UUID shipmentId, AddProofPhotoCommand command);
+
+    /** Every proof photo of the shipment (all attempts), newest first. */
+    List<ShipmentAsset> proofPhotos(UUID shipmentId);
+
+    /**
      * Stores a shipment photo — taken during booking, before the shipment leaves the
      * branch — in the configured object store and records it as a {@code BOOKING} asset.
      * Unlike {@link #uploadPodFile}, this persists the reference itself rather than
@@ -695,6 +704,12 @@ public interface ShipmentService {
      *             both kinds accept the same content types
      */
     record UploadPodFileCommand(byte[] content, String filename, String contentType, String kind) {
+    }
+
+    /** {@code capturedAt} is required; the location fields are ignored (stored null) when {@code locationAvailable} is false. */
+    record AddProofPhotoCommand(byte[] content, String filename, String contentType, java.time.Instant capturedAt,
+                                java.math.BigDecimal latitude, java.math.BigDecimal longitude, Integer accuracyM,
+                                Boolean locationAvailable) {
     }
 
     /** One outcome per input item — {@code message} is null on success. */

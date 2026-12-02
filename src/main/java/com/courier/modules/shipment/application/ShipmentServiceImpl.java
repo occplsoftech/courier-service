@@ -113,6 +113,7 @@ import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -1469,6 +1470,22 @@ public class ShipmentServiceImpl implements ShipmentService {
         requireOwnDeliveryIfDeliveryPerson(shipmentId, companyId);
         Shipment shipment = loadOrThrow(shipmentId, companyId);
         return shipmentAssetRepository.findAllByShipmentIdWithinCompany(shipment.getId(), companyId);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    @PreAuthorize(READERS)
+    public List<ShipmentAsset> proofPhotos(UUID shipmentId) {
+        UUID companyId = requireCompany();
+        requireOwnDeliveryIfDeliveryPerson(shipmentId, companyId);
+        Shipment shipment = loadOrThrow(shipmentId, companyId);
+        return shipmentAssetRepository.findAllByShipmentIdWithinCompany(shipment.getId(), companyId).stream()
+                .filter(ShipmentServiceImpl::isProofPhoto).toList();
+    }
+
+    /** A proof photo is a {@code POD} asset of kind {@code PROOF}; it is never the POD {@code PHOTO}. */
+    private static boolean isProofPhoto(ShipmentAsset a) {
+        return a.getAssetType() == ShipmentAssetType.POD && "PROOF".equals(a.getKind());
     }
 
     @Override
@@ -3110,6 +3127,68 @@ public class ShipmentServiceImpl implements ShipmentService {
                 Map.of("shipmentNumber", shipment.getShipmentNumber(), "kind", kind));
 
         return stored.url();
+    }
+
+    private static final int MAX_PROOF_PHOTOS = 5;
+
+    @Override
+    @Transactional
+    @PreAuthorize(DELIVERY_WRITERS)
+    public List<ShipmentAsset> addProofPhoto(UUID shipmentId, AddProofPhotoCommand command) {
+        UUID companyId = requireCompany();
+        requireOwnDeliveryIfDeliveryPerson(shipmentId, companyId);
+        Shipment shipment = loadOrThrow(shipmentId, companyId);
+
+        if (shipment.getStatus() != ShipmentStatus.OUT_FOR_DELIVERY) {
+            throw new BusinessRuleException("Proof photos can only be added while the shipment is out for delivery.");
+        }
+        if (command.capturedAt() == null) {
+            throw new BusinessRuleException("The time the photo was taken (capturedAt) is required.");
+        }
+        String extension = extensionOf(command.filename());
+        if (!BOOKING_IMAGE_EXTENSIONS.contains(extension)) {
+            throw new BusinessRuleException(ErrorCode.UNSUPPORTED_MEDIA_TYPE,
+                    "Only JPEG/PNG/WEBP/HEIC images are accepted for a proof photo.");
+        }
+
+        // This attempt's proof photos: stored after the current dispatch, so a fresh attempt starts from zero.
+        DeliveryAssignment assignment = deliveryAssignmentRepository.findByShipmentIdWithinCompany(shipmentId, companyId)
+                .orElseThrow(() -> new BusinessRuleException("This shipment has no delivery assignment."));
+        Instant dispatchedAt = currentDispatchAt(shipment, companyId, assignment);
+        List<ShipmentAsset> attempt = new ArrayList<>(
+                shipmentAssetRepository.findAllByShipmentIdWithinCompany(shipmentId, companyId).stream()
+                        .filter(ShipmentServiceImpl::isProofPhoto)
+                        .filter(a -> dispatchedAt == null
+                                || (a.getCreatedAt() != null && a.getCreatedAt().isAfter(dispatchedAt)))
+                        .toList());
+        if (attempt.size() >= MAX_PROOF_PHOTOS) {
+            throw new BusinessRuleException("Up to 5 proof photos per delivery.");
+        }
+
+        String key = "%s/%s/proof-%s.%s".formatted(companyId, shipmentId, UUID.randomUUID(), extension);
+        FileStoragePort.StoredFile stored = fileStoragePort.upload(new FileStoragePort.UploadRequest(
+                command.content(), key, command.contentType(), "pod"));
+
+        boolean located = !Boolean.FALSE.equals(command.locationAvailable());
+        ShipmentAsset saved = shipmentAssetRepository.save(ShipmentAsset.builder()
+                .shipmentId(shipmentId)
+                .assetType(ShipmentAssetType.POD)
+                .kind("PROOF")
+                .assetUrl(stored.url())
+                .capturedAt(command.capturedAt())
+                .latitude(located ? command.latitude() : null)
+                .longitude(located ? command.longitude() : null)
+                .accuracyM(located ? command.accuracyM() : null)
+                .locationAvailable(command.locationAvailable())
+                .build());
+
+        auditService.record(AuditAction.SHIPMENT_POD_UPLOADED, ENTITY, shipment.getId(),
+                Map.of("shipmentNumber", shipment.getShipmentNumber(), "kind", "PROOF"));
+
+        // Repository order is newest first; the response is oldest first, with the new photo last.
+        Collections.reverse(attempt);
+        attempt.add(saved);
+        return attempt;
     }
 
     private static String extensionOf(String filename) {

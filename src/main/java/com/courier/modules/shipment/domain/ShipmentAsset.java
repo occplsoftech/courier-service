@@ -17,6 +17,8 @@ import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.annotations.SQLRestriction;
 import org.hibernate.type.SqlTypes;
 
+import java.math.BigDecimal;
+import java.time.Instant;
 import java.util.UUID;
 
 /**
@@ -57,4 +59,21 @@ public class ShipmentAsset extends CompanyOwnedEntity {
 
     @Column(name = "asset_url", nullable = false, length = 1000, updatable = false)
     private String assetUrl;
+
+    /** {@code PROOF} photos only (V210): when the app took the photo; null on every other asset. */
+    @Column(name = "captured_at", updatable = false)
+    private Instant capturedAt;
+
+    @Column(name = "latitude", precision = 9, scale = 6, updatable = false)
+    private BigDecimal latitude;
+
+    @Column(name = "longitude", precision = 9, scale = 6, updatable = false)
+    private BigDecimal longitude;
+
+    @Column(name = "accuracy_m", updatable = false)
+    private Integer accuracyM;
+
+    /** False when the phone gave no location; latitude/longitude/accuracy are then null. */
+    @Column(name = "location_available", updatable = false)
+    private Boolean locationAvailable;
 }

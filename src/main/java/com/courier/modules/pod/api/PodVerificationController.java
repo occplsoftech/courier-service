@@ -4,6 +4,7 @@ import com.courier.modules.pod.api.dto.BulkPodUploadRowResponse;
 import com.courier.modules.pod.api.dto.DeliveredShipmentPodResponse;
 import com.courier.modules.pod.api.dto.PodReviewRequest;
 import com.courier.modules.pod.api.dto.PodVerificationResponse;
+import com.courier.modules.pod.api.dto.ProofPhotoResponse;
 import com.courier.modules.pod.application.PodVerificationService;
 import com.courier.modules.pod.domain.PodEntryStatus;
 import com.courier.modules.pod.domain.PodVerification;
@@ -106,6 +107,31 @@ public class PodVerificationController {
                         receiverName, awbNumber, shipmentNumberClaim, deliveryDateTime, qrScanValue,
                         capturedAt, latitude, longitude, accuracyM, locationAvailable));
         return ApiResponse.success(toResponse(verification), "POD verification complete");
+    }
+
+    @PostMapping(value = "/api/v1/shipments/{shipmentId}/pod/proof-photos", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @Operation(summary = "Add an optional proof photo to this delivery attempt",
+            description = "Shipment must be OUT_FOR_DELIVERY; up to 5 per attempt. The photo is stamped with the "
+                    + "time it was taken (capturedAt, required) and, when available, the location. A proof photo "
+                    + "never counts as the POD photo. Returns this attempt's proof photos, oldest first.")
+    public ApiResponse<List<ProofPhotoResponse>> addProofPhoto(
+            @PathVariable UUID shipmentId,
+            @RequestParam("photo") MultipartFile photo,
+            @RequestParam("capturedAt") @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) Instant capturedAt,
+            @RequestParam(value = "latitude", required = false) BigDecimal latitude,
+            @RequestParam(value = "longitude", required = false) BigDecimal longitude,
+            @RequestParam(value = "accuracyM", required = false) Integer accuracyM,
+            @RequestParam(value = "locationAvailable", required = false) Boolean locationAvailable) {
+        var photos = shipmentService.addProofPhoto(shipmentId, new ShipmentService.AddProofPhotoCommand(
+                readBytes(photo), originalFilename(photo), contentType(photo),
+                capturedAt, latitude, longitude, accuracyM, locationAvailable));
+        return ApiResponse.success(photos.stream().map(mapper::toProofPhoto).toList(), "Proof photo added");
+    }
+
+    @GetMapping("/api/v1/shipments/{shipmentId}/pod/proof-photos")
+    @Operation(summary = "Every proof photo of the shipment, newest first")
+    public ApiResponse<List<ProofPhotoResponse>> proofPhotos(@PathVariable UUID shipmentId) {
+        return ApiResponse.success(shipmentService.proofPhotos(shipmentId).stream().map(mapper::toProofPhoto).toList());
     }
 
     @GetMapping("/api/v1/shipments/{shipmentId}/pod/verification")

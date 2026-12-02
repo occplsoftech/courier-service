@@ -600,10 +600,10 @@ class ShipmentServiceImplTest {
     }
 
     @Test
-    @DisplayName("DELIVERY_PERSON is admitted by @PreAuthorize only on deliver, markUndelivered and the POD upload pair")
+    @DisplayName("DELIVERY_PERSON is admitted by @PreAuthorize only on deliver, markUndelivered, the POD upload pair and addProofPhoto")
     void onlyRoadActionsAdmitDeliveryPerson() {
         assertThat(PreAuthorizeScan.methodsAdmitting(ShipmentServiceImpl.class, Roles.DELIVERY_PERSON))
-                .containsExactlyInAnyOrder("deliver", "markUndelivered", "uploadPodFile", "attachPodAsset");
+                .containsExactlyInAnyOrder("deliver", "markUndelivered", "uploadPodFile", "attachPodAsset", "addProofPhoto");
     }
 
     @Test
@@ -1965,6 +1965,181 @@ class ShipmentServiceImplTest {
                 .isEqualTo(com.courier.modules.shipment.domain.ShipmentAssetType.BOOKING);
         assertThat(captor.getValue().getKind()).isEqualTo("PHOTO");
         assertThat(captor.getValue().getAssetUrl()).isEqualTo("https://bucket.s3.amazonaws.com/shipment-photo/x.jpg");
+    }
+
+    // ------------------------------------------------------------- proof photos (optional, up to 5 per attempt)
+
+    private static ShipmentService.AddProofPhotoCommand proofCmd(Boolean locationAvailable, java.math.BigDecimal lat,
+                                                                 java.math.BigDecimal lng, Integer accuracy) {
+        return new ShipmentService.AddProofPhotoCommand(new byte[]{1, 2}, "proof.jpg", "image/jpeg",
+                java.time.Instant.parse("2026-12-02T05:00:00Z"), lat, lng, accuracy, locationAvailable);
+    }
+
+    private static ShipmentService.AddProofPhotoCommand proofCmd() {
+        return proofCmd(true, new java.math.BigDecimal("18.520430"), new java.math.BigDecimal("73.856744"), 12);
+    }
+
+    private static com.courier.modules.shipment.domain.ShipmentAsset proofAsset(Shipment s, java.time.Instant createdAt) {
+        var a = com.courier.modules.shipment.domain.ShipmentAsset.builder().shipmentId(s.getId())
+                .assetType(com.courier.modules.shipment.domain.ShipmentAssetType.POD).kind("PROOF")
+                .assetUrl("https://bucket/proof-" + UUID.randomUUID() + ".jpg").build();
+        a.setId(UUID.randomUUID());
+        a.setCreatedAt(createdAt);
+        return a;
+    }
+
+    /** Newest first, as the repository returns them. */
+    private void assetsOnFile(Shipment s, com.courier.modules.shipment.domain.ShipmentAsset... assets) {
+        when(shipmentAssetRepository.findAllByShipmentIdWithinCompany(s.getId(), COMPANY)).thenReturn(List.of(assets));
+    }
+
+    private void storageReturns() {
+        when(fileStoragePort.upload(any())).thenReturn(new FileStoragePort.StoredFile(
+                "https://bucket.s3.amazonaws.com/pod/proof-1.jpg", "pod/proof-1.jpg"));
+        when(shipmentAssetRepository.save(any())).thenAnswer(inv -> {
+            var a = (com.courier.modules.shipment.domain.ShipmentAsset) inv.getArgument(0);
+            a.setId(UUID.randomUUID());
+            a.setCreatedAt(java.time.Instant.now());
+            return a;
+        });
+    }
+
+    @Test
+    @DisplayName("proofPhotoStoredWithCaptureFields")
+    void proofPhotoStoredWithCaptureFields() {
+        signedIn(Roles.DELIVERY_PERSON);
+        Shipment s = existingShipment(ShipmentStatus.OUT_FOR_DELIVERY);
+        outForDelivery(s, CALLER);
+        storageReturns();
+
+        var result = service.addProofPhoto(s.getId(), proofCmd());
+
+        var captor = org.mockito.ArgumentCaptor.forClass(com.courier.modules.shipment.domain.ShipmentAsset.class);
+        verify(shipmentAssetRepository).save(captor.capture());
+        var saved = captor.getValue();
+        assertThat(saved.getKind()).isEqualTo("PROOF");
+        assertThat(saved.getAssetType()).isEqualTo(com.courier.modules.shipment.domain.ShipmentAssetType.POD);
+        assertThat(saved.getAssetUrl()).isEqualTo("https://bucket.s3.amazonaws.com/pod/proof-1.jpg");
+        assertThat(saved.getCapturedAt()).isEqualTo(java.time.Instant.parse("2026-12-02T05:00:00Z"));
+        assertThat(saved.getLatitude()).isEqualByComparingTo("18.520430");
+        assertThat(saved.getLongitude()).isEqualByComparingTo("73.856744");
+        assertThat(saved.getAccuracyM()).isEqualTo(12);
+        assertThat(saved.getLocationAvailable()).isTrue();
+        assertThat(result).containsExactly(saved);
+    }
+
+    @Test
+    @DisplayName("proofForOthersShipment404")
+    void proofForOthersShipment404() {
+        signedIn(Roles.DELIVERY_PERSON);
+        Shipment s = existingShipment(ShipmentStatus.OUT_FOR_DELIVERY);
+        outForDelivery(s, RIDER);
+
+        assertThatThrownBy(() -> service.addProofPhoto(s.getId(), proofCmd()))
+                .isInstanceOf(com.courier.shared.exception.ResourceNotFoundException.class);
+        verify(fileStoragePort, never()).upload(any());
+        verify(shipmentAssetRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("proofWhenNotOutForDelivery")
+    void proofWhenNotOutForDelivery() {
+        signedIn(Roles.DELIVERY_PERSON);
+        Shipment s = existingShipment(ShipmentStatus.IN_SCAN);
+        outForDelivery(s, CALLER);
+
+        assertThatThrownBy(() -> service.addProofPhoto(s.getId(), proofCmd()))
+                .isInstanceOf(BusinessRuleException.class);
+        verify(fileStoragePort, never()).upload(any());
+        verify(shipmentAssetRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("sixthProofRefused")
+    void sixthProofRefused() {
+        signedIn(Roles.DELIVERY_PERSON);
+        Shipment s = existingShipment(ShipmentStatus.OUT_FOR_DELIVERY);
+        var a = outForDelivery(s, CALLER);
+        java.time.Instant after = a.getAssignedAt().plusSeconds(60);
+        assetsOnFile(s, proofAsset(s, after.plusSeconds(4)), proofAsset(s, after.plusSeconds(3)),
+                proofAsset(s, after.plusSeconds(2)), proofAsset(s, after.plusSeconds(1)), proofAsset(s, after));
+        storageReturns();
+
+        assertThatThrownBy(() -> service.addProofPhoto(s.getId(), proofCmd()))
+                .isInstanceOf(BusinessRuleException.class).hasMessage("Up to 5 proof photos per delivery.");
+        verify(fileStoragePort, never()).upload(any());
+        verify(shipmentAssetRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("countResetsAfterRedispatch: proofs from before the current dispatch do not count")
+    void countResetsAfterRedispatch() {
+        signedIn(Roles.DELIVERY_PERSON);
+        Shipment s = existingShipment(ShipmentStatus.OUT_FOR_DELIVERY);
+        var a = outForDelivery(s, CALLER);
+        java.time.Instant old = a.getAssignedAt().minusSeconds(600);
+        assetsOnFile(s, proofAsset(s, old.plusSeconds(4)), proofAsset(s, old.plusSeconds(3)),
+                proofAsset(s, old.plusSeconds(2)), proofAsset(s, old.plusSeconds(1)), proofAsset(s, old));
+        storageReturns();
+
+        var result = service.addProofPhoto(s.getId(), proofCmd());
+
+        assertThat(result).hasSize(1);
+        verify(shipmentAssetRepository).save(any());
+    }
+
+    @Test
+    @DisplayName("noLocationStoresNullCoords")
+    void noLocationStoresNullCoords() {
+        signedIn(Roles.DELIVERY_PERSON);
+        Shipment s = existingShipment(ShipmentStatus.OUT_FOR_DELIVERY);
+        outForDelivery(s, CALLER);
+        storageReturns();
+
+        service.addProofPhoto(s.getId(), proofCmd(false, new java.math.BigDecimal("18.5"), new java.math.BigDecimal("73.8"), 30));
+
+        var captor = org.mockito.ArgumentCaptor.forClass(com.courier.modules.shipment.domain.ShipmentAsset.class);
+        verify(shipmentAssetRepository).save(captor.capture());
+        assertThat(captor.getValue().getLocationAvailable()).isFalse();
+        assertThat(captor.getValue().getLatitude()).isNull();
+        assertThat(captor.getValue().getLongitude()).isNull();
+        assertThat(captor.getValue().getAccuracyM()).isNull();
+        assertThat(captor.getValue().getCapturedAt()).isNotNull();
+    }
+
+    @Test
+    @DisplayName("proofPhotosDoNotSatisfyPod: only PROOF assets and no verification still gets the POD refusal")
+    void proofPhotosDoNotSatisfyPod() {
+        signedIn(Roles.DELIVERY_PERSON);
+        Shipment s = existingShipment(ShipmentStatus.OUT_FOR_DELIVERY);
+        var a = outForDelivery(s, CALLER);
+        assetsOnFile(s, proofAsset(s, a.getAssignedAt().plusSeconds(60)));
+
+        assertThatThrownBy(() -> service.deliver(s.getId(), deliverCmd()))
+                .isInstanceOf(BusinessRuleException.class)
+                .hasMessage("Upload the POD photo from the app before marking SHP2607300000001 delivered.");
+        assertThat(s.getStatus()).isEqualTo(ShipmentStatus.OUT_FOR_DELIVERY);
+    }
+
+    @Test
+    @DisplayName("proofPhotosListNewestFirstOwnOnly: PROOF only, newest first; another rider's shipment is a 404")
+    void proofPhotosListNewestFirstOwnOnly() {
+        signedIn(Roles.DELIVERY_PERSON);
+        Shipment mine = existingShipment(ShipmentStatus.OUT_FOR_DELIVERY);
+        outForDelivery(mine, CALLER);
+        java.time.Instant t = java.time.Instant.now();
+        var newest = proofAsset(mine, t);
+        var older = proofAsset(mine, t.minusSeconds(60));
+        var pod = com.courier.modules.shipment.domain.ShipmentAsset.builder().shipmentId(mine.getId())
+                .assetType(com.courier.modules.shipment.domain.ShipmentAssetType.POD).kind("PHOTO").assetUrl("https://pod/p.jpg").build();
+        assetsOnFile(mine, newest, pod, older);
+
+        assertThat(service.proofPhotos(mine.getId())).containsExactly(newest, older);
+
+        Shipment theirs = existingShipment(ShipmentStatus.OUT_FOR_DELIVERY);
+        outForDelivery(theirs, RIDER);
+        assertThatThrownBy(() -> service.proofPhotos(theirs.getId()))
+                .isInstanceOf(com.courier.shared.exception.ResourceNotFoundException.class);
     }
 
     // ---------------------------------------------------------------- helpers

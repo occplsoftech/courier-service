@@ -112,7 +112,8 @@ public class ShipmentPortalQueries {
         String photo = null;
         String signature = null;
         var all = assets.findAllByShipmentIdWithinCompany(shipmentId, companyId);
-        boolean hasPhotoOrSignature = all.stream().anyMatch(a -> a.getAssetType() == com.courier.modules.shipment.domain.ShipmentAssetType.POD);
+        boolean hasPhotoOrSignature = all.stream().anyMatch(a -> a.getAssetType() == com.courier.modules.shipment.domain.ShipmentAssetType.POD
+                && !"PROOF".equals(a.getKind()));
         if (approved) {
             photo = presign(latestPod(all, "PHOTO"));
             signature = presign(latestPod(all, "SIGNATURE"));
