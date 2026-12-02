@@ -33,6 +33,11 @@ public interface CompanyUserRepository extends JpaRepository<User, UUID>, JpaSpe
     @Query("select u from CompanyUser u where u.id = :id and u.companyId = :companyId")
     Optional<User> findByIdWithinCompany(@Param("id") UUID id, @Param("companyId") UUID companyId);
 
+    /** Same as {@link #findByIdWithinCompany} but takes a row write lock (SELECT ... FOR UPDATE) to serialise per-user work. */
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @Query("select u from CompanyUser u where u.id = :id and u.companyId = :companyId")
+    Optional<User> findByIdWithinCompanyForUpdate(@Param("id") UUID id, @Param("companyId") UUID companyId);
+
     /**
      * Users of one company by id. Used to bulk-assign users to a branch: every requested
      * id must resolve to a user of the caller's company, so a foreign id is simply absent

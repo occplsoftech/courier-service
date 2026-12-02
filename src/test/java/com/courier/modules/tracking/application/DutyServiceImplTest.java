@@ -46,7 +46,7 @@ class DutyServiceImplTest {
     @BeforeEach
     void setUp() {
         service = new DutyServiceImpl(repo, users, clock);
-        when(users.branchOfUser(ME, COMPANY)).thenReturn(Optional.of(BRANCH));
+        when(users.lockUser(ME, COMPANY)).thenReturn(Optional.of(new DutyUserPort.LockedUser(ME, BRANCH)));
         when(repo.save(any(DutySession.class))).thenAnswer(i -> i.getArgument(0));
         login(Roles.DELIVERY_PERSON);
     }
@@ -154,5 +154,33 @@ class DutyServiceImplTest {
         service.sessionsOn(COMPANY, ME, LocalDate.of(2026, 12, 2));
         verify(repo).findOverlapping(COMPANY, ME,
                 Instant.parse("2026-12-01T18:30:00Z"), Instant.parse("2026-12-02T18:30:00Z"));
+    }
+
+    @Test
+    void startLocksUserBeforeOpenSessionQuery() {
+        open(null);
+        service.start();
+        var order = org.mockito.Mockito.inOrder(users, repo);
+        order.verify(users).lockUser(ME, COMPANY);
+        order.verify(repo).findFirstByCompanyIdAndUserIdAndEndedAtIsNullOrderByStartedAtDesc(COMPANY, ME);
+    }
+
+    @Test
+    void endLocksUserBeforeOpenSessionQuery() {
+        open(null);
+        service.end();
+        var order = org.mockito.Mockito.inOrder(users, repo);
+        order.verify(users).lockUser(ME, COMPANY);
+        order.verify(repo).findFirstByCompanyIdAndUserIdAndEndedAtIsNullOrderByStartedAtDesc(COMPANY, ME);
+    }
+
+    @Test
+    void autoCloseSurvivesConcurrentChangeOnOneSession() {
+        DutySession a = session(NOW.minus(Duration.ofHours(20)));
+        DutySession b = session(NOW.minus(Duration.ofHours(18)));
+        when(repo.findAllOpenStartedBefore(NOW.minus(Duration.ofHours(16)))).thenReturn(List.of(a, b));
+        when(repo.save(a)).thenThrow(new org.springframework.dao.OptimisticLockingFailureException("x"));
+        assertThat(service.autoCloseExpired()).isEqualTo(1);
+        verify(repo).save(b);
     }
 }

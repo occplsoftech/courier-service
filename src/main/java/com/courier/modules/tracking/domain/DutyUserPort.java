@@ -8,4 +8,14 @@ public interface DutyUserPort {
 
     /** The branch this user is placed at ({@code users.branch_id}), if any. */
     Optional<UUID> branchOfUser(UUID userId, UUID companyId);
+
+    /**
+     * Locks the user's row (write lock held to the end of the caller's transaction) and returns their branch.
+     * Empty if the user is unknown; a present-but-null branch is returned as {@code Optional.empty()} in
+     * {@link LockedUser#branchId()}.
+     */
+    Optional<LockedUser> lockUser(UUID userId, UUID companyId);
+
+    record LockedUser(UUID userId, UUID branchId) {
+    }
 }

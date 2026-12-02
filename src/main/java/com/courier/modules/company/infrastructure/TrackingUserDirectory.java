@@ -25,4 +25,14 @@ public class TrackingUserDirectory implements DutyUserPort {
         }
         return userRepository.findByIdWithinCompany(userId, companyId).map(User::getBranchId);
     }
+
+    @Override
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public Optional<LockedUser> lockUser(UUID userId, UUID companyId) {
+        if (userId == null || companyId == null) {
+            return Optional.empty();
+        }
+        return userRepository.findByIdWithinCompanyForUpdate(userId, companyId)
+                .map(u -> new LockedUser(u.getId(), u.getBranchId()));
+    }
 }

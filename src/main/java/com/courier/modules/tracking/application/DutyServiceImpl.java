@@ -11,7 +11,9 @@ import com.courier.shared.security.Roles;
 import com.courier.shared.security.SecurityUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
 import java.time.Duration;
@@ -46,13 +48,15 @@ public class DutyServiceImpl implements DutyService {
     }
 
     @Override
+    @Transactional
     public DutySession start() {
         AuthenticatedUser caller = requireDeliveryPerson();
+        DutyUserPort.LockedUser user = lock(caller);
         Optional<DutySession> open = openSession(caller.companyId(), caller.userId());
         if (open.isPresent()) {
             return open.get();
         }
-        UUID branchId = userPort.branchOfUser(caller.userId(), caller.companyId())
+        UUID branchId = Optional.ofNullable(user.branchId())
                 .orElseThrow(() -> new BusinessRuleException("You are not assigned to a branch, so you cannot go on duty."));
         DutySession session = new DutySession();
         session.setUserId(caller.userId());
@@ -62,8 +66,10 @@ public class DutyServiceImpl implements DutyService {
     }
 
     @Override
+    @Transactional
     public Optional<DutySession> end() {
         AuthenticatedUser caller = requireDeliveryPerson();
+        lock(caller);
         return openSession(caller.companyId(), caller.userId()).map(s -> {
             s.setEndedAt(clock.instant());
             s.setEndReason(DutySession.END_USER);
@@ -82,6 +88,7 @@ public class DutyServiceImpl implements DutyService {
         return repository.findFirstByCompanyIdAndUserIdAndEndedAtIsNullOrderByStartedAtDesc(companyId, userId);
     }
 
+    /** Sessions can span two IST days; callers clip points to the day. */
     @Override
     public List<DutySession> sessionsOn(UUID companyId, UUID userId, LocalDate dayIst) {
         Instant from = dayIst.atStartOfDay(INDIA).toInstant();
@@ -96,13 +103,28 @@ public class DutyServiceImpl implements DutyService {
         for (DutySession s : repository.findAllOpenStartedBefore(cutoff)) {
             s.setEndedAt(s.getStartedAt().plus(MAX_SESSION));
             s.setEndReason(DutySession.END_AUTO);
-            CompanyContext.runAs(s.getCompanyId(), () -> repository.save(s));
-            closed++;
+            try {
+                CompanyContext.runAs(s.getCompanyId(), () -> repository.save(s));
+                closed++;
+            } catch (OptimisticLockingFailureException e) {
+                // The user ended duty at the same moment; the next run sees the session already closed.
+                log.warn("Duty auto-close skipped session {}: changed concurrently", s.getId());
+            }
         }
         if (closed > 0) {
             log.info("Duty auto-close: {} session(s) closed after {}", closed, MAX_SESSION);
         }
         return closed;
+    }
+
+    /**
+     * Must be the VERY FIRST database statement of the transaction. On MySQL InnoDB (REPEATABLE READ) the first
+     * plain read fixes the transaction's snapshot, so a read before the lock would keep seeing old data after
+     * waiting for it and miss a session the other request just committed.
+     */
+    private DutyUserPort.LockedUser lock(AuthenticatedUser caller) {
+        return userPort.lockUser(caller.userId(), caller.companyId())
+                .orElseThrow(() -> new ForbiddenException("Unknown user."));
     }
 
     private static AuthenticatedUser requireDeliveryPerson() {
