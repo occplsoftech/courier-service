@@ -1,5 +1,5 @@
 -- =============================================================================
--- V210 — Capture fields on shipment assets (delivery proof photos)
+-- V214 — Capture fields on shipment assets (delivery proof photos)
 --
 -- A proof photo (asset_type POD, kind PROOF) is stamped by the delivery app with the time and place it
 -- was taken. The table is shipment_assets (V33). All columns are nullable, so every existing row

@@ -60,7 +60,7 @@ public class ShipmentAsset extends CompanyOwnedEntity {
     @Column(name = "asset_url", nullable = false, length = 1000, updatable = false)
     private String assetUrl;
 
-    /** {@code PROOF} photos only (V210): when the app took the photo; null on every other asset. */
+    /** {@code PROOF} photos only (V214): when the app took the photo; null on every other asset. */
     @Column(name = "captured_at", updatable = false)
     private Instant capturedAt;
 
