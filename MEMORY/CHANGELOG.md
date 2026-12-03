@@ -8,6 +8,16 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-03 — Customer portal access is active as soon as it is granted (V216)
+
+- `UserProvisioningServiceImpl.provisionCustomerPortalUser`: the account is created ACTIVE, and no activation e-mail is sent
+  (`activationEmailSent` is always false). The customer signs in with the temporary password and uses the portal at once.
+  Before, it was PENDING until the e-mailed link was followed, yet a PENDING account could sign in and was then refused
+  everywhere with "This account has no access to the customer portal."
+- **V216** activates the portal accounts still PENDING (CUSTOMER role, linked to a customer). Staff and DISABLED accounts are
+  not touched.
+- Web: the grant-access card says the account can sign in now; no activation wording.
+
 ## 2026-12-02 — Partner API for business customers (GrandSpeed) (V215)
 
 - Owner: GrandSpeed books through our API and gets the AWB at once; credit at their rates; picked up at Shaniwarpeth Pune

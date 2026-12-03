@@ -176,7 +176,7 @@ class UserProvisioningServiceImplTest {
     }
 
     @Test
-    @DisplayName("customer portal account: CUSTOMER role only, linked to the customer, PENDING, activation sent")
+    @DisplayName("customer portal account: CUSTOMER role only, linked to the customer, ACTIVE at once, no activation e-mail")
     void customerPortalAccount() {
         UUID customerId = UUID.randomUUID();
         when(userRepository.findByCustomerIdWithinCompany(customerId, TENANT)).thenReturn(Optional.empty());
@@ -186,12 +186,12 @@ class UserProvisioningServiceImplTest {
         User user = saved();
         assertThat(user.getRoles()).containsExactly(Role.CUSTOMER);
         assertThat(user.getCustomerId()).isEqualTo(customerId);
-        assertThat(user.getStatus()).isEqualTo(UserStatus.PENDING);
+        assertThat(user.getStatus()).isEqualTo(UserStatus.ACTIVE);
         assertThat(user.isEmailVerified()).isFalse();
         assertThat(user.getEmail()).isEqualTo("buyer@shop.test");
         assertThat(encoder.matches(result.temporaryPassword(), user.getPasswordHash())).isTrue();
-        assertThat(result.activationEmailSent()).isTrue();
-        verify(emailVerificationService).issue(user);
+        assertThat(result.activationEmailSent()).isFalse();
+        verify(emailVerificationService, never()).issue(any());
         verify(companyRoleProvisioningPort, never()).ensureCompanyAdminRole(any(), any());
     }
 
