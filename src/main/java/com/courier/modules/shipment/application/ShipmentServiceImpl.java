@@ -769,6 +769,11 @@ public class ShipmentServiceImpl implements ShipmentService {
                 weight.actualWeight(), totalQuantity(items));
 
         ServiceType serviceType = serviceTypeService.getById(command.serviceTypeId());
+        // Before any setter below: the delivery-time lookup reads the platform's pincode master under the
+        // platform company, and a query there would first flush this (by then changed) shipment under that
+        // company — which the company-isolation listener refuses ("Cross-company update blocked for Shipment").
+        LocalDate expectedDelivery = expectedDeliveryDate(bookingDate, serviceType, command.deliveryPincode(),
+                command.packageTypeId());
         Map<String, String> before = editSnapshot(shipment);
 
         shipment.setToCity(freightCalc.destinationCityName());
@@ -786,8 +791,7 @@ public class ShipmentServiceImpl implements ShipmentService {
         shipment.setPaymentModeId(command.paymentModeId());
         shipment.setShipmentType(command.shipmentType());
         shipment.setBookingDate(bookingDate);
-        shipment.setExpectedDeliveryDate(expectedDeliveryDate(bookingDate, serviceType, command.deliveryPincode(),
-                command.packageTypeId()));
+        shipment.setExpectedDeliveryDate(expectedDelivery);
         shipment.setActualWeight(weight.actualWeight());
         shipment.setVolumetricWeight(weight.volumetricWeight());
         shipment.setChargeableWeight(weight.chargeableWeight());
