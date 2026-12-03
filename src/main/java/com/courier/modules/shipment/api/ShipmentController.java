@@ -143,6 +143,22 @@ public class ShipmentController {
         return ApiResponse.success(mapper.toResponse(shipmentService.getCharges(id)), "Rate/KG updated");
     }
 
+    public record SetForwarderNumberRequest(@jakarta.validation.constraints.Size(max = 60) String forwarderNumber) {
+    }
+
+    public record ForwarderNumberResponse(UUID shipmentId, String forwarderNumber) {
+    }
+
+    @PutMapping("/{id}/forwarder-number")
+    @Operation(summary = "Add, change or clear a shipment's Forwarding No.",
+            description = "Needs SHIPMENT_UPDATE. The co-loader's own number for this AWB; blank clears it. "
+                    + "Not on a cancelled shipment; at most 60 characters.")
+    public ApiResponse<ForwarderNumberResponse> setForwarderNumber(@PathVariable UUID id,
+            @Valid @RequestBody SetForwarderNumberRequest request) {
+        Shipment s = shipmentService.setForwarderNumber(id, request.forwarderNumber());
+        return ApiResponse.success(new ForwarderNumberResponse(s.getId(), s.getForwarderNumber()), "Forwarding number saved");
+    }
+
     @GetMapping("/{id}/payment-mode")
     @Operation(summary = "Payment-mode switch options for a shipment",
             description = "COMPANY_ADMIN only. The PAID/TO_PAY targets a BOOKED shipment can move to, "

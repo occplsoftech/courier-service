@@ -142,6 +142,12 @@ public interface ShipmentService {
     Shipment updateRatePerKg(UUID id, Long expectedVersion, java.math.BigDecimal ratePerKg);
 
     /**
+     * Adds, changes or clears (blank) the co-loader's number for this AWB (Forwarding No.) from the shipment page.
+     * Needs SHIPMENT_UPDATE; refused on a cancelled shipment; at most 60 characters. Recorded in the shipment's activity.
+     */
+    Shipment setForwarderNumber(UUID id, String forwarderNumber);
+
+    /**
      * {@code COMPANY_ADMIN} only: switches a still-{@code BOOKED} shipment between a
      * collect-at-booking mode (PAID) and a collect-at-delivery one (TO_PAY). To PAID debits the
      * booking branch's wallet for the recalculated net amount (refused if the balance is short);

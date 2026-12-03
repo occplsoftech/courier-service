@@ -71,4 +71,11 @@ class ShipmentActivityServiceTest {
         assertThat(ShipmentActivityService.device("okhttp/4.12.0 (Linux; Android 14)", null)).isEqualTo("Android app");
         assertThat(ShipmentActivityService.device(null, null)).isNull();
     }
+
+    @org.junit.jupiter.api.Test
+    void forwardingNumberChangeReadsWell() {
+        java.util.Map<String, Object> d = new java.util.LinkedHashMap<>();
+        d.put("shipmentNumber", "PUN-7"); d.put("forwarderNumber", "CL-55871"); d.put("previousForwarderNumber", "CL-1");
+        org.assertj.core.api.Assertions.assertThat(ShipmentActivityService.describe(d)).isEqualTo("Forwarding No. CL-55871 · was CL-1");
+    }
 }
