@@ -62,9 +62,14 @@ public class PortalBulkBookingService {
     static final int MAX_UCODE = 50;
     /** Optional: YES when the customer wants installation at delivery (blank or NO = none). Sheets without it still work. */
     static final String INSTALLATION = "Installation Required (YES/NO)";
+    /** Optional: the shipment number to use instead of a generated one (OCCPL Network). Sheets without it still work. */
+    static final String SHIPMENT_NO = "Shipment No";
+    /** The same limit and characters as a typed shipment number on a staff booking. */
+    static final int MAX_SHIPMENT_NO = 30;
+    private static final java.util.regex.Pattern SHIPMENT_NO_CHARS = java.util.regex.Pattern.compile("[A-Za-z0-9/-]+");
     /** Every column the template has and the reader accepts: the required ones, then the optional ones. */
     private static final String[] COLUMNS = java.util.stream.Stream.concat(java.util.Arrays.stream(HEADERS),
-                    java.util.stream.Stream.of(COD_AMOUNT, U_CODE, INSTALLATION))
+                    java.util.stream.Stream.of(COD_AMOUNT, U_CODE, INSTALLATION, SHIPMENT_NO))
             .toArray(String[]::new);
 
     /** Parcel size is not asked: every shipment is priced at 10 x 10 x 10 cm, so the weight (not volume) sets the charge. */
@@ -79,6 +84,13 @@ public class PortalBulkBookingService {
     private final CustomerPortalLookup customers;
     private final CustomerPortalAddressBook addressBook;
     private final PincodeService pincodes;
+    /** Checks that a Shipment No from the sheet is not already used; optional so older wiring keeps working. */
+    private com.courier.modules.shipment.application.ShipmentService shipments;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setShipments(com.courier.modules.shipment.application.ShipmentService shipments) {
+        this.shipments = shipments;
+    }
 
     /** Where and by whom the parcels are handed over: the customer's own profile, so the sheet does not repeat it on every row. */
     record Contact(String name, String phone, String address, String pincode) {
@@ -133,7 +145,7 @@ public class PortalBulkBookingService {
             }
             String[] sample = {
                     "Ravi Kumar", "9800000002", "5 Park Street, Mumbai", "400001",
-                    "2.5", "1", "Garments", "PREPAID", "", "", "NO"};
+                    "2.5", "1", "Garments", "PREPAID", "", "", "NO", ""};
             Row r = sheet.createRow(1);
             for (int i = 0; i < sample.length; i++) {
                 r.createCell(i).setCellValue(sample[i]);
@@ -144,6 +156,7 @@ public class PortalBulkBookingService {
                     "Pincodes are 6 digits. Phone numbers are 10 digits. Weight is in kg, for the whole shipment.",
                     "Payment mode: PREPAID, COD or TOPAY (left blank means PREPAID). For COD, put the amount to collect from the receiver in COD Amount (blank means the shipment value).",
                     "U Code (optional): your reference printed on the Delivery Challan (DLC 2), up to " + MAX_UCODE + " characters.",
+                    "Shipment No (optional): the shipment number to use for this shipment instead of a generated one. Letters, digits, - and /, up to " + MAX_SHIPMENT_NO + " characters, not used before and not repeated in the sheet. Only our own network (OCCPL) can book a row with a Shipment No.",
                     "Installation Required: YES when our delivery person should install the item at delivery (only OCCPL Network does it; the installation charge is added once it is done). Blank means NO.",
                     "Parcel size is not needed: every shipment is priced by its weight.",
                     "Each row is priced at your business rate when you have one for that destination, otherwise at the cheapest courier you are allowed to use.",
@@ -216,8 +229,22 @@ public class PortalBulkBookingService {
         }
         Contact contact = contact();
         List<PreviewRow> rows = new ArrayList<>();
+        java.util.Set<String> seen = new java.util.HashSet<>();
         for (int i = 0; i < sheetRows.size(); i++) {
-            rows.add(previewRow(Integer.parseInt(sheetRows.get(i).get("#")), sheetRows.get(i), contact));
+            Map<String, String> raw = sheetRows.get(i);
+            int rowNo = Integer.parseInt(raw.get("#"));
+            String no = blank(raw.get(SHIPMENT_NO)) ? null : raw.get(SHIPMENT_NO).trim().toUpperCase(Locale.ROOT);
+            if (no != null && !seen.add(no)) {
+                // the same number on two rows: the second cannot be booked with it
+                Map<String, String> v = new LinkedHashMap<>();
+                for (String h : COLUMNS) {
+                    v.put(h, raw.get(h) == null ? "" : raw.get(h));
+                }
+                rows.add(failed(rowNo, v.get("Delivery Name"), v.get("Delivery Pincode"), null, v.get("Payment Mode (PREPAID/COD/TOPAY)"),
+                        "Shipment No " + raw.get(SHIPMENT_NO).trim() + " is used on an earlier row of this sheet.", v));
+                continue;
+            }
+            rows.add(previewRow(rowNo, raw, contact));
         }
         long ok = rows.stream().filter(PreviewRow::ok).count();
         BigDecimal total = rows.stream().filter(PreviewRow::ok).map(PreviewRow::total).reduce(BigDecimal.ZERO, BigDecimal::add);
@@ -281,11 +308,13 @@ public class PortalBulkBookingService {
             if (ucode != null && ucode.length() > MAX_UCODE) {
                 throw new BusinessRuleException("U Code must be at most " + MAX_UCODE + " characters.");
             }
+            String shipmentNo = shipmentNo(v.get(SHIPMENT_NO));
             PackageInput pkg = new PackageInput(weight, DEFAULT_DIMENSION_CM, DEFAULT_DIMENSION_CM, DEFAULT_DIMENSION_CM, "CM",
                     blank(v.get("Packages")) ? 1 : integer(v.get("Packages"), "Packages"),
                     blank(v.get("Contents")) ? "General goods" : v.get("Contents"),
                     DEFAULT_DECLARED_VALUE, mode,
-                    "COD".equals(mode) && !blank(v.get(COD_AMOUNT)) ? decimal(v.get(COD_AMOUNT), "COD amount") : null, ucode);
+                    "COD".equals(mode) && !blank(v.get(COD_AMOUNT)) ? decimal(v.get(COD_AMOUNT), "COD amount") : null, ucode,
+                    shipmentNo);
             CompareCommand cmd = new CompareCommand(
                     new PartyInput(contact.name(), contact.phone(), contact.address(), contact.pincode(), null, null),
                     new PartyInput(dName, v.get("Delivery Phone"), v.get("Delivery Address"), dPin, city(dPin), state(dPin)),
@@ -358,6 +387,24 @@ public class PortalBulkBookingService {
             throw new BusinessRuleException(label + " must be a whole number.");
         }
         return d.intValue();
+    }
+
+    /** The sheet's Shipment No: blank = generated; otherwise checked like a typed one on a staff booking. */
+    private String shipmentNo(String raw) {
+        if (blank(raw)) {
+            return null;
+        }
+        String no = raw.trim();
+        if (no.length() > MAX_SHIPMENT_NO) {
+            throw new BusinessRuleException("Shipment No must be at most " + MAX_SHIPMENT_NO + " characters.");
+        }
+        if (!SHIPMENT_NO_CHARS.matcher(no).matches()) {
+            throw new BusinessRuleException("Shipment No may use only letters, digits, - and /.");
+        }
+        if (shipments != null && shipments.isShipmentNumberInUse(resolver.require().companyId(), no)) {
+            throw new BusinessRuleException("Shipment No " + no + " is already in use.");
+        }
+        return no;
     }
 
     private static boolean yesNo(String raw, String label) {

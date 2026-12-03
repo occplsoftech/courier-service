@@ -64,6 +64,9 @@ public interface ShipmentService {
      */
     Shipment createFromPortalBooking(com.courier.modules.shipment.application.command.PortalShipmentCommand command);
 
+    /** Whether a shipment of the company already has this shipment number. No {@code @PreAuthorize}: the portal checks a customer's own. */
+    boolean isShipmentNumberInUse(UUID companyId, String shipmentNumber);
+
     /**
      * Step 1 of handing a shipment to a courier: marks it as being forwarded, so a second attempt is refused. Refused unless
      * {@link com.courier.modules.shipment.domain.Shipment#forwardBlocker()} is null. No {@code @PreAuthorize}: only the forwarding

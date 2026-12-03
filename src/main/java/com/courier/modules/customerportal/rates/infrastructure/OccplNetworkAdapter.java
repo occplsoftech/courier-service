@@ -212,6 +212,9 @@ public class OccplNetworkAdapter implements CourierProviderAdapter {
 
     @Override
     public BookingOutcome book(BookingRequest b) {
+        if (b.shipmentNumber() != null && shipmentService.isShipmentNumberInUse(b.companyId(), b.shipmentNumber())) {
+            return BookingOutcome.rejected("SHIPMENT_NUMBER_TAKEN", "Shipment number " + b.shipmentNumber() + " is already in use.");
+        }
         PincodeLocation pickupAt = pincodes.location(b.pickup().pincode()).orElse(null);
         PickupRequest p;
         try {
@@ -374,7 +377,8 @@ public class OccplNetworkAdapter implements CourierProviderAdapter {
                 b.delivery().city() == null || b.delivery().city().isBlank() ? null : b.delivery().city(), kind, b.serviceCode(), b.contents(), b.rate().declaredValue(),
                 b.rate().packageCount(), b.rate().actualWeightKg(), b.chargeableWeightKg(), b.rate().lengthCm(), b.rate().breadthCm(), b.rate().heightCm(),
                 freight, fuel, handling, oda, insurance, gst, other, b.customerTotal(),
-                b.rate().cod() ? b.rate().collectAmount() : null, b.returnOf() != null, b.ucode(), b.installationRequired());
+                b.rate().cod() ? b.rate().collectAmount() : null, b.returnOf() != null, b.ucode(), b.installationRequired(),
+                b.shipmentNumber());
     }
 
     /**
@@ -474,6 +478,7 @@ public class OccplNetworkAdapter implements CourierProviderAdapter {
 
     static String remarks(BookingRequest b) {
         String text = (b.returnOf() == null ? "" : "RETURN PICKUP: collect from the buyer and bring back to the customer. ")
+                + (b.shipmentNumber() == null ? "" : "USE SHIPMENT NO " + b.shipmentNumber() + ". ")
                 + "Portal booking " + b.reference() + (b.serviceCode() == null ? "" : ", service " + b.serviceCode())
                 + ". Deliver to " + b.delivery().name() + ", " + b.delivery().phone()
                 + ", " + b.delivery().address() + ", " + b.delivery().city() + " " + b.delivery().pincode()

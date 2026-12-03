@@ -147,6 +147,10 @@ public class RateComparisonService {
             // Installation is done by our own delivery people: outside couriers cannot offer it.
             allowed = allowed.contains(OCCPL_NETWORK) ? Set.of(OCCPL_NETWORK) : Set.of();
         }
+        if (c.pkg() != null && c.pkg().shipmentNumber() != null && !c.pkg().shipmentNumber().isBlank()) {
+            // A shipment number of the customer's own is issued by our network; an outside courier always issues its own AWB.
+            allowed = allowed.contains(OCCPL_NETWORK) ? Set.of(OCCPL_NETWORK) : Set.of();
+        }
         BigDecimal volumetric = request.lengthCm().multiply(request.breadthCm()).multiply(request.heightCm())
                 .multiply(BigDecimal.valueOf(request.packageCount()))
                 .divide(BigDecimal.valueOf(properties.getVolumetricDivisor()), 3, RoundingMode.HALF_UP);
@@ -450,6 +454,9 @@ public class RateComparisonService {
         if (p.codAmount() != null) {
             pkg.put("codAmount", p.codAmount());
         }
+        if (p.shipmentNumber() != null && !p.shipmentNumber().isBlank()) {
+            pkg.put("shipmentNumber", p.shipmentNumber().trim());
+        }
         if (p.ucode() != null && !p.ucode().isBlank()) {
             pkg.put("ucode", truncate(p.ucode().trim(), 50));
         }
@@ -542,7 +549,17 @@ public class RateComparisonService {
                                String dimensionUnit, Integer packageCount, String contents, BigDecimal declaredValue,
                                String paymentMode, BigDecimal codAmount,
                                /** U Code (Delivery Challan DLC 2), from a bulk sheet; null when not given. */
-                               String ucode) {
+                               String ucode,
+                               /** The shipment number to use, from a bulk sheet; null = generated. OCCPL Network only. */
+                               String shipmentNumber) {
+
+        /** Without a shipment number of the customer's own. */
+        public PackageInput(BigDecimal actualWeightKg, BigDecimal length, BigDecimal breadth, BigDecimal height, String dimensionUnit,
+                            Integer packageCount, String contents, BigDecimal declaredValue, String paymentMode, BigDecimal codAmount,
+                            String ucode) {
+            this(actualWeightKg, length, breadth, height, dimensionUnit, packageCount, contents, declaredValue, paymentMode, codAmount,
+                    ucode, null);
+        }
 
         /** Without a U Code. */
         public PackageInput(BigDecimal actualWeightKg, BigDecimal length, BigDecimal breadth, BigDecimal height, String dimensionUnit,

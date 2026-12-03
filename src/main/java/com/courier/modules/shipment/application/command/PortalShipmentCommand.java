@@ -39,7 +39,23 @@ public record PortalShipmentCommand(
         /** U Code (Delivery Challan DLC 2) the customer gave on a bulk sheet row; null when none. */
         String ucode,
         /** The customer asked for installation at delivery (V218). */
-        boolean installationRequired) {
+        boolean installationRequired,
+        /** The shipment number the customer gave (bulk sheet); null = the branch's next number. */
+        String shipmentNumber) {
+
+    /** With the branch's next shipment number. */
+    public PortalShipmentCommand(UUID bookingBranchId, UUID businessCustomerId, String reference, String pickupPincode, String deliveryPincode,
+                                 String senderName, String senderAddress, String senderContact, String receiverName, String receiverAddress,
+                                 String receiverContact, String fromCity, String toCity, String paymentKind, String serviceCode, String contents,
+                                 BigDecimal declaredValue, int numberOfPackages, BigDecimal actualWeight, BigDecimal chargeableWeight,
+                                 BigDecimal length, BigDecimal breadth, BigDecimal height, BigDecimal freight, BigDecimal fuel, BigDecimal handling,
+                                 BigDecimal oda, BigDecimal insurance, BigDecimal gst, BigDecimal other, BigDecimal total, BigDecimal codAmount,
+                                 boolean returnPickup, String ucode, boolean installationRequired) {
+        this(bookingBranchId, businessCustomerId, reference, pickupPincode, deliveryPincode, senderName, senderAddress, senderContact,
+                receiverName, receiverAddress, receiverContact, fromCity, toCity, paymentKind, serviceCode, contents, declaredValue,
+                numberOfPackages, actualWeight, chargeableWeight, length, breadth, height, freight, fuel, handling, oda, insurance, gst,
+                other, total, codAmount, returnPickup, ucode, installationRequired, null);
+    }
 
     /** Without installation. */
     public PortalShipmentCommand(UUID bookingBranchId, UUID businessCustomerId, String reference, String pickupPincode, String deliveryPincode,

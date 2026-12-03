@@ -27,7 +27,17 @@ public record BookingRequest(UUID companyId,
                              /** U Code (Delivery Challan DLC 2) given on a bulk sheet row; null when none. */
                              String ucode,
                              /** The customer asked for installation at delivery (V218). */
-                             boolean installationRequired) {
+                             boolean installationRequired,
+                             /** The shipment number the customer gave on a bulk sheet row; null = generated. */
+                             String shipmentNumber) {
+
+    /** Without a shipment number of the customer's own. */
+    public BookingRequest(UUID companyId, UUID customerId, String reference, String serviceCode, RateRequest rate, Party pickup,
+                          Party delivery, String contents, BigDecimal customerTotal, List<ChargeLine> charges,
+                          BigDecimal chargeableWeightKg, String pickupLocation, UUID returnOf, String ucode, boolean installationRequired) {
+        this(companyId, customerId, reference, serviceCode, rate, pickup, delivery, contents, customerTotal, charges, chargeableWeightKg,
+                pickupLocation, returnOf, ucode, installationRequired, null);
+    }
 
     /** Without installation. */
     public BookingRequest(UUID companyId, UUID customerId, String reference, String serviceCode, RateRequest rate, Party pickup,

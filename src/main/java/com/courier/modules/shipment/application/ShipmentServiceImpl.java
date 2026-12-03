@@ -596,6 +596,13 @@ public class ShipmentServiceImpl implements ShipmentService {
     // ------------------------------------------------------------------- portal booking
 
     @Override
+    @Transactional(readOnly = true)
+    public boolean isShipmentNumberInUse(UUID companyId, String shipmentNumber) {
+        return shipmentNumber != null && !shipmentNumber.isBlank()
+                && shipmentRepository.existsByCompanyIdAndShipmentNumber(companyId, shipmentNumber.trim());
+    }
+
+    @Override
     @Transactional
     public Shipment createFromPortalBooking(com.courier.modules.shipment.application.command.PortalShipmentCommand c) {
         UUID companyId = requireCompany();
@@ -613,8 +620,12 @@ public class ShipmentServiceImpl implements ShipmentService {
         WeightSummary weight = summariseWeight(items, serviceType.getVolumetricDivisor());
         LocalDate bookingDate = LocalDate.now();
 
+        String ownNumber = c.shipmentNumber() == null || c.shipmentNumber().isBlank() ? null : c.shipmentNumber().trim();
+        if (ownNumber != null && shipmentRepository.existsByCompanyIdAndShipmentNumber(companyId, ownNumber)) {
+            throw new BusinessRuleException("Shipment number '%s' is already in use.".formatted(ownNumber));
+        }
         Shipment shipment = Shipment.builder()
-                .shipmentNumber(nextShipmentNumber(c.bookingBranchId(), branch.branchCode()))
+                .shipmentNumber(ownNumber != null ? ownNumber : nextShipmentNumber(c.bookingBranchId(), branch.branchCode()))
                 .trackingNumber(nextTrackingNumber(companyId))
                 .bookingDate(bookingDate)
                 .bookingBranchId(c.bookingBranchId())
