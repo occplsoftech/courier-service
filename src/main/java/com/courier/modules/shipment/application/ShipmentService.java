@@ -600,6 +600,20 @@ public interface ShipmentService {
     OverrideStatusResult overrideStatus(UUID shipmentId, OverrideStatusCommand command);
 
     /**
+     * Company admin only: marks the shipment DELIVERED to {@code receiverName} on {@code deliveredOn} (today when null)
+     * from any status short of cancelled or returned, for a POD the admin is adding. An OUT_FOR_DELIVERY shipment goes
+     * through the normal delivery; any other is moved straight to DELIVERED with no delivery-side money posted. A shipment
+     * already DELIVERED is returned unchanged.
+     */
+    Shipment markDeliveredForPod(UUID shipmentId, String receiverName, java.time.LocalDate deliveredOn, String remarks);
+
+    /**
+     * Company admin only: removes the shipment's POD photo and signature so a new one can be added. The rows are kept,
+     * marked removed, for the audit trail; the shipment's status and delivered date stay as they are.
+     */
+    Shipment removePod(UUID shipmentId, String reason);
+
+    /**
      * @param targetStatus    required
      * @param reason          required, kept on {@code shipment_status_history.remarks}
      * @param deliveryUserId  used only when {@code targetStatus == OUT_FOR_DELIVERY}

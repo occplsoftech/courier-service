@@ -76,4 +76,12 @@ public class ShipmentAsset extends CompanyOwnedEntity {
     /** False when the phone gave no location; latitude/longitude/accuracy are then null. */
     @Column(name = "location_available", updatable = false)
     private Boolean locationAvailable;
+
+    /** Set when the company admin removed this POD photo/signature (V219); the row stays for the audit trail. */
+    @Column(name = "removed_at")
+    private Instant removedAt;
+
+    @org.hibernate.annotations.JdbcTypeCode(org.hibernate.type.SqlTypes.BINARY)
+    @Column(name = "removed_by", columnDefinition = "BINARY(16)")
+    private UUID removedBy;
 }

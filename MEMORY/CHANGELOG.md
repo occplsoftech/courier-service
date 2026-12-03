@@ -8,6 +8,18 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-03 — Company admin edits a shipment and adds / removes its POD at any status
+
+- `PUT /api/v1/shipments/{id}`: the company admin may edit at any status but `CANCELLED` (others still only while `BOOKED`).
+  It re-prices; when the booking was paid from the branch wallet, the standing `SBK` is refunded (`SRF`) and the new net
+  debited, so the wallet moves by exactly the difference and a later cancel refunds the right amount. After booking the
+  payment mode cannot change. Audit `SHIPMENT_UPDATED` adds `previousNetAmount` and `wallet` ("debited 470.00" / "credited …").
+- `POST /api/v1/pod/company-upload/{shipmentId}` works at any status but `CANCELLED` / `RETURNED`. A shipment not yet delivered
+  is marked `DELIVERED` to `receiverName` on `deliveryDate` (out for delivery goes through the normal delivery; otherwise no
+  delivery-side money is posted). Audit `SHIPMENT_POD_ADDED`.
+- New `DELETE /api/v1/shipment-movement/{shipmentId}/pod?reason=` (COMPANY_ADMIN): hides the POD photo and signature
+  (`shipment_assets.removed_at` / `removed_by`, V219; rows kept). Status and delivered date stay. Audit `SHIPMENT_POD_REMOVED`.
+
 ## 2026-12-03 — Public tracking shows the POD photo whatever its review status
 
 - `GET /api/v1/track/{number}` `pod.photoUrl` / `signatureUrl` are now the latest POD photo and signature even while POD Review
