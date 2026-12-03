@@ -332,7 +332,8 @@ public class PodVerificationServiceImpl implements PodVerificationService {
         auditService.record(AuditAction.POD_VERIFICATION_COMPANY_UPLOAD, ENTITY, saved.getId(),
                 Map.of("shipmentNumber", shipment.getShipmentNumber()));
 
-        boolean wasDelivered = shipment.getStatus() == ShipmentStatus.DELIVERED;
+        ShipmentStatus statusBefore = shipment.getStatus();
+        boolean wasDelivered = statusBefore == ShipmentStatus.DELIVERED;
         if (!wasDelivered) {
             shipmentService.markDeliveredForPod(shipmentId, command.receiverName(), command.deliveryDate(), command.remark());
         }
@@ -342,7 +343,7 @@ public class PodVerificationServiceImpl implements PodVerificationService {
             added.put("receiverName", command.receiverName().trim());
         }
         if (!wasDelivered) {
-            added.put("note", "Marked delivered (was " + shipment.getStatus() + ")");
+            added.put("note", "Marked delivered (was " + statusBefore + ")");
         }
         auditService.record(AuditAction.SHIPMENT_POD_ADDED, "Shipment", shipmentId, added);
 
