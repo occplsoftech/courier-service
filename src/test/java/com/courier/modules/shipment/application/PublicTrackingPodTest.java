@@ -165,6 +165,25 @@ class PublicTrackingPodTest {
         assertThat(service.track("AWB1").pod()).isNull();
     }
 
+    @Test
+    @DisplayName("public tracking shows the POD photo even while POD Review holds it")
+    void publicTrackShowsHeldPodPhoto() {
+        PodVerification v = mock(PodVerification.class);
+        when(v.getVerificationStatus()).thenReturn(PodVerificationStatus.PENDING);
+        when(verifications.findLatestByShipmentIdWithinCompany(SHIPMENT, COMPANY)).thenReturn(Optional.of(v));
+        DeliveryAssignment a = delivered("Ramesh", null);
+        when(deliveries.findByShipmentIdWithinCompany(SHIPMENT, COMPANY)).thenReturn(Optional.of(a));
+
+        var pod = service.track("AWB1").pod();
+
+        assertThat(pod).isNotNull();
+        assertThat(pod.photoUrl()).isEqualTo("s3://pod/photo.jpg?signed");
+        assertThat(pod.deliveredAt()).isEqualTo(DELIVERED);
+        assertThat(pod.receivedBy()).isEqualTo("Ramesh");
+        // the verified view keeps the review gate
+        assertThat(service.verifyAndGetDetail("AWB1", "3210").pod()).isNull();
+    }
+
     private static ShipmentAsset asset(String kind, String url, Instant capturedAt) {
         ShipmentAsset a = mock(ShipmentAsset.class);
         when(a.getAssetType()).thenReturn(ShipmentAssetType.POD);

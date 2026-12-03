@@ -8,6 +8,12 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-03 — Public tracking shows the POD photo whatever its review status
+
+- `GET /api/v1/track/{number}` `pod.photoUrl` / `signatureUrl` are now the latest POD photo and signature even while POD Review
+  holds them (awaiting review or rejected). Delivered time / by / received by still come from the approved review, else the
+  delivery record. `POST /track/{number}/verify` keeps the review gate.
+
 ## 2026-12-03 — Public tracking shows POD and all proof photos without the phone check
 
 - `GET /api/v1/track/{number}` now returns `pod`: delivery photo, signature, delivered at / by, received by (same rules as the
