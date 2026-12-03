@@ -11,6 +11,7 @@ import com.courier.modules.shipment.api.dto.PublicTicketEventResponse;
 import com.courier.modules.shipment.api.dto.PublicTrackDetailResponse;
 import com.courier.modules.shipment.api.dto.PublicTrackEventResponse;
 import com.courier.modules.shipment.api.dto.PublicTrackPodResponse;
+import com.courier.modules.shipment.api.dto.PublicTrackProofPhotoResponse;
 import com.courier.modules.shipment.api.dto.PublicTrackResponse;
 import com.courier.modules.shipment.api.dto.PublicTrackTicketResponse;
 import com.courier.modules.shipment.application.storage.FileStoragePort;
@@ -106,7 +107,27 @@ public class PublicTrackingServiceImpl implements PublicTrackingService {
         return withBrand(new PublicTrackResponse(
                 shipment.getTrackingNumber(), shipment.getShipmentNumber(), shipment.getStatus(),
                 shipment.getBookingDate(), shipment.getExpectedDeliveryDate(),
-                shipment.getFromCity(), shipment.getToCity(), timeline), shipment.getCompanyId());
+                shipment.getFromCity(), shipment.getToCity(), timeline), shipment.getCompanyId())
+                .withPod(publicPod(shipment));
+    }
+
+    /**
+     * Proof of delivery and every proof photo for anyone tracking the shipment — no phone check. The POD photo,
+     * signature and delivery facts follow {@link #resolvePod} (a capture POD Review holds stays hidden); proof
+     * photos are always shown. Null when there is nothing to show.
+     */
+    private PublicTrackPodResponse publicPod(Shipment shipment) {
+        UUID companyId = shipment.getCompanyId();
+        PublicTrackPodResponse pod = resolvePod(shipment, companyId);
+        List<PublicTrackProofPhotoResponse> proofs = shipmentAssetRepository
+                .findAllByShipmentIdWithinCompany(shipment.getId(), companyId).stream()
+                .filter(a -> a.getAssetType() == ShipmentAssetType.POD && "PROOF".equals(a.getKind()) && a.getAssetUrl() != null)
+                .map(a -> new PublicTrackProofPhotoResponse(fileStoragePort.presignGet(a.getAssetUrl(), POD_LINK_TTL), a.getCapturedAt()))
+                .toList();
+        if (pod == null) {
+            return proofs.isEmpty() ? null : new PublicTrackPodResponse(null, null, null, null, null, proofs);
+        }
+        return pod.withProofPhotos(proofs);
     }
 
     /** The tracking page shows the company the shipment belongs to: its name and logo (uploaded, else its logo link). */

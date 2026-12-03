@@ -8,6 +8,14 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-03 — Public tracking shows POD and all proof photos without the phone check
+
+- `GET /api/v1/track/{number}` now returns `pod`: delivery photo, signature, delivered at / by, received by (same rules as the
+  verified view — a capture POD Review holds stays hidden) plus `proofPhotos` (every `POD`/`PROOF` asset, newest first, each
+  `{ url, capturedAt }`). All links are 15-minute presigned. Proof photos from a failed attempt are returned before delivery
+  too; `pod` is null when there is nothing to show. The website no longer asks for the receiver's phone last 4 digits to see them.
+  `POST /track/{number}/verify` and `/tickets` are unchanged.
+
 ## 2026-12-02 — Per-package customer rate (V217) and installation at delivery (V218)
 
 - **Per-package rate.** A business customer's zone rate card can carry `ratePerPackage` (`customer_zone_rates.rate_per_package`).
