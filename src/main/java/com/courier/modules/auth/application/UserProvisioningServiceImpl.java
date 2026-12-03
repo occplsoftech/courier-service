@@ -149,23 +149,13 @@ public class UserProvisioningServiceImpl implements UserProvisioningService {
                     .firstName(command.firstName())
                     .lastName(command.lastName())
                     .phone(command.phone())
-                    // PENDING until the activation link (to the customer portal) is followed,
-                    // exactly like a provisioned company admin.
-                    .status(UserStatus.PENDING)
+                    // ACTIVE at once (V216): the company admin granted access, so the customer signs in with the
+                    // temporary password and uses the portal straight away. No activation e-mail is sent.
+                    .status(UserStatus.ACTIVE)
                     .roles(EnumSet.of(Role.CUSTOMER))
                     .customerId(command.customerId())
                     .emailVerified(false)
                     .build());
-
-            boolean emailSent;
-            try {
-                emailVerificationService.issue(user);
-                emailSent = true;
-            } catch (RuntimeException e) {
-                log.error("Could not send the activation email for customer portal user {}; "
-                        + "the account exists and the link must be reissued", user.getId(), e);
-                emailSent = false;
-            }
 
             log.info("Provisioned customer portal user {} for customer {} in company {}",
                     user.getId(), command.customerId(), companyId);
@@ -177,7 +167,7 @@ public class UserProvisioningServiceImpl implements UserProvisioningService {
                             "provisioned", true,
                             "passwordGenerated", true));
 
-            return new ProvisionedUser(user.getId(), email, temporaryPassword, emailSent);
+            return new ProvisionedUser(user.getId(), email, temporaryPassword, false);
         });
     }
 

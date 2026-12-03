@@ -37,9 +37,9 @@ public class CustomerPortalAccessController {
 
     @PostMapping
     @Operation(summary = "Create the customer's portal account",
-            description = "`COMPANY_ADMIN`. Active business customers only. The account is PENDING until the "
-                    + "activation link (emailed, pointing at the customer portal) is followed. The temporary "
-                    + "password is returned once.")
+            description = "`COMPANY_ADMIN`. Active business customers only. The account is ACTIVE at once: the "
+                    + "customer signs in with the temporary password, returned once, and uses the portal straight away. "
+                    + "No activation e-mail is sent (`activationEmailSent` is always false).")
     public ResponseEntity<ApiResponse<GrantAccessResponse>> grant(@PathVariable UUID customerId,
                                                                   @Valid @RequestBody(required = false) GrantAccessRequest request) {
         GrantAccessRequest r = request == null ? new GrantAccessRequest(null, null, null) : request;
