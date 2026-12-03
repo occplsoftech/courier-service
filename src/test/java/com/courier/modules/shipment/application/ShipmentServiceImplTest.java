@@ -208,7 +208,7 @@ class ShipmentServiceImplTest {
     @Test
     @DisplayName("Forwarding No. from the shipment page: trimmed and saved with an activity line; blank clears; not on a cancelled shipment")
     void setForwarderNumber() {
-        Shipment s = Shipment.builder().shipmentNumber("PUN-7").status(ShipmentStatus.IN_TRANSIT)
+        Shipment s = Shipment.builder().shipmentNumber("PUN-7").status(ShipmentStatus.IN_SCAN)
                 .bookingBranchId(BOOKING_BRANCH).build();
         s.setId(UUID.randomUUID()); s.setCompanyId(COMPANY);
         when(shipmentRepository.findByIdWithinCompany(s.getId(), COMPANY)).thenReturn(Optional.of(s));
