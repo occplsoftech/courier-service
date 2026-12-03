@@ -117,7 +117,8 @@ public class ShipmentActivityService {
             Map.entry("paymentModeTo", "to"), Map.entry("documentType", "Type"), Map.entry("fileName", "File"),
             Map.entry("reason", "Reason"), Map.entry("note", "Note"), Map.entry("remarks", "Remarks"),
             Map.entry("receiverName", "Receiver"), Map.entry("provider", "Provider"), Map.entry("providerCode", "Provider"),
-            Map.entry("error", "Error"), Map.entry("route", "Route"), Map.entry("kind", "Kind"));
+            Map.entry("error", "Error"), Map.entry("route", "Route"), Map.entry("kind", "Kind"),
+            Map.entry("forwarderNumber", "Forwarding No."), Map.entry("previousForwarderNumber", "was"));
 
     private final ShipmentService shipmentService;
     private final ObjectMapper objectMapper;
@@ -316,6 +317,7 @@ public class ShipmentActivityService {
             if ("SHIPMENT_UPDATED".equals(action)) {
                 if (details.containsKey("paymentModeTo")) title = "Payment mode changed";
                 else if (details.containsKey("ratePerKg")) title = "Rate/kg changed";
+                else if (details.containsKey("forwarderNumber")) title = "Forwarding No. updated";
             }
             out.add(new Activity(at(r[0]), kindOfAudit(action), title, describe(details), who, null, null, null, null, device));
         });

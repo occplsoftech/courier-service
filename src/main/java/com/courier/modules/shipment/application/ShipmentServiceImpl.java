@@ -883,6 +883,37 @@ public class ShipmentServiceImpl implements ShipmentService {
     }
 
     @Override
+    @Transactional
+    @PreAuthorize("hasAuthority('SHIPMENT_UPDATE')")
+    public Shipment setForwarderNumber(UUID id, String forwarderNumber) {
+        UUID companyId = requireCompany();
+        Shipment shipment = loadOrThrow(id, companyId);
+        if (shipment.getStatus() == ShipmentStatus.CANCELLED) {
+            throw new BusinessRuleException("Shipment %s is cancelled; its forwarding number cannot be changed."
+                    .formatted(shipment.getShipmentNumber()));
+        }
+        String value = forwarderNumber == null ? "" : forwarderNumber.trim();
+        if (value.length() > 60) {
+            throw new BusinessRuleException("The forwarding number can be at most 60 characters.");
+        }
+        String next = value.isEmpty() ? null : value;
+        String previous = shipment.getForwarderNumber();
+        if (java.util.Objects.equals(previous, next)) {
+            return shipment;
+        }
+        shipment.setForwarderNumber(next);
+        Map<String, Object> details = new java.util.LinkedHashMap<>();
+        details.put("shipmentNumber", shipment.getShipmentNumber());
+        details.put("forwarderNumber", next == null ? "removed" : next);
+        if (previous != null) {
+            details.put("previousForwarderNumber", previous);
+        }
+        auditService.record(AuditAction.SHIPMENT_UPDATED, ENTITY, id, details);
+        log.info("Shipment {} ({}) forwarding number set by {}", shipment.getShipmentNumber(), id, currentActor());
+        return shipmentRepository.save(shipment);
+    }
+
+    @Override
     @Transactional(readOnly = true)
     @PreAuthorize("hasRole('" + Roles.COMPANY_ADMIN + "')")
     public ShipmentCharges previewRatePerKg(UUID id, BigDecimal ratePerKg) {

@@ -206,6 +206,33 @@ class ShipmentServiceImplTest {
     // ------------------------------------------------------------------- create
 
     @Test
+    @DisplayName("Forwarding No. from the shipment page: trimmed and saved with an activity line; blank clears; not on a cancelled shipment")
+    void setForwarderNumber() {
+        Shipment s = Shipment.builder().shipmentNumber("PUN-7").status(ShipmentStatus.IN_TRANSIT)
+                .bookingBranchId(BOOKING_BRANCH).build();
+        s.setId(UUID.randomUUID()); s.setCompanyId(COMPANY);
+        when(shipmentRepository.findByIdWithinCompany(s.getId(), COMPANY)).thenReturn(Optional.of(s));
+        when(shipmentRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        service.setForwarderNumber(s.getId(), "  CL-55871 ");
+        assertThat(s.getForwarderNumber()).isEqualTo("CL-55871");
+        org.mockito.Mockito.verify(auditService).record(org.mockito.ArgumentMatchers.eq(com.courier.shared.audit.domain.AuditAction.SHIPMENT_UPDATED),
+                any(String.class), org.mockito.ArgumentMatchers.eq(s.getId()),
+                org.mockito.ArgumentMatchers.argThat((java.util.Map<String, Object> m) -> "CL-55871".equals(m.get("forwarderNumber"))));
+
+        service.setForwarderNumber(s.getId(), "CL-55871");   // unchanged: no second activity line
+        org.mockito.Mockito.verify(auditService, org.mockito.Mockito.times(1)).record(any(com.courier.shared.audit.domain.AuditAction.class), any(String.class), any(UUID.class), org.mockito.ArgumentMatchers.<java.util.Map<String, Object>>any());
+
+        service.setForwarderNumber(s.getId(), "   ");
+        assertThat(s.getForwarderNumber()).isNull();
+
+        assertThatThrownBy(() -> service.setForwarderNumber(s.getId(), "x".repeat(61))).isInstanceOf(BusinessRuleException.class);
+        s.setStatus(ShipmentStatus.CANCELLED);
+        assertThatThrownBy(() -> service.setForwarderNumber(s.getId(), "CL-1")).isInstanceOf(BusinessRuleException.class)
+                .hasMessageContaining("cancelled");
+    }
+
+    @Test
     @DisplayName("Edit DRS: an undelivered parcel comes off the run (back to IN_SCAN); a delivered one cannot; a parcel joins the same run")
     void editDrs() {
         UUID boy = UUID.randomUUID();
