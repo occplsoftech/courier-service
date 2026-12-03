@@ -720,20 +720,33 @@ public class ShipmentServiceImpl implements ShipmentService {
         Shipment shipment = loadOrThrow(id, companyId);
         requireCurrentVersion(shipment, command.expectedVersion());
 
-        if (!shipment.isEditable()) {
+        boolean admin = SecurityUtils.requireCurrentUser().hasRole(Roles.COMPANY_ADMIN);
+        // Anyone with edit rights edits a BOOKED shipment; the company admin may correct one at any
+        // status short of cancelled (wrong weight, pincode or consignee found after dispatch or delivery).
+        if (shipment.getStatus() == ShipmentStatus.CANCELLED) {
+            throw new BusinessRuleException("Shipment %s is cancelled and cannot be edited."
+                    .formatted(shipment.getShipmentNumber()));
+        }
+        if (!shipment.isEditable() && !admin) {
             throw new BusinessRuleException("Shipment %s can only be edited while BOOKED."
                     .formatted(shipment.getShipmentNumber()));
         }
+        // After booking, the money already moved on the delivery side (TO_PAY, COD) follows the booked
+        // payment mode, so only a BOOKED shipment may switch it here.
+        if (!shipment.isEditable() && !Objects.equals(command.paymentModeId(), shipment.getPaymentModeId())) {
+            throw new BusinessRuleException("The payment mode of shipment %s can only be changed while it is BOOKED."
+                    .formatted(shipment.getShipmentNumber()));
+        }
 
+        ShipmentCharge storedCharge = chargeRepository.findByShipmentIdWithinCompany(id, companyId).orElse(null);
+        BigDecimal previousNet = storedCharge == null ? null : storedCharge.getNetAmount();
+        UUID previousPaymentModeId = shipment.getPaymentModeId();
         // Charges are an admin-only edit after booking: anyone else's edit keeps every charge
         // input exactly as booked (and the admin's Rate/KG, if any) and only re-derives from
         // the changed weight/route. The admin changes Rate/KG through updateRatePerKg.
-        boolean chargesPinned = !SecurityUtils.requireCurrentUser().hasRole(Roles.COMPANY_ADMIN);
-        if (chargesPinned) {
-            ShipmentCharge stored = chargeRepository.findByShipmentIdWithinCompany(id, companyId).orElse(null);
-            if (stored != null) {
-                command = pinCharges(command, stored);
-            }
+        boolean chargesPinned = !admin;
+        if (chargesPinned && storedCharge != null) {
+            command = pinCharges(command, storedCharge);
         }
 
         List<ShipmentItem> items = buildItems(command.items(), command.actualWeight(),
@@ -759,9 +772,7 @@ public class ShipmentServiceImpl implements ShipmentService {
         }
 
         // No delivery branch to resolve any more — pricing runs with none, same as
-        // create(). A BOOKED shipment's deliveryBranchId stays whatever it already was
-        // (always null pre-Load-Sheet, since isEditable() only allows this method to run
-        // before any manifest has touched the shipment).
+        // create(). The shipment's deliveryBranchId stays whatever it already was.
         PricingResult priced = priceIt(shipment.getBookingBranchId(), null,
                 command.pickupPincode(), command.deliveryPincode(), command.serviceTypeId(),
                 command.packageTypeId(), command.paymentModeId(), weight.chargeableWeight(),
@@ -833,20 +844,27 @@ public class ShipmentServiceImpl implements ShipmentService {
 
         itemRepository.deleteAllByShipmentIdAndCompanyId(saved.getId(), companyId);
         persistItems(saved, companyId, items);
-        replaceCharges(saved, companyId, priced, otherCharges, command.odaCharge(), bookingBranch, freightCalc,
+        ShipmentCharge newCharge = replaceCharges(saved, companyId, priced, otherCharges, command.odaCharge(), bookingBranch, freightCalc,
                 command.ratePerKgOverride(), appointmentDeliveryCharge, insuranceApplicable, doorDeliveryCharge, toPayCharge, codCharge,
                 fovFor(shipment.getBusinessCustomerId(), command.serviceTypeId(), fovValue(command.invoiceValue(), command.declaredValue())));
+
+        String wallet = settleEditOnWallet(saved, companyId, previousPaymentModeId, updatedMode, previousNet,
+                newCharge.getNetAmount());
 
         log.info("Shipment {} ({}) updated in company {} by {}", saved.getShipmentNumber(),
                 saved.getId(), companyId, currentActor());
         String changes = editChanges(before, editSnapshot(saved));
-        auditService.record(AuditAction.SHIPMENT_UPDATED, ENTITY, saved.getId(),
-                Map.of("shipmentNumber", saved.getShipmentNumber(), "changes", changes,
-                        "netAmount", netAmountWithOtherCharges(priced, otherCharges, command.odaCharge(), bookingBranch,
-                                freightCalc, command.ratePerKgOverride(), appointmentDeliveryCharge, insuranceApplicable,
-                                doorDeliveryCharge, toPayCharge, codCharge,
-                                fovFor(shipment.getBusinessCustomerId(), command.serviceTypeId(), fovValue(command.invoiceValue(), command.declaredValue())))
-                                .toPlainString()));
+        Map<String, Object> details = new java.util.LinkedHashMap<>();
+        details.put("shipmentNumber", saved.getShipmentNumber());
+        details.put("changes", changes);
+        details.put("netAmount", newCharge.getNetAmount().toPlainString());
+        if (previousNet != null && previousNet.compareTo(newCharge.getNetAmount()) != 0) {
+            details.put("previousNetAmount", previousNet.toPlainString());
+        }
+        if (wallet != null) {
+            details.put("wallet", wallet);
+        }
+        auditService.record(AuditAction.SHIPMENT_UPDATED, ENTITY, saved.getId(), details);
 
         return saved;
     }
@@ -3904,7 +3922,7 @@ public class ShipmentServiceImpl implements ShipmentService {
         return chargeRepository.save(charge);
     }
 
-    private void replaceCharges(Shipment shipment, UUID companyId, PricingResult priced, BigDecimal otherCharges,
+    private ShipmentCharge replaceCharges(Shipment shipment, UUID companyId, PricingResult priced, BigDecimal otherCharges,
                                 BigDecimal odaCharge, com.courier.modules.company.domain.Branch bookingBranch,
                                 FreightCalculationResult freightCalc, BigDecimal ratePerKgOverride,
                                 BigDecimal appointmentDeliveryCharge, boolean insuranceApplicable,
@@ -3919,7 +3937,48 @@ public class ShipmentServiceImpl implements ShipmentService {
                 });
         copyCharge(priced, otherCharges, odaCharge, bookingBranch, freightCalc, ratePerKgOverride,
                 appointmentDeliveryCharge, insuranceApplicable, doorDeliveryCharge, toPayCharge, codCharge, fovAmount, existing);
-        chargeRepository.save(existing);
+        return chargeRepository.save(existing);
+    }
+
+    /**
+     * Keeps the booking branch's wallet in step with an edit that re-priced the shipment or moved it between a
+     * paid and an unpaid mode: the booking debit still standing is refunded and the new net is debited, so the
+     * wallet moves by exactly the difference and a later cancellation refunds the right amount. A Razorpay-paid
+     * booking never touched the wallet, so it is left alone. Returns what happened, for the audit trail, or null.
+     */
+    private String settleEditOnWallet(Shipment shipment, UUID companyId, UUID previousModeId, PaymentMode newMode,
+                                      BigDecimal previousNet, BigDecimal newNet) {
+        boolean modeChanged = !Objects.equals(previousModeId, shipment.getPaymentModeId());
+        boolean netChanged = previousNet == null || previousNet.compareTo(newNet) != 0;
+        if ((!modeChanged && !netChanged) || shipmentPaymentService.paidByRazorpay(shipment.getId(), companyId)) {
+            return null;
+        }
+        PaymentMode previousMode = modeChanged ? paymentModeService.getById(previousModeId) : newMode;
+        String number = shipment.getShipmentNumber();
+        BigDecimal refunded = BigDecimal.ZERO;
+        boolean wasDebited = false;
+        if (previousMode.isCollectAtBooking()) {
+            List<com.courier.modules.finance.domain.WalletTransaction> refunds = walletService.refundBookingDebit(new ShipmentReversalCommand(number,
+                    "Shipment " + number + " edited — replacing its booking charge"));
+            wasDebited = !refunds.isEmpty();
+            for (com.courier.modules.finance.domain.WalletTransaction r : refunds) {
+                refunded = refunded.add(r.getAmount());
+            }
+        }
+        // A paid booking with no debit on the ledger was settled some other way; don't start debiting it now.
+        boolean debitNow = newMode.isCollectAtBooking() && (wasDebited || !previousMode.isCollectAtBooking())
+                && newNet.signum() > 0;
+        if (debitNow) {
+            requireSufficientBalance(shipment.getBookingBranchId(), newNet);
+            walletService.debitForBooking(new BookingDebitCommand(shipment.getBookingBranchId(), newNet, number,
+                    "Freight for shipment " + number + " (edited)"));
+        }
+        if (!wasDebited && !debitNow) {
+            return null;
+        }
+        BigDecimal difference = (debitNow ? newNet : BigDecimal.ZERO).subtract(refunded);
+        return difference.signum() > 0 ? "debited " + difference.toPlainString()
+                : difference.signum() < 0 ? "credited " + difference.negate().toPlainString() : "unchanged";
     }
 
     private ShipmentCharge toCharge(PricingResult priced, BigDecimal otherCharges, BigDecimal odaCharge,

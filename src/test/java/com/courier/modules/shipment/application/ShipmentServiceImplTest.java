@@ -2001,8 +2001,9 @@ class ShipmentServiceImplTest {
     // ------------------------------------------------------------------- update
 
     @Test
-    @DisplayName("a shipment can only be edited while still BOOKED")
+    @DisplayName("anyone but the company admin edits a shipment only while it is still BOOKED")
     void updateRefusedOnceNotBooked() {
+        signedIn(Roles.BRANCH_MANAGER);
         Shipment existing = existingShipment(ShipmentStatus.MANIFEST_CREATED);
         when(shipmentRepository.findByIdWithinCompany(existing.getId(), COMPANY))
                 .thenReturn(Optional.of(existing));
@@ -2010,6 +2011,99 @@ class ShipmentServiceImplTest {
         assertThatThrownBy(() -> service.update(existing.getId(), updateCommand(0L)))
                 .isInstanceOf(BusinessRuleException.class)
                 .hasMessageContaining("BOOKED");
+    }
+
+    @Test
+    @DisplayName("the company admin edits a shipment after delivery: it is re-priced and stays DELIVERED")
+    void adminEditsDeliveredShipment() {
+        Shipment existing = existingShipment(ShipmentStatus.DELIVERED);
+        when(shipmentRepository.findByIdWithinCompany(existing.getId(), COMPANY)).thenReturn(Optional.of(existing));
+        when(chargeRepository.findByShipmentIdWithinCompany(existing.getId(), COMPANY)).thenReturn(Optional.empty());
+        PricingResult priced = pricingResult(new BigDecimal("200.00"));
+        when(pricingEngine.calculate(any())).thenReturn(priced);
+
+        Shipment updated = service.update(existing.getId(), updateCommand(0L));
+
+        assertThat(updated.getStatus()).isEqualTo(ShipmentStatus.DELIVERED);
+        assertThat(updated.getReceiverName()).isEqualTo("Rahul Verma (updated)");
+        verify(chargeRepository).save(any());
+    }
+
+    @Test
+    @DisplayName("not even the company admin edits a cancelled shipment")
+    void adminCannotEditCancelledShipment() {
+        Shipment existing = existingShipment(ShipmentStatus.CANCELLED);
+        when(shipmentRepository.findByIdWithinCompany(existing.getId(), COMPANY)).thenReturn(Optional.of(existing));
+
+        assertThatThrownBy(() -> service.update(existing.getId(), updateCommand(0L)))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("cancelled");
+        verify(shipmentRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("after booking, an edit may not switch the payment mode")
+    void adminCannotSwitchPaymentModeAfterBooking() {
+        Shipment existing = existingShipment(ShipmentStatus.IN_SCAN);
+        existing.setPaymentModeId(UUID.randomUUID());
+        when(shipmentRepository.findByIdWithinCompany(existing.getId(), COMPANY)).thenReturn(Optional.of(existing));
+
+        assertThatThrownBy(() -> service.update(existing.getId(), updateCommand(0L)))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("payment mode");
+        verify(shipmentRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("re-pricing a paid booking refunds the old wallet debit and debits the new net, so the wallet moves by the difference")
+    void editOfPaidBookingPostsTheDifference() {
+        Shipment existing = existingShipment(ShipmentStatus.DISPATCHED);
+        existing.setPaymentModeId(PAYMENT_MODE);
+        when(shipmentRepository.findByIdWithinCompany(existing.getId(), COMPANY)).thenReturn(Optional.of(existing));
+        com.courier.modules.shipment.domain.ShipmentCharge stored = com.courier.modules.shipment.domain.ShipmentCharge.builder().netAmount(new BigDecimal("150.00")).build();
+        when(chargeRepository.findByShipmentIdWithinCompany(existing.getId(), COMPANY)).thenReturn(Optional.of(stored));
+        when(paymentModeService.getById(PAYMENT_MODE)).thenReturn(paymentMode(true));
+        PricingResult priced = pricingResult(new BigDecimal("200.00"));
+        when(pricingEngine.calculate(any())).thenReturn(priced);
+        com.courier.modules.finance.domain.WalletTransaction refund = mock(com.courier.modules.finance.domain.WalletTransaction.class);
+        when(refund.getAmount()).thenReturn(new BigDecimal("150.00"));
+        when(walletService.refundBookingDebit(any())).thenReturn(List.of(refund));
+        Wallet wallet = mock(Wallet.class);
+        when(wallet.getAvailableBalance()).thenReturn(new BigDecimal("1000.00"));
+        when(walletService.getForBranch(BOOKING_BRANCH)).thenReturn(wallet);
+
+        service.update(existing.getId(), updateCommand(0L));
+
+        var debit = org.mockito.ArgumentCaptor.forClass(com.courier.modules.finance.application.command.BookingDebitCommand.class);
+        org.mockito.InOrder order = org.mockito.Mockito.inOrder(walletService);
+        order.verify(walletService).refundBookingDebit(any());
+        order.verify(walletService).debitForBooking(debit.capture());
+        assertThat(debit.getValue().amount()).isEqualByComparingTo(stored.getNetAmount());
+        @SuppressWarnings("unchecked")
+        org.mockito.ArgumentCaptor<java.util.Map<String, Object>> details = org.mockito.ArgumentCaptor.forClass(java.util.Map.class);
+        verify(auditService).record(org.mockito.ArgumentMatchers.eq(com.courier.shared.audit.domain.AuditAction.SHIPMENT_UPDATED),
+                any(), any(), details.capture());
+        assertThat(details.getValue()).containsEntry("previousNetAmount", "150.00")
+                .containsEntry("wallet", "debited " + stored.getNetAmount().subtract(new BigDecimal("150.00")).toPlainString());
+    }
+
+    @Test
+    @DisplayName("an edit that leaves the net unchanged does not touch the wallet")
+    void editWithSameNetLeavesTheWallet() {
+        Shipment existing = existingShipment(ShipmentStatus.BOOKED);
+        existing.setPaymentModeId(PAYMENT_MODE);
+        when(shipmentRepository.findByIdWithinCompany(existing.getId(), COMPANY)).thenReturn(Optional.of(existing));
+        com.courier.modules.shipment.domain.ShipmentCharge stored = com.courier.modules.shipment.domain.ShipmentCharge.builder().build();
+        when(chargeRepository.findByShipmentIdWithinCompany(existing.getId(), COMPANY)).thenReturn(Optional.of(stored));
+        when(paymentModeService.getById(PAYMENT_MODE)).thenReturn(paymentMode(true));
+        PricingResult priced = pricingResult(new BigDecimal("200.00"));
+        when(pricingEngine.calculate(any())).thenReturn(priced);
+        // First edit sets the net; the second, with the same input, must find it unchanged.
+        service.update(existing.getId(), updateCommand(0L));
+        org.mockito.Mockito.clearInvocations(walletService);
+
+        service.update(existing.getId(), updateCommand(0L));
+
+        verify(walletService, never()).refundBookingDebit(any());
+        verify(walletService, never()).debitForBooking(any());
     }
 
     @Test
