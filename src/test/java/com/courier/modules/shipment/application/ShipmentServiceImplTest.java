@@ -2042,6 +2042,29 @@ class ShipmentServiceImplTest {
         verify(itemRepository).deleteAllByShipmentIdAndCompanyId(existing.getId(), COMPANY);
     }
 
+    @Test
+    @DisplayName("update looks up the delivery time before changing the shipment (a platform-master query must not flush it)")
+    void updateLooksUpDeliveryTimeBeforeChangingTheShipment() {
+        Shipment existing = existingShipment(ShipmentStatus.BOOKED);
+        String receiverBefore = existing.getReceiverName();
+        when(shipmentRepository.findByIdWithinCompany(existing.getId(), COMPANY)).thenReturn(Optional.of(existing));
+        when(chargeRepository.findByShipmentIdWithinCompany(existing.getId(), COMPANY)).thenReturn(Optional.empty());
+        PricingResult priced = pricingResult(new BigDecimal("200.00"));
+        when(pricingEngine.calculate(any())).thenReturn(priced);
+        var coverage = org.mockito.Mockito.mock(com.courier.modules.districtfreight.domain.NetworkCoveragePort.class);
+        java.util.List<String> receiverAtLookup = new java.util.ArrayList<>();
+        when(coverage.coverage(any(), any(), any())).thenAnswer(inv -> {
+            receiverAtLookup.add(existing.getReceiverName());
+            return Optional.empty();
+        });
+        service.setNetworkCoverage(coverage);
+
+        Shipment updated = service.update(existing.getId(), updateCommand(0L));
+
+        assertThat(receiverAtLookup).containsExactly(receiverBefore);   // still unchanged when the lookup ran
+        assertThat(updated.getReceiverName()).isEqualTo("Rahul Verma (updated)");
+    }
+
     // ------------------------------------------------------------- uploadShipmentImage
 
     @Test
