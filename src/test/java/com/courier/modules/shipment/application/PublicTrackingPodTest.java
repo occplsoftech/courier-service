@@ -122,6 +122,58 @@ class PublicTrackingPodTest {
         assertThat(service.verifyAndGetDetail("AWB1", "3210").pod()).isNull();
     }
 
+    @Test
+    @DisplayName("public tracking shows the POD and every proof photo with no phone check")
+    void publicTrackShowsPodAndProofPhotos() {
+        DeliveryAssignment a = delivered("Ramesh", "Security");
+        when(deliveries.findByShipmentIdWithinCompany(SHIPMENT, COMPANY)).thenReturn(Optional.of(a));
+        ShipmentAsset photo = asset("PHOTO", "s3://pod/photo.jpg", null);
+        ShipmentAsset newer = asset("PROOF", "s3://pod/proof-2.jpg", Instant.parse("2026-11-26T06:29:00Z"));
+        ShipmentAsset older = asset("PROOF", "s3://pod/proof-1.jpg", Instant.parse("2026-11-25T06:29:00Z"));
+        when(assets.findAllByShipmentIdWithinCompany(SHIPMENT, COMPANY)).thenReturn(List.of(newer, photo, older));
+
+        var pod = service.track("AWB1").pod();
+
+        assertThat(pod).isNotNull();
+        assertThat(pod.photoUrl()).isEqualTo("s3://pod/photo.jpg?signed");
+        assertThat(pod.receivedBy()).isEqualTo("Ramesh (Security)");
+        assertThat(pod.proofPhotos()).extracting(p -> p.url())
+                .containsExactly("s3://pod/proof-2.jpg?signed", "s3://pod/proof-1.jpg?signed");
+        assertThat(pod.proofPhotos().get(0).capturedAt()).isEqualTo(Instant.parse("2026-11-26T06:29:00Z"));
+    }
+
+    @Test
+    @DisplayName("public tracking shows proof photos from a failed attempt before delivery")
+    void publicTrackProofPhotosBeforeDelivery() {
+        when(shipment.getStatus()).thenReturn(ShipmentStatus.OUT_FOR_DELIVERY);
+        ShipmentAsset proof = asset("PROOF", "s3://pod/proof-1.jpg", null);
+        when(assets.findAllByShipmentIdWithinCompany(SHIPMENT, COMPANY)).thenReturn(List.of(proof));
+
+        var pod = service.track("AWB1").pod();
+
+        assertThat(pod).isNotNull();
+        assertThat(pod.photoUrl()).isNull();
+        assertThat(pod.proofPhotos()).extracting(p -> p.url()).containsExactly("s3://pod/proof-1.jpg?signed");
+    }
+
+    @Test
+    @DisplayName("public tracking has no POD block when there is nothing to show")
+    void publicTrackNoPod() {
+        when(shipment.getStatus()).thenReturn(ShipmentStatus.OUT_FOR_DELIVERY);
+        when(assets.findAllByShipmentIdWithinCompany(SHIPMENT, COMPANY)).thenReturn(List.of());
+
+        assertThat(service.track("AWB1").pod()).isNull();
+    }
+
+    private static ShipmentAsset asset(String kind, String url, Instant capturedAt) {
+        ShipmentAsset a = mock(ShipmentAsset.class);
+        when(a.getAssetType()).thenReturn(ShipmentAssetType.POD);
+        when(a.getKind()).thenReturn(kind);
+        when(a.getAssetUrl()).thenReturn(url);
+        when(a.getCapturedAt()).thenReturn(capturedAt);
+        return a;
+    }
+
     private static DeliveryAssignment delivered(String receiver, String relation) {
         DeliveryAssignment a = mock(DeliveryAssignment.class);
         when(a.getStatus()).thenReturn(DeliveryAssignmentStatus.DELIVERED);

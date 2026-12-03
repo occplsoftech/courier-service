@@ -36,9 +36,10 @@ public class PublicTrackController {
 
     @GetMapping("/{number}")
     @Operation(summary = "Track a shipment (public)",
-            description = "Redacted projection — status, cities and timeline only, no "
-                    + "address/contact/pricing detail. Matched against either the tracking "
-                    + "number (AWB) or the shipment number.")
+            description = "Redacted projection — status, cities, timeline, and the proof of "
+                    + "delivery with every proof photo (short-lived links); no address/contact/"
+                    + "pricing detail. Matched against either the tracking number (AWB) or the "
+                    + "shipment number.")
     public ApiResponse<PublicTrackResponse> track(@PathVariable String number) {
         return ApiResponse.success(publicTrackingService.track(number));
     }
