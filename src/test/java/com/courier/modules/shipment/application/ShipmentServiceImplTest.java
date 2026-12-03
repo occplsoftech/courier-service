@@ -28,6 +28,9 @@ import com.courier.modules.shipment.domain.ReleasedShipmentNumberRepository;
 import com.courier.modules.shipment.domain.CompanyShipmentSequenceRepository;
 import com.courier.modules.shipment.domain.DeliveryAssignmentRepository;
 import com.courier.modules.shipment.domain.Shipment;
+import com.courier.modules.shipment.domain.ShipmentAsset;
+import com.courier.modules.shipment.domain.ShipmentAssetType;
+import com.courier.modules.shipment.domain.DeliveryAssignment;
 import com.courier.modules.shipment.domain.ShipmentChargeRepository;
 import com.courier.modules.shipment.domain.ShipmentCriteria;
 import com.courier.modules.shipment.domain.ShipmentAssetRepository;
@@ -2157,6 +2160,70 @@ class ShipmentServiceImplTest {
 
         assertThat(receiverAtLookup).containsExactly(receiverBefore);   // still unchanged when the lookup ran
         assertThat(updated.getReceiverName()).isEqualTo("Rahul Verma (updated)");
+    }
+
+    // ------------------------------------------------------------- admin POD
+
+    @Test
+    @DisplayName("an admin POD on an in-scanned shipment marks it DELIVERED to the receiver on the given date")
+    void markDeliveredForPodFromInScan() {
+        Shipment existing = existingShipment(ShipmentStatus.IN_SCAN);
+        when(shipmentRepository.findByIdWithinCompany(existing.getId(), COMPANY)).thenReturn(Optional.of(existing));
+        when(deliveryAssignmentRepository.findByShipmentIdWithinCompany(existing.getId(), COMPANY)).thenReturn(Optional.empty());
+        LocalDate on = LocalDate.now(java.time.ZoneId.of("Asia/Kolkata")).minusDays(2);
+
+        Shipment delivered = service.markDeliveredForPod(existing.getId(), " Ramesh ", on, null);
+
+        assertThat(delivered.getStatus()).isEqualTo(ShipmentStatus.DELIVERED);
+        var saved = org.mockito.ArgumentCaptor.forClass(DeliveryAssignment.class);
+        verify(deliveryAssignmentRepository).save(saved.capture());
+        assertThat(saved.getValue().getReceiverName()).isEqualTo("Ramesh");
+        assertThat(saved.getValue().getDeliveredAt())
+                .isEqualTo(on.atTime(12, 0).atZone(java.time.ZoneId.of("Asia/Kolkata")).toInstant());
+        assertThat(saved.getValue().getDeliveryBranchId()).isEqualTo(DELIVERY_BRANCH);
+    }
+
+    @Test
+    @DisplayName("an admin POD cannot mark a cancelled shipment delivered")
+    void markDeliveredForPodRefusesCancelled() {
+        Shipment existing = existingShipment(ShipmentStatus.CANCELLED);
+        when(shipmentRepository.findByIdWithinCompany(existing.getId(), COMPANY)).thenReturn(Optional.of(existing));
+
+        assertThatThrownBy(() -> service.markDeliveredForPod(existing.getId(), "Ramesh", null, null))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("CANCELLED");
+        verify(shipmentRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("removing the POD marks the photo and signature removed and leaves the shipment DELIVERED")
+    void removePodMarksFilesRemoved() {
+        Shipment existing = existingShipment(ShipmentStatus.DELIVERED);
+        when(shipmentRepository.findByIdWithinCompany(existing.getId(), COMPANY)).thenReturn(Optional.of(existing));
+        ShipmentAsset photo = ShipmentAsset.builder().shipmentId(existing.getId()).assetType(ShipmentAssetType.POD)
+                .kind("PHOTO").assetUrl("https://store/p.jpg").build();
+        ShipmentAsset booking = ShipmentAsset.builder().shipmentId(existing.getId()).assetType(ShipmentAssetType.BOOKING)
+                .kind("PHOTO").assetUrl("https://store/b.jpg").build();
+        when(shipmentAssetRepository.findAllByShipmentIdWithinCompany(existing.getId(), COMPANY))
+                .thenReturn(List.of(photo, booking));
+
+        Shipment after = service.removePod(existing.getId(), "wrong parcel");
+
+        assertThat(after.getStatus()).isEqualTo(ShipmentStatus.DELIVERED);
+        assertThat(photo.getRemovedAt()).isNotNull();
+        assertThat(booking.getRemovedAt()).isNull();
+        verify(auditService).record(org.mockito.ArgumentMatchers.eq(com.courier.shared.audit.domain.AuditAction.SHIPMENT_POD_REMOVED),
+                any(), any(), org.mockito.ArgumentMatchers.<java.util.Map<String, Object>>any());
+    }
+
+    @Test
+    @DisplayName("removing the POD of a shipment that has none is refused")
+    void removePodRefusedWhenNone() {
+        Shipment existing = existingShipment(ShipmentStatus.DELIVERED);
+        when(shipmentRepository.findByIdWithinCompany(existing.getId(), COMPANY)).thenReturn(Optional.of(existing));
+        when(shipmentAssetRepository.findAllByShipmentIdWithinCompany(existing.getId(), COMPANY)).thenReturn(List.of());
+
+        assertThatThrownBy(() -> service.removePod(existing.getId(), null))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("no POD");
     }
 
     // ------------------------------------------------------------- uploadShipmentImage

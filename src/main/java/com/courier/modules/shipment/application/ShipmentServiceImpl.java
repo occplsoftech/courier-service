@@ -2933,6 +2933,128 @@ public class ShipmentServiceImpl implements ShipmentService {
         return new OverrideStatusResult(saved, false, warning);
     }
 
+    // ------------------------------------------------------------- admin POD
+
+    @Override
+    @Transactional
+    @PreAuthorize("hasRole('" + Roles.COMPANY_ADMIN + "')")
+    public Shipment markDeliveredForPod(UUID shipmentId, String receiverName, LocalDate deliveredOn, String remarks) {
+        UUID companyId = requireCompany();
+        Shipment shipment = loadOrThrow(shipmentId, companyId);
+        ShipmentStatus previous = shipment.getStatus();
+        if (previous == ShipmentStatus.DELIVERED) {
+            return shipment;
+        }
+        if (previous == ShipmentStatus.CANCELLED || previous == ShipmentStatus.RETURNED) {
+            throw new BusinessRuleException("Shipment %s is %s; a POD cannot mark it delivered."
+                    .formatted(shipment.getShipmentNumber(), previous));
+        }
+        if (receiverName == null || receiverName.isBlank()) {
+            throw new BusinessRuleException("Enter the receiver's name to mark the shipment delivered.");
+        }
+        java.time.ZoneId india = java.time.ZoneId.of("Asia/Kolkata");
+        LocalDate today = LocalDate.now(india);
+        if (deliveredOn != null && deliveredOn.isAfter(today)) {
+            throw new BusinessRuleException("The delivered date cannot be in the future.");
+        }
+        String receiver = receiverName.trim().length() > 150 ? receiverName.trim().substring(0, 150) : receiverName.trim();
+        String note = remarks == null || remarks.isBlank() ? null : remarks.trim();
+
+        // Out for delivery: the normal delivery, so its money and commissions run as from the delivery screen.
+        if (previous == ShipmentStatus.OUT_FOR_DELIVERY && !shipment.isRto()) {
+            try {
+                return deliver(shipmentId, new DeliverCommand(receiver, note, null, null, null, null, null,
+                        deliveredOn, null, null));
+            } catch (BusinessRuleException | ResourceNotFoundException notTheNormalWay) {
+                log.info("Shipment {} not delivered the normal way for an admin POD ({}); marking it delivered directly",
+                        shipment.getShipmentNumber(), notTheNormalWay.getMessage());
+            }
+        }
+
+        Instant at = deliveredOn == null || !deliveredOn.isBefore(today) ? Instant.now()
+                : deliveredOn.atTime(12, 0).atZone(india).toInstant();
+        DeliveryAssignment assignment = deliveryAssignmentRepository.findByShipmentIdWithinCompany(shipmentId, companyId)
+                .orElseGet(() -> {
+                    DeliveryAssignment fresh = DeliveryAssignment.builder()
+                            .shipmentId(shipmentId)
+                            .deliveryBranchId(firstNonNull(shipment.getDeliveryBranchId(), shipment.getCurrentLocationId(),
+                                    shipment.getBookingBranchId()))
+                            .assignedAt(at)
+                            .build();
+                    fresh.setCompanyId(companyId);
+                    return fresh;
+                });
+        if (assignment.getStatus() == DeliveryAssignmentStatus.DELIVERED) {
+            assignment.setDeliveredAt(at);
+            assignment.setReceiverName(receiver);
+        } else {
+            if (assignment.getAssignedAt() != null && assignment.getAssignedAt().isAfter(at)) {
+                assignment.setAssignedAt(at);
+            }
+            assignment.markDelivered(receiver, note, null, null, null, at);
+        }
+        deliveryAssignmentRepository.save(assignment);
+
+        shipment.forceStatus(ShipmentStatus.DELIVERED);
+        shipment.setUndeliveredOpen(false);
+        Shipment saved = shipmentRepository.save(shipment);
+        appendHistory(saved, companyId, previous, ShipmentStatus.DELIVERED,
+                "Delivered to " + receiver + " (POD added by admin)" + (note == null ? "" : " — " + note),
+                assignment.getDeliveryBranchId(), saved.getManifestId(), null);
+        Map<String, Object> details = new java.util.LinkedHashMap<>();
+        details.put("shipmentNumber", saved.getShipmentNumber());
+        details.put("receiverName", receiver);
+        details.put("from", previous.name());
+        auditService.record(AuditAction.SHIPMENT_DELIVERED, ENTITY, saved.getId(), details);
+        log.info("Shipment {} ({}) marked delivered from {} for an admin POD by {}", saved.getShipmentNumber(),
+                saved.getId(), previous, currentActor());
+        eventPublisher.publishEvent(new ShipmentEvent.Delivered(saved.getId(), companyId, Instant.now()));
+        return saved;
+    }
+
+    @Override
+    @Transactional
+    @PreAuthorize("hasRole('" + Roles.COMPANY_ADMIN + "')")
+    public Shipment removePod(UUID shipmentId, String reason) {
+        UUID companyId = requireCompany();
+        Shipment shipment = loadOrThrow(shipmentId, companyId);
+        List<ShipmentAsset> pod = shipmentAssetRepository.findAllByShipmentIdWithinCompany(shipmentId, companyId).stream()
+                .filter(a -> a.getAssetType() == ShipmentAssetType.POD
+                        && ("PHOTO".equals(a.getKind()) || "SIGNATURE".equals(a.getKind())))
+                .toList();
+        if (pod.isEmpty()) {
+            throw new BusinessRuleException("Shipment %s has no POD photo or signature to remove."
+                    .formatted(shipment.getShipmentNumber()));
+        }
+        Instant now = Instant.now();
+        UUID by = SecurityUtils.getCurrentUserId().orElse(null);
+        for (ShipmentAsset a : pod) {
+            a.setRemovedAt(now);
+            a.setRemovedBy(by);
+        }
+        shipmentAssetRepository.saveAll(pod);
+
+        Map<String, Object> details = new java.util.LinkedHashMap<>();
+        details.put("shipmentNumber", shipment.getShipmentNumber());
+        details.put("removed", pod.stream().map(a -> a.getKind().toLowerCase(java.util.Locale.ROOT)).distinct()
+                .collect(Collectors.joining(", ")));
+        if (reason != null && !reason.isBlank()) {
+            details.put("reason", reason.trim().length() > 255 ? reason.trim().substring(0, 255) : reason.trim());
+        }
+        auditService.record(AuditAction.SHIPMENT_POD_REMOVED, ENTITY, shipmentId, details);
+        log.info("Shipment {} ({}) POD removed ({} files) by {}", shipment.getShipmentNumber(), shipmentId, pod.size(),
+                currentActor());
+        return shipment;
+    }
+
+    @SafeVarargs
+    private static <T> T firstNonNull(T... values) {
+        for (T v : values) {
+            if (v != null) return v;
+        }
+        return null;
+    }
+
     private void appendManualOverrideHistory(Shipment shipment, UUID companyId, ShipmentStatus previous,
                                               ShipmentStatus status, String reason) {
         ShipmentStatusHistory entry = ShipmentStatusHistory.builder()

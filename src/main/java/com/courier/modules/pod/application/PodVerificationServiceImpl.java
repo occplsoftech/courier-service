@@ -275,13 +275,18 @@ public class PodVerificationServiceImpl implements PodVerificationService {
         UUID companyId = requireCompany();
         Shipment shipment = shipmentService.getById(shipmentId);
 
-        if (shipment.getStatus() != ShipmentStatus.OUT_FOR_DELIVERY && shipment.getStatus() != ShipmentStatus.DELIVERED) {
-            throw new BusinessRuleException("Shipment %s is %s — a company POD upload only applies to "
-                    .formatted(shipment.getShipmentNumber(), shipment.getStatus())
-                    + "an OUT_FOR_DELIVERY or DELIVERED shipment.");
+        // The company admin adds a POD at any status: one not yet delivered is marked DELIVERED with it (below).
+        if (shipment.getStatus() == ShipmentStatus.CANCELLED || shipment.getStatus() == ShipmentStatus.RETURNED) {
+            throw new BusinessRuleException("Shipment %s is %s — a POD cannot be added to it."
+                    .formatted(shipment.getShipmentNumber(), shipment.getStatus()));
         }
         if (command.photoContent() == null || command.photoContent().length == 0) {
             throw new BusinessRuleException("A delivery photo is required to upload a POD.");
+        }
+        if (shipment.getStatus() != ShipmentStatus.DELIVERED
+                && (command.receiverName() == null || command.receiverName().isBlank())) {
+            throw new BusinessRuleException("Enter the receiver's name: adding the POD marks shipment %s delivered."
+                    .formatted(shipment.getShipmentNumber()));
         }
 
         String podHash = sha256Hex(command.photoContent());
@@ -326,6 +331,20 @@ public class PodVerificationServiceImpl implements PodVerificationService {
 
         auditService.record(AuditAction.POD_VERIFICATION_COMPANY_UPLOAD, ENTITY, saved.getId(),
                 Map.of("shipmentNumber", shipment.getShipmentNumber()));
+
+        boolean wasDelivered = shipment.getStatus() == ShipmentStatus.DELIVERED;
+        if (!wasDelivered) {
+            shipmentService.markDeliveredForPod(shipmentId, command.receiverName(), command.deliveryDate(), command.remark());
+        }
+        Map<String, Object> added = new java.util.LinkedHashMap<>();
+        added.put("shipmentNumber", shipment.getShipmentNumber());
+        if (command.receiverName() != null && !command.receiverName().isBlank()) {
+            added.put("receiverName", command.receiverName().trim());
+        }
+        if (!wasDelivered) {
+            added.put("note", "Marked delivered (was " + shipment.getStatus() + ")");
+        }
+        auditService.record(AuditAction.SHIPMENT_POD_ADDED, "Shipment", shipmentId, added);
 
         shipmentService.markPodApproved(shipmentId);
 
