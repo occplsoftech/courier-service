@@ -8,6 +8,18 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-03 — Credit customers see no amounts in the customer portal
+
+- Business customers on the **Credit** payment mode are billed by the company and see no money in the portal.
+  `CreditCustomerAmounts.hidden()`: a CUSTOMER-role caller whose business customer's default payment mode is CREDIT.
+- `CreditCustomerAmountsAdvice` (ResponseBodyAdvice): for those callers, every `/api/v1/customer-portal/**` JSON answer
+  has its money fields removed (numeric `amount`, `totalAmount`, `total`, `taxAmount`, `baseFreight`, `markup*`, `spend`,
+  `averageSpend`, `okTotal`, `rtoCharge`, `installationCharge`, `price`, `balance`, `outstanding`…) and its charge lists
+  (`charges`, `breakdown`). The customer's own values (`declaredValue`, `codAmount`) stay. Other customers, staff and other
+  paths are untouched.
+- `/customer-portal/wallet/**` and `/customer-portal/invoices/**` are refused (403) for them; the shipments Excel export has
+  no Amount column.
+
 ## 2026-12-02 — Per-package customer rate (V217) and installation at delivery (V218)
 
 - **Per-package rate.** A business customer's zone rate card can carry `ratePerPackage` (`customer_zone_rates.rate_per_package`).

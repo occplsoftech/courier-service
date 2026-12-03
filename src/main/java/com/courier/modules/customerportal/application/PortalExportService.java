@@ -51,6 +51,13 @@ public class PortalExportService {
     private final CustomerWalletService wallets;
     private final CustomerPortalLookup customers;
     private final PortalShipmentService shipments;
+    /** Credit customers see no amounts: their export has no Amount column. Optional so older wiring keeps working. */
+    private CreditCustomerAmounts creditAmounts;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setCreditAmounts(CreditCustomerAmounts creditAmounts) {
+        this.creditAmounts = creditAmounts;
+    }
 
     // ------------------------------------------------------------------ wallet statement
 
@@ -166,8 +173,12 @@ public class PortalExportService {
         try (Workbook wb = new XSSFWorkbook(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
             Sheet sheet = wb.createSheet("Shipments");
             CellStyle bold = boldStyle(wb);
-            String[] cols = {"Booked On", "Tracking Number", "Reference", "Courier", "Service", "Status", "Delivery Status",
-                    "From Pincode", "To Pincode", "To City", "Receiver", "Packages", "Amount"};
+            boolean amounts = creditAmounts == null || !creditAmounts.hidden();
+            String[] cols = amounts
+                    ? new String[]{"Booked On", "Tracking Number", "Reference", "Courier", "Service", "Status", "Delivery Status",
+                            "From Pincode", "To Pincode", "To City", "Receiver", "Packages", "Amount"}
+                    : new String[]{"Booked On", "Tracking Number", "Reference", "Courier", "Service", "Status", "Delivery Status",
+                            "From Pincode", "To Pincode", "To City", "Receiver", "Packages"};
             header(sheet, 0, cols, bold, new int[]{18, 18, 22, 18, 22, 14, 22, 12, 12, 16, 24, 10, 12});
             int r = 1;
             for (BookingSummary b : rows) {
@@ -189,7 +200,9 @@ public class PortalExportService {
                 if (b.packageCount() != null) {
                     row.createCell(11).setCellValue(b.packageCount());
                 }
-                number(row, 12, b.totalAmount());
+                if (amounts) {
+                    number(row, 12, b.totalAmount());
+                }
             }
             if (rows.isEmpty()) {
                 sheet.createRow(1).createCell(0).setCellValue("No shipments match these filters.");

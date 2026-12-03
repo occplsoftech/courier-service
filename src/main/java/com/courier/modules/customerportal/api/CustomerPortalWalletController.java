@@ -54,6 +54,13 @@ public class CustomerPortalWalletController {
     private final TopupRequestMapper topupMapper;
     private final WalletMapper mapper;
     private final com.courier.modules.customerportal.application.PortalExportService exports;
+    private final com.courier.modules.customerportal.application.CreditCustomerAmounts creditAmounts;
+
+    /** Credit customers see no money in the portal: the wallet and invoices are refused for them. */
+    @org.springframework.web.bind.annotation.ModelAttribute
+    void amountsShown() {
+        creditAmounts.requireShown();
+    }
 
     @GetMapping
     @Operation(summary = "The signed-in customer's wallet",
