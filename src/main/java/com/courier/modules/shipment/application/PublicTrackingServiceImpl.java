@@ -112,22 +112,40 @@ public class PublicTrackingServiceImpl implements PublicTrackingService {
     }
 
     /**
-     * Proof of delivery and every proof photo for anyone tracking the shipment — no phone check. The POD photo,
-     * signature and delivery facts follow {@link #resolvePod} (a capture POD Review holds stays hidden); proof
-     * photos are always shown. Null when there is nothing to show.
+     * Proof of delivery and every proof photo for anyone tracking the shipment — no phone check and no POD Review
+     * gate: the latest POD photo and signature are shown whatever their review status. Delivered time / by / received
+     * by come from {@link #resolvePod} when it has them, else from the delivery record. Null when there is nothing.
      */
     private PublicTrackPodResponse publicPod(Shipment shipment) {
         UUID companyId = shipment.getCompanyId();
-        PublicTrackPodResponse pod = resolvePod(shipment, companyId);
-        List<PublicTrackProofPhotoResponse> proofs = shipmentAssetRepository
-                .findAllByShipmentIdWithinCompany(shipment.getId(), companyId).stream()
+        List<ShipmentAsset> assets = shipmentAssetRepository.findAllByShipmentIdWithinCompany(shipment.getId(), companyId);
+        String photo = latestAssetUrl(assets, ShipmentAssetType.POD, "PHOTO");
+        String signature = latestAssetUrl(assets, ShipmentAssetType.POD, "SIGNATURE");
+        List<PublicTrackProofPhotoResponse> proofs = assets.stream()
                 .filter(a -> a.getAssetType() == ShipmentAssetType.POD && "PROOF".equals(a.getKind()) && a.getAssetUrl() != null)
                 .map(a -> new PublicTrackProofPhotoResponse(fileStoragePort.presignGet(a.getAssetUrl(), POD_LINK_TTL), a.getCapturedAt()))
                 .toList();
-        if (pod == null) {
-            return proofs.isEmpty() ? null : new PublicTrackPodResponse(null, null, null, null, null, proofs);
+
+        PublicTrackPodResponse facts = resolvePod(shipment, companyId);
+        String deliveredBy = facts != null ? facts.deliveredBy() : null;
+        Instant deliveredAt = facts != null ? facts.deliveredAt() : null;
+        String receivedBy = facts != null ? facts.receivedBy() : null;
+        if (facts == null && shipment.getStatus() == ShipmentStatus.DELIVERED && deliveryAssignments != null) {
+            var delivery = deliveryAssignments.findByShipmentIdWithinCompany(shipment.getId(), companyId)
+                    .filter(d -> d.getStatus() == com.courier.modules.shipment.domain.DeliveryAssignmentStatus.DELIVERED)
+                    .orElse(null);
+            if (delivery != null) {
+                deliveredAt = delivery.getDeliveredAt();
+                receivedBy = receivedBy(delivery.getReceiverName(), delivery.getReceiverRelation());
+            }
         }
-        return pod.withProofPhotos(proofs);
+        if (photo == null && signature == null && proofs.isEmpty() && facts == null) {
+            return null;
+        }
+        return new PublicTrackPodResponse(
+                photo != null ? fileStoragePort.presignGet(photo, POD_LINK_TTL) : null,
+                signature != null ? fileStoragePort.presignGet(signature, POD_LINK_TTL) : null,
+                deliveredBy, deliveredAt, receivedBy, proofs);
     }
 
     /** The tracking page shows the company the shipment belongs to: its name and logo (uploaded, else its logo link). */
