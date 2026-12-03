@@ -64,8 +64,9 @@ public class ZoneRateServiceImpl implements ZoneRateService {
         PricingZone zone = loadZone(zoneId, companyId);
         requireServiceType(serviceTypeId, companyId);
         List<SlabInput> inputs = c.slabs() == null ? List.of() : c.slabs();
-        if (inputs.isEmpty()) {
-            throw new BusinessRuleException("A rate needs at least one per-kg weight slab.");
+        boolean perPackage = c.ratePerPackage() != null && c.ratePerPackage().signum() > 0;
+        if (inputs.isEmpty() && !perPackage) {
+            throw new BusinessRuleException("A rate needs a rate per package or at least one per-kg weight slab.");
         }
 
         Optional<ZoneRate> existing = rates.findByZoneAndServiceType(companyId, zone.getId(), serviceTypeId);
@@ -84,6 +85,7 @@ public class ZoneRateServiceImpl implements ZoneRateService {
         rate.setOdaCharge(orZero(c.odaCharge()));
         rate.setFuelSurchargePercent(orZero(c.fuelSurchargePercent()));
         rate.setFovPercent(orZero(c.fovPercent()));
+        rate.setRatePerPackage(c.ratePerPackage());
         rate.setEffectiveFrom(c.effectiveFrom());
         rate.setEffectiveTo(c.effectiveTo());
         rate.applyInvariants();
@@ -94,8 +96,10 @@ public class ZoneRateServiceImpl implements ZoneRateService {
                 .sorted(Comparator.comparing(s -> s.getMinWeight() == null ? BigDecimal.ZERO : s.getMinWeight()))
                 .toList();
         newSlabs.forEach(ZoneRateSlab::applyInvariants);
-        requireValidSlabs(newSlabs);
-        requireNoGaps(newSlabs, rate.getMinChargeableWeight());
+        if (!newSlabs.isEmpty()) {
+            requireValidSlabs(newSlabs);
+            requireNoGaps(newSlabs, rate.getMinChargeableWeight());
+        }
 
         ZoneRate saved = rates.save(rate);
         UUID actor = SecurityUtils.getCurrentUserId().orElse(null);
@@ -253,6 +257,9 @@ public class ZoneRateServiceImpl implements ZoneRateService {
     /** The price from one card; when no slab covers the weight, throws if {@code strict}, else null. */
     private Quote price(UUID companyId, PricingZone zone, ZoneRate rate, QuoteCommand q, boolean strict) {
         BigDecimal chargeable = q.actualWeight().max(rate.getMinChargeableWeight());
+        if (rate.isPerPackage()) {
+            return perPackagePrice(zone, rate, q, chargeable);
+        }
         ZoneRateSlab slab = slabs.findByRate(companyId, rate.getId()).stream()
                 .filter(s -> s.covers(chargeable))
                 .findFirst()
@@ -283,6 +290,25 @@ public class ZoneRateServiceImpl implements ZoneRateService {
         return new Quote(zone.getId(), zone.getZoneName(), q.actualWeight(), chargeable, effectivePerKg,
                 freight, rate.getDocketCharge(), rate.getMathadiCharge(), rate.getPackCharge(), oda, fuel, fov,
                 money(total), !tiered && slab.isFixedRate(), rate.getMinChargeableWeight(), tiered, minFreightApplied);
+    }
+
+    /** Per-package card: freight = packages x rate per package (or the minimum freight, if higher); the other charges as usual. */
+    private Quote perPackagePrice(PricingZone zone, ZoneRate rate, QuoteCommand q, BigDecimal chargeable) {
+        int packages = q.packageCount();
+        BigDecimal packageFreight = money(rate.getRatePerPackage().multiply(BigDecimal.valueOf(packages)));
+        BigDecimal minFreight = rate.getMinFreight() == null ? BigDecimal.ZERO : rate.getMinFreight();
+        boolean minFreightApplied = minFreight.compareTo(packageFreight) > 0;
+        BigDecimal freight = minFreightApplied ? money(minFreight) : packageFreight;
+        BigDecimal oda = q.odaApplicable() ? rate.getOdaCharge() : BigDecimal.ZERO;
+        BigDecimal fuel = money(freight.multiply(rate.getFuelSurchargePercent()).divide(HUNDRED, 6, RoundingMode.HALF_UP));
+        BigDecimal declared = q.declaredValue() == null ? BigDecimal.ZERO : q.declaredValue();
+        BigDecimal fov = money(declared.multiply(rate.getFovPercent()).divide(HUNDRED, 6, RoundingMode.HALF_UP));
+        BigDecimal total = freight.add(rate.getDocketCharge()).add(rate.getMathadiCharge())
+                .add(rate.getPackCharge()).add(oda).add(fuel).add(fov);
+        return new Quote(zone.getId(), zone.getZoneName(), q.actualWeight(), chargeable,
+                freight.divide(chargeable, 2, RoundingMode.HALF_UP), freight, rate.getDocketCharge(), rate.getMathadiCharge(),
+                rate.getPackCharge(), oda, fuel, fov, money(total), false, rate.getMinChargeableWeight(), false, minFreightApplied,
+                rate.getRatePerPackage(), packages);
     }
 
     /** Tiered freight: each slab below the weight prices the kilos inside it, at its own rate (or its flat price). */

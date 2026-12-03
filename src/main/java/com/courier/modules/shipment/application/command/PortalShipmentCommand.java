@@ -37,9 +37,25 @@ public record PortalShipmentCommand(
         /** A return pickup: collected from the customer's buyer, delivered to the customer (Phase 12.1 B). */
         boolean returnPickup,
         /** U Code (Delivery Challan DLC 2) the customer gave on a bulk sheet row; null when none. */
-        String ucode) {
+        String ucode,
+        /** The customer asked for installation at delivery (V218). */
+        boolean installationRequired) {
 
-    /** Without a U Code. */
+    /** Without installation. */
+    public PortalShipmentCommand(UUID bookingBranchId, UUID businessCustomerId, String reference, String pickupPincode, String deliveryPincode,
+                                 String senderName, String senderAddress, String senderContact, String receiverName, String receiverAddress,
+                                 String receiverContact, String fromCity, String toCity, String paymentKind, String serviceCode, String contents,
+                                 BigDecimal declaredValue, int numberOfPackages, BigDecimal actualWeight, BigDecimal chargeableWeight,
+                                 BigDecimal length, BigDecimal breadth, BigDecimal height, BigDecimal freight, BigDecimal fuel, BigDecimal handling,
+                                 BigDecimal oda, BigDecimal insurance, BigDecimal gst, BigDecimal other, BigDecimal total, BigDecimal codAmount,
+                                 boolean returnPickup, String ucode) {
+        this(bookingBranchId, businessCustomerId, reference, pickupPincode, deliveryPincode, senderName, senderAddress, senderContact,
+                receiverName, receiverAddress, receiverContact, fromCity, toCity, paymentKind, serviceCode, contents, declaredValue,
+                numberOfPackages, actualWeight, chargeableWeight, length, breadth, height, freight, fuel, handling, oda, insurance, gst,
+                other, total, codAmount, returnPickup, ucode, false);
+    }
+
+    /** Without a U Code or installation. */
     public PortalShipmentCommand(UUID bookingBranchId, UUID businessCustomerId, String reference, String pickupPincode, String deliveryPincode,
                                  String senderName, String senderAddress, String senderContact, String receiverName, String receiverAddress,
                                  String receiverContact, String fromCity, String toCity, String paymentKind, String serviceCode, String contents,
@@ -50,7 +66,7 @@ public record PortalShipmentCommand(
         this(bookingBranchId, businessCustomerId, reference, pickupPincode, deliveryPincode, senderName, senderAddress, senderContact,
                 receiverName, receiverAddress, receiverContact, fromCity, toCity, paymentKind, serviceCode, contents, declaredValue,
                 numberOfPackages, actualWeight, chargeableWeight, length, breadth, height, freight, fuel, handling, oda, insurance, gst,
-                other, total, codAmount, returnPickup, null);
+                other, total, codAmount, returnPickup, null, false);
     }
 
     /** A normal (outbound) portal shipment. */

@@ -628,10 +628,10 @@ class ShipmentServiceImplTest {
     }
 
     @Test
-    @DisplayName("DELIVERY_PERSON is admitted by @PreAuthorize only on deliver, markUndelivered, the POD upload pair and addProofPhoto")
+    @DisplayName("DELIVERY_PERSON is admitted by @PreAuthorize only on deliver, markUndelivered, the POD upload pair, addProofPhoto and recordInstallation")
     void onlyRoadActionsAdmitDeliveryPerson() {
         assertThat(PreAuthorizeScan.methodsAdmitting(ShipmentServiceImpl.class, Roles.DELIVERY_PERSON))
-                .containsExactlyInAnyOrder("deliver", "markUndelivered", "uploadPodFile", "attachPodAsset", "addProofPhoto");
+                .containsExactlyInAnyOrder("deliver", "markUndelivered", "uploadPodFile", "attachPodAsset", "addProofPhoto", "recordInstallation");
     }
 
     @Test
@@ -2486,6 +2486,115 @@ class ShipmentServiceImplTest {
                 null, null, null, null, crossing,
                 crossingBranchId == null ? null : List.of(crossingBranchId), null, null, null, null, null,
                 null, null, null, null, null, null, null);
+    }
+
+    // ---- installation at delivery (V218) ---------------------------------------------------------------------------
+
+    private Shipment installationShipment(ShipmentStatus status, int packages) {
+        Shipment s = existingShipment(status);
+        s.setInstallationRequired(true);
+        s.setNumberOfPackages(packages);
+        when(shipmentRepository.findByIdWithinCompany(s.getId(), COMPANY)).thenReturn(Optional.of(s));
+        return s;
+    }
+
+    private com.courier.modules.shipment.domain.ShipmentCharge chargeOf(Shipment s) {
+        var c = com.courier.modules.shipment.domain.ShipmentCharge.builder().shipmentId(s.getId())
+                .freight(new BigDecimal("375.00")).otherCharges(BigDecimal.ZERO).gstAmount(new BigDecimal("67.50"))
+                .netAmount(new BigDecimal("442.50")).build();
+        when(chargeRepository.findByShipmentIdWithinCompany(s.getId(), COMPANY)).thenReturn(Optional.of(c));
+        return c;
+    }
+
+    private void installationRate(String perPackage) {
+        var rate = com.courier.modules.charge.domain.BookingChargeRate.of(null, com.courier.modules.charge.domain.BookingChargeCode.INSTALLATION);
+        rate.set(com.courier.modules.charge.domain.BookingChargeCalc.PER_PIECE, new BigDecimal(perPackage), null, true);
+        when(bookingChargeRates.findCompanyRates(any())).thenReturn(List.of(rate));
+    }
+
+    @Test
+    @DisplayName("installed: the Charges Master's Installation Charges (per package) plus GST go on the shipment and are announced")
+    void installedAddsTheInstallationCharge() {
+        Shipment s = installationShipment(ShipmentStatus.DELIVERED, 3);
+        var charge = chargeOf(s);
+        installationRate("200");
+        when(companySettingsService.get()).thenReturn(com.courier.modules.company.domain.CompanySettings.builder()
+                .gstPercentage(new BigDecimal("18")).toPayCharge(BigDecimal.ZERO).build());
+
+        Shipment done = service.recordInstallation(s.getId(), true);
+
+        assertThat(done.getInstallationStatus()).isEqualTo(com.courier.modules.shipment.domain.InstallationStatus.INSTALLED);
+        assertThat(done.getInstallationCharge()).isEqualByComparingTo("600");
+        assertThat(charge.getOtherCharges()).isEqualByComparingTo("600");
+        assertThat(charge.getGstAmount()).isEqualByComparingTo("175.50");
+        assertThat(charge.getNetAmount()).isEqualByComparingTo("1150.50");
+        verify(bookingChargeLines).save(any());
+        org.mockito.ArgumentCaptor<Object> events = org.mockito.ArgumentCaptor.forClass(Object.class);
+        verify(eventPublisher, org.mockito.Mockito.atLeastOnce()).publishEvent(events.capture());
+        assertThat(events.getAllValues()).anySatisfy(e -> {
+            assertThat(e).isInstanceOf(com.courier.modules.shipment.application.event.ShipmentEvent.InstallationCharged.class);
+            assertThat(((com.courier.modules.shipment.application.event.ShipmentEvent.InstallationCharged) e).amount())
+                    .isEqualByComparingTo("708.00");
+        });
+    }
+
+    @Test
+    @DisplayName("not installed: recorded with no charge; it cannot be recorded twice")
+    void notInstalledIsRecordedOnce() {
+        Shipment s = installationShipment(ShipmentStatus.DELIVERED, 1);
+        var charge = chargeOf(s);
+
+        Shipment done = service.recordInstallation(s.getId(), false);
+
+        assertThat(done.getInstallationStatus()).isEqualTo(com.courier.modules.shipment.domain.InstallationStatus.NOT_INSTALLED);
+        assertThat(done.getInstallationCharge()).isNull();
+        assertThat(charge.getNetAmount()).isEqualByComparingTo("442.50");
+        verify(eventPublisher, never()).publishEvent(any(com.courier.modules.shipment.application.event.ShipmentEvent.InstallationCharged.class));
+        assertThatThrownBy(() -> service.recordInstallation(s.getId(), true))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("already recorded as not installed");
+    }
+
+    @Test
+    @DisplayName("installation is refused on a shipment booked without it, and before delivery")
+    void installationNeedsAnInstallationShipmentThatIsDelivered() {
+        Shipment plain = existingShipment(ShipmentStatus.DELIVERED);
+        when(shipmentRepository.findByIdWithinCompany(plain.getId(), COMPANY)).thenReturn(Optional.of(plain));
+        assertThatThrownBy(() -> service.recordInstallation(plain.getId(), true))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("not booked with installation");
+
+        Shipment onTheWay = installationShipment(ShipmentStatus.OUT_FOR_DELIVERY, 1);
+        assertThatThrownBy(() -> service.recordInstallation(onTheWay.getId(), true))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("once it is delivered");
+    }
+
+    @Test
+    @DisplayName("installed with no active Installation Charges in the Charges Master: recorded, nothing charged")
+    void installedWithoutAChargesMasterRateChargesNothing() {
+        Shipment s = installationShipment(ShipmentStatus.DELIVERED, 2);
+        var charge = chargeOf(s);
+
+        Shipment done = service.recordInstallation(s.getId(), true);
+
+        assertThat(done.getInstallationStatus()).isEqualTo(com.courier.modules.shipment.domain.InstallationStatus.INSTALLED);
+        assertThat(done.getInstallationCharge()).isNull();
+        assertThat(charge.getNetAmount()).isEqualByComparingTo("442.50");
+        verify(eventPublisher, never()).publishEvent(any(com.courier.modules.shipment.application.event.ShipmentEvent.InstallationCharged.class));
+    }
+
+    @Test
+    @DisplayName("the delivery person can record the installation with the delivery itself")
+    void deliveryRecordsTheInstallation() {
+        signedIn(Roles.DELIVERY_PERSON);
+        Shipment s = installationShipment(ShipmentStatus.OUT_FOR_DELIVERY, 1);
+        outForDelivery(s, CALLER);
+        latestPod(s, com.courier.modules.pod.domain.PodVerificationStatus.PENDING, true);
+        chargeOf(s);
+
+        Shipment done = service.deliver(s.getId(), new ShipmentService.DeliverCommand("Rahul Verma", null, null, null, null, null, null,
+                null, null, null, false));
+
+        assertThat(done.getStatus()).isEqualTo(ShipmentStatus.DELIVERED);
+        assertThat(done.getInstallationStatus()).isEqualTo(com.courier.modules.shipment.domain.InstallationStatus.NOT_INSTALLED);
     }
 
     private static Shipment existingShipment(ShipmentStatus status) {

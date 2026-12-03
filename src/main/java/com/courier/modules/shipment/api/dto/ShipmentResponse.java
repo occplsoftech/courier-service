@@ -53,8 +53,15 @@ public record ShipmentResponse(
         @Schema(description = "A return pickup booked by a portal customer: collected from their buyer, delivered to them") boolean returnPickup,
         @Schema(description = "The co-loader's own number for this AWB, given at outscan") String forwarderNumber,
         @Schema(description = "U Code typed at booking (Delivery Challan DLC 2)") String ucode,
-        @Schema(description = "Set when office staff delivered a delivery person's shipment without POD") PodOverrideInfo podOverride
+        @Schema(description = "Set when office staff delivered a delivery person's shipment without POD") PodOverrideInfo podOverride,
+        @Schema(description = "Installation the customer asked for (null when not booked with installation)") InstallationInfo installation
 ) {
+    /** Installation at delivery (V218): status null until the delivery person records it; charge before GST, when installed. */
+    @Schema(name = "ShipmentInstallationInfo")
+    public record InstallationInfo(@Schema(description = "INSTALLED, NOT_INSTALLED, or null = not recorded yet") String status,
+                                   java.math.BigDecimal charge, Instant recordedAt) {
+    }
+
     /** Office override of the POD rule (V209): why, the note, who and when. */
     @Schema(name = "ShipmentPodOverrideInfo")
     public record PodOverrideInfo(@Schema(description = "PHONE_BROKEN, UPLOAD_FAILED or OTHER") String reason, String note,

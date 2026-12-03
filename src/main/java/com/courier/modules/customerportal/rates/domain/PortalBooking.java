@@ -96,6 +96,9 @@ public class PortalBooking extends CompanyOwnedEntity {
     /** The return-to-sender charge debited from the customer's wallet (Phase 12.1), and when; null until a return. */
     @Column(name = "rto_charge", precision = 14, scale = 2) private BigDecimal rtoCharge;
     @Column(name = "rto_charged_at") private Instant rtoChargedAt;
+    /** The installation charge debited from the wallet (with GST) and when; null when none (V218). */
+    @Column(name = "installation_charge", precision = 14, scale = 2) private BigDecimal installationCharge;
+    @Column(name = "installation_charged_at") private Instant installationChargedAt;
 
     @Column(name = "delivery_status", length = 30)
     @jakarta.persistence.Enumerated(jakarta.persistence.EnumType.STRING)

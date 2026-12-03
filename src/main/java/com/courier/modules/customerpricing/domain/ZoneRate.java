@@ -87,6 +87,13 @@ public class ZoneRate extends CompanyOwnedEntity {
     @Builder.Default
     private BigDecimal fovPercent = BigDecimal.ZERO;
 
+    /**
+     * Freight per package: when set, the card prices freight as packages x this rate instead of by its weight slabs (the minimum
+     * freight still applies). Null = weight-slab pricing.
+     */
+    @Column(name = "rate_per_package", precision = 12, scale = 2)
+    private BigDecimal ratePerPackage;
+
     @Column(name = "effective_from")
     private LocalDate effectiveFrom;
 
@@ -115,7 +122,18 @@ public class ZoneRate extends CompanyOwnedEntity {
                 && (effectiveTo == null || !date.isAfter(effectiveTo));
     }
 
+    /** True when freight is packages x {@link #ratePerPackage} rather than by weight slab. */
+    public boolean isPerPackage() {
+        return ratePerPackage != null && ratePerPackage.signum() > 0;
+    }
+
     public void applyInvariants() {
+        if (ratePerPackage != null && ratePerPackage.signum() < 0) {
+            throw new BusinessRuleException("Rate per package must be zero or more.");
+        }
+        if (ratePerPackage != null && ratePerPackage.signum() == 0) {
+            ratePerPackage = null; // 0 means "not per package": price by weight
+        }
         requireNonNegative(minChargeableWeight, "Minimum chargeable weight");
         requireNonNegative(minFreight, "Minimum freight");
         requireNonNegative(docketCharge, "Docket charge");

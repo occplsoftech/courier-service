@@ -394,6 +394,26 @@ class FreightCalculationServiceImplTest {
     }
 
     @Test
+    @DisplayName("the booking's package count is sent to the customer's zone card (a per-package card prices by it)")
+    void customerZoneGetsThePackageCount() {
+        when(coverageLookup.findByPincode(DESTINATION_PINCODE)).thenReturn(Optional.of(withCity()));
+        when(zoneService.resolve(CUSTOMER, DISTRICT, CITY)).thenReturn(Optional.of(
+                new PricingZoneView(null, "Acme", java.util.List.of(), true)));
+        when(zoneRateService.calculate(any())).thenReturn(new ZoneRateService.Quote(UUID.randomUUID(), "Zone A",
+                new BigDecimal("20"), new BigDecimal("20"), new BigDecimal("18.75"), new BigDecimal("375.00"),
+                BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO,
+                new BigDecimal("375.00"), false, BigDecimal.ZERO, false, false, new BigDecimal("125"), 3));
+
+        FreightCalculationResult r = service.calculate(BRANCH, DESTINATION_PINCODE, null, new BigDecimal("20"),
+                CUSTOMER, new BigDecimal("1000"), new FreightCalculationService.TariffInput(null, null, 3, null));
+
+        var cap = org.mockito.ArgumentCaptor.forClass(ZoneRateService.QuoteCommand.class);
+        verify(zoneRateService).calculate(cap.capture());
+        assertThat(cap.getValue().packages()).isEqualTo(3);
+        assertThat(r.baseFreight()).isEqualByComparingTo("375.00");
+    }
+
+    @Test
     @DisplayName("a business customer with no zone for the destination falls back to District Level Freight")
     void customerWithoutZoneFallsBack() {
         when(coverageLookup.findByPincode(DESTINATION_PINCODE)).thenReturn(Optional.of(withCity()));

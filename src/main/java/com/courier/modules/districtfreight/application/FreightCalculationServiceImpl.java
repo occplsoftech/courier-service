@@ -139,7 +139,8 @@ public class FreightCalculationServiceImpl implements FreightCalculationService 
         }
         if (businessCustomerId != null) {
             FreightCalculationResult zonePriced = priceFromCustomerZone(businessCustomerId, branch, coverage,
-                    chargeableWeight, declaredValue, tariff == null ? null : tariff.serviceTypeId(), pincodeOda);
+                    chargeableWeight, declaredValue, tariff == null ? null : tariff.serviceTypeId(), pincodeOda,
+                    tariff == null ? null : tariff.pieces());
             if (zonePriced != null) {
                 return zonePriced.withTatHours(tatHours);
             }
@@ -209,7 +210,7 @@ public class FreightCalculationServiceImpl implements FreightCalculationService 
     private FreightCalculationResult priceFromCustomerZone(UUID customerId, BranchLookupPort.BranchRef branch,
                                                            PincodeCoverageLookupPort.CoverageRef coverage,
                                                            BigDecimal chargeableWeight, BigDecimal declaredValue,
-                                                           UUID serviceTypeId, boolean pincodeOda) {
+                                                           UUID serviceTypeId, boolean pincodeOda, Integer pieces) {
         PricingZoneView zone = zoneService.resolve(customerId, coverage.districtId(), coverage.cityId())
                 .orElse(null);
         if (zone == null) {
@@ -217,14 +218,15 @@ public class FreightCalculationServiceImpl implements FreightCalculationService 
         }
         ZoneRateService.Quote quote = zoneRateService.calculate(new ZoneRateService.QuoteCommand(
                 customerId, coverage.districtId(), coverage.cityId(), chargeableWeight, declaredValue,
-                pincodeOda, null, serviceTypeId));
+                pincodeOda, null, serviceTypeId, pieces));
         BigDecimal oda = quote.odaCharge().setScale(MONEY_SCALE, RoundingMode.HALF_UP);
         BigDecimal extras = quote.docketCharge().add(quote.mathadiCharge()).add(quote.packCharge())
                 .add(quote.fuelSurcharge()).add(quote.fovCharge()).setScale(MONEY_SCALE, RoundingMode.HALF_UP);
         return new FreightCalculationResult(null, branch.branchId(), branch.branchCode(), branch.branchName(),
                 coverage.districtId(), coverage.districtCode(), coverage.districtName(), coverage.pincodeId(),
                 coverage.pincodeCode(), coverage.cityName(), quote.chargeableWeight(),
-                "Zone " + quote.zoneName(), quote.ratePerKg(), quote.freight(), pincodeOda
+                "Zone " + quote.zoneName() + (quote.perPackage() ? " (" + quote.packages() + " pkg x " + quote.ratePerPackage().toPlainString() + ")" : ""),
+                quote.ratePerKg(), quote.freight(), pincodeOda
                 && oda.signum() > 0, oda, quote.freight().add(oda), quote.zoneName(), extras);
     }
 

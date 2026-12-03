@@ -83,11 +83,11 @@ public class CustomerRateController {
             + "slabs, half-open [min,max), non-overlapping; only the last slab may have no maximum. `version` "
             + "is required only when a rate card already exists.")
     public ApiResponse<RateResponse> save(@PathVariable UUID zoneId, @RequestParam(required = false) UUID serviceTypeId, @Valid @RequestBody SaveRequest r) {
-        List<SlabInput> slabs = r.slabs().stream()
+        List<SlabInput> slabs = (r.slabs() == null ? List.<CustomerRateDtos.SlabRequest>of() : r.slabs()).stream()
                 .map(s -> new SlabInput(s.minWeight(), s.maxWeight(), s.ratePerKg(), Boolean.TRUE.equals(s.fixedRate()))).toList();
         SaveCommand command = new SaveCommand(r.minChargeableWeight(), r.docketCharge(), r.mathadiCharge(),
                 r.packCharge(), r.odaCharge(), r.fuelSurchargePercent(), r.fovPercent(),
-                r.effectiveFrom(), r.effectiveTo(), slabs, r.version(), r.minFreight(), r.slabMode());
+                r.effectiveFrom(), r.effectiveTo(), slabs, r.version(), r.minFreight(), r.slabMode(), r.ratePerPackage());
         return ApiResponse.success(toResponse(service.save(zoneId, serviceTypeId, command)), "Rate saved");
     }
 
@@ -115,10 +115,11 @@ public class CustomerRateController {
             + "active zone for the destination, then prices from its rate card. Read-only.")
     public ApiResponse<CalculateResponse> calculate(@Valid @RequestBody CalculateRequest r) {
         Quote q = service.calculate(new QuoteCommand(r.customerId(), r.districtId(), r.cityId(),
-                r.actualWeight(), r.declaredValue(), r.odaApplicable(), r.bookingDate(), r.serviceTypeId()));
+                r.actualWeight(), r.declaredValue(), r.odaApplicable(), r.bookingDate(), r.serviceTypeId(), r.packages()));
         return ApiResponse.success(new CalculateResponse(q.zoneId(), q.zoneName(), q.actualWeight(),
                 q.chargeableWeight(), q.ratePerKg(), q.freight(), q.docketCharge(), q.mathadiCharge(),
-                q.packCharge(), q.odaCharge(), q.fuelSurcharge(), q.fovCharge(), q.total(), q.fixedRate(), q.tiered(), q.minFreightApplied()), "Rate calculated");
+                q.packCharge(), q.odaCharge(), q.fuelSurcharge(), q.fovCharge(), q.total(), q.fixedRate(), q.tiered(), q.minFreightApplied(),
+                q.ratePerPackage(), q.packages()), "Rate calculated");
     }
 
     private RateResponse toResponse(ZoneRateView v) {
@@ -130,6 +131,6 @@ public class CustomerRateController {
                 r.getServiceTypeId(), v.serviceTypeCode(), v.serviceTypeName(),
                 v.slabs().stream().map(s -> new SlabResponse(s.getId(), s.getMinWeight(), s.getMaxWeight(),
                         s.getRatePerKg(), s.isFixedRate())).toList(),
-                r.getCreatedAt(), r.getUpdatedAt(), r.getVersion(), r.getMinFreight(), r.getSlabMode());
+                r.getCreatedAt(), r.getUpdatedAt(), r.getVersion(), r.getMinFreight(), r.getSlabMode(), r.getRatePerPackage());
     }
 }

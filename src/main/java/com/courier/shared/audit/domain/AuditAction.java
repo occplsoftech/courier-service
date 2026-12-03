@@ -310,6 +310,7 @@ public enum AuditAction {
     SHIPMENT_DELIVERED,
     /** Office staff closed a delivery person's shipment without POD, with a recorded reason (V209). */
     SHIPMENT_DELIVERED_WITHOUT_POD,
+    SHIPMENT_INSTALLATION_RECORDED,
     SHIPMENT_POD_UPLOADED,
     SHIPMENT_STATUS_OVERRIDDEN,
 

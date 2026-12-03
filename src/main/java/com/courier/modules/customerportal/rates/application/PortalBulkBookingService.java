@@ -60,8 +60,11 @@ public class PortalBulkBookingService {
     /** Optional: the U Code printed on the Delivery Challan (DLC 2), at most 50 characters. Sheets without it still work. */
     static final String U_CODE = "U Code";
     static final int MAX_UCODE = 50;
+    /** Optional: YES when the customer wants installation at delivery (blank or NO = none). Sheets without it still work. */
+    static final String INSTALLATION = "Installation Required (YES/NO)";
     /** Every column the template has and the reader accepts: the required ones, then the optional ones. */
-    private static final String[] COLUMNS = java.util.stream.Stream.concat(java.util.Arrays.stream(HEADERS), java.util.stream.Stream.of(COD_AMOUNT, U_CODE))
+    private static final String[] COLUMNS = java.util.stream.Stream.concat(java.util.Arrays.stream(HEADERS),
+                    java.util.stream.Stream.of(COD_AMOUNT, U_CODE, INSTALLATION))
             .toArray(String[]::new);
 
     /** Parcel size is not asked: every shipment is priced at 10 x 10 x 10 cm, so the weight (not volume) sets the charge. */
@@ -130,7 +133,7 @@ public class PortalBulkBookingService {
             }
             String[] sample = {
                     "Ravi Kumar", "9800000002", "5 Park Street, Mumbai", "400001",
-                    "2.5", "1", "Garments", "PREPAID", "", ""};
+                    "2.5", "1", "Garments", "PREPAID", "", "", "NO"};
             Row r = sheet.createRow(1);
             for (int i = 0; i < sample.length; i++) {
                 r.createCell(i).setCellValue(sample[i]);
@@ -141,6 +144,7 @@ public class PortalBulkBookingService {
                     "Pincodes are 6 digits. Phone numbers are 10 digits. Weight is in kg, for the whole shipment.",
                     "Payment mode: PREPAID, COD or TOPAY (left blank means PREPAID). For COD, put the amount to collect from the receiver in COD Amount (blank means the shipment value).",
                     "U Code (optional): your reference printed on the Delivery Challan (DLC 2), up to " + MAX_UCODE + " characters.",
+                    "Installation Required: YES when our delivery person should install the item at delivery (only OCCPL Network does it; the installation charge is added once it is done). Blank means NO.",
                     "Parcel size is not needed: every shipment is priced by its weight.",
                     "Each row is priced at your business rate when you have one for that destination, otherwise at the cheapest courier you are allowed to use.",
                     "After upload you see every row checked, with its price. Nothing is booked until you confirm."};
@@ -285,7 +289,7 @@ public class PortalBulkBookingService {
             CompareCommand cmd = new CompareCommand(
                     new PartyInput(contact.name(), contact.phone(), contact.address(), contact.pincode(), null, null),
                     new PartyInput(dName, v.get("Delivery Phone"), v.get("Delivery Address"), dPin, city(dPin), state(dPin)),
-                    pkg);
+                    pkg, null, null, yesNo(v.get(INSTALLATION), "Installation Required"));
             BulkQuote q = comparison.compareForBulk(cmd);
             if (q.optionId() == null) {
                 String why = q.view().unavailable().stream().map(u -> u.providerName() + ": " + u.reason()).findFirst()
@@ -354,6 +358,20 @@ public class PortalBulkBookingService {
             throw new BusinessRuleException(label + " must be a whole number.");
         }
         return d.intValue();
+    }
+
+    private static boolean yesNo(String raw, String label) {
+        if (blank(raw)) {
+            return false;
+        }
+        String t = raw.trim().toUpperCase(Locale.ROOT);
+        if (t.equals("YES") || t.equals("Y")) {
+            return true;
+        }
+        if (t.equals("NO") || t.equals("N")) {
+            return false;
+        }
+        throw new BusinessRuleException(label + " must be YES or NO.");
     }
 
     private static boolean blank(String s) {

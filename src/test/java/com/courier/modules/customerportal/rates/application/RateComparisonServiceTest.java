@@ -123,6 +123,36 @@ class RateComparisonServiceTest {
         verify(markups).resolve(eq(ACTING.companyId()), eq("SHIPROCKET"), eq(ACTING.customerId()), any());
     }
 
+    @Test
+    @DisplayName("installation required: only OCCPL Network is asked (our delivery people install), and the quote remembers it")
+    void installationIsOccplOnly() {
+        RateComparisonService svc = service(
+                adapter("OCCPL_NETWORK", false, true, r -> priced("OCCPL_NETWORK", "100")),
+                adapter("SHIPROCKET", true, true, r -> priced("SHIPROCKET", "90")));
+        CompareCommand c = command("110001", "2.5");
+
+        QuoteView q = svc.compare(new CompareCommand(c.pickup(), c.delivery(), c.pkg(), null, null, true));
+
+        assertThat(q.options()).extracting(RateComparisonService.OptionView::providerCode).containsExactly("OCCPL_NETWORK");
+        org.mockito.ArgumentCaptor<RateQuote> saved = org.mockito.ArgumentCaptor.forClass(RateQuote.class);
+        verify(store).save(saved.capture(), anyList());
+        assertThat(saved.getValue().getRequest()).containsEntry("installationRequired", true);
+    }
+
+    @Test
+    @DisplayName("installation required but the customer may not use OCCPL Network: no courier is asked")
+    void installationWithoutOccplAccessHasNoOption() {
+        allowed = java.util.Set.of("SHIPROCKET");
+        RateComparisonService svc = service(
+                adapter("OCCPL_NETWORK", false, true, r -> priced("OCCPL_NETWORK", "100")),
+                adapter("SHIPROCKET", true, true, r -> priced("SHIPROCKET", "90")));
+        CompareCommand c = command("110001", "2.5");
+
+        QuoteView q = svc.compare(new CompareCommand(c.pickup(), c.delivery(), c.pkg(), null, null, true));
+
+        assertThat(q.options()).isEmpty();
+    }
+
     private static CompareCommand returnOf(UUID original, String payment) {
         CompareCommand c = command("411016", "1");
         PartyInput buyer = new PartyInput("Ravi", "9876543211", "12 Connaught Place", "110001", "New Delhi", "Delhi");

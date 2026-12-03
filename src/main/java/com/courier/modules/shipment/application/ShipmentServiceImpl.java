@@ -67,6 +67,7 @@ import com.courier.modules.shipment.domain.ShipmentAssetType;
 import com.courier.modules.shipment.domain.ShipmentRepository;
 import com.courier.modules.shipment.domain.ShipmentSpecifications;
 import com.courier.modules.shipment.domain.ShipmentStatus;
+import com.courier.modules.shipment.domain.InstallationStatus;
 import com.courier.modules.shipment.domain.ShipmentStatusHistory;
 import com.courier.modules.shipment.domain.ShipmentSummaryStats;
 import com.courier.modules.shipment.domain.ShipmentStatusHistoryRepository;
@@ -639,6 +640,7 @@ public class ShipmentServiceImpl implements ShipmentService {
                 .codAmount(c.codAmount() != null && c.codAmount().signum() > 0 ? c.codAmount() : null)
                 .returnPickup(c.returnPickup())
                 .ucode(c.ucode() == null || c.ucode().isBlank() ? null : c.ucode().trim())
+                .installationRequired(c.installationRequired())
                 .numberOfPackages(Math.max(1, c.numberOfPackages()))
                 .status(ShipmentStatus.BOOKED)
                 .remarks(("Customer portal booking " + c.reference() + (c.contents() == null ? "" : ". Contents: " + c.contents())))
@@ -2732,7 +2734,89 @@ public class ShipmentServiceImpl implements ShipmentService {
         // it later instead, once approval actually happens.
         creditDeliveryCommissionsIfEligible(saved, companyId);
 
+        if (command.installed() != null && saved.isInstallationRequired()) {
+            return applyInstallation(saved, companyId, command.installed());
+        }
         return saved;
+    }
+
+    @Override
+    @Transactional
+    @PreAuthorize(DELIVERY_WRITERS)
+    public Shipment recordInstallation(UUID shipmentId, boolean installed) {
+        UUID companyId = requireCompany();
+        requireOwnDeliveryIfDeliveryPerson(shipmentId, companyId);
+        Shipment shipment = loadOrThrow(shipmentId, companyId);
+        if (shipment.getStatus() != ShipmentStatus.DELIVERED) {
+            throw new BusinessRuleException("Shipment %s is %s: record the installation once it is delivered."
+                    .formatted(shipment.getShipmentNumber(), shipment.getStatus()));
+        }
+        return applyInstallation(shipment, companyId, installed);
+    }
+
+    /**
+     * The installation outcome of a delivered shipment (V218). Installed: the Charges Master's Installation Charges for this customer
+     * and service type, on the shipment's packages / chargeable weight / freight, plus GST, is added to the shipment's charges (an
+     * Installation Charges line, other charges, GST and net amount) and announced so a wallet-paid portal booking is debited. No
+     * active Installation Charges in the Charges Master: recorded as installed with no charge, and the history says so.
+     */
+    private Shipment applyInstallation(Shipment shipment, UUID companyId, boolean installed) {
+        if (!shipment.isInstallationRequired()) {
+            throw new BusinessRuleException("Shipment %s was not booked with installation.".formatted(shipment.getShipmentNumber()));
+        }
+        if (shipment.getInstallationStatus() != null) {
+            throw new BusinessRuleException("The installation of shipment %s is already recorded as %s."
+                    .formatted(shipment.getShipmentNumber(), shipment.getInstallationStatus() == InstallationStatus.INSTALLED
+                            ? "installed" : "not installed"));
+        }
+        shipment.setInstallationStatus(installed ? InstallationStatus.INSTALLED : InstallationStatus.NOT_INSTALLED);
+        shipment.setInstallationRecordedAt(Instant.now());
+        String note = installed ? "Installation done" : "Installation not done";
+        BigDecimal withGst = BigDecimal.ZERO;
+        if (installed) {
+            ShipmentCharge charge = chargeRepository.findByShipmentIdWithinCompany(shipment.getId(), companyId)
+                    .orElseThrow(() -> new ResourceNotFoundException("ShipmentCharge", shipment.getId()));
+            BigDecimal amount = installationAmount(shipment, charge);
+            if (amount.signum() > 0) {
+                BigDecimal gst = percentOf(amount, bookingGstPercentage()).setScale(2, java.math.RoundingMode.HALF_UP);
+                withGst = amount.add(gst);
+                charge.setOtherCharges(nz(charge.getOtherCharges()).add(amount));
+                charge.setGstAmount(nz(charge.getGstAmount()).add(gst));
+                charge.setNetAmount(nz(charge.getNetAmount()).add(withGst));
+                chargeRepository.save(charge);
+                bookingChargeService.record(shipment.getId(), List.of(new com.courier.modules.charge.application.BookingChargeService.Line(
+                        com.courier.modules.charge.domain.BookingChargeCode.INSTALLATION,
+                        com.courier.modules.charge.domain.BookingChargeCode.INSTALLATION.label(), amount)));
+                shipment.setInstallationCharge(amount);
+                note = "Installation done: Installation Charges %s + GST %s".formatted(amount.toPlainString(), gst.toPlainString());
+            } else {
+                note = "Installation done: no Installation Charges set in the Charges Master, so nothing was charged";
+            }
+        }
+        Shipment saved = shipmentRepository.save(shipment);
+        appendHistory(saved, companyId, saved.getStatus(), saved.getStatus(), note);
+        auditService.record(AuditAction.SHIPMENT_INSTALLATION_RECORDED, ENTITY, saved.getId(),
+                Map.of("shipmentNumber", saved.getShipmentNumber(), "installed", installed, "charge", withGst.toPlainString()));
+        if (withGst.signum() > 0) {
+            eventPublisher.publishEvent(new ShipmentEvent.InstallationCharged(saved.getId(), companyId, saved.getShipmentNumber(),
+                    withGst, Instant.now()));
+        }
+        return saved;
+    }
+
+    /** The Installation Charges before GST, or zero when the Charges Master has no active one for this customer. */
+    private BigDecimal installationAmount(Shipment shipment, ShipmentCharge charge) {
+        try {
+            var resolved = bookingChargeService.resolve(shipment.getBusinessCustomerId(), shipment.getServiceTypeId(),
+                    List.of(new com.courier.modules.charge.application.BookingChargeService.Picked(
+                            com.courier.modules.charge.domain.BookingChargeCode.INSTALLATION, null)),
+                    nz(charge.getFreight()), shipment.getChargeableWeight(), Math.max(1, shipment.getNumberOfPackages() == null ? 1 : shipment.getNumberOfPackages()), null);
+            return resolved.othersTotal();
+        } catch (BusinessRuleException notActive) {
+            log.warn("Shipment {} was installed but Installation Charges are not active in the Charges Master: nothing charged",
+                    shipment.getShipmentNumber());
+            return BigDecimal.ZERO;
+        }
     }
 
     // ------------------------------------------------------------- manual override
