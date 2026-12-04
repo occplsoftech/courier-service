@@ -93,7 +93,12 @@ public class PortalBulkBookingService {
     }
 
     /** Where and by whom the parcels are handed over: the customer's own profile, so the sheet does not repeat it on every row. */
-    record Contact(String name, String phone, String address, String pincode) {
+    /** {@code credit}: the customer is on the Credit payment mode (billed on invoice, To Be Billed). */
+    record Contact(String name, String phone, String address, String pincode, boolean credit) {
+
+        Contact(String name, String phone, String address, String pincode) {
+            this(name, phone, address, pincode, false);
+        }
     }
 
     Contact contact() {
@@ -106,7 +111,8 @@ public class PortalBulkBookingService {
                 .orElseThrow(() -> new BusinessRuleException("Add a pickup address to your profile first: bulk booking picks up from it."));
         String line = java.util.stream.Stream.of(pickup.addressLine1(), pickup.addressLine2(), pickup.landmark())
                 .filter(t -> t != null && !t.isBlank()).map(String::trim).collect(java.util.stream.Collectors.joining(", "));
-        return new Contact(blank(c.getContactPerson()) ? c.displayName() : c.getContactPerson().trim(), c.getMobile(), line, pickup.pincode());
+        return new Contact(blank(c.getContactPerson()) ? c.displayName() : c.getContactPerson().trim(), c.getMobile(), line, pickup.pincode(),
+                c.getDefaultPaymentMode() == com.courier.modules.customer.domain.CustomerPaymentMode.CREDIT);
     }
 
     public record PreviewRow(int row, String deliveryName, String deliveryPincode, BigDecimal weightKg, String paymentMode,
@@ -155,7 +161,7 @@ public class PortalBulkBookingService {
                     "Pickup name, phone and address are your own contact person, mobile and default pickup address from your profile; you do not enter them. One row per shipment, starting on row 2 of the Shipments sheet (replace the sample row). Up to " + MAX_ROWS + " rows.",
                     "Pincodes are 6 digits. Phone numbers are 10 digits. Weight is in kg, for the whole shipment.",
                     "Package Description: what is in the parcel (e.g. Ball, Documents). Blank means General goods.",
-                    "Payment mode: PREPAID, COD or TOPAY (left blank means PREPAID). For COD, put the amount to collect from the receiver in COD Amount (blank means the shipment value).",
+                    "Payment mode: PREPAID, COD or TOPAY (left blank means PREPAID); a credit account may also write CREDIT or TBB (billed on your invoice). For COD, put the amount to collect from the receiver in COD Amount (blank means the shipment value).",
                     "U Code (optional): your reference printed on the Delivery Challan (DLC 2), up to " + MAX_UCODE + " characters.",
                     "Shipment No (optional): the shipment number to use for this shipment instead of a generated one. Letters, digits, - and /, up to " + MAX_SHIPMENT_NO + " characters, not used before and not repeated in the sheet. Only our own network (OCCPL) can book a row with a Shipment No. Left blank, an OCCPL shipment is numbered from your own series: your customer code + 4 digits (e.g. VIWA0001).",
                     "Installation Required: YES when our delivery person should install the item at delivery (only OCCPL Network does it; the installation charge is added once it is done). Blank means NO.",
@@ -310,10 +316,17 @@ public class PortalBulkBookingService {
                 throw new BusinessRuleException("U Code must be at most " + MAX_UCODE + " characters.");
             }
             String shipmentNo = shipmentNo(v.get(SHIPMENT_NO));
+            // CREDIT / TBB (To Be Billed): a Credit customer's own billing. It is booked like PREPAID, which for a Credit customer is
+            // never taken from the wallet but billed on the invoice; the row keeps showing CREDIT.
+            boolean onCredit = "CREDIT".equals(mode) || "TBB".equals(mode);
+            if (onCredit && !contact.credit()) {
+                throw new BusinessRuleException("CREDIT / TBB is only for credit accounts. Use PREPAID, COD or TOPAY.");
+            }
+            String pricedMode = onCredit ? "PREPAID" : mode;
             PackageInput pkg = new PackageInput(weight, DEFAULT_DIMENSION_CM, DEFAULT_DIMENSION_CM, DEFAULT_DIMENSION_CM, "CM",
                     blank(v.get("Packages")) ? 1 : integer(v.get("Packages"), "Packages"),
                     blank(v.get("Package Description")) ? "General goods" : v.get("Package Description"),
-                    DEFAULT_DECLARED_VALUE, mode,
+                    DEFAULT_DECLARED_VALUE, pricedMode,
                     "COD".equals(mode) && !blank(v.get(COD_AMOUNT)) ? decimal(v.get(COD_AMOUNT), "COD amount") : null, ucode,
                     shipmentNo);
             CompareCommand cmd = new CompareCommand(

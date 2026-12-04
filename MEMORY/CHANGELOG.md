@@ -8,6 +8,13 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-04 — Bulk booking sheet: CREDIT / TBB payment mode
+
+- A Credit customer (default payment mode CREDIT) may write **CREDIT** or **TBB** in the sheet's payment mode. The row is booked
+  like PREPAID, which for a Credit customer is never taken from the wallet: the shipment is issued as CREDIT (To Be Billed) and
+  billed on the invoice. The preview keeps showing CREDIT / TBB.
+- Another customer writing CREDIT / TBB gets the row error "CREDIT / TBB is only for credit accounts. Use PREPAID, COD or TOPAY."
+
 ## 2026-12-04 — Join with us: the SMS code is optional
 
 - `POST /api/v1/public/partner-applications` takes `code` as optional; the website's form no longer asks for it.
