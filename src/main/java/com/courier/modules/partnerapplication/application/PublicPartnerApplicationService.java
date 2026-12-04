@@ -139,7 +139,8 @@ public class PublicPartnerApplicationService {
         validate(c);
         UUID companyId = companyId();
         return CompanyContext.runAs(companyId, () -> {
-            Instant verifiedAt = consumeCode(companyId, m, c.code());
+            // The website no longer asks for a code; one is still checked when given (mobile then marked verified).
+            Instant verifiedAt = c.code() == null || c.code().isBlank() ? null : consumeCode(companyId, m, c.code());
 
             Optional<PartnerApplication> open = applications.findByMobile(companyId, m).stream()
                     .filter(a -> a.getStatus().isOpen()).findFirst();

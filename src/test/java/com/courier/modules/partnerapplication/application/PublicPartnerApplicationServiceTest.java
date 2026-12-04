@@ -138,11 +138,25 @@ class PublicPartnerApplicationServiceTest {
         assertThat(a.getOfficeDistrict()).isEqualTo("Pune");
         assertThat(a.getGstNumber()).isEqualTo("27ABCDE1234F1Z5");
         assertThat(a.getCompanyId()).isEqualTo(COMPANY);
+        assertThat(a.getMobileVerifiedAt()).isNotNull();
         ArgumentCaptor<PartnerApplicationPincode> pin = ArgumentCaptor.forClass(PartnerApplicationPincode.class);
         verify(pincodes, org.mockito.Mockito.times(2)).save(pin.capture());
         assertThat(pin.getAllValues().get(0).getServices()).isEqualTo("DOCUMENT,PARCEL");
         verify(history).save(any(PartnerApplicationHistory.class));
         verify(notifier).submitted(COMPANY, a);
+    }
+
+    @Test
+    @DisplayName("without a code: saves the application with the mobile not verified, checking no code")
+    void submitsWithoutCode() {
+        var result = service.submit(command(null), "1.2.3.4");
+
+        assertThat(result.referenceNo()).isEqualTo("FR-000123");
+        ArgumentCaptor<PartnerApplication> app = ArgumentCaptor.forClass(PartnerApplication.class);
+        verify(applications).save(app.capture());
+        assertThat(app.getValue().getMobileVerifiedAt()).isNull();
+        org.mockito.Mockito.verifyNoInteractions(otps);
+        verify(notifier).submitted(COMPANY, app.getValue());
     }
 
     @Test

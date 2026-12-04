@@ -19,7 +19,7 @@ import java.util.Set;
 @Schema(name = "PublicPartnerApplicationRequest")
 public record PublicApplicationRequest(
         @NotBlank(message = "Enter your mobile number") @Size(max = 20) String mobile,
-        @NotBlank(message = "Enter the code sent to your mobile") @Size(max = 10) String code,
+        @Size(max = 10) String code,
         @NotNull(message = "Choose a franchise type") FranchiseType franchiseType,
         @NotBlank(message = "Enter the applicant's name") @Size(max = 150) String ownerName,
         @Size(max = 150) String firmName,

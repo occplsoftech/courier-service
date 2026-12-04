@@ -97,7 +97,7 @@ public class PartnerApplication extends CompanyOwnedEntity {
     @Column(name = "udyam_number", length = 30)
     private String udyamNumber;
 
-    @Column(name = "mobile_verified_at", nullable = false)
+    @Column(name = "mobile_verified_at")
     private Instant mobileVerifiedAt;
 
     @Column(name = "consent_at", nullable = false)
