@@ -1,5 +1,6 @@
 package com.courier.modules.shipment.application;
 
+import java.time.LocalDate;
 import com.courier.modules.ewaybill.application.EwayBillService;
 import com.courier.modules.shipment.application.command.CreateShipmentCommand;
 import com.courier.modules.shipment.application.command.UpdateShipmentCommand;
@@ -133,6 +134,21 @@ public interface ShipmentService {
      * re-pricing an already-debited PREPAID booking.
      */
     Shipment update(UUID id, UpdateShipmentCommand command);
+
+    /** One shipment's outcome of {@link #changeBookingDate}: changed, unchanged (already that date) or refused, and why. */
+    record BookingDateChange(UUID shipmentId, String shipmentNumber, String outcome, String message) {
+        public static final String CHANGED = "CHANGED";
+        public static final String UNCHANGED = "UNCHANGED";
+        public static final String REFUSED = "REFUSED";
+    }
+
+    /**
+     * Moves the booking date of several shipments at once, with the same rights as {@link #update}: anyone with edit
+     * rights while BOOKED, the company admin at any status short of CANCELLED. Only the booking date and the expected
+     * delivery date change; charges, GST and the wallet stay exactly as booked (owner, 2026-12-04). Not a future date.
+     * A shipment that may not change is reported, not fatal: the others still move.
+     */
+    List<BookingDateChange> changeBookingDate(List<UUID> shipmentIds, LocalDate bookingDate);
 
     /**
      * {@code COMPANY_ADMIN} only: sets the Rate/KG of a still-{@code BOOKED} shipment and
@@ -598,6 +614,20 @@ public interface ShipmentService {
      *         (DELIVERED/RETURNED/CANCELLED), or {@code reason} is blank
      */
     OverrideStatusResult overrideStatus(UUID shipmentId, OverrideStatusCommand command);
+
+    /**
+     * Company admin only: marks the shipment DELIVERED to {@code receiverName} on {@code deliveredOn} (today when null)
+     * from any status short of cancelled or returned, for a POD the admin is adding. An OUT_FOR_DELIVERY shipment goes
+     * through the normal delivery; any other is moved straight to DELIVERED with no delivery-side money posted. A shipment
+     * already DELIVERED is returned unchanged.
+     */
+    Shipment markDeliveredForPod(UUID shipmentId, String receiverName, java.time.LocalDate deliveredOn, String remarks);
+
+    /**
+     * Company admin only: removes the shipment's POD photo and signature so a new one can be added. The rows are kept,
+     * marked removed, for the audit trail; the shipment's status and delivered date stay as they are.
+     */
+    Shipment removePod(UUID shipmentId, String reason);
 
     /**
      * @param targetStatus    required

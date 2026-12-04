@@ -10,7 +10,9 @@ import com.courier.modules.shipment.api.dto.PublicShipmentTicketResponse;
 import com.courier.modules.shipment.api.dto.PublicTicketEventResponse;
 import com.courier.modules.shipment.api.dto.PublicTrackDetailResponse;
 import com.courier.modules.shipment.api.dto.PublicTrackEventResponse;
+import com.courier.modules.shipment.api.dto.PublicTrackPartiesResponse;
 import com.courier.modules.shipment.api.dto.PublicTrackPodResponse;
+import com.courier.modules.shipment.api.dto.PublicTrackProofPhotoResponse;
 import com.courier.modules.shipment.api.dto.PublicTrackResponse;
 import com.courier.modules.shipment.api.dto.PublicTrackTicketResponse;
 import com.courier.modules.shipment.application.storage.FileStoragePort;
@@ -106,7 +108,49 @@ public class PublicTrackingServiceImpl implements PublicTrackingService {
         return withBrand(new PublicTrackResponse(
                 shipment.getTrackingNumber(), shipment.getShipmentNumber(), shipment.getStatus(),
                 shipment.getBookingDate(), shipment.getExpectedDeliveryDate(),
-                shipment.getFromCity(), shipment.getToCity(), timeline), shipment.getCompanyId());
+                shipment.getFromCity(), shipment.getToCity(), timeline), shipment.getCompanyId())
+                .withPod(publicPod(shipment))
+                .withParties(new PublicTrackPartiesResponse(
+                        shipment.getSenderName(), shipment.getSenderAddress(), shipment.getSenderContact(),
+                        shipment.getReceiverName(), shipment.getReceiverAddress(), shipment.getReceiverContact(),
+                        resolveCurrentLocation(shipment, shipment.getCompanyId())));
+    }
+
+    /**
+     * Proof of delivery and every proof photo for anyone tracking the shipment — no phone check and no POD Review
+     * gate: the latest POD photo and signature are shown whatever their review status. Delivered time / by / received
+     * by come from {@link #resolvePod} when it has them, else from the delivery record. Null when there is nothing.
+     */
+    private PublicTrackPodResponse publicPod(Shipment shipment) {
+        UUID companyId = shipment.getCompanyId();
+        List<ShipmentAsset> assets = shipmentAssetRepository.findAllByShipmentIdWithinCompany(shipment.getId(), companyId);
+        String photo = latestAssetUrl(assets, ShipmentAssetType.POD, "PHOTO");
+        String signature = latestAssetUrl(assets, ShipmentAssetType.POD, "SIGNATURE");
+        List<PublicTrackProofPhotoResponse> proofs = assets.stream()
+                .filter(a -> a.getAssetType() == ShipmentAssetType.POD && "PROOF".equals(a.getKind()) && a.getAssetUrl() != null)
+                .map(a -> new PublicTrackProofPhotoResponse(fileStoragePort.presignGet(a.getAssetUrl(), POD_LINK_TTL), a.getCapturedAt()))
+                .toList();
+
+        PublicTrackPodResponse facts = resolvePod(shipment, companyId);
+        String deliveredBy = facts != null ? facts.deliveredBy() : null;
+        Instant deliveredAt = facts != null ? facts.deliveredAt() : null;
+        String receivedBy = facts != null ? facts.receivedBy() : null;
+        if (facts == null && shipment.getStatus() == ShipmentStatus.DELIVERED && deliveryAssignments != null) {
+            var delivery = deliveryAssignments.findByShipmentIdWithinCompany(shipment.getId(), companyId)
+                    .filter(d -> d.getStatus() == com.courier.modules.shipment.domain.DeliveryAssignmentStatus.DELIVERED)
+                    .orElse(null);
+            if (delivery != null) {
+                deliveredAt = delivery.getDeliveredAt();
+                receivedBy = receivedBy(delivery.getReceiverName(), delivery.getReceiverRelation());
+            }
+        }
+        if (photo == null && signature == null && proofs.isEmpty() && facts == null) {
+            return null;
+        }
+        return new PublicTrackPodResponse(
+                photo != null ? fileStoragePort.presignGet(photo, POD_LINK_TTL) : null,
+                signature != null ? fileStoragePort.presignGet(signature, POD_LINK_TTL) : null,
+                deliveredBy, deliveredAt, receivedBy, proofs);
     }
 
     /** The tracking page shows the company the shipment belongs to: its name and logo (uploaded, else its logo link). */

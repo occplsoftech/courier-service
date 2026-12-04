@@ -7,6 +7,7 @@ import com.courier.modules.finance.api.dto.SubmitCashHandoverRequest;
 import com.courier.modules.finance.application.CashHandoverService;
 import com.courier.modules.finance.application.FinanceBranchScope;
 import com.courier.modules.finance.domain.CashHandover;
+import com.courier.modules.shipment.application.storage.SignedLinks;
 import com.courier.shared.api.ApiResponse;
 import com.courier.shared.exception.BusinessRuleException;
 import io.swagger.v3.oas.annotations.Operation;
@@ -48,6 +49,8 @@ public class CashHandoverController {
 
     private final CashHandoverService service;
     private final FinanceBranchScope scope;
+    /** The bucket is private: the stored proof address answers "Access Denied", so responses carry a signed link. */
+    private final SignedLinks signedLinks;
 
     @PostMapping(value = "/upload-proof", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @Operation(summary = "Upload a handover proof image",
@@ -128,7 +131,7 @@ public class CashHandoverController {
                 : names.computeIfAbsent(id, k -> scope.displayName(k, companyId));
         return new CashHandoverResponse(h.getId(), h.getBranchId(), h.getUserId(), name.apply(h.getUserId()),
                 h.getAmount(), h.getMode().name(), h.getReference(), h.getRemarks(), h.getHandoverDate(),
-                h.getProofImageUrl(), h.getSubmittedAt(), h.getStatus().name(),
+                signedLinks.of(h.getProofImageUrl()), h.getSubmittedAt(), h.getStatus().name(),
                 h.getDecidedBy(), name.apply(h.getDecidedBy()), h.getDecidedAt(), h.getDecisionRemarks(),
                 h.getVoidedBy(), name.apply(h.getVoidedBy()), h.getVoidedAt(), h.getVoidReason(),
                 h.getKind().name(), h.getExpenseCategory() == null ? null : h.getExpenseCategory().name(),

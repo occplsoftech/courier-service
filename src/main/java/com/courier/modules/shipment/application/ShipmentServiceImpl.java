@@ -68,6 +68,7 @@ import com.courier.modules.shipment.domain.ShipmentRepository;
 import com.courier.modules.shipment.domain.ShipmentSpecifications;
 import com.courier.modules.shipment.domain.ShipmentStatus;
 import com.courier.modules.shipment.domain.InstallationStatus;
+import com.courier.modules.shipment.domain.ShipmentFieldChange;
 import com.courier.modules.shipment.domain.ShipmentStatusHistory;
 import com.courier.modules.shipment.domain.ShipmentSummaryStats;
 import com.courier.modules.shipment.domain.ShipmentStatusHistoryRepository;
@@ -720,20 +721,33 @@ public class ShipmentServiceImpl implements ShipmentService {
         Shipment shipment = loadOrThrow(id, companyId);
         requireCurrentVersion(shipment, command.expectedVersion());
 
-        if (!shipment.isEditable()) {
+        boolean admin = SecurityUtils.requireCurrentUser().hasRole(Roles.COMPANY_ADMIN);
+        // Anyone with edit rights edits a BOOKED shipment; the company admin may correct one at any
+        // status short of cancelled (wrong weight, pincode or consignee found after dispatch or delivery).
+        if (shipment.getStatus() == ShipmentStatus.CANCELLED) {
+            throw new BusinessRuleException("Shipment %s is cancelled and cannot be edited."
+                    .formatted(shipment.getShipmentNumber()));
+        }
+        if (!shipment.isEditable() && !admin) {
             throw new BusinessRuleException("Shipment %s can only be edited while BOOKED."
                     .formatted(shipment.getShipmentNumber()));
         }
+        // After booking, the money already moved on the delivery side (TO_PAY, COD) follows the booked
+        // payment mode, so only a BOOKED shipment may switch it here.
+        if (!shipment.isEditable() && !Objects.equals(command.paymentModeId(), shipment.getPaymentModeId())) {
+            throw new BusinessRuleException("The payment mode of shipment %s can only be changed while it is BOOKED."
+                    .formatted(shipment.getShipmentNumber()));
+        }
 
+        ShipmentCharge storedCharge = chargeRepository.findByShipmentIdWithinCompany(id, companyId).orElse(null);
+        BigDecimal previousNet = storedCharge == null ? null : storedCharge.getNetAmount();
+        UUID previousPaymentModeId = shipment.getPaymentModeId();
         // Charges are an admin-only edit after booking: anyone else's edit keeps every charge
         // input exactly as booked (and the admin's Rate/KG, if any) and only re-derives from
         // the changed weight/route. The admin changes Rate/KG through updateRatePerKg.
-        boolean chargesPinned = !SecurityUtils.requireCurrentUser().hasRole(Roles.COMPANY_ADMIN);
-        if (chargesPinned) {
-            ShipmentCharge stored = chargeRepository.findByShipmentIdWithinCompany(id, companyId).orElse(null);
-            if (stored != null) {
-                command = pinCharges(command, stored);
-            }
+        boolean chargesPinned = !admin;
+        if (chargesPinned && storedCharge != null) {
+            command = pinCharges(command, storedCharge);
         }
 
         List<ShipmentItem> items = buildItems(command.items(), command.actualWeight(),
@@ -759,9 +773,7 @@ public class ShipmentServiceImpl implements ShipmentService {
         }
 
         // No delivery branch to resolve any more — pricing runs with none, same as
-        // create(). A BOOKED shipment's deliveryBranchId stays whatever it already was
-        // (always null pre-Load-Sheet, since isEditable() only allows this method to run
-        // before any manifest has touched the shipment).
+        // create(). The shipment's deliveryBranchId stays whatever it already was.
         PricingResult priced = priceIt(shipment.getBookingBranchId(), null,
                 command.pickupPincode(), command.deliveryPincode(), command.serviceTypeId(),
                 command.packageTypeId(), command.paymentModeId(), weight.chargeableWeight(),
@@ -769,7 +781,13 @@ public class ShipmentServiceImpl implements ShipmentService {
                 weight.actualWeight(), totalQuantity(items));
 
         ServiceType serviceType = serviceTypeService.getById(command.serviceTypeId());
+        // Before any setter below: the delivery-time lookup reads the platform's pincode master under the
+        // platform company, and a query there would first flush this (by then changed) shipment under that
+        // company — which the company-isolation listener refuses ("Cross-company update blocked for Shipment").
+        LocalDate expectedDelivery = expectedDeliveryDate(bookingDate, serviceType, command.deliveryPincode(),
+                command.packageTypeId());
         Map<String, String> before = editSnapshot(shipment);
+        Map<String, String> beforeAll = changeSnapshot(shipment, previousNet);
 
         shipment.setToCity(freightCalc.destinationCityName());
         shipment.setPickupPincode(command.pickupPincode());
@@ -786,8 +804,7 @@ public class ShipmentServiceImpl implements ShipmentService {
         shipment.setPaymentModeId(command.paymentModeId());
         shipment.setShipmentType(command.shipmentType());
         shipment.setBookingDate(bookingDate);
-        shipment.setExpectedDeliveryDate(expectedDeliveryDate(bookingDate, serviceType, command.deliveryPincode(),
-                command.packageTypeId()));
+        shipment.setExpectedDeliveryDate(expectedDelivery);
         shipment.setActualWeight(weight.actualWeight());
         shipment.setVolumetricWeight(weight.volumetricWeight());
         shipment.setChargeableWeight(weight.chargeableWeight());
@@ -829,23 +846,100 @@ public class ShipmentServiceImpl implements ShipmentService {
 
         itemRepository.deleteAllByShipmentIdAndCompanyId(saved.getId(), companyId);
         persistItems(saved, companyId, items);
-        replaceCharges(saved, companyId, priced, otherCharges, command.odaCharge(), bookingBranch, freightCalc,
+        ShipmentCharge newCharge = replaceCharges(saved, companyId, priced, otherCharges, command.odaCharge(), bookingBranch, freightCalc,
                 command.ratePerKgOverride(), appointmentDeliveryCharge, insuranceApplicable, doorDeliveryCharge, toPayCharge, codCharge,
                 fovFor(shipment.getBusinessCustomerId(), command.serviceTypeId(), fovValue(command.invoiceValue(), command.declaredValue())));
+
+        String wallet = settleEditOnWallet(saved, companyId, previousPaymentModeId, updatedMode, previousNet,
+                newCharge.getNetAmount());
 
         log.info("Shipment {} ({}) updated in company {} by {}", saved.getShipmentNumber(),
                 saved.getId(), companyId, currentActor());
         String changes = editChanges(before, editSnapshot(saved));
-        auditService.record(AuditAction.SHIPMENT_UPDATED, ENTITY, saved.getId(),
-                Map.of("shipmentNumber", saved.getShipmentNumber(), "changes", changes,
-                        "netAmount", netAmountWithOtherCharges(priced, otherCharges, command.odaCharge(), bookingBranch,
-                                freightCalc, command.ratePerKgOverride(), appointmentDeliveryCharge, insuranceApplicable,
-                                doorDeliveryCharge, toPayCharge, codCharge,
-                                fovFor(shipment.getBusinessCustomerId(), command.serviceTypeId(), fovValue(command.invoiceValue(), command.declaredValue())))
-                                .toPlainString()));
+        logChanges(companyId, saved.getId(), beforeAll, changeSnapshot(saved, newCharge.getNetAmount()), ShipmentFieldChange.EDIT);
+        Map<String, Object> details = new java.util.LinkedHashMap<>();
+        details.put("shipmentNumber", saved.getShipmentNumber());
+        details.put("changes", changes);
+        details.put("netAmount", newCharge.getNetAmount().toPlainString());
+        if (previousNet != null && previousNet.compareTo(newCharge.getNetAmount()) != 0) {
+            details.put("previousNetAmount", previousNet.toPlainString());
+        }
+        if (wallet != null) {
+            details.put("wallet", wallet);
+        }
+        auditService.record(AuditAction.SHIPMENT_UPDATED, ENTITY, saved.getId(), details);
 
         return saved;
     }
+
+    @Override
+    @Transactional
+    @PreAuthorize(WRITERS)
+    public List<BookingDateChange> changeBookingDate(List<UUID> shipmentIds, LocalDate bookingDate) {
+        UUID companyId = requireCompany();
+        if (bookingDate == null) {
+            throw new BusinessRuleException("Choose the new booking date.");
+        }
+        if (bookingDate.isAfter(LocalDate.now(java.time.ZoneId.of("Asia/Kolkata")))) {
+            throw new BusinessRuleException("The booking date cannot be in the future.");
+        }
+        List<UUID> ids = shipmentIds == null ? List.of() : shipmentIds.stream().filter(Objects::nonNull).distinct().toList();
+        if (ids.isEmpty()) {
+            throw new BusinessRuleException("Select at least one shipment.");
+        }
+        if (ids.size() > MAX_BULK_DATE_CHANGE) {
+            throw new BusinessRuleException("Change at most %d shipments at a time.".formatted(MAX_BULK_DATE_CHANGE));
+        }
+        boolean admin = SecurityUtils.requireCurrentUser().hasRole(Roles.COMPANY_ADMIN);
+
+        List<BookingDateChange> results = new java.util.ArrayList<>();
+        for (UUID id : ids) {
+            Shipment shipment = shipmentRepository.findByIdWithinCompany(id, companyId).orElse(null);
+            if (shipment == null) {
+                results.add(new BookingDateChange(id, null, BookingDateChange.REFUSED, "Shipment not found."));
+                continue;
+            }
+            String number = shipment.getShipmentNumber();
+            if (shipment.getStatus() == ShipmentStatus.CANCELLED) {
+                results.add(new BookingDateChange(id, number, BookingDateChange.REFUSED, "Cancelled."));
+                continue;
+            }
+            if (!shipment.isEditable() && !admin) {
+                results.add(new BookingDateChange(id, number, BookingDateChange.REFUSED,
+                        "Only a BOOKED shipment can be changed (it is %s).".formatted(shipment.getStatus())));
+                continue;
+            }
+            LocalDate previous = shipment.getBookingDate();
+            if (bookingDate.equals(previous)) {
+                results.add(new BookingDateChange(id, number, BookingDateChange.UNCHANGED, "Already on this date."));
+                continue;
+            }
+            // Before any setter: the delivery-time lookup reads the platform's pincode master (see update()).
+            ServiceType serviceType = serviceTypeService.getById(shipment.getServiceTypeId());
+            LocalDate expectedDelivery = expectedDeliveryDate(bookingDate, serviceType, shipment.getDeliveryPincode(),
+                    shipment.getPackageTypeId());
+            Map<String, String> before = editSnapshot(shipment);
+            Map<String, String> beforeAll = changeSnapshot(shipment, null);
+            shipment.setBookingDate(bookingDate);
+            shipment.setExpectedDeliveryDate(expectedDelivery);
+            Shipment saved = shipmentRepository.save(shipment);
+            logChanges(companyId, saved.getId(), beforeAll, changeSnapshot(saved, null), ShipmentFieldChange.BULK_DATE);
+
+            Map<String, Object> details = new java.util.LinkedHashMap<>();
+            details.put("shipmentNumber", number);
+            details.put("changes", editChanges(before, editSnapshot(saved)));
+            details.put("bulk", "booking date only; charges unchanged");
+            auditService.record(AuditAction.SHIPMENT_UPDATED, ENTITY, saved.getId(), details);
+            results.add(new BookingDateChange(id, number, BookingDateChange.CHANGED,
+                    "%s → %s".formatted(previous, bookingDate)));
+        }
+        log.info("Booking date set to {} on {} of {} shipments in company {} by {}", bookingDate,
+                results.stream().filter(r -> BookingDateChange.CHANGED.equals(r.outcome())).count(), ids.size(),
+                companyId, currentActor());
+        return results;
+    }
+
+    static final int MAX_BULK_DATE_CHANGE = 500;
 
     private static UpdateShipmentCommand pinCharges(UpdateShipmentCommand c, ShipmentCharge stored) {
         return new UpdateShipmentCommand(c.expectedVersion(), c.pickupPincode(), c.deliveryPincode(),
@@ -2911,6 +3005,128 @@ public class ShipmentServiceImpl implements ShipmentService {
         return new OverrideStatusResult(saved, false, warning);
     }
 
+    // ------------------------------------------------------------- admin POD
+
+    @Override
+    @Transactional
+    @PreAuthorize("hasRole('" + Roles.COMPANY_ADMIN + "')")
+    public Shipment markDeliveredForPod(UUID shipmentId, String receiverName, LocalDate deliveredOn, String remarks) {
+        UUID companyId = requireCompany();
+        Shipment shipment = loadOrThrow(shipmentId, companyId);
+        ShipmentStatus previous = shipment.getStatus();
+        if (previous == ShipmentStatus.DELIVERED) {
+            return shipment;
+        }
+        if (previous == ShipmentStatus.CANCELLED || previous == ShipmentStatus.RETURNED) {
+            throw new BusinessRuleException("Shipment %s is %s; a POD cannot mark it delivered."
+                    .formatted(shipment.getShipmentNumber(), previous));
+        }
+        if (receiverName == null || receiverName.isBlank()) {
+            throw new BusinessRuleException("Enter the receiver's name to mark the shipment delivered.");
+        }
+        java.time.ZoneId india = java.time.ZoneId.of("Asia/Kolkata");
+        LocalDate today = LocalDate.now(india);
+        if (deliveredOn != null && deliveredOn.isAfter(today)) {
+            throw new BusinessRuleException("The delivered date cannot be in the future.");
+        }
+        String receiver = receiverName.trim().length() > 150 ? receiverName.trim().substring(0, 150) : receiverName.trim();
+        String note = remarks == null || remarks.isBlank() ? null : remarks.trim();
+
+        // Out for delivery: the normal delivery, so its money and commissions run as from the delivery screen.
+        if (previous == ShipmentStatus.OUT_FOR_DELIVERY && !shipment.isRto()) {
+            try {
+                return deliver(shipmentId, new DeliverCommand(receiver, note, null, null, null, null, null,
+                        deliveredOn, null, null));
+            } catch (BusinessRuleException | ResourceNotFoundException notTheNormalWay) {
+                log.info("Shipment {} not delivered the normal way for an admin POD ({}); marking it delivered directly",
+                        shipment.getShipmentNumber(), notTheNormalWay.getMessage());
+            }
+        }
+
+        Instant at = deliveredOn == null || !deliveredOn.isBefore(today) ? Instant.now()
+                : deliveredOn.atTime(12, 0).atZone(india).toInstant();
+        DeliveryAssignment assignment = deliveryAssignmentRepository.findByShipmentIdWithinCompany(shipmentId, companyId)
+                .orElseGet(() -> {
+                    DeliveryAssignment fresh = DeliveryAssignment.builder()
+                            .shipmentId(shipmentId)
+                            .deliveryBranchId(firstNonNull(shipment.getDeliveryBranchId(), shipment.getCurrentLocationId(),
+                                    shipment.getBookingBranchId()))
+                            .assignedAt(at)
+                            .build();
+                    fresh.setCompanyId(companyId);
+                    return fresh;
+                });
+        if (assignment.getStatus() == DeliveryAssignmentStatus.DELIVERED) {
+            assignment.setDeliveredAt(at);
+            assignment.setReceiverName(receiver);
+        } else {
+            if (assignment.getAssignedAt() != null && assignment.getAssignedAt().isAfter(at)) {
+                assignment.setAssignedAt(at);
+            }
+            assignment.markDelivered(receiver, note, null, null, null, at);
+        }
+        deliveryAssignmentRepository.save(assignment);
+
+        shipment.forceStatus(ShipmentStatus.DELIVERED);
+        shipment.setUndeliveredOpen(false);
+        Shipment saved = shipmentRepository.save(shipment);
+        appendHistory(saved, companyId, previous, ShipmentStatus.DELIVERED,
+                "Delivered to " + receiver + " (POD added by admin)" + (note == null ? "" : " — " + note),
+                assignment.getDeliveryBranchId(), saved.getManifestId(), null);
+        Map<String, Object> details = new java.util.LinkedHashMap<>();
+        details.put("shipmentNumber", saved.getShipmentNumber());
+        details.put("receiverName", receiver);
+        details.put("from", previous.name());
+        auditService.record(AuditAction.SHIPMENT_DELIVERED, ENTITY, saved.getId(), details);
+        log.info("Shipment {} ({}) marked delivered from {} for an admin POD by {}", saved.getShipmentNumber(),
+                saved.getId(), previous, currentActor());
+        eventPublisher.publishEvent(new ShipmentEvent.Delivered(saved.getId(), companyId, Instant.now()));
+        return saved;
+    }
+
+    @Override
+    @Transactional
+    @PreAuthorize("hasRole('" + Roles.COMPANY_ADMIN + "')")
+    public Shipment removePod(UUID shipmentId, String reason) {
+        UUID companyId = requireCompany();
+        Shipment shipment = loadOrThrow(shipmentId, companyId);
+        List<ShipmentAsset> pod = shipmentAssetRepository.findAllByShipmentIdWithinCompany(shipmentId, companyId).stream()
+                .filter(a -> a.getAssetType() == ShipmentAssetType.POD
+                        && ("PHOTO".equals(a.getKind()) || "SIGNATURE".equals(a.getKind())))
+                .toList();
+        if (pod.isEmpty()) {
+            throw new BusinessRuleException("Shipment %s has no POD photo or signature to remove."
+                    .formatted(shipment.getShipmentNumber()));
+        }
+        Instant now = Instant.now();
+        UUID by = SecurityUtils.getCurrentUserId().orElse(null);
+        for (ShipmentAsset a : pod) {
+            a.setRemovedAt(now);
+            a.setRemovedBy(by);
+        }
+        shipmentAssetRepository.saveAll(pod);
+
+        Map<String, Object> details = new java.util.LinkedHashMap<>();
+        details.put("shipmentNumber", shipment.getShipmentNumber());
+        details.put("removed", pod.stream().map(a -> a.getKind().toLowerCase(java.util.Locale.ROOT)).distinct()
+                .collect(Collectors.joining(", ")));
+        if (reason != null && !reason.isBlank()) {
+            details.put("reason", reason.trim().length() > 255 ? reason.trim().substring(0, 255) : reason.trim());
+        }
+        auditService.record(AuditAction.SHIPMENT_POD_REMOVED, ENTITY, shipmentId, details);
+        log.info("Shipment {} ({}) POD removed ({} files) by {}", shipment.getShipmentNumber(), shipmentId, pod.size(),
+                currentActor());
+        return shipment;
+    }
+
+    @SafeVarargs
+    private static <T> T firstNonNull(T... values) {
+        for (T v : values) {
+            if (v != null) return v;
+        }
+        return null;
+    }
+
     private void appendManualOverrideHistory(Shipment shipment, UUID companyId, ShipmentStatus previous,
                                               ShipmentStatus status, String reason) {
         ShipmentStatusHistory entry = ShipmentStatusHistory.builder()
@@ -3639,6 +3855,33 @@ public class ShipmentServiceImpl implements ShipmentService {
         return days == null ? null : bookingDate.plusDays(days);
     }
 
+    /** Field-by-field edit history (V220). Optional so hand-built instances (tests) still work. */
+    private ShipmentChangeLog changeLog;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setChangeLog(ShipmentChangeLog changeLog) {
+        this.changeLog = changeLog;
+    }
+
+    /** What the change history compares: the edit snapshot plus dates, extras and the total amount. */
+    static Map<String, String> changeSnapshot(Shipment s, BigDecimal netAmount) {
+        Map<String, String> m = editSnapshot(s);
+        m.put("Expected delivery", s.getExpectedDeliveryDate() == null ? null : s.getExpectedDeliveryDate().toString());
+        m.put("Appointment delivery", s.isAppointmentDelivery() ? "Yes" : "No");
+        m.put("Appointment date", s.getAppointmentDate() == null ? null : s.getAppointmentDate().toString());
+        m.put("Appointment slot", s.getAppointmentTimeSlot());
+        m.put("Insurance", s.isInsuranceApplicable() ? "Yes" : "No");
+        m.put("Shipment type", s.getShipmentType() == null ? null : s.getShipmentType().name());
+        m.put("Total amount", plain(netAmount));
+        return m;
+    }
+
+    private void logChanges(UUID companyId, UUID shipmentId, Map<String, String> before, Map<String, String> after, String source) {
+        if (changeLog != null) {
+            changeLog.record(companyId, shipmentId, before, after, source);
+        }
+    }
+
     /** Optional so hand-built instances (tests) still work; always present in the application. */
     private com.courier.modules.districtfreight.domain.NetworkCoveragePort networkCoverage;
 
@@ -3900,7 +4143,7 @@ public class ShipmentServiceImpl implements ShipmentService {
         return chargeRepository.save(charge);
     }
 
-    private void replaceCharges(Shipment shipment, UUID companyId, PricingResult priced, BigDecimal otherCharges,
+    private ShipmentCharge replaceCharges(Shipment shipment, UUID companyId, PricingResult priced, BigDecimal otherCharges,
                                 BigDecimal odaCharge, com.courier.modules.company.domain.Branch bookingBranch,
                                 FreightCalculationResult freightCalc, BigDecimal ratePerKgOverride,
                                 BigDecimal appointmentDeliveryCharge, boolean insuranceApplicable,
@@ -3915,7 +4158,48 @@ public class ShipmentServiceImpl implements ShipmentService {
                 });
         copyCharge(priced, otherCharges, odaCharge, bookingBranch, freightCalc, ratePerKgOverride,
                 appointmentDeliveryCharge, insuranceApplicable, doorDeliveryCharge, toPayCharge, codCharge, fovAmount, existing);
-        chargeRepository.save(existing);
+        return chargeRepository.save(existing);
+    }
+
+    /**
+     * Keeps the booking branch's wallet in step with an edit that re-priced the shipment or moved it between a
+     * paid and an unpaid mode: the booking debit still standing is refunded and the new net is debited, so the
+     * wallet moves by exactly the difference and a later cancellation refunds the right amount. A Razorpay-paid
+     * booking never touched the wallet, so it is left alone. Returns what happened, for the audit trail, or null.
+     */
+    private String settleEditOnWallet(Shipment shipment, UUID companyId, UUID previousModeId, PaymentMode newMode,
+                                      BigDecimal previousNet, BigDecimal newNet) {
+        boolean modeChanged = !Objects.equals(previousModeId, shipment.getPaymentModeId());
+        boolean netChanged = previousNet == null || previousNet.compareTo(newNet) != 0;
+        if ((!modeChanged && !netChanged) || shipmentPaymentService.paidByRazorpay(shipment.getId(), companyId)) {
+            return null;
+        }
+        PaymentMode previousMode = modeChanged ? paymentModeService.getById(previousModeId) : newMode;
+        String number = shipment.getShipmentNumber();
+        BigDecimal refunded = BigDecimal.ZERO;
+        boolean wasDebited = false;
+        if (previousMode.isCollectAtBooking()) {
+            List<com.courier.modules.finance.domain.WalletTransaction> refunds = walletService.refundBookingDebit(new ShipmentReversalCommand(number,
+                    "Shipment " + number + " edited — replacing its booking charge"));
+            wasDebited = !refunds.isEmpty();
+            for (com.courier.modules.finance.domain.WalletTransaction r : refunds) {
+                refunded = refunded.add(r.getAmount());
+            }
+        }
+        // A paid booking with no debit on the ledger was settled some other way; don't start debiting it now.
+        boolean debitNow = newMode.isCollectAtBooking() && (wasDebited || !previousMode.isCollectAtBooking())
+                && newNet.signum() > 0;
+        if (debitNow) {
+            requireSufficientBalance(shipment.getBookingBranchId(), newNet);
+            walletService.debitForBooking(new BookingDebitCommand(shipment.getBookingBranchId(), newNet, number,
+                    "Freight for shipment " + number + " (edited)"));
+        }
+        if (!wasDebited && !debitNow) {
+            return null;
+        }
+        BigDecimal difference = (debitNow ? newNet : BigDecimal.ZERO).subtract(refunded);
+        return difference.signum() > 0 ? "debited " + difference.toPlainString()
+                : difference.signum() < 0 ? "credited " + difference.negate().toPlainString() : "unchanged";
     }
 
     private ShipmentCharge toCharge(PricingResult priced, BigDecimal otherCharges, BigDecimal odaCharge,

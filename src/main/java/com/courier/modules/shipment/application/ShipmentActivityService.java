@@ -108,6 +108,7 @@ public class ShipmentActivityService {
             Map.entry("SHIPMENT_IMAGE_UPLOADED", "Photo added"), Map.entry("SHIPMENT_POD_UPLOADED", "POD file uploaded"),
             Map.entry("SHIPMENT_FORWARD_FAILED", "Forwarding failed"), Map.entry("SHIPMENT_BUS_CROSSING_SET", "Bus crossing set"),
             Map.entry("SHIPMENT_DELIVERED_WITHOUT_POD", "Closed as delivered without POD (office)"),
+            Map.entry("SHIPMENT_POD_ADDED", "POD added (admin)"), Map.entry("SHIPMENT_POD_REMOVED", "POD removed (admin)"),
             Map.entry("CROSSING_CREATED", "Crossing added"), Map.entry("SHIPMENT_PAYMENT_RECEIVED", "Payment received"));
 
     /** Audit detail keys as people read them; the rest (ids, the shipment's own number) are left out. */
@@ -118,10 +119,20 @@ public class ShipmentActivityService {
             Map.entry("reason", "Reason"), Map.entry("note", "Note"), Map.entry("remarks", "Remarks"),
             Map.entry("receiverName", "Receiver"), Map.entry("provider", "Provider"), Map.entry("providerCode", "Provider"),
             Map.entry("error", "Error"), Map.entry("route", "Route"), Map.entry("kind", "Kind"),
-            Map.entry("forwarderNumber", "Forwarding No."), Map.entry("previousForwarderNumber", "was"));
+            Map.entry("forwarderNumber", "Forwarding No."), Map.entry("previousForwarderNumber", "was"),
+            Map.entry("wallet", "Wallet"), Map.entry("removed", "Removed"));
 
     private final ShipmentService shipmentService;
     private final ObjectMapper objectMapper;
+    private final ShipmentChangeLog changeLog;
+
+    /** Every field an edit changed, newest first: old → new, who and when (V220). Staff only, scoped like {@link #activity}. */
+    @PreAuthorize(STAFF)
+    public List<ShipmentChangeLog.Change> changes(UUID shipmentId) {
+        Shipment shipment = shipmentService.getById(shipmentId);
+        UUID companyId = CompanyContext.getCompanyId().orElseThrow(() -> new BusinessRuleException("No company is bound to this request."));
+        return changeLog.list(companyId, shipment.getId());
+    }
 
     @PersistenceContext
     private EntityManager em;
@@ -516,7 +527,7 @@ public class ShipmentActivityService {
         return switch (action) {
             case "SHIPMENT_UPDATED" -> "EDIT";
             case "SHIPMENT_DOCUMENT_UPLOADED", "SHIPMENT_IMAGE_UPLOADED" -> "DOCUMENT";
-            case "SHIPMENT_POD_UPLOADED", "SHIPMENT_DELIVERED_WITHOUT_POD" -> "POD";
+            case "SHIPMENT_POD_UPLOADED", "SHIPMENT_DELIVERED_WITHOUT_POD", "SHIPMENT_POD_ADDED", "SHIPMENT_POD_REMOVED" -> "POD";
             case "SHIPMENT_FORWARD_FAILED" -> "FORWARDING";
             case "SHIPMENT_PAYMENT_RECEIVED" -> "PAYMENT";
             default -> "MOVEMENT";
