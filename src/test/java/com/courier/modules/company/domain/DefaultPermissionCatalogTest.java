@@ -46,11 +46,12 @@ class DefaultPermissionCatalogTest {
         // PRICING_ZONE and CUSTOMER_RATE modules, 9 MASTER-shaped rights each), and V110 a further 7 (the new
         // CUSTOMER_BILLING module: CREATE/READ/UPDATE/DELETE/SEARCH/EXPORT/PRINT), and V115 a further 23
         // (the new PDP, PDP_RATE and PDP_BILLING modules: 7 + 9 + 7), and V138 a further 9 (the new TARIFF
-        // module, MASTER shape), and V213 a further 1 (DELIVERY_TRACKING_READ). All generated
+        // module, MASTER shape), V213 a further 1 (DELIVERY_TRACKING_READ), and V221 a further 2
+        // (PARTNER_APPLICATION_READ/UPDATE). All generated
         // from this matrix.
         // If someone adds a module or action here without a follow-up migration, this is
         // the tripwire.
-        assertThat(DefaultPermissionCatalog.size()).isEqualTo(311);
+        assertThat(DefaultPermissionCatalog.size()).isEqualTo(313);
     }
 
     @Test

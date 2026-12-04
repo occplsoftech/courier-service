@@ -1,0 +1,318 @@
+package com.courier.modules.partnerapplication.application;
+
+import com.courier.modules.company.domain.Company;
+import com.courier.modules.company.domain.CompanyRepository;
+import com.courier.modules.master.application.PincodeGeography;
+import com.courier.modules.partnerapplication.domain.FranchiseType;
+import com.courier.modules.partnerapplication.domain.PartnerApplication;
+import com.courier.modules.partnerapplication.domain.PartnerApplicationHistory;
+import com.courier.modules.partnerapplication.domain.PartnerApplicationHistoryAction;
+import com.courier.modules.partnerapplication.domain.PartnerApplicationHistoryRepository;
+import com.courier.modules.partnerapplication.domain.PartnerApplicationKind;
+import com.courier.modules.partnerapplication.domain.PartnerApplicationOtp;
+import com.courier.modules.partnerapplication.domain.PartnerApplicationOtpRepository;
+import com.courier.modules.partnerapplication.domain.PartnerApplicationPincode;
+import com.courier.modules.partnerapplication.domain.PartnerApplicationPincodeRepository;
+import com.courier.modules.partnerapplication.domain.PartnerApplicationRepository;
+import com.courier.modules.partnerapplication.domain.PartnerApplicationStatus;
+import com.courier.modules.partnerapplication.domain.PartnerService;
+import com.courier.modules.tariff.application.PublicRateService;
+import com.courier.shared.company.CompanyContext;
+import com.courier.shared.domain.TimeOrderedUuid;
+import com.courier.shared.exception.BusinessRuleException;
+import com.courier.shared.exception.ErrorCode;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.security.SecureRandom;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+
+/**
+ * The public side of "Join with us": send a one-time code to the applicant's mobile, then take the application once
+ * the code is right. No login; everything lands under the one company the website belongs to
+ * ({@code app.partner-applications.company-code}, default the website's rate-calculator company).
+ *
+ * <p>Codes: 6 digits, BCrypt-hashed, valid 10 minutes, 5 tries, at most one a minute and five an hour per mobile (the
+ * same rules as KYC). Per caller address: 10 codes and 5 submissions an hour. A mobile that already has an open
+ * application gets its reference number back instead of a second application.
+ */
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class PublicPartnerApplicationService {
+
+    static final Duration CODE_TTL = Duration.ofMinutes(10);
+    private static final Duration RESEND_GAP = Duration.ofMinutes(1);
+    private static final int MAX_SENDS_PER_HOUR = 5;
+    private static final int MAX_ATTEMPTS = 5;
+    private static final int MAX_PINCODES = 50;
+    private static final SecureRandom RANDOM = new SecureRandom();
+    private static final String UNAVAILABLE = "Online applications are not available right now. Please call 93703 21219.";
+
+    private final CompanyRepository companies;
+    private final PartnerApplicationRepository applications;
+    private final PartnerApplicationPincodeRepository pincodes;
+    private final PartnerApplicationHistoryRepository history;
+    private final PartnerApplicationOtpRepository otps;
+    private final PasswordEncoder encoder;
+    private final PartnerApplicationNotifier notifier;
+    private final PartnerApplicationLimiter limiter;
+    private final PublicRateService places;
+
+    @Value("${app.partner-applications.company-code:${app.public-rates.company-code:}}")
+    private String companyCode;
+
+    /** Writes each code to the log as well: development servers without SMS only. */
+    @Value("${app.partner-applications.log-codes:${app.kyc.log-codes:false}}")
+    private boolean logCodes;
+
+    public record PincodeEntry(String pincode, Set<PartnerService> services) {
+    }
+
+    public record SubmitCommand(String mobile, String code, FranchiseType franchiseType, String ownerName, String firmName,
+                                String whatsapp, String email, String officePincode, String officeAddress,
+                                String businessExperience, Boolean logisticsExperience, String monthlyTurnover,
+                                String gstNumber, String udyamNumber, List<PincodeEntry> pincodes, boolean consent,
+                                String honeypot) {
+    }
+
+    public record Submitted(String referenceNo, boolean alreadyApplied) {
+    }
+
+    // ------------------------------------------------------------------ one-time code
+
+    /** Sends a code to {@code mobile}; returns how long it is valid, in seconds. */
+    @Transactional
+    public long sendCode(String mobile, String clientIp) {
+        String m = mobile(mobile);
+        limiter.check("partner-otp " + clientIp, 10, Duration.ofHours(1));
+        UUID companyId = companyId();
+        return CompanyContext.runAs(companyId, () -> {
+            Instant now = Instant.now();
+            List<PartnerApplicationOtp> lastHour = otps.findRecent(companyId, m, now.minus(Duration.ofHours(1)));
+            if (!lastHour.isEmpty() && lastHour.get(0).getCreatedAt() != null
+                    && lastHour.get(0).getCreatedAt().isAfter(now.minus(RESEND_GAP))) {
+                throw new BusinessRuleException("A code was just sent. Wait a minute before asking for another.");
+            }
+            if (lastHour.size() >= MAX_SENDS_PER_HOUR) {
+                throw new BusinessRuleException("Too many codes asked for. Try again in an hour.");
+            }
+            String code = String.format("%06d", RANDOM.nextInt(1_000_000));
+            PartnerApplicationOtp otp = new PartnerApplicationOtp();
+            otp.setCompanyId(companyId);
+            otp.setMobile(m);
+            otp.setCodeHash(encoder.encode(code));
+            otp.setExpiresAt(now.plus(CODE_TTL));
+            otps.save(otp);
+            boolean sent = notifier.sendCode(companyId, m, code);
+            if (logCodes) {
+                log.info("[DEV PARTNER APPLICATION CODE] {} -> {}", m, code);
+            }
+            if (!sent && !logCodes) {
+                throw new BusinessRuleException(ErrorCode.SERVICE_UNAVAILABLE,
+                        "We could not send a code right now. Please try again later or call 93703 21219.");
+            }
+            return CODE_TTL.toSeconds();
+        });
+    }
+
+    // ------------------------------------------------------------------ submit
+
+    @Transactional(noRollbackFor = BusinessRuleException.class)
+    public Submitted submit(SubmitCommand c, String clientIp) {
+        limiter.check("partner-submit " + clientIp, 5, Duration.ofHours(1));
+        if (c.honeypot() != null && !c.honeypot().isBlank()) {
+            log.info("Partner application from {} dropped: honeypot field filled", clientIp);
+            throw new BusinessRuleException("Your application could not be accepted. Please call 93703 21219.");
+        }
+        String m = mobile(c.mobile());
+        validate(c);
+        UUID companyId = companyId();
+        return CompanyContext.runAs(companyId, () -> {
+            Instant verifiedAt = consumeCode(companyId, m, c.code());
+
+            Optional<PartnerApplication> open = applications.findByMobile(companyId, m).stream()
+                    .filter(a -> a.getStatus().isOpen()).findFirst();
+            if (open.isPresent()) {
+                return new Submitted(open.get().getReferenceNo(), true);
+            }
+
+            PartnerApplication a = new PartnerApplication();
+            a.setCompanyId(companyId);
+            a.setReferenceNo(nextReference(companyId));
+            a.setKind(PartnerApplicationKind.FRANCHISE);
+            a.setStatus(PartnerApplicationStatus.NEW);
+            a.setFranchiseType(c.franchiseType());
+            a.setOwnerName(text(c.ownerName(), 150));
+            a.setFirmName(text(c.firmName(), 150));
+            a.setMobile(m);
+            a.setWhatsapp(c.whatsapp() == null || c.whatsapp().isBlank() ? null : mobile(c.whatsapp()));
+            a.setEmail(text(c.email(), 255));
+            a.setOfficePincode(c.officePincode().trim());
+            place(a.getOfficePincode()).ifPresent(g -> {
+                a.setOfficeArea(g.areaName());
+                a.setOfficeCity(g.cityName());
+                a.setOfficeDistrict(g.districtName());
+                a.setOfficeState(g.stateName());
+            });
+            a.setOfficeAddress(text(c.officeAddress(), 500));
+            a.setBusinessExperience(text(c.businessExperience(), 40));
+            a.setLogisticsExperience(c.logisticsExperience());
+            a.setMonthlyTurnover(text(c.monthlyTurnover(), 40));
+            a.setGstNumber(upper(c.gstNumber(), 15));
+            a.setUdyamNumber(upper(c.udyamNumber(), 30));
+            a.setMobileVerifiedAt(verifiedAt);
+            a.setConsentAt(Instant.now());
+            a.setSourceIp(clientIp);
+            PartnerApplication saved = applications.save(a);
+
+            for (PincodeEntry e : c.pincodes()) {
+                PartnerApplicationPincode p = new PartnerApplicationPincode();
+                p.setCompanyId(companyId);
+                p.setApplicationId(saved.getId());
+                p.setPincode(e.pincode().trim());
+                place(p.getPincode()).ifPresent(g -> {
+                    p.setArea(g.areaName());
+                    p.setDistrict(g.districtName());
+                    p.setState(g.stateName());
+                });
+                p.services(e.services());
+                pincodes.save(p);
+            }
+
+            PartnerApplicationHistory h = new PartnerApplicationHistory();
+            h.setCompanyId(companyId);
+            h.setApplicationId(saved.getId());
+            h.setAction(PartnerApplicationHistoryAction.SUBMITTED);
+            h.setToStatus(PartnerApplicationStatus.NEW);
+            h.setNote("Submitted from the website");
+            history.save(h);
+
+            log.info("Partner application {} received ({}, {} pincodes)", saved.getReferenceNo(), c.franchiseType(),
+                    c.pincodes().size());
+            notifier.submitted(companyId, saved);
+            return new Submitted(saved.getReferenceNo(), false);
+        });
+    }
+
+    private Instant consumeCode(UUID companyId, String mobile, String code) {
+        Instant now = Instant.now();
+        PartnerApplicationOtp otp = otps.findRecent(companyId, mobile, now.minus(CODE_TTL)).stream()
+                .filter(o -> o.getConsumedAt() == null && o.getExpiresAt().isAfter(now))
+                .findFirst()
+                .orElseThrow(() -> new BusinessRuleException("The code has expired. Ask for a new one."));
+        if (otp.getAttempts() >= MAX_ATTEMPTS) {
+            throw new BusinessRuleException("Too many wrong codes. Ask for a new one.");
+        }
+        String typed = code == null ? "" : code.trim();
+        if (!typed.matches("^[0-9]{6}$") || !encoder.matches(typed, otp.getCodeHash())) {
+            otp.setAttempts(otp.getAttempts() + 1);
+            otps.save(otp);
+            throw new BusinessRuleException("That code is not right. Check it and try again.");
+        }
+        otp.setConsumedAt(now);
+        otps.save(otp);
+        return now;
+    }
+
+    private static void validate(SubmitCommand c) {
+        if (!c.consent()) {
+            throw new BusinessRuleException("Please confirm the declaration.");
+        }
+        if (c.franchiseType() == null) {
+            throw new BusinessRuleException("Choose a franchise type.");
+        }
+        if (c.ownerName() == null || c.ownerName().isBlank()) {
+            throw new BusinessRuleException("Enter the applicant's name.");
+        }
+        if (!pincode(c.officePincode())) {
+            throw new BusinessRuleException("Enter a valid 6-digit office PIN code.");
+        }
+        if (c.officeAddress() == null || c.officeAddress().isBlank()) {
+            throw new BusinessRuleException("Enter the full office address.");
+        }
+        if (c.email() != null && !c.email().isBlank() && !c.email().trim().matches("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$")) {
+            throw new BusinessRuleException("Enter a valid e-mail address.");
+        }
+        List<PincodeEntry> list = c.pincodes() == null ? List.of() : c.pincodes();
+        if (list.isEmpty()) {
+            throw new BusinessRuleException("Add at least one serviceable PIN code.");
+        }
+        if (list.size() > MAX_PINCODES) {
+            throw new BusinessRuleException("Add at most " + MAX_PINCODES + " PIN codes. Our team can add more later.");
+        }
+        Set<String> seen = new HashSet<>();
+        for (PincodeEntry e : list) {
+            if (e == null || !pincode(e.pincode())) {
+                throw new BusinessRuleException("Every serviceable PIN code must have 6 digits.");
+            }
+            if (!seen.add(e.pincode().trim())) {
+                throw new BusinessRuleException("PIN code " + e.pincode().trim() + " is listed twice.");
+            }
+            if (e.services() == null || e.services().isEmpty()) {
+                throw new BusinessRuleException("Choose at least one service for PIN code " + e.pincode().trim() + ".");
+            }
+        }
+    }
+
+    private Optional<PincodeGeography> place(String pincode) {
+        try {
+            return places.place(pincode);
+        } catch (RuntimeException e) {
+            return Optional.empty();
+        }
+    }
+
+    private String nextReference(UUID companyId) {
+        applications.advanceSequence(TimeOrderedUuid.toBytes(companyId));
+        return "FR-%06d".formatted(applications.sequenceValue());
+    }
+
+    private UUID companyId() {
+        return companies.findByCompanyCode(companyCode == null ? "" : companyCode.trim())
+                .filter(Company::isActive)
+                .map(Company::getCompanyId)
+                .orElseThrow(() -> new BusinessRuleException(ErrorCode.SERVICE_UNAVAILABLE, UNAVAILABLE));
+    }
+
+    /** A 10-digit Indian mobile number (a leading +91 / 91 / 0 is dropped). */
+    static String mobile(String raw) {
+        String d = raw == null ? "" : raw.replaceAll("[^0-9]", "");
+        if (d.length() == 12 && d.startsWith("91")) {
+            d = d.substring(2);
+        } else if (d.length() == 11 && d.startsWith("0")) {
+            d = d.substring(1);
+        }
+        if (!d.matches("^[6-9][0-9]{9}$")) {
+            throw new BusinessRuleException("Enter a valid 10-digit mobile number.");
+        }
+        return d;
+    }
+
+    private static boolean pincode(String p) {
+        return p != null && p.trim().matches("^[1-9][0-9]{5}$");
+    }
+
+    private static String text(String s, int max) {
+        if (s == null || s.isBlank()) {
+            return null;
+        }
+        String t = s.trim().replaceAll("\\s+", " ");
+        return t.length() > max ? t.substring(0, max) : t;
+    }
+
+    private static String upper(String s, int max) {
+        String t = text(s, max);
+        return t == null ? null : t.toUpperCase();
+    }
+}

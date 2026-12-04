@@ -67,6 +67,8 @@ public class SecurityConfig {
             "/api/v1/public/rates",       // website rate calculator: read-only, one configured company, rate-limited
             "/api/v1/public/rates/pincodes/*", // the calculator's pincode -> area/city/district, read-only, rate-limited
             "/api/v1/leads",              // marketing site's Contact/Request-a-Quote form -> Ticket
+            "/api/v1/public/partner-applications", "/api/v1/public/partner-applications/otp", // website's "Join with us"
+                                                 // form: OTP-verified, rate-limited, see PublicPartnerApplicationController
             "/api/v1/branch-wallet/webhook/**", // Razorpay calls this with no bearer token;
                                                  // authenticity is a whole-payload HMAC, not a JWT —
                                                  // see RazorpayWebhookController

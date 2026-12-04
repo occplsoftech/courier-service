@@ -8,6 +8,22 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-04 — Join with us: franchise partner applications (phase 1)
+
+### Added
+- V221: tables `partner_applications`, `_pincodes`, `_history`, `_otps` and `_sequences`.
+- Permissions `PARTNER_APPLICATION_READ` and `PARTNER_APPLICATION_UPDATE`, granted to COMPANY_ADMIN.
+- Public endpoints:
+  - `POST /api/v1/public/partner-applications/otp`: SMS code.
+  - `POST /api/v1/public/partner-applications`: submit; returns an FR-reference.
+- Admin endpoints `/api/v1/partner-applications`: list, summary, detail, history, status change, notes.
+- Config:
+  - `PARTNER_APPLICATIONS_COMPANY_CODE`: the website's company; defaults to the public-rates company.
+  - `PARTNER_APPLICATIONS_NOTIFY_EMAIL`: staff alert email.
+- See `MEMORY/modules/partner-applications.md`.
+
+---
+
 ## 2026-12-04 — Public tracking shows sender, receiver and current location
 
 - `GET /api/v1/track/{number}` now returns `parties`: sender and receiver name, address and phone, and the current location

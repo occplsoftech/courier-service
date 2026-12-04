@@ -1,0 +1,206 @@
+package com.courier.modules.partnerapplication.application;
+
+import com.courier.modules.company.domain.CompanyUserRepository;
+import com.courier.modules.company.domain.User;
+import com.courier.modules.partnerapplication.domain.FranchiseType;
+import com.courier.modules.partnerapplication.domain.PartnerApplication;
+import com.courier.modules.partnerapplication.domain.PartnerApplicationHistory;
+import com.courier.modules.partnerapplication.domain.PartnerApplicationHistoryAction;
+import com.courier.modules.partnerapplication.domain.PartnerApplicationHistoryRepository;
+import com.courier.modules.partnerapplication.domain.PartnerApplicationPincode;
+import com.courier.modules.partnerapplication.domain.PartnerApplicationPincodeRepository;
+import com.courier.modules.partnerapplication.domain.PartnerApplicationRepository;
+import com.courier.modules.partnerapplication.domain.PartnerApplicationStatus;
+import com.courier.shared.company.CompanyContext;
+import com.courier.shared.exception.BusinessRuleException;
+import com.courier.shared.exception.ResourceNotFoundException;
+import com.courier.shared.security.SecurityUtils;
+import jakarta.persistence.criteria.Predicate;
+import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.domain.Specification;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.EnumMap;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.UUID;
+
+/**
+ * The admin app's side of "Join with us": list and read applications, move them through review and add notes. Only
+ * the caller's own company's applications (the website's company); every change is written to the timeline.
+ */
+@Service
+@RequiredArgsConstructor
+public class PartnerApplicationService {
+
+    static final String READ = "hasAuthority('PARTNER_APPLICATION_READ')";
+    static final String UPDATE = "hasAuthority('PARTNER_APPLICATION_UPDATE')";
+    private static final String ENTITY = "PartnerApplication";
+
+    private final PartnerApplicationRepository applications;
+    private final PartnerApplicationPincodeRepository pincodes;
+    private final PartnerApplicationHistoryRepository history;
+    private final CompanyUserRepository users;
+
+    public record Criteria(PartnerApplicationStatus status, FranchiseType franchiseType, String q, Instant from, Instant to) {
+    }
+
+    public record Detail(PartnerApplication application, List<PartnerApplicationPincode> pincodes) {
+    }
+
+    public record TimelineEntry(PartnerApplicationHistory entry, String changedByName) {
+    }
+
+    @Transactional(readOnly = true)
+    @PreAuthorize(READ)
+    public Page<PartnerApplication> search(Criteria criteria, Pageable pageable) {
+        UUID companyId = requireCompany();
+        return applications.findAll(matching(companyId, criteria == null ? new Criteria(null, null, null, null, null) : criteria),
+                pageable);
+    }
+
+    @Transactional(readOnly = true)
+    @PreAuthorize(READ)
+    public Detail get(UUID id) {
+        PartnerApplication a = load(id);
+        return new Detail(a, pincodes.findByApplication(a.getId(), a.getCompanyId()));
+    }
+
+    @Transactional(readOnly = true)
+    @PreAuthorize(READ)
+    public List<TimelineEntry> history(UUID id) {
+        PartnerApplication a = load(id);
+        List<PartnerApplicationHistory> entries = history.findByApplication(a.getId(), a.getCompanyId());
+        Map<UUID, String> names = new HashMap<>();
+        List<UUID> ids = entries.stream().map(PartnerApplicationHistory::getChangedByUserId).filter(Objects::nonNull)
+                .distinct().toList();
+        for (User u : users.findAllById(ids)) {
+            names.put(u.getId(), u.effectiveDisplayName());
+        }
+        return entries.stream().map(h -> new TimelineEntry(h,
+                h.getChangedByUserId() == null ? null : names.get(h.getChangedByUserId()))).toList();
+    }
+
+    /** How many applications are in each status, every status present (zero when none). */
+    @Transactional(readOnly = true)
+    @PreAuthorize(READ)
+    public Map<PartnerApplicationStatus, Long> summary() {
+        UUID companyId = requireCompany();
+        Map<PartnerApplicationStatus, Long> counts = new EnumMap<>(PartnerApplicationStatus.class);
+        for (PartnerApplicationStatus s : PartnerApplicationStatus.values()) {
+            counts.put(s, 0L);
+        }
+        for (Object[] row : applications.countByStatus(companyId)) {
+            counts.put((PartnerApplicationStatus) row[0], ((Number) row[1]).longValue());
+        }
+        return counts;
+    }
+
+    /** Moves the application to {@code status}. Putting it on hold or rejecting it needs a reason. */
+    @Transactional
+    @PreAuthorize(UPDATE)
+    public PartnerApplication changeStatus(UUID id, PartnerApplicationStatus status, String note) {
+        PartnerApplication a = load(id);
+        if (!a.getStatus().canMoveTo(status)) {
+            throw new BusinessRuleException(a.getStatus() == PartnerApplicationStatus.APPROVED
+                    ? "This application is already approved."
+                    : "An application cannot move from " + label(a.getStatus()) + " to " + label(status) + ".");
+        }
+        String reason = trim(note);
+        if ((status == PartnerApplicationStatus.REJECTED || status == PartnerApplicationStatus.ON_HOLD) && reason == null) {
+            throw new BusinessRuleException("Give a reason for " + (status == PartnerApplicationStatus.REJECTED
+                    ? "rejecting" : "putting on hold") + " this application.");
+        }
+        PartnerApplicationStatus from = a.getStatus();
+        a.setStatus(status);
+        PartnerApplication saved = applications.save(a);
+        record(saved, PartnerApplicationHistoryAction.STATUS_CHANGED, from, status, reason);
+        return saved;
+    }
+
+    @Transactional
+    @PreAuthorize(UPDATE)
+    public PartnerApplicationHistory addNote(UUID id, String note) {
+        PartnerApplication a = load(id);
+        String text = trim(note);
+        if (text == null) {
+            throw new BusinessRuleException("Write a note.");
+        }
+        return record(a, PartnerApplicationHistoryAction.NOTE, null, null, text);
+    }
+
+    private PartnerApplicationHistory record(PartnerApplication a, PartnerApplicationHistoryAction action,
+                                             PartnerApplicationStatus from, PartnerApplicationStatus to, String note) {
+        PartnerApplicationHistory h = new PartnerApplicationHistory();
+        h.setCompanyId(a.getCompanyId());
+        h.setApplicationId(a.getId());
+        h.setAction(action);
+        h.setFromStatus(from);
+        h.setToStatus(to);
+        h.setNote(note);
+        h.setChangedByUserId(SecurityUtils.getCurrentUserId().orElse(null));
+        return history.save(h);
+    }
+
+    private PartnerApplication load(UUID id) {
+        UUID companyId = requireCompany();
+        return applications.findByIdWithinCompany(id, companyId)
+                .orElseThrow(() -> new ResourceNotFoundException(ENTITY, id));
+    }
+
+    private static Specification<PartnerApplication> matching(UUID companyId, Criteria c) {
+        return (root, query, cb) -> {
+            List<Predicate> where = new ArrayList<>();
+            where.add(cb.equal(root.get("companyId"), companyId));
+            if (c.status() != null) {
+                where.add(cb.equal(root.get("status"), c.status()));
+            }
+            if (c.franchiseType() != null) {
+                where.add(cb.equal(root.get("franchiseType"), c.franchiseType()));
+            }
+            if (c.from() != null) {
+                where.add(cb.greaterThanOrEqualTo(root.get("createdAt"), c.from()));
+            }
+            if (c.to() != null) {
+                where.add(cb.lessThan(root.get("createdAt"), c.to()));
+            }
+            String q = trim(c.q());
+            if (q != null) {
+                String like = "%" + q.toLowerCase().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
+                where.add(cb.or(
+                        cb.like(cb.lower(root.get("referenceNo")), like),
+                        cb.like(cb.lower(root.get("ownerName")), like),
+                        cb.like(cb.lower(root.get("firmName")), like),
+                        cb.like(root.get("mobile"), like),
+                        cb.like(root.get("officePincode"), like),
+                        cb.like(cb.lower(root.get("officeDistrict")), like)));
+            }
+            return cb.and(where.toArray(Predicate[]::new));
+        };
+    }
+
+    private static UUID requireCompany() {
+        return CompanyContext.getCompanyId().orElseThrow(() -> new BusinessRuleException(
+                "No company is bound to this request. Partner applications belong to a company."));
+    }
+
+    private static String trim(String s) {
+        if (s == null || s.isBlank()) {
+            return null;
+        }
+        String t = s.trim();
+        return t.length() > 1000 ? t.substring(0, 1000) : t;
+    }
+
+    private static String label(PartnerApplicationStatus s) {
+        return s.name().replace('_', ' ').toLowerCase();
+    }
+}

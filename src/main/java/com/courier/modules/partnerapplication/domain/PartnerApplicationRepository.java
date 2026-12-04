@@ -1,0 +1,37 @@
+package com.courier.modules.partnerapplication.domain;
+
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+
+public interface PartnerApplicationRepository extends JpaRepository<PartnerApplication, UUID>,
+        JpaSpecificationExecutor<PartnerApplication> {
+
+    @Query("select a from PartnerApplication a where a.id = :id and a.companyId = :companyId")
+    Optional<PartnerApplication> findByIdWithinCompany(@Param("id") UUID id, @Param("companyId") UUID companyId);
+
+    /** This mobile's applications, newest first: a second submission is pointed back at an open one. */
+    @Query("select a from PartnerApplication a where a.companyId = :companyId and a.mobile = :mobile order by a.createdAt desc")
+    List<PartnerApplication> findByMobile(@Param("companyId") UUID companyId, @Param("mobile") String mobile);
+
+    @Query("select a.status, count(a) from PartnerApplication a where a.companyId = :companyId group by a.status")
+    List<Object[]> countByStatus(@Param("companyId") UUID companyId);
+
+    /**
+     * Advances the company's reference-number counter. {@link #advanceSequence} and {@link #sequenceValue} must run
+     * back to back in the caller's transaction (same contract as {@code CompanyTicketSequenceRepository}).
+     */
+    @Modifying
+    @Query(value = "INSERT INTO partner_application_sequences (company_id, sequence_value) VALUES (:companyId, LAST_INSERT_ID(1)) "
+            + "ON DUPLICATE KEY UPDATE sequence_value = LAST_INSERT_ID(sequence_value + 1)", nativeQuery = true)
+    void advanceSequence(@Param("companyId") byte[] companyId);
+
+    @Query(value = "SELECT LAST_INSERT_ID()", nativeQuery = true)
+    long sequenceValue();
+}
