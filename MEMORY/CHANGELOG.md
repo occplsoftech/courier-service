@@ -8,6 +8,17 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-04 — Shipment change history, field by field
+
+### Added
+- V220 `shipment_field_changes`: every field an edit changed, old → new, who (`changed_by`) and when, one change set per
+  save; master ids (service / package type, payment mode) stored by name. Recorded by `ShipmentServiceImpl.update` (also
+  used by the web edit table) and the bulk booking-date change. Compared fields: the edit snapshot plus expected delivery,
+  appointment, insurance, shipment type and total amount.
+- `GET /api/v1/shipments/{id}/changes` (staff only, newest first, with the user's name).
+
+---
+
 ## 2026-12-04 — Change the booking date of selected shipments
 
 ### Added

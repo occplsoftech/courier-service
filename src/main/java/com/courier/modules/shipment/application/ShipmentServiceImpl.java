@@ -68,6 +68,7 @@ import com.courier.modules.shipment.domain.ShipmentRepository;
 import com.courier.modules.shipment.domain.ShipmentSpecifications;
 import com.courier.modules.shipment.domain.ShipmentStatus;
 import com.courier.modules.shipment.domain.InstallationStatus;
+import com.courier.modules.shipment.domain.ShipmentFieldChange;
 import com.courier.modules.shipment.domain.ShipmentStatusHistory;
 import com.courier.modules.shipment.domain.ShipmentSummaryStats;
 import com.courier.modules.shipment.domain.ShipmentStatusHistoryRepository;
@@ -786,6 +787,7 @@ public class ShipmentServiceImpl implements ShipmentService {
         LocalDate expectedDelivery = expectedDeliveryDate(bookingDate, serviceType, command.deliveryPincode(),
                 command.packageTypeId());
         Map<String, String> before = editSnapshot(shipment);
+        Map<String, String> beforeAll = changeSnapshot(shipment, previousNet);
 
         shipment.setToCity(freightCalc.destinationCityName());
         shipment.setPickupPincode(command.pickupPincode());
@@ -854,6 +856,7 @@ public class ShipmentServiceImpl implements ShipmentService {
         log.info("Shipment {} ({}) updated in company {} by {}", saved.getShipmentNumber(),
                 saved.getId(), companyId, currentActor());
         String changes = editChanges(before, editSnapshot(saved));
+        logChanges(companyId, saved.getId(), beforeAll, changeSnapshot(saved, newCharge.getNetAmount()), ShipmentFieldChange.EDIT);
         Map<String, Object> details = new java.util.LinkedHashMap<>();
         details.put("shipmentNumber", saved.getShipmentNumber());
         details.put("changes", changes);
@@ -916,9 +919,11 @@ public class ShipmentServiceImpl implements ShipmentService {
             LocalDate expectedDelivery = expectedDeliveryDate(bookingDate, serviceType, shipment.getDeliveryPincode(),
                     shipment.getPackageTypeId());
             Map<String, String> before = editSnapshot(shipment);
+            Map<String, String> beforeAll = changeSnapshot(shipment, null);
             shipment.setBookingDate(bookingDate);
             shipment.setExpectedDeliveryDate(expectedDelivery);
             Shipment saved = shipmentRepository.save(shipment);
+            logChanges(companyId, saved.getId(), beforeAll, changeSnapshot(saved, null), ShipmentFieldChange.BULK_DATE);
 
             Map<String, Object> details = new java.util.LinkedHashMap<>();
             details.put("shipmentNumber", number);
@@ -3848,6 +3853,33 @@ public class ShipmentServiceImpl implements ShipmentService {
         }
         Integer days = serviceType.getDeliveryDays();
         return days == null ? null : bookingDate.plusDays(days);
+    }
+
+    /** Field-by-field edit history (V220). Optional so hand-built instances (tests) still work. */
+    private ShipmentChangeLog changeLog;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setChangeLog(ShipmentChangeLog changeLog) {
+        this.changeLog = changeLog;
+    }
+
+    /** What the change history compares: the edit snapshot plus dates, extras and the total amount. */
+    static Map<String, String> changeSnapshot(Shipment s, BigDecimal netAmount) {
+        Map<String, String> m = editSnapshot(s);
+        m.put("Expected delivery", s.getExpectedDeliveryDate() == null ? null : s.getExpectedDeliveryDate().toString());
+        m.put("Appointment delivery", s.isAppointmentDelivery() ? "Yes" : "No");
+        m.put("Appointment date", s.getAppointmentDate() == null ? null : s.getAppointmentDate().toString());
+        m.put("Appointment slot", s.getAppointmentTimeSlot());
+        m.put("Insurance", s.isInsuranceApplicable() ? "Yes" : "No");
+        m.put("Shipment type", s.getShipmentType() == null ? null : s.getShipmentType().name());
+        m.put("Total amount", plain(netAmount));
+        return m;
+    }
+
+    private void logChanges(UUID companyId, UUID shipmentId, Map<String, String> before, Map<String, String> after, String source) {
+        if (changeLog != null) {
+            changeLog.record(companyId, shipmentId, before, after, source);
+        }
     }
 
     /** Optional so hand-built instances (tests) still work; always present in the application. */

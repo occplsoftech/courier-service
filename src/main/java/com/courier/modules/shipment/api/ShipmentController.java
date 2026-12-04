@@ -399,6 +399,14 @@ public class ShipmentController {
         return ApiResponse.success(activityService.activity(id));
     }
 
+    @GetMapping("/{id}/changes")
+    @Operation(summary = "A shipment's change history",
+            description = "Newest first: every field an edit changed (single edit, edit in table, bulk booking date), with the "
+                    + "old and new value, who changed it and when. Rows of one save share a changeSet. Staff only.")
+    public ApiResponse<List<com.courier.modules.shipment.application.ShipmentChangeLog.Change>> getChanges(@PathVariable UUID id) {
+        return ApiResponse.success(activityService.changes(id));
+    }
+
     @GetMapping("/{id}/documents")
     @Operation(summary = "List a shipment's documents", description = "Newest first.")
     public ApiResponse<List<ShipmentDocumentResponse>> getDocuments(@PathVariable UUID id) {
