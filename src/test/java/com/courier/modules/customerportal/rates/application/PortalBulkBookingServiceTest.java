@@ -21,11 +21,17 @@ import static org.mockito.Mockito.when;
 class PortalBulkBookingServiceTest {
 
     private static PortalBulkBookingService svc(RateComparisonService comparison, PortalBookingService booking) {
+        return svc(comparison, booking, null);
+    }
+
+    private static PortalBulkBookingService svc(RateComparisonService comparison, PortalBookingService booking,
+                                                com.courier.modules.customer.domain.CustomerPaymentMode mode) {
         var resolver = mock(com.courier.modules.customerportal.application.CurrentCustomerResolver.class);
         var customers = mock(com.courier.modules.customer.application.CustomerPortalLookup.class);
         var acting = new com.courier.modules.customerportal.application.ActingCustomer(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID());
         when(resolver.require()).thenReturn(acting);
-        var customer = com.courier.modules.customer.domain.Customer.builder().companyName("Acme").contactPerson("Meera Shah").mobile("9800000001").build();
+        var customer = com.courier.modules.customer.domain.Customer.builder().companyName("Acme").contactPerson("Meera Shah").mobile("9800000001")
+                .defaultPaymentMode(mode).build();
         when(customers.findActiveBusinessCustomer(any(), any())).thenReturn(java.util.Optional.of(customer));
         var book = mock(com.courier.modules.customer.application.CustomerPortalAddressBook.class);
         when(book.list(any(), any())).thenReturn(List.of(new com.courier.modules.customer.application.CustomerPortalAddressBook.PortalAddress(
@@ -250,6 +256,39 @@ class PortalBulkBookingServiceTest {
         org.mockito.Mockito.verify(comparison).compareForBulk(cap.capture());
         assertThat(cap.getValue().pkg().contents()).isEqualTo("Ball");
         assertThat(preview.rows().get(0).fields()).containsEntry("Package Description", "Ball");
+    }
+
+    private static java.util.Map<String, String> creditRow(String mode) {
+        java.util.Map<String, String> f = new java.util.HashMap<>();
+        f.put("Delivery Name", "HL Enterprises"); f.put("Delivery Phone", "9763658325"); f.put("Delivery Address", "Rasta Peth");
+        f.put("Delivery Pincode", "400001"); f.put("Weight (kg)", "1"); f.put("Payment Mode (PREPAID/COD/TOPAY)", mode);
+        return f;
+    }
+
+    @Test
+    void creditCustomerMayWriteCreditOrTbbAndIsBilledOnInvoice() {
+        for (String mode : new String[]{"CREDIT", "tbb"}) {
+            RateComparisonService comparison = mock(RateComparisonService.class);
+            PortalBulkBookingService service = svc(comparison, mock(PortalBookingService.class),
+                    com.courier.modules.customer.domain.CustomerPaymentMode.CREDIT);
+            var row = service.checkRow(2, creditRow(mode));
+            var cap = org.mockito.ArgumentCaptor.forClass(RateComparisonService.CompareCommand.class);
+            org.mockito.Mockito.verify(comparison).compareForBulk(cap.capture());
+            // booked like PREPAID: for a Credit customer that is never the wallet, it is billed on the invoice
+            assertThat(cap.getValue().pkg().paymentMode()).isEqualTo("PREPAID");
+            assertThat(row.paymentMode()).isEqualTo(mode.toUpperCase());
+        }
+    }
+
+    @Test
+    void creditOrTbbIsRefusedForACustomerNotOnCredit() {
+        RateComparisonService comparison = mock(RateComparisonService.class);
+        PortalBulkBookingService service = svc(comparison, mock(PortalBookingService.class),
+                com.courier.modules.customer.domain.CustomerPaymentMode.PAID);
+        var row = service.checkRow(2, creditRow("CREDIT"));
+        assertThat(row.ok()).isFalse();
+        assertThat(row.error()).contains("only for credit accounts");
+        org.mockito.Mockito.verify(comparison, org.mockito.Mockito.never()).compareForBulk(any());
     }
 
     @Test
