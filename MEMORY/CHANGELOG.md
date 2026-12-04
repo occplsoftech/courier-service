@@ -17,6 +17,80 @@ All notable changes to this project. Format based on
   company (`ShipmentService.isShipmentNumberInUse`), and not repeated in the same sheet (the later row fails). A row with one is
   quoted by OCCPL Network only (an outside courier issues its own AWB). At booking a number taken meanwhile refuses the row
   (`SHIPMENT_NUMBER_TAKEN`); with no branch for the pickup pincode the pickup's remarks start "USE SHIPMENT NO …".
+## 2026-12-04 — Public tracking shows sender, receiver and current location
+
+- `GET /api/v1/track/{number}` now returns `parties`: sender and receiver name, address and phone, and the current location
+  (branch, city) — the same fields `POST /track/{number}/verify` gives, now with no phone check. Null for an outside courier's
+  booking. `/verify` and `/tickets` are unchanged.
+
+---
+
+## 2026-12-04 — Shipment change history, field by field
+
+### Added
+- V220 `shipment_field_changes`: every field an edit changed, old → new, who (`changed_by`) and when, one change set per
+  save; master ids (service / package type, payment mode) stored by name. Recorded by `ShipmentServiceImpl.update` (also
+  used by the web edit table) and the bulk booking-date change. Compared fields: the edit snapshot plus expected delivery,
+  appointment, insurance, shipment type and total amount.
+- `GET /api/v1/shipments/{id}/changes` (staff only, newest first, with the user's name).
+
+---
+
+## 2026-12-04 — Change the booking date of selected shipments
+
+### Added
+- `POST /api/v1/shipments/booking-date` {shipmentIds (≤500), bookingDate}: moves the booking date and expected delivery
+  date only; charges, GST and wallet stay as booked (owner, 2026-12-04). Same rights as an edit (BOOKED, or any status
+  short of cancelled for a company admin); not a future date. Each shipment reported CHANGED / UNCHANGED / REFUSED.
+  Audited as SHIPMENT_UPDATED with `bulk`.
+
+---
+
+## 2026-12-04 — An approved cash handover or expense credits the branch wallet
+
+### Added
+- Approving a cash handover **or an expense** credits that branch's wallet with its amount (`BST` Branch Settlement,
+  reference `CASH_HANDOVER` + the handover id, remark "Cash handover (bank deposit) from Ravi approved"). Once per
+  handover. New `ReferenceType.CASH_HANDOVER`; `WalletService.creditForCashHandover` / `reverseCashHandoverCredit`.
+- Voiding an approved one debits the credit back (may go below zero, like TPY/RTO). A handover approved before this
+  release has no credit, so voiding it moves no money.
+
+---
+
+## 2026-12-04 — Cash handover proof images open again
+
+### Fixed
+- Cash handover / expense proof images did not open: the bucket is private and the responses carried the stored
+  address, which answers "Access Denied". `CashHandoverController` now returns a signed link (1 hour, via `SignedLinks`),
+  like top-up proofs and POD photos. The stored address is unchanged.
+
+---
+
+## 2026-12-03 — Company admin edits a shipment and adds / removes its POD at any status
+
+- `PUT /api/v1/shipments/{id}`: the company admin may edit at any status but `CANCELLED` (others still only while `BOOKED`).
+  It re-prices; when the booking was paid from the branch wallet, the standing `SBK` is refunded (`SRF`) and the new net
+  debited, so the wallet moves by exactly the difference and a later cancel refunds the right amount. After booking the
+  payment mode cannot change. Audit `SHIPMENT_UPDATED` adds `previousNetAmount` and `wallet` ("debited 470.00" / "credited …").
+- `POST /api/v1/pod/company-upload/{shipmentId}` works at any status but `CANCELLED` / `RETURNED`. A shipment not yet delivered
+  is marked `DELIVERED` to `receiverName` on `deliveryDate` (out for delivery goes through the normal delivery; otherwise no
+  delivery-side money is posted). Audit `SHIPMENT_POD_ADDED`.
+- New `DELETE /api/v1/shipment-movement/{shipmentId}/pod?reason=` (COMPANY_ADMIN): hides the POD photo and signature
+  (`shipment_assets.removed_at` / `removed_by`, V219; rows kept). Status and delivered date stay. Audit `SHIPMENT_POD_REMOVED`.
+
+## 2026-12-03 — Public tracking shows the POD photo whatever its review status
+
+- `GET /api/v1/track/{number}` `pod.photoUrl` / `signatureUrl` are now the latest POD photo and signature even while POD Review
+  holds them (awaiting review or rejected). Delivered time / by / received by still come from the approved review, else the
+  delivery record. `POST /track/{number}/verify` keeps the review gate.
+
+## 2026-12-03 — Public tracking shows POD and all proof photos without the phone check
+
+- `GET /api/v1/track/{number}` now returns `pod`: delivery photo, signature, delivered at / by, received by (same rules as the
+  verified view — a capture POD Review holds stays hidden) plus `proofPhotos` (every `POD`/`PROOF` asset, newest first, each
+  `{ url, capturedAt }`). All links are 15-minute presigned. Proof photos from a failed attempt are returned before delivery
+  too; `pod` is null when there is nothing to show. The website no longer asks for the receiver's phone last 4 digits to see them.
+  `POST /track/{number}/verify` and `/tickets` are unchanged.
 
 ## 2026-12-02 — Per-package customer rate (V217) and installation at delivery (V218)
 

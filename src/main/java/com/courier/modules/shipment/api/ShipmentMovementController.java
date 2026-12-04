@@ -429,4 +429,14 @@ public class ShipmentMovementController {
                 content, file.getOriginalFilename(), file.getContentType(), kind));
         return ApiResponse.success(new PodUploadResponse(url), "File uploaded");
     }
+
+    @org.springframework.web.bind.annotation.DeleteMapping("/{shipmentId}/pod")
+    @Operation(summary = "Remove the POD photo and signature",
+            description = "COMPANY_ADMIN only. Hides the shipment's POD photo and signature so a new POD can be added; "
+                    + "the files are kept, marked removed, for the audit trail. The status and delivered date stay.")
+    public ApiResponse<Void> removePod(@PathVariable UUID shipmentId,
+                                       @RequestParam(value = "reason", required = false) String reason) {
+        shipmentService.removePod(shipmentId, reason);
+        return ApiResponse.success("POD removed");
+    }
 }

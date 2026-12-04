@@ -419,14 +419,41 @@ class PodVerificationServiceImplTest {
     }
 
     @Test
-    @DisplayName("company upload is refused for a shipment that's neither OUT_FOR_DELIVERY nor DELIVERED")
-    void companyUploadRefusedForWrongStatus() {
+    @DisplayName("company upload on a shipment not yet delivered marks it DELIVERED to the receiver on the given date")
+    void companyUploadMarksABookedShipmentDelivered() {
         Shipment booked = outForDeliveryShipment();
         booked.setStatus(ShipmentStatus.BOOKED);
         when(shipmentService.getById(SHIPMENT_ID)).thenReturn(booked);
 
+        service.uploadByCompany(SHIPMENT_ID, companyUploadCommand());
+
+        verify(shipmentService).markDeliveredForPod(eq(SHIPMENT_ID), eq(companyUploadCommand().receiverName()),
+                eq(companyUploadCommand().deliveryDate()), any());
+        verify(shipmentService).markPodApproved(SHIPMENT_ID);
+    }
+
+    @Test
+    @DisplayName("company upload on a DELIVERED shipment does not deliver it again")
+    void companyUploadOnDeliveredDoesNotRedeliver() {
+        Shipment delivered = outForDeliveryShipment();
+        delivered.setStatus(ShipmentStatus.DELIVERED);
+        when(shipmentService.getById(SHIPMENT_ID)).thenReturn(delivered);
+
+        service.uploadByCompany(SHIPMENT_ID, companyUploadCommand());
+
+        verify(shipmentService, never()).markDeliveredForPod(any(), any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("company upload is refused for a cancelled shipment")
+    void companyUploadRefusedForCancelled() {
+        Shipment cancelled = outForDeliveryShipment();
+        cancelled.setStatus(ShipmentStatus.CANCELLED);
+        when(shipmentService.getById(SHIPMENT_ID)).thenReturn(cancelled);
+
         assertThatThrownBy(() -> service.uploadByCompany(SHIPMENT_ID, companyUploadCommand()))
                 .isInstanceOf(BusinessRuleException.class);
+        verify(shipmentService, never()).uploadPodFile(any(), any());
         verify(shipmentService, never()).markPodApproved(any());
     }
 

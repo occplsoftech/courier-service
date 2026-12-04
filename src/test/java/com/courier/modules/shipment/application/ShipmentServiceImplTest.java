@@ -28,6 +28,9 @@ import com.courier.modules.shipment.domain.ReleasedShipmentNumberRepository;
 import com.courier.modules.shipment.domain.CompanyShipmentSequenceRepository;
 import com.courier.modules.shipment.domain.DeliveryAssignmentRepository;
 import com.courier.modules.shipment.domain.Shipment;
+import com.courier.modules.shipment.domain.ShipmentAsset;
+import com.courier.modules.shipment.domain.ShipmentAssetType;
+import com.courier.modules.shipment.domain.DeliveryAssignment;
 import com.courier.modules.shipment.domain.ShipmentChargeRepository;
 import com.courier.modules.shipment.domain.ShipmentCriteria;
 import com.courier.modules.shipment.domain.ShipmentAssetRepository;
@@ -2038,8 +2041,9 @@ class ShipmentServiceImplTest {
     // ------------------------------------------------------------------- update
 
     @Test
-    @DisplayName("a shipment can only be edited while still BOOKED")
+    @DisplayName("anyone but the company admin edits a shipment only while it is still BOOKED")
     void updateRefusedOnceNotBooked() {
+        signedIn(Roles.BRANCH_MANAGER);
         Shipment existing = existingShipment(ShipmentStatus.MANIFEST_CREATED);
         when(shipmentRepository.findByIdWithinCompany(existing.getId(), COMPANY))
                 .thenReturn(Optional.of(existing));
@@ -2047,6 +2051,144 @@ class ShipmentServiceImplTest {
         assertThatThrownBy(() -> service.update(existing.getId(), updateCommand(0L)))
                 .isInstanceOf(BusinessRuleException.class)
                 .hasMessageContaining("BOOKED");
+    }
+
+    @Test
+    @DisplayName("the company admin edits a shipment after delivery: it is re-priced and stays DELIVERED")
+    void adminEditsDeliveredShipment() {
+        Shipment existing = existingShipment(ShipmentStatus.DELIVERED);
+        when(shipmentRepository.findByIdWithinCompany(existing.getId(), COMPANY)).thenReturn(Optional.of(existing));
+        when(chargeRepository.findByShipmentIdWithinCompany(existing.getId(), COMPANY)).thenReturn(Optional.empty());
+        PricingResult priced = pricingResult(new BigDecimal("200.00"));
+        when(pricingEngine.calculate(any())).thenReturn(priced);
+
+        Shipment updated = service.update(existing.getId(), updateCommand(0L));
+
+        assertThat(updated.getStatus()).isEqualTo(ShipmentStatus.DELIVERED);
+        assertThat(updated.getReceiverName()).isEqualTo("Rahul Verma (updated)");
+        verify(chargeRepository).save(any());
+    }
+
+    @Test
+    @DisplayName("bulk booking date: moves booking + expected delivery only; cancelled refused, same date unchanged; charges and wallet untouched")
+    void bulkBookingDate() {
+        Shipment booked = existingShipment(ShipmentStatus.BOOKED);
+        Shipment delivered = existingShipment(ShipmentStatus.DELIVERED);
+        Shipment cancelled = existingShipment(ShipmentStatus.CANCELLED);
+        Shipment sameDay = existingShipment(ShipmentStatus.BOOKED);
+        LocalDate day = LocalDate.of(2026, 8, 2);
+        sameDay.setBookingDate(day);
+        for (Shipment x : List.of(booked, delivered, cancelled, sameDay)) {
+            when(shipmentRepository.findByIdWithinCompany(x.getId(), COMPANY)).thenReturn(Optional.of(x));
+        }
+        UUID missing = UUID.randomUUID();
+
+        List<ShipmentService.BookingDateChange> out = service.changeBookingDate(
+                List.of(booked.getId(), delivered.getId(), cancelled.getId(), sameDay.getId(), missing), day);
+
+        assertThat(out).extracting(ShipmentService.BookingDateChange::outcome)
+                .containsExactly("CHANGED", "CHANGED", "REFUSED", "UNCHANGED", "REFUSED");
+        assertThat(booked.getBookingDate()).isEqualTo(day);
+        assertThat(booked.getExpectedDeliveryDate()).isEqualTo(day.plusDays(2));
+        assertThat(delivered.getStatus()).isEqualTo(ShipmentStatus.DELIVERED);
+        assertThat(cancelled.getBookingDate()).isEqualTo(LocalDate.of(2026, 7, 30));
+        verify(shipmentRepository, org.mockito.Mockito.times(2)).save(any());
+        verify(chargeRepository, never()).save(any());
+        org.mockito.Mockito.verifyNoInteractions(walletService);
+    }
+
+    @Test
+    @DisplayName("bulk booking date: a branch manager moves only BOOKED ones; a future date is refused")
+    void bulkBookingDateRules() {
+        signedIn(Roles.BRANCH_MANAGER);
+        Shipment manifested = existingShipment(ShipmentStatus.MANIFEST_CREATED);
+        when(shipmentRepository.findByIdWithinCompany(manifested.getId(), COMPANY)).thenReturn(Optional.of(manifested));
+        assertThat(service.changeBookingDate(List.of(manifested.getId()), LocalDate.of(2026, 8, 2)))
+                .singleElement().satisfies(r -> {
+                    assertThat(r.outcome()).isEqualTo("REFUSED");
+                    assertThat(r.message()).contains("BOOKED");
+                });
+        assertThatThrownBy(() -> service.changeBookingDate(List.of(manifested.getId()),
+                LocalDate.now(java.time.ZoneId.of("Asia/Kolkata")).plusDays(1)))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("future");
+        verify(shipmentRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("not even the company admin edits a cancelled shipment")
+    void adminCannotEditCancelledShipment() {
+        Shipment existing = existingShipment(ShipmentStatus.CANCELLED);
+        when(shipmentRepository.findByIdWithinCompany(existing.getId(), COMPANY)).thenReturn(Optional.of(existing));
+
+        assertThatThrownBy(() -> service.update(existing.getId(), updateCommand(0L)))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("cancelled");
+        verify(shipmentRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("after booking, an edit may not switch the payment mode")
+    void adminCannotSwitchPaymentModeAfterBooking() {
+        Shipment existing = existingShipment(ShipmentStatus.IN_SCAN);
+        existing.setPaymentModeId(UUID.randomUUID());
+        when(shipmentRepository.findByIdWithinCompany(existing.getId(), COMPANY)).thenReturn(Optional.of(existing));
+
+        assertThatThrownBy(() -> service.update(existing.getId(), updateCommand(0L)))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("payment mode");
+        verify(shipmentRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("re-pricing a paid booking refunds the old wallet debit and debits the new net, so the wallet moves by the difference")
+    void editOfPaidBookingPostsTheDifference() {
+        Shipment existing = existingShipment(ShipmentStatus.DISPATCHED);
+        existing.setPaymentModeId(PAYMENT_MODE);
+        when(shipmentRepository.findByIdWithinCompany(existing.getId(), COMPANY)).thenReturn(Optional.of(existing));
+        com.courier.modules.shipment.domain.ShipmentCharge stored = com.courier.modules.shipment.domain.ShipmentCharge.builder().netAmount(new BigDecimal("150.00")).build();
+        when(chargeRepository.findByShipmentIdWithinCompany(existing.getId(), COMPANY)).thenReturn(Optional.of(stored));
+        when(paymentModeService.getById(PAYMENT_MODE)).thenReturn(paymentMode(true));
+        PricingResult priced = pricingResult(new BigDecimal("200.00"));
+        when(pricingEngine.calculate(any())).thenReturn(priced);
+        com.courier.modules.finance.domain.WalletTransaction refund = mock(com.courier.modules.finance.domain.WalletTransaction.class);
+        when(refund.getAmount()).thenReturn(new BigDecimal("150.00"));
+        when(walletService.refundBookingDebit(any())).thenReturn(List.of(refund));
+        Wallet wallet = mock(Wallet.class);
+        when(wallet.getAvailableBalance()).thenReturn(new BigDecimal("1000.00"));
+        when(walletService.getForBranch(BOOKING_BRANCH)).thenReturn(wallet);
+
+        service.update(existing.getId(), updateCommand(0L));
+
+        var debit = org.mockito.ArgumentCaptor.forClass(com.courier.modules.finance.application.command.BookingDebitCommand.class);
+        org.mockito.InOrder order = org.mockito.Mockito.inOrder(walletService);
+        order.verify(walletService).refundBookingDebit(any());
+        order.verify(walletService).debitForBooking(debit.capture());
+        assertThat(debit.getValue().amount()).isEqualByComparingTo(stored.getNetAmount());
+        @SuppressWarnings("unchecked")
+        org.mockito.ArgumentCaptor<java.util.Map<String, Object>> details = org.mockito.ArgumentCaptor.forClass(java.util.Map.class);
+        verify(auditService).record(org.mockito.ArgumentMatchers.eq(com.courier.shared.audit.domain.AuditAction.SHIPMENT_UPDATED),
+                any(), any(), details.capture());
+        assertThat(details.getValue()).containsEntry("previousNetAmount", "150.00")
+                .containsEntry("wallet", "debited " + stored.getNetAmount().subtract(new BigDecimal("150.00")).toPlainString());
+    }
+
+    @Test
+    @DisplayName("an edit that leaves the net unchanged does not touch the wallet")
+    void editWithSameNetLeavesTheWallet() {
+        Shipment existing = existingShipment(ShipmentStatus.BOOKED);
+        existing.setPaymentModeId(PAYMENT_MODE);
+        when(shipmentRepository.findByIdWithinCompany(existing.getId(), COMPANY)).thenReturn(Optional.of(existing));
+        com.courier.modules.shipment.domain.ShipmentCharge stored = com.courier.modules.shipment.domain.ShipmentCharge.builder().build();
+        when(chargeRepository.findByShipmentIdWithinCompany(existing.getId(), COMPANY)).thenReturn(Optional.of(stored));
+        when(paymentModeService.getById(PAYMENT_MODE)).thenReturn(paymentMode(true));
+        PricingResult priced = pricingResult(new BigDecimal("200.00"));
+        when(pricingEngine.calculate(any())).thenReturn(priced);
+        // First edit sets the net; the second, with the same input, must find it unchanged.
+        service.update(existing.getId(), updateCommand(0L));
+        org.mockito.Mockito.clearInvocations(walletService);
+
+        service.update(existing.getId(), updateCommand(0L));
+
+        verify(walletService, never()).refundBookingDebit(any());
+        verify(walletService, never()).debitForBooking(any());
     }
 
     @Test
@@ -2077,6 +2219,93 @@ class ShipmentServiceImplTest {
         assertThat(updated.getReceiverName()).isEqualTo("Rahul Verma (updated)");
         verify(chargeRepository).save(any());
         verify(itemRepository).deleteAllByShipmentIdAndCompanyId(existing.getId(), COMPANY);
+    }
+
+    @Test
+    @DisplayName("update looks up the delivery time before changing the shipment (a platform-master query must not flush it)")
+    void updateLooksUpDeliveryTimeBeforeChangingTheShipment() {
+        Shipment existing = existingShipment(ShipmentStatus.BOOKED);
+        String receiverBefore = existing.getReceiverName();
+        when(shipmentRepository.findByIdWithinCompany(existing.getId(), COMPANY)).thenReturn(Optional.of(existing));
+        when(chargeRepository.findByShipmentIdWithinCompany(existing.getId(), COMPANY)).thenReturn(Optional.empty());
+        PricingResult priced = pricingResult(new BigDecimal("200.00"));
+        when(pricingEngine.calculate(any())).thenReturn(priced);
+        var coverage = org.mockito.Mockito.mock(com.courier.modules.districtfreight.domain.NetworkCoveragePort.class);
+        java.util.List<String> receiverAtLookup = new java.util.ArrayList<>();
+        when(coverage.coverage(any(), any(), any())).thenAnswer(inv -> {
+            receiverAtLookup.add(existing.getReceiverName());
+            return Optional.empty();
+        });
+        service.setNetworkCoverage(coverage);
+
+        Shipment updated = service.update(existing.getId(), updateCommand(0L));
+
+        assertThat(receiverAtLookup).containsExactly(receiverBefore);   // still unchanged when the lookup ran
+        assertThat(updated.getReceiverName()).isEqualTo("Rahul Verma (updated)");
+    }
+
+    // ------------------------------------------------------------- admin POD
+
+    @Test
+    @DisplayName("an admin POD on an in-scanned shipment marks it DELIVERED to the receiver on the given date")
+    void markDeliveredForPodFromInScan() {
+        Shipment existing = existingShipment(ShipmentStatus.IN_SCAN);
+        when(shipmentRepository.findByIdWithinCompany(existing.getId(), COMPANY)).thenReturn(Optional.of(existing));
+        when(deliveryAssignmentRepository.findByShipmentIdWithinCompany(existing.getId(), COMPANY)).thenReturn(Optional.empty());
+        LocalDate on = LocalDate.now(java.time.ZoneId.of("Asia/Kolkata")).minusDays(2);
+
+        Shipment delivered = service.markDeliveredForPod(existing.getId(), " Ramesh ", on, null);
+
+        assertThat(delivered.getStatus()).isEqualTo(ShipmentStatus.DELIVERED);
+        var saved = org.mockito.ArgumentCaptor.forClass(DeliveryAssignment.class);
+        verify(deliveryAssignmentRepository).save(saved.capture());
+        assertThat(saved.getValue().getReceiverName()).isEqualTo("Ramesh");
+        assertThat(saved.getValue().getDeliveredAt())
+                .isEqualTo(on.atTime(12, 0).atZone(java.time.ZoneId.of("Asia/Kolkata")).toInstant());
+        assertThat(saved.getValue().getDeliveryBranchId()).isEqualTo(DELIVERY_BRANCH);
+    }
+
+    @Test
+    @DisplayName("an admin POD cannot mark a cancelled shipment delivered")
+    void markDeliveredForPodRefusesCancelled() {
+        Shipment existing = existingShipment(ShipmentStatus.CANCELLED);
+        when(shipmentRepository.findByIdWithinCompany(existing.getId(), COMPANY)).thenReturn(Optional.of(existing));
+
+        assertThatThrownBy(() -> service.markDeliveredForPod(existing.getId(), "Ramesh", null, null))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("CANCELLED");
+        verify(shipmentRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("removing the POD marks the photo and signature removed and leaves the shipment DELIVERED")
+    void removePodMarksFilesRemoved() {
+        Shipment existing = existingShipment(ShipmentStatus.DELIVERED);
+        when(shipmentRepository.findByIdWithinCompany(existing.getId(), COMPANY)).thenReturn(Optional.of(existing));
+        ShipmentAsset photo = ShipmentAsset.builder().shipmentId(existing.getId()).assetType(ShipmentAssetType.POD)
+                .kind("PHOTO").assetUrl("https://store/p.jpg").build();
+        ShipmentAsset booking = ShipmentAsset.builder().shipmentId(existing.getId()).assetType(ShipmentAssetType.BOOKING)
+                .kind("PHOTO").assetUrl("https://store/b.jpg").build();
+        when(shipmentAssetRepository.findAllByShipmentIdWithinCompany(existing.getId(), COMPANY))
+                .thenReturn(List.of(photo, booking));
+
+        Shipment after = service.removePod(existing.getId(), "wrong parcel");
+
+        assertThat(after.getStatus()).isEqualTo(ShipmentStatus.DELIVERED);
+        assertThat(photo.getRemovedAt()).isNotNull();
+        assertThat(booking.getRemovedAt()).isNull();
+        verify(auditService).record(org.mockito.ArgumentMatchers.eq(com.courier.shared.audit.domain.AuditAction.SHIPMENT_POD_REMOVED),
+                any(), any(), org.mockito.ArgumentMatchers.<java.util.Map<String, Object>>any());
+    }
+
+    @Test
+    @DisplayName("removing the POD of a shipment that has none is refused")
+    void removePodRefusedWhenNone() {
+        Shipment existing = existingShipment(ShipmentStatus.DELIVERED);
+        when(shipmentRepository.findByIdWithinCompany(existing.getId(), COMPANY)).thenReturn(Optional.of(existing));
+        when(shipmentAssetRepository.findAllByShipmentIdWithinCompany(existing.getId(), COMPANY)).thenReturn(List.of());
+
+        assertThatThrownBy(() -> service.removePod(existing.getId(), null))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("no POD");
     }
 
     // ------------------------------------------------------------- uploadShipmentImage

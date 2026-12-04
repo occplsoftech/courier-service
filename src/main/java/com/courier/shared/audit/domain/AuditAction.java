@@ -312,6 +312,10 @@ public enum AuditAction {
     SHIPMENT_DELIVERED_WITHOUT_POD,
     SHIPMENT_INSTALLATION_RECORDED,
     SHIPMENT_POD_UPLOADED,
+    /** The company admin added a POD; a shipment not yet delivered is marked DELIVERED with it. */
+    SHIPMENT_POD_ADDED,
+    /** The company admin removed the POD photo/signature (kept, marked removed — V219). */
+    SHIPMENT_POD_REMOVED,
     SHIPMENT_STATUS_OVERRIDDEN,
 
     // --- crossing (V37): a shipment's transit through an intermediate branch/hub
