@@ -317,9 +317,11 @@ public class PickupServiceImpl implements PickupService {
         p.setShipmentId(shipmentId);
         p.setShipmentNo(shipmentNo);
         PickupRequest saved = pickups.save(p);
-        // The partner is owed its pickup rate once the collected goods are booked. Accrued only.
-        earningService.recordPickup(saved.getPdpBranchId(), saved.getId(), saved.getPickupNo(), saved.getPincode(),
-                saved.getActualWeightKg(), java.time.LocalDate.now(java.time.ZoneOffset.UTC));
+        // The partner is owed its pickup rate once the collected goods are booked. Accrued only. A self drop had no partner.
+        if (!saved.isSelfDrop() && saved.getPdpBranchId() != null) {
+            earningService.recordPickup(saved.getPdpBranchId(), saved.getId(), saved.getPickupNo(), saved.getPincode(),
+                    saved.getActualWeightKg(), java.time.LocalDate.now(java.time.ZoneOffset.UTC));
+        }
         audit(AuditAction.PICKUP_BOOKED, saved);
         eventPublisher.publishEvent(new com.courier.modules.pickup.domain.PickupShipmentLinked(saved.getCompanyId(), saved.getId(),
                 saved.getPickupNo(), shipmentId));
@@ -448,6 +450,40 @@ public class PickupServiceImpl implements PickupService {
         }
         BranchType type = branchService.getById(branchId).getBranchType();
         return type == BranchType.PICKUP_DELIVERY_PARTNER ? new Scope(branchId, null) : new Scope(null, branchId);
+    }
+
+    @Override
+    @Transactional
+    @PreAuthorize(READ)
+    public PickupRequest selfDrop(UUID id, Integer actualParcels, BigDecimal actualWeightKg) {
+        PickupRequest p = load(id);
+        if (p.getBookingBranchId() == null && scope().booking() != null) {
+            p.setBookingBranchId(scope().booking()); // dropped at the caller's branch: the pickup is theirs now
+        }
+        requireMayRoute(p);
+        int parcels = actualParcels == null ? p.getExpectedParcels() : actualParcels;
+        BigDecimal weight = actualWeightKg == null ? p.getExpectedWeightKg() : actualWeightKg;
+        if (parcels < 1) {
+            throw new BusinessRuleException("Received parcels must be at least 1.");
+        }
+        if (weight == null || weight.signum() <= 0) {
+            throw new BusinessRuleException("Enter the weight received: it must be greater than zero.");
+        }
+        p.receiveAtBranch();
+        p.setActualParcels(parcels);
+        p.setActualWeightKg(weight);
+        p.setPickedUpAt(Instant.now());
+        PickupRequest saved = pickups.save(p);
+        audit(AuditAction.PICKUP_SELF_DROPPED, saved);
+        if (saved.getShipmentId() != null) {
+            // The customer's portal booking already issued the shipment: receiving the parcel finishes the pickup (no partner earning).
+            saved.moveTo(PickupStatus.BOOKED);
+            saved = pickups.save(saved);
+            audit(AuditAction.PICKUP_BOOKED, saved);
+            eventPublisher.publishEvent(new com.courier.modules.shipment.application.event.ShipmentEvent.PickedUp(
+                    saved.getShipmentId(), saved.getCompanyId(), Instant.now()));
+        }
+        return saved;
     }
 
     /** The company admin, or the manager of the branch the pickup belongs to, may assign it to a pickup partner. */
