@@ -244,6 +244,9 @@ public class ShipmentServiceImpl implements ShipmentService {
     public Shipment create(CreateShipmentCommand command,
                            com.courier.modules.shipment.application.command.CounterPayment counterPayment) {
         UUID companyId = requireCompany();
+        if (command.returnPickup() && command.businessCustomerId() == null) {
+            throw new BusinessRuleException("A reverse booking needs the business customer it goes back to.");
+        }
 
         List<ShipmentItem> items = buildItems(command.items(), command.actualWeight(),
                 command.length(), command.width(), command.height());
@@ -430,6 +433,7 @@ public class ShipmentServiceImpl implements ShipmentService {
                 .deliveryType(deliveryType)
                 .build();
         shipment.setUcode(command.ucode() == null || command.ucode().isBlank() ? null : command.ucode().trim());
+        shipment.setReturnPickup(command.returnPickup());
         shipment.applyInvariants();
         Shipment saved = shipmentRepository.save(shipment);
 
@@ -456,8 +460,9 @@ public class ShipmentServiceImpl implements ShipmentService {
             applyFinalAmount(savedCharge, finalAmount, command.finalAmountReason(), bookingBranch);
             chargeRepository.save(savedCharge);
         }
-        appendHistory(saved, companyId, null, ShipmentStatus.BOOKED, finalAmount == null ? "Shipment booked"
-                : "Shipment booked; final amount changed from %s to %s: %s".formatted(systemNetAmount.stripTrailingZeros().toPlainString(),
+        String booked = command.returnPickup() ? "Reverse shipment booked (return pickup to the business customer)" : "Shipment booked";
+        appendHistory(saved, companyId, null, ShipmentStatus.BOOKED, finalAmount == null ? booked
+                : booked + "; final amount changed from %s to %s: %s".formatted(systemNetAmount.stripTrailingZeros().toPlainString(),
                 finalAmount.stripTrailingZeros().toPlainString(), command.finalAmountReason().trim()));
 
         if (crossing) {
@@ -468,6 +473,9 @@ public class ShipmentServiceImpl implements ShipmentService {
                 saved.getId(), companyId, currentActor());
         Map<String, Object> auditValues = new java.util.LinkedHashMap<>(Map.of("shipmentNumber", saved.getShipmentNumber(),
                 "trackingNumber", saved.getTrackingNumber(), "netAmount", netAmount.toPlainString()));
+        if (command.returnPickup()) {
+            auditValues.put("returnPickup", true);
+        }
         if (finalAmount != null) {
             auditValues.put("systemNetAmount", systemNetAmount.toPlainString());
             auditValues.put("finalAmountReason", command.finalAmountReason().trim());

@@ -8,6 +8,16 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-04 — Reverse shipment booking (return pickup to a credit client)
+
+### Added
+- `POST /api/v1/shipments` takes `returnPickup: true` for a reverse booking: the business customer (`businessCustomerId`,
+  now required with it) is the receiver and is billed; the sender is whoever the parcel is collected from. Saved on the
+  existing `shipments.return_pickup` flag (no migration), history "Reverse shipment booked …", audit `returnPickup`.
+- `GET /api/v1/shipments` (and the reports on it) filter `returnPickup=true|false`.
+
+---
+
 ## 2026-12-04 — Public tracking shows sender, receiver and current location
 
 - `GET /api/v1/track/{number}` now returns `parties`: sender and receiver name, address and phone, and the current location

@@ -69,7 +69,7 @@ public class ShipmentMapper {
                 r.additionalCharges() == null ? null : r.additionalCharges().stream()
                         .map(a -> new com.courier.modules.charge.application.BookingChargeService.Picked(a.code(), a.amount()))
                         .toList(),
-                r.ucode());
+                r.ucode(), Boolean.TRUE.equals(r.returnPickup()));
     }
 
     public UpdateShipmentCommand toCommand(UpdateShipmentRequest r) {
@@ -116,7 +116,7 @@ public class ShipmentMapper {
                 safe.currentLocationId(), safe.nextLocationId(),
                 safe.manifestId(), safe.bookingDateFrom(), safe.bookingDateTo(),
                 safe.deliveredDateFrom(), safe.deliveredDateTo(), safe.paymentModeId(), safe.search(),
-                safe.toCity(), safe.unassignedDeliveryBranch(), safe.flowType());
+                safe.toCity(), safe.unassignedDeliveryBranch(), safe.flowType(), safe.returnPickup());
     }
 
     public ShipmentService.AddDocumentCommand toCommand(AddShipmentDocumentRequest r) {
