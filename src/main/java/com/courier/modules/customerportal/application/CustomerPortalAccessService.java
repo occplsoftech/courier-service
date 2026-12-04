@@ -58,6 +58,19 @@ public class CustomerPortalAccessService {
         return accounts.disable(CompanyContext.requireCompanyId(), customerId);
     }
 
+    /**
+     * Gives back access that was switched off: same login, same password. The login takes the customer's current
+     * email on the way, so it signs in with the email on record.
+     */
+    @Transactional
+    @PreAuthorize(COMPANY_ADMIN)
+    public CustomerPortalAccount enable(UUID customerId) {
+        UUID companyId = CompanyContext.requireCompanyId();
+        Customer customer = requireBusinessCustomer(companyId, customerId);
+        accounts.changeEmail(companyId, customerId, customer.getEmail());
+        return accounts.enable(companyId, customerId);
+    }
+
     private Customer requireBusinessCustomer(UUID companyId, UUID customerId) {
         return customers.findActiveBusinessCustomer(companyId, customerId)
                 .orElseThrow(() -> new BusinessRuleException(
