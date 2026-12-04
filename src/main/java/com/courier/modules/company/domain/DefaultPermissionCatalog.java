@@ -194,6 +194,8 @@ public final class DefaultPermissionCatalog {
         // Insight and platform.
         MATRIX.put(PermissionModule.REPORT, EnumSet.of(READ, SEARCH, EXPORT, DOWNLOAD, PRINT));
         MATRIX.put(PermissionModule.DASHBOARD, EnumSet.of(READ, EXPORT));
+        // "Join with us" applications from the public website: read them, move them through review and add notes.
+        MATRIX.put(PermissionModule.PARTNER_APPLICATION, EnumSet.of(READ, UPDATE));
         MATRIX.put(PermissionModule.SETTINGS, EnumSet.of(READ, UPDATE));
         MATRIX.put(PermissionModule.NOTIFICATION, CRUD);
         // The audit trail is append-only by design; it is read and exported, nothing more.
