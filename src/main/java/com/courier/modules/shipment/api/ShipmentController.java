@@ -143,6 +143,24 @@ public class ShipmentController {
         return ApiResponse.success(mapper.toResponse(shipmentService.getCharges(id)), "Rate/KG updated");
     }
 
+    public record BookingDateChangeRequest(
+            @jakarta.validation.constraints.NotEmpty @jakarta.validation.constraints.Size(max = 500) java.util.List<UUID> shipmentIds,
+            @jakarta.validation.constraints.NotNull java.time.LocalDate bookingDate) {
+    }
+
+    @PostMapping("/booking-date")
+    @Operation(summary = "Change the booking date of selected shipments",
+            description = "Needs SHIPMENT_UPDATE. Same rights as an edit: BOOKED shipments, or any status short of "
+                    + "cancelled for a company admin. Only the booking and expected delivery dates change; charges and "
+                    + "wallet stay as booked. Not a future date; at most 500 shipments. Returns each shipment's outcome.")
+    public ApiResponse<java.util.List<ShipmentService.BookingDateChange>> changeBookingDate(
+            @Valid @RequestBody BookingDateChangeRequest request) {
+        java.util.List<ShipmentService.BookingDateChange> results =
+                shipmentService.changeBookingDate(request.shipmentIds(), request.bookingDate());
+        long changed = results.stream().filter(r -> ShipmentService.BookingDateChange.CHANGED.equals(r.outcome())).count();
+        return ApiResponse.success(results, "Booking date changed on %d of %d shipments".formatted(changed, results.size()));
+    }
+
     public record SetForwarderNumberRequest(@jakarta.validation.constraints.Size(max = 60) String forwarderNumber) {
     }
 
@@ -379,6 +397,14 @@ public class ShipmentController {
     public ApiResponse<List<com.courier.modules.shipment.application.ShipmentActivityService.Activity>> getActivity(
             @PathVariable UUID id) {
         return ApiResponse.success(activityService.activity(id));
+    }
+
+    @GetMapping("/{id}/changes")
+    @Operation(summary = "A shipment's change history",
+            description = "Newest first: every field an edit changed (single edit, edit in table, bulk booking date), with the "
+                    + "old and new value, who changed it and when. Rows of one save share a changeSet. Staff only.")
+    public ApiResponse<List<com.courier.modules.shipment.application.ShipmentChangeLog.Change>> getChanges(@PathVariable UUID id) {
+        return ApiResponse.success(activityService.changes(id));
     }
 
     @GetMapping("/{id}/documents")
