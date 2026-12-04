@@ -271,6 +271,20 @@ public interface WalletService {
     WalletTransaction creditForDrsCharge(DrsChargeCreditCommand command);
 
     /**
+     * Credits the branch wallet with an approved cash handover or expense ({@code BST}, referencing the handover id).
+     * Once per handover: a second call returns the credit already posted. The caller ({@code CashHandoverService})
+     * has already checked who may approve.
+     */
+    WalletTransaction creditForCashHandover(com.courier.modules.finance.application.command.CashHandoverCreditCommand command);
+
+    /**
+     * Debits back what {@link #creditForCashHandover} credited for a handover that is now voided. Returns
+     * {@code null} when nothing is left to undo (a handover approved before the credit existed, or already undone).
+     * May take the balance below zero: the money was credited, so it must come back whatever the wallet holds now.
+     */
+    WalletTransaction reverseCashHandoverCredit(UUID handoverId, String remarks);
+
+    /**
      * Credits the delivery branch's wallet with weight-based delivery commission on a
      * delivered shipment ({@code DWC}, referencing the shipment number) — {@code amount =
      * branch's own deliveryCommissionRatePerKg * max(shipment's chargeable weight,

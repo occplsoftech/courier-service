@@ -71,13 +71,14 @@ class CashHandoverServiceImplTest {
     @Mock private AuditService auditService;
     @Mock private FileStoragePort fileStorage;
     @Mock private ApplicationEventPublisher events;
+    @Mock private WalletService wallets;
 
     private CashHandoverServiceImpl service;
 
     @BeforeEach
     void setUp() {
         service = new CashHandoverServiceImpl(repository, new FinanceBranchScope(branchDirectory), auditService,
-                fileStorage, events, CLOCK);
+                fileStorage, events, wallets, CLOCK);
         CompanyContext.setCompanyId(COMPANY);
         for (UUID u : List.of(MANAGER, ACCOUNTS, RAVI)) {
             when(branchDirectory.branchOfUser(u, COMPANY)).thenReturn(Optional.of(BRANCH));
@@ -250,6 +251,13 @@ class CashHandoverServiceImplTest {
         assertThat(sent.getValue().userId()).as("the approval goes back to whoever handed over").isEqualTo(RAVI);
         assertThat(sent.getValue().actor()).isEqualTo(MANAGER);
         assertThat(sent.getValue().note()).isEqualTo("counted");
+        ArgumentCaptor<com.courier.modules.finance.application.command.CashHandoverCreditCommand> credit =
+                ArgumentCaptor.forClass(com.courier.modules.finance.application.command.CashHandoverCreditCommand.class);
+        verify(wallets).creditForCashHandover(credit.capture());
+        assertThat(credit.getValue().branchId()).isEqualTo(BRANCH);
+        assertThat(credit.getValue().amount()).isEqualByComparingTo("500");
+        assertThat(credit.getValue().handoverId()).isEqualTo(h.getId());
+        assertThat(credit.getValue().remarks()).startsWith("Cash handover (cash) from");
         assertThatThrownBy(() -> service.reject(h.getId(), "late")).isInstanceOf(BusinessRuleException.class)
                 .hasMessageContaining("already been approved");
     }
@@ -268,6 +276,7 @@ class CashHandoverServiceImplTest {
         verify(events).publishEvent(sent.capture());
         assertThat(sent.getValue().status()).isEqualTo(CashHandoverStatus.REJECTED);
         assertThat(sent.getValue().note()).isEqualTo("Slip unreadable");
+        verifyNoInteractions(wallets);
     }
 
     @Test
@@ -309,6 +318,8 @@ class CashHandoverServiceImplTest {
         assertThat(voided.getStatus()).isEqualTo(CashHandoverStatus.VOIDED);
         assertThat(voided.getVoidedBy()).isEqualTo(MANAGER);
         assertThat(voided.getVoidReason()).isEqualTo("Counted twice");
+        verify(wallets).reverseCashHandoverCredit(eq(h.getId()),
+                org.mockito.ArgumentMatchers.endsWith("voided: Counted twice"));
         verify(auditService).record(eq(AuditAction.CASH_HANDOVER_VOIDED), any(), any(), any());
     }
 
