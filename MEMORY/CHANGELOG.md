@@ -8,6 +8,15 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-04 — Cash handover proof images open again
+
+### Fixed
+- Cash handover / expense proof images did not open: the bucket is private and the responses carried the stored
+  address, which answers "Access Denied". `CashHandoverController` now returns a signed link (1 hour, via `SignedLinks`),
+  like top-up proofs and POD photos. The stored address is unchanged.
+
+---
+
 ## 2026-12-03 — Company admin edits a shipment and adds / removes its POD at any status
 
 - `PUT /api/v1/shipments/{id}`: the company admin may edit at any status but `CANCELLED` (others still only while `BOOKED`).
