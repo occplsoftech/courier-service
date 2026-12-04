@@ -124,6 +124,15 @@ public class ShipmentActivityService {
 
     private final ShipmentService shipmentService;
     private final ObjectMapper objectMapper;
+    private final ShipmentChangeLog changeLog;
+
+    /** Every field an edit changed, newest first: old → new, who and when (V220). Staff only, scoped like {@link #activity}. */
+    @PreAuthorize(STAFF)
+    public List<ShipmentChangeLog.Change> changes(UUID shipmentId) {
+        Shipment shipment = shipmentService.getById(shipmentId);
+        UUID companyId = CompanyContext.getCompanyId().orElseThrow(() -> new BusinessRuleException("No company is bound to this request."));
+        return changeLog.list(companyId, shipment.getId());
+    }
 
     @PersistenceContext
     private EntityManager em;
