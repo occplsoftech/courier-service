@@ -151,6 +151,76 @@ class PickupServiceImplTest {
                 .isInstanceOf(BusinessRuleException.class).hasMessageContaining("inactive");
     }
 
+    // ---- self drop (V222) --------------------------------------------------------------------------------------------
+
+    @Test
+    @DisplayName("self drop: an assigned pickup is received at the branch, Picked up without a partner; booking it pays no partner")
+    void selfDropSkipsThePartner() {
+        PickupRequest p = created(PDP);
+        assertThat(p.getStatus()).isEqualTo(PickupStatus.ASSIGNED);
+
+        service.selfDrop(p.getId(), null, null);
+
+        assertThat(p.getStatus()).isEqualTo(PickupStatus.PICKED_UP);
+        assertThat(p.isSelfDrop()).isTrue();
+        assertThat(p.getPdpBranchId()).isNull();
+        assertThat(p.getActualParcels()).isEqualTo(2);             // the expected parcels and weight by default
+        assertThat(p.getActualWeightKg()).isEqualByComparingTo("12");
+        assertThat(p.getPickedUpAt()).isNotNull();
+
+        service.linkShipment(p.getId(), UUID.randomUUID(), "PUN-000001");
+        assertThat(p.getStatus()).isEqualTo(PickupStatus.BOOKED);
+        org.mockito.Mockito.verify(earningService, org.mockito.Mockito.never()).recordPickup(any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("self drop of a pickup whose shipment the portal issued: Booked at once, customer told it was collected")
+    void selfDropOfAPortalShipmentIsBooked() {
+        PickupRequest p = created(null);
+        UUID shipment = UUID.randomUUID();
+        p.setShipmentId(shipment);
+        p.setShipmentNo("VIWA0001");
+
+        service.selfDrop(p.getId(), 3, new BigDecimal("4.5"));
+
+        assertThat(p.getStatus()).isEqualTo(PickupStatus.BOOKED);
+        assertThat(p.getActualParcels()).isEqualTo(3);
+        org.mockito.Mockito.verify(eventPublisher).publishEvent(any(com.courier.modules.shipment.application.event.ShipmentEvent.PickedUp.class));
+        org.mockito.Mockito.verify(earningService, org.mockito.Mockito.never()).recordPickup(any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("self drop is refused once a partner is out for the pickup, and for another branch's pickup")
+    void selfDropRefusals() {
+        PickupRequest out = created(PDP);
+        as(PDP_USER, Roles.BRANCH_MANAGER);
+        service.accept(out.getId());
+        service.start(out.getId());
+        as(ADMIN, Roles.COMPANY_ADMIN);
+        assertThatThrownBy(() -> service.selfDrop(out.getId(), null, null))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("cannot be marked as a self drop");
+
+        UUID myBranch = UUID.randomUUID();
+        UUID staff = UUID.randomUUID();
+        User u = mock(User.class);
+        when(u.getBranchId()).thenReturn(myBranch);
+        when(userService.getById(staff)).thenReturn(u);
+        when(branchService.getById(myBranch)).thenReturn(partner(myBranch, BranchType.BRANCH, true));
+        PickupRequest others = created(null);
+        others.setBookingBranchId(UUID.randomUUID());
+        as(staff, Roles.BRANCH_MANAGER);
+        assertThatThrownBy(() -> service.selfDrop(others.getId(), null, null))
+                .isInstanceOf(com.courier.shared.exception.ForbiddenException.class);
+
+        // a pickup with no branch yet becomes the branch it was dropped at
+        as(ADMIN, Roles.COMPANY_ADMIN);
+        PickupRequest unowned = created(null);
+        as(staff, Roles.BRANCH_MANAGER);
+        service.selfDrop(unowned.getId(), 1, BigDecimal.ONE);
+        assertThat(unowned.getBookingBranchId()).isEqualTo(myBranch);
+        assertThat(unowned.getStatus()).isEqualTo(PickupStatus.PICKED_UP);
+    }
+
     @Test
     @DisplayName("full happy path: assign, accept, start, complete, link shipment")
     void happyPath() {

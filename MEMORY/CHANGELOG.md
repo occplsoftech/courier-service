@@ -8,6 +8,15 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-04 — Pickup self drop at the branch (V222)
+
+- `PATCH /api/v1/pickups/{id}/self-drop` {actualParcels?, actualWeightKg?}: the customer brought the parcel to the branch, so no
+  Pickup-Delivery Partner (delivery boy) is assigned. From Requested, Assigned or Accepted straight to Picked up
+  (`PickupRequest.receiveAtBranch`: any assignment is dropped), or on to Booked when the portal already issued the shipment
+  (customer told it was collected). Parcels and weight default to what was expected.
+- Branch staff of the pickup's branch or the company admin; a pickup with no branch yet becomes the dropping branch's.
+- `pickup_requests.self_drop`; `PickupResponse.selfDrop`. No partner earning, now or when the shipment is linked.
+
 ## 2026-12-04 — Public tracking shows sender, receiver and current location
 
 - `GET /api/v1/track/{number}` now returns `parties`: sender and receiver name, address and phone, and the current location
