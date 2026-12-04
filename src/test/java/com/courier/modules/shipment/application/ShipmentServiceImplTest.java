@@ -226,6 +226,47 @@ class ShipmentServiceImplTest {
     }
 
     @Test
+    @DisplayName("portal booking: the item is named with the Package Description and counts every package; blank means Package")
+    void portalItemCarriesThePackageDescription() {
+        UUID branch = UUID.randomUUID();
+        when(branchLookup.findBranch(branch, COMPANY)).thenReturn(java.util.Optional.of(
+                new com.courier.modules.shipment.domain.BranchLookupPort.BranchRef(branch, "PUN", "Pune", true)));
+        // the branch's counter settings: company service charge 10%, branch 20% of the remaining freight
+        when(branchLookup.findCommissionRates(branch, COMPANY)).thenReturn(java.util.Optional.of(
+                new com.courier.modules.shipment.domain.BranchLookupPort.CommissionRates(BigDecimal.TEN, new BigDecimal("20"), new BigDecimal("30"))));
+        PaymentMode paid = paymentMode(true);
+        paid.setCompanyId(COMPANY);
+        PaymentMode toPay = paymentMode(false);
+        toPay.setCompanyId(COMPANY);
+        when(paymentModeRepository.findAll()).thenReturn(List.of(paid, toPay));
+        ServiceType surface = serviceType(2);
+        surface.setCompanyId(COMPANY);
+        when(serviceTypeRepository.findAll()).thenReturn(List.of(surface));
+        PackageType box = packageType(null);
+        box.setCompanyId(COMPANY);
+        when(packageTypeRepository.findAll()).thenReturn(List.of(box));
+
+        java.util.function.BiFunction<String, Integer, com.courier.modules.shipment.application.command.PortalShipmentCommand> cmd = (desc, pkgs) ->
+                new com.courier.modules.shipment.application.command.PortalShipmentCommand(branch, UUID.randomUUID(), "ref-1",
+                "411016", "411004", "Acme", "12 MG Road", "9800000001", "Ravi", "5 Park St", "9800000002", "Pune", "Pune",
+                "PAID", "OCCPL_STD", desc, new BigDecimal("2000"), pkgs, new BigDecimal("6"), new BigDecimal("6"),
+                BigDecimal.TEN, BigDecimal.TEN, BigDecimal.TEN, new BigDecimal("150"), BigDecimal.ZERO, new BigDecimal("10"),
+                BigDecimal.ZERO, BigDecimal.ZERO, new BigDecimal("28.80"), BigDecimal.ZERO, new BigDecimal("189"), null);
+        org.mockito.ArgumentCaptor<com.courier.modules.shipment.domain.ShipmentItem> item =
+                org.mockito.ArgumentCaptor.forClass(com.courier.modules.shipment.domain.ShipmentItem.class);
+
+        service.createFromPortalBooking(cmd.apply(" Cricket balls ", 3));
+        service.createFromPortalBooking(cmd.apply(" ", 1));
+
+        verify(itemRepository, org.mockito.Mockito.times(2)).save(item.capture());
+        assertThat(item.getAllValues().get(0).getItemName()).isEqualTo("Cricket balls");
+        assertThat(item.getAllValues().get(0).getQuantity()).isEqualTo(3);
+        assertThat(item.getAllValues().get(0).getWeight()).isEqualByComparingTo("6");   // the whole parcel's weight
+        assertThat(item.getAllValues().get(0).getDeclaredValue()).isEqualByComparingTo("2000");
+        assertThat(item.getAllValues().get(1).getItemName()).isEqualTo("Package");
+    }
+
+    @Test
     @DisplayName("portal booking with the customer's own shipment number: issued with it; a number in use is refused")
     void portalBookingWithOwnShipmentNumber() {
         UUID branch = UUID.randomUUID();
@@ -2946,6 +2987,14 @@ class ShipmentServiceImplTest {
                 BigDecimal.ZERO, BigDecimal.ZERO, new BigDecimal("28.80"), BigDecimal.ZERO, new BigDecimal("189"), null, false, " DLC-778899 ");
 
         Shipment saved = service.createFromPortalBooking(command);
+
+        // the item row reads like a staff booking's: the Package Description as its name
+        org.mockito.ArgumentCaptor<com.courier.modules.shipment.domain.ShipmentItem> item =
+                org.mockito.ArgumentCaptor.forClass(com.courier.modules.shipment.domain.ShipmentItem.class);
+        verify(itemRepository).save(item.capture());
+        assertThat(item.getValue().getItemName()).isEqualTo("Garments");
+        assertThat(item.getValue().getQuantity()).isEqualTo(1);
+        assertThat(item.getValue().getWeight()).isEqualByComparingTo("3");
 
         assertThat(saved.getTrackingNumber()).isNotBlank();
         assertThat(saved.getUcode()).isEqualTo("DLC-778899"); // the U Code from the customer's bulk sheet

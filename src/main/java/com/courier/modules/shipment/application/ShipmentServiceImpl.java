@@ -661,7 +661,13 @@ public class ShipmentServiceImpl implements ShipmentService {
                         .thenComparing(p -> p.getCode() == null ? "" : p.getCode()))
                 .orElseThrow(() -> new BusinessRuleException("No active package type is set up."));
 
-        List<ShipmentItem> items = buildItems(List.of(), c.actualWeight(), c.length(), c.breadth(), c.height());
+        // One item row as a staff booking makes it: the customer's Package Description (the bulk sheet's column, or the booking's
+        // contents) as its name, every package as its quantity, the parcel's total weight and per-package size.
+        String description = c.contents() == null || c.contents().isBlank() ? "Package" : c.contents().trim();
+        List<ShipmentItem> items = buildItems(List.of(new ShipmentItemCommand(
+                        description.length() > 150 ? description.substring(0, 150) : description, Math.max(1, c.numberOfPackages()),
+                        c.actualWeight(), c.length(), c.breadth(), c.height(), c.declaredValue(), false, false)),
+                c.actualWeight(), c.length(), c.breadth(), c.height());
         WeightSummary weight = summariseWeight(items, serviceType.getVolumetricDivisor());
         LocalDate bookingDate = LocalDate.now();
 
