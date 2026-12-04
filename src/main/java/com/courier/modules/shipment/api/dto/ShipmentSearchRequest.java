@@ -41,8 +41,22 @@ public record ShipmentSearchRequest(
                 + "with no delivery branch resolved yet")
         Boolean unassignedDeliveryBranch,
         @Schema(description = "Only shipments of this flow (STANDARD or MSRTC); omit for both")
-        FlowType flowType
+        FlowType flowType,
+        @Schema(description = "true: only reverse bookings (return pickups: collected from the sender, delivered to the "
+                + "business customer); false: only forward ones; omit for both")
+        Boolean returnPickup
 ) {
+    /** Without the return-pickup filter. */
+    public ShipmentSearchRequest(Set<ShipmentStatus> status, UUID bookingBranchId, UUID deliveryBranchId,
+                                 UUID currentLocationId, UUID nextLocationId, UUID manifestId,
+                                 LocalDate bookingDateFrom, LocalDate bookingDateTo, LocalDate deliveredDateFrom,
+                                 LocalDate deliveredDateTo, UUID paymentModeId, String search, String toCity,
+                                 Boolean unassignedDeliveryBranch, FlowType flowType) {
+        this(status, bookingBranchId, deliveryBranchId, currentLocationId, nextLocationId, manifestId,
+                bookingDateFrom, bookingDateTo, deliveredDateFrom, deliveredDateTo, paymentModeId, search, toCity,
+                unassignedDeliveryBranch, flowType, null);
+    }
+
     public static ShipmentSearchRequest empty() {
         return new ShipmentSearchRequest(null, null, null, null, null, null, null, null, null, null, null, null,
                 null, null, null);

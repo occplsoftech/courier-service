@@ -159,7 +159,10 @@ public record CreateShipmentRequest(
                 + "Omit on a screen without them: COD then comes from the Charges Master.")
         @jakarta.validation.Valid java.util.List<AdditionalCharge> additionalCharges,
         @Schema(description = "U Code: optional, printed on the Delivery Challan DLC 2")
-        @Size(max = 50) String ucode
+        @Size(max = 50) String ucode,
+        @Schema(description = "Reverse booking (return pickup): the business customer (businessCustomerId, required) is the "
+                + "receiver and is billed; the sender is whoever the parcel is collected from. Omit or false for a forward booking.")
+        Boolean returnPickup
 ) {
     /** One ticked Charges Master charge. */
     public record AdditionalCharge(

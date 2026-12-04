@@ -3195,6 +3195,74 @@ class ShipmentServiceImplTest {
         assertThat(service.create(command()).getUcode()).isNull();
     }
 
+    @Test
+    @DisplayName("a reverse booking is saved as a return pickup; it needs the business customer")
+    void reverseBooking() {
+        when(companySettingsService.get()).thenReturn(
+                com.courier.modules.company.domain.CompanySettings.builder()
+                        .defaultChargeableWeightKg(BigDecimal.ZERO).build());
+        assertThatThrownBy(() -> service.create(reverse(command(), null)))
+                .isInstanceOf(BusinessRuleException.class)
+                .hasMessageContaining("business customer");
+
+        Shipment s = service.create(reverse(command(), UUID.randomUUID()));
+        assertThat(s.isReturnPickup()).isTrue();
+        assertThat(service.create(command()).isReturnPickup()).isFalse();
+    }
+
+    private static CreateShipmentCommand reverse(CreateShipmentCommand c, UUID customerId) {
+        return new CreateShipmentCommand(
+                c.bookingBranchId(),
+                c.manualShipmentNumber(),
+                c.pickupPincode(),
+                c.deliveryPincode(),
+                c.senderName(),
+                c.senderAddress(),
+                c.senderContact(),
+                c.receiverName(),
+                c.receiverAddress(),
+                c.receiverContact(),
+                c.serviceTypeId(),
+                c.packageTypeId(),
+                c.paymentModeId(),
+                c.shipmentType(),
+                c.bookingDate(),
+                c.declaredValue(),
+                c.numberOfPackages(),
+                c.remarks(),
+                c.otherCharges(),
+                c.odaCharge(),
+                c.freightFactorOverride(),
+                c.items(),
+                c.actualWeight(),
+                c.length(),
+                c.width(),
+                c.height(),
+                c.crossing(),
+                c.crossingBranchIds(),
+                c.crossingCharge(),
+                c.invoiceValue(),
+                c.ewayBill(),
+                c.destinationAreaId(),
+                c.ratePerKgOverride(),
+                c.appointmentDelivery(),
+                c.appointmentDate(),
+                c.appointmentTimeSlot(),
+                c.appointmentDeliveryCharge(),
+                c.insuranceApplicable(),
+                c.deliveryType(),
+                c.doorDeliveryCharge(),
+                c.flowType(),
+                c.deliveryBranchId(),
+                customerId,
+                c.codAmount(),
+                c.finalAmount(),
+                c.finalAmountReason(),
+                c.additionalCharges(),
+                c.ucode(),
+                true);
+    }
+
     static com.courier.modules.charge.domain.CustomerBookingSettingRepository bookingSettingsMock() {
         return org.mockito.Mockito.mock(com.courier.modules.charge.domain.CustomerBookingSettingRepository.class);
     }

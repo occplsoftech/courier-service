@@ -39,6 +39,7 @@ import java.util.UUID;
  *                         resolved yet — Load Sheet's own eligibility filter, paired with
  *                         {@code toCity}
  * @param flowType         only shipments of this flow; null means both
+ * @param returnPickup     true: only reverse (return pickup) bookings; false: only forward ones; null: both
  */
 public record ShipmentCriteria(
         Set<ShipmentStatus> statuses,
@@ -55,8 +56,20 @@ public record ShipmentCriteria(
         String search,
         String toCity,
         Boolean unassignedDeliveryBranch,
-        FlowType flowType
+        FlowType flowType,
+        Boolean returnPickup
 ) {
+    /** Without the return-pickup filter. */
+    public ShipmentCriteria(Set<ShipmentStatus> statuses, UUID bookingBranchId, UUID deliveryBranchId,
+                            UUID currentLocationId, UUID nextLocationId, UUID manifestId,
+                            LocalDate bookingDateFrom, LocalDate bookingDateTo, LocalDate deliveredDateFrom,
+                            LocalDate deliveredDateTo, UUID paymentModeId, String search, String toCity,
+                            Boolean unassignedDeliveryBranch, FlowType flowType) {
+        this(statuses, bookingBranchId, deliveryBranchId, currentLocationId, nextLocationId, manifestId,
+                bookingDateFrom, bookingDateTo, deliveredDateFrom, deliveredDateTo, paymentModeId, search,
+                toCity, unassignedDeliveryBranch, flowType, null);
+    }
+
     /** The original shape, before MSRTC: no flow filter. */
     public ShipmentCriteria(Set<ShipmentStatus> statuses, UUID bookingBranchId, UUID deliveryBranchId,
                             UUID currentLocationId, UUID nextLocationId, UUID manifestId,

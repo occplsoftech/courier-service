@@ -8,6 +8,16 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-04 — Reverse shipment booking (return pickup to a credit client)
+
+### Added
+- `POST /api/v1/shipments` takes `returnPickup: true` for a reverse booking: the business customer (`businessCustomerId`,
+  now required with it) is the receiver and is billed; the sender is whoever the parcel is collected from. Saved on the
+  existing `shipments.return_pickup` flag (no migration), history "Reverse shipment booked …", audit `returnPickup`.
+- `GET /api/v1/shipments` (and the reports on it) filter `returnPickup=true|false`.
+
+---
+
 ## 2026-12-03 — Bulk booking sheet: Shipment No column
 
 - The portal bulk booking template has an optional **Shipment No** column. When filled, that number is the shipment's number
