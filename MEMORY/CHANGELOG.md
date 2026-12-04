@@ -8,6 +8,17 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-04 — An approved cash handover or expense credits the branch wallet
+
+### Added
+- Approving a cash handover **or an expense** credits that branch's wallet with its amount (`BST` Branch Settlement,
+  reference `CASH_HANDOVER` + the handover id, remark "Cash handover (bank deposit) from Ravi approved"). Once per
+  handover. New `ReferenceType.CASH_HANDOVER`; `WalletService.creditForCashHandover` / `reverseCashHandoverCredit`.
+- Voiding an approved one debits the credit back (may go below zero, like TPY/RTO). A handover approved before this
+  release has no credit, so voiding it moves no money.
+
+---
+
 ## 2026-12-03 — Company admin edits a shipment and adds / removes its POD at any status
 
 - `PUT /api/v1/shipments/{id}`: the company admin may edit at any status but `CANCELLED` (others still only while `BOOKED`).

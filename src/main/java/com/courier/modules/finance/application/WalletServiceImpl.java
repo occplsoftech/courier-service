@@ -1019,6 +1019,73 @@ public class WalletServiceImpl implements WalletService {
         return entry;
     }
 
+    // --------------------------------------------------- cash handover credit / void
+
+    @Override
+    @Transactional
+    @PreAuthorize(AUTHENTICATED)
+    public WalletTransaction creditForCashHandover(UUID branchId, BigDecimal amount, UUID handoverId, String remarks) {
+        UUID companyId = requireCompany();
+        requireBranchExists(branchId, companyId);
+        BigDecimal validated = requirePositiveAmount(amount);
+        List<WalletTransaction> ledger = transactionRepository.findSettledByReferenceWithinCompany(
+                ReferenceType.CASH_HANDOVER, handoverId.toString(), companyId);
+        if (net(ledger).signum() > 0) {
+            return ledger.stream().filter(t -> t.getTransactionType().isCredit()).reduce((a, b) -> b).orElseThrow();
+        }
+
+        Wallet wallet = lockOrThrow(branchId, companyId);
+        requireOperational(wallet);
+        WalletTransaction entry = post(wallet, companyId, TransactionType.CR, SubTransactionType.BST, validated,
+                ReferenceType.CASH_HANDOVER, handoverId.toString(), remarks, null, null);
+
+        log.info("Wallet {} credited {} {} for cash handover {} by {}", wallet.getWalletNumber(),
+                wallet.getCurrency(), validated.toPlainString(), handoverId, currentActor());
+        auditService.record(AuditAction.WALLET_CREDITED, ENTITY, wallet.getId(), ledgerDetails(wallet, entry));
+        eventPublisher.publishEvent(new WalletEvent.WalletCredited(
+                wallet.getId(), companyId, branchId, entry.getId(), SubTransactionType.BST, validated,
+                entry.getBalanceAfter(), Instant.now()));
+        return entry;
+    }
+
+    @Override
+    @Transactional
+    @PreAuthorize(AUTHENTICATED)
+    public WalletTransaction reverseCashHandoverCredit(UUID handoverId, String remarks) {
+        UUID companyId = requireCompany();
+        List<WalletTransaction> ledger = transactionRepository.findSettledByReferenceWithinCompany(
+                ReferenceType.CASH_HANDOVER, handoverId.toString(), companyId);
+        BigDecimal open = net(ledger);
+        if (open.signum() <= 0) {
+            return null;
+        }
+        UUID walletId = ledger.stream().filter(t -> t.getTransactionType().isCredit()).reduce((a, b) -> b)
+                .orElseThrow().getWalletId();
+        Wallet source = walletRepository.findByIdWithinCompany(walletId, companyId)
+                .orElseThrow(() -> new ResourceNotFoundException(ENTITY, walletId));
+        Wallet wallet = lockOwned(Owner.of(source), companyId);
+        requireOperational(wallet);
+        WalletTransaction entry = post(wallet, companyId, TransactionType.DR, SubTransactionType.BST, open,
+                ReferenceType.CASH_HANDOVER, handoverId.toString(), remarks, null, null);
+
+        log.info("Wallet {} debited {} {} undoing voided cash handover {} by {}", wallet.getWalletNumber(),
+                wallet.getCurrency(), open.toPlainString(), handoverId, currentActor());
+        auditService.record(AuditAction.WALLET_DEBITED, ENTITY, wallet.getId(), ledgerDetails(wallet, entry));
+        eventPublisher.publishEvent(new WalletEvent.WalletDebited(
+                wallet.getId(), companyId, wallet.getBranchId(), entry.getId(), SubTransactionType.BST, open,
+                entry.getBalanceAfter(), Instant.now()));
+        return entry;
+    }
+
+    /** Credits minus debits on one reference's ledger. */
+    private static BigDecimal net(List<WalletTransaction> ledger) {
+        BigDecimal net = BigDecimal.ZERO;
+        for (WalletTransaction t : ledger) {
+            net = t.getTransactionType().isCredit() ? net.add(t.getAmount()) : net.subtract(t.getAmount());
+        }
+        return net;
+    }
+
     // --------------------------------------------------- delivery weight commission credit
 
     @Override
@@ -1246,7 +1313,9 @@ public class WalletServiceImpl implements WalletService {
         // see Wallet.applyDebitAllowingOverdraft's own doc. Every other debit type still
         // enforces no-overdraft.
         BigDecimal after = type.isCredit() ? wallet.applyCredit(amount)
-                : reason == SubTransactionType.TPY || reason == SubTransactionType.RTO ? wallet.applyDebitAllowingOverdraft(amount)
+                : reason == SubTransactionType.TPY || reason == SubTransactionType.RTO
+                        // Undoing a voided handover's credit: the money was credited, so it comes back regardless.
+                        || referenceType == ReferenceType.CASH_HANDOVER ? wallet.applyDebitAllowingOverdraft(amount)
                 : wallet.applyDebit(amount);
 
         WalletTransaction entry = WalletTransaction.builder()

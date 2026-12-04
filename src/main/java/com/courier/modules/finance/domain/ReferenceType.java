@@ -26,5 +26,8 @@ public enum ReferenceType {
     SYSTEM,
 
     /** A company admin's manual credit or debit. */
-    MANUAL
+    MANUAL,
+
+    /** An approved cash handover or expense (its id): the branch wallet credit, and the debit that undoes it on void. */
+    CASH_HANDOVER
 }
