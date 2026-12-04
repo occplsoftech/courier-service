@@ -184,6 +184,26 @@ class PublicTrackingPodTest {
         assertThat(service.verifyAndGetDetail("AWB1", "3210").pod()).isNull();
     }
 
+    @Test
+    @DisplayName("public tracking shows sender and receiver name, address and phone with no phone check")
+    void publicTrackShowsParties() {
+        when(shipment.getSenderName()).thenReturn("Pioneer Surgicals");
+        when(shipment.getSenderAddress()).thenReturn("Shaniwar Peth, Pune");
+        when(shipment.getSenderContact()).thenReturn("9000000001");
+        when(shipment.getReceiverName()).thenReturn("Udhir Kadam");
+        when(shipment.getReceiverAddress()).thenReturn("Deccan Gymkhana, Pune");
+
+        var who = service.track("AWB1").parties();
+
+        assertThat(who).isNotNull();
+        assertThat(who.senderName()).isEqualTo("Pioneer Surgicals");
+        assertThat(who.senderAddress()).isEqualTo("Shaniwar Peth, Pune");
+        assertThat(who.senderContact()).isEqualTo("9000000001");
+        assertThat(who.receiverName()).isEqualTo("Udhir Kadam");
+        assertThat(who.receiverAddress()).isEqualTo("Deccan Gymkhana, Pune");
+        assertThat(who.receiverContact()).isEqualTo("9876543210");
+    }
+
     private static ShipmentAsset asset(String kind, String url, Instant capturedAt) {
         ShipmentAsset a = mock(ShipmentAsset.class);
         when(a.getAssetType()).thenReturn(ShipmentAssetType.POD);

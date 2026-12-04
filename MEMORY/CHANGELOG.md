@@ -8,6 +8,12 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-04 — Public tracking shows sender, receiver and current location
+
+- `GET /api/v1/track/{number}` now returns `parties`: sender and receiver name, address and phone, and the current location
+  (branch, city) — the same fields `POST /track/{number}/verify` gives, now with no phone check. Null for an outside courier's
+  booking. `/verify` and `/tickets` are unchanged.
+
 ## 2026-12-03 — Company admin edits a shipment and adds / removes its POD at any status
 
 - `PUT /api/v1/shipments/{id}`: the company admin may edit at any status but `CANCELLED` (others still only while `BOOKED`).
