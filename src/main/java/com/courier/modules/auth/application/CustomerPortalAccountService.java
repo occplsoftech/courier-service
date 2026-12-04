@@ -69,6 +69,25 @@ public class CustomerPortalAccountService {
     }
 
     /**
+     * Turns a disabled account back on: the customer signs in again with the same email and password. Already
+     * active: nothing changes. A PENDING account (never activated) also becomes ACTIVE, like a new grant.
+     */
+    @Transactional
+    public CustomerPortalAccount enable(UUID companyId, UUID customerId) {
+        User user = userRepository.findByCustomerIdWithinCompany(customerId, companyId)
+                .orElseThrow(() -> new ResourceNotFoundException("Customer portal account", customerId));
+        if (user.getStatus() != UserStatus.ACTIVE) {
+            String previous = user.getStatus().name();
+            user.setStatus(UserStatus.ACTIVE);
+            userRepository.save(user);
+            auditService.record(AuditAction.USER_ACTIVATED, "User", user.getId(), Map.of("customerId", customerId.toString(),
+                    "previousStatus", previous, "reason", "customer portal access enabled again"));
+            log.info("Enabled customer portal user {} of customer {} again", user.getId(), customerId);
+        }
+        return view(user);
+    }
+
+    /**
      * Makes the customer's portal login use {@code email} — the customer's current email — so the customer signs in
      * with it. No account, a blank email or the same email: nothing changes. Refused when another account already
      * signs in with that email. The password and open sessions stay as they are.

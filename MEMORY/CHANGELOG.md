@@ -8,6 +8,15 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-04 — Enable a disabled customer portal account again
+
+### Added
+- `POST /api/v1/customers/{customerId}/portal-access/enable` (COMPANY_ADMIN, active business customers): turns a
+  disabled portal account back on. Same password; the login takes the customer's current email. Already active: no
+  change. Audit `USER_ACTIVATED`. Before this, access disabled by mistake could not be given back (grant answered 409).
+
+---
+
 ## 2026-12-04 — A business customer's portal login follows its email
 
 ### Fixed

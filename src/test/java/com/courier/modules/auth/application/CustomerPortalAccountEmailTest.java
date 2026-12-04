@@ -79,4 +79,27 @@ class CustomerPortalAccountEmailTest {
         assertThat(u.getEmail()).isEqualTo("old@viwa.test");
         verify(users, never()).save(any());
     }
+
+    @Test
+    @DisplayName("a disabled account is enabled again with the same password; an active one is left alone")
+    void enableAgain() {
+        User u = account("priya@priya.test");
+        u.setStatus(UserStatus.DISABLED);
+
+        assertThat(service.enable(company, customer).status()).isEqualTo("ACTIVE");
+        assertThat(u.getStatus()).isEqualTo(UserStatus.ACTIVE);
+        assertThat(u.getPasswordHash()).isEqualTo("x");
+        verify(audit).record(eq(AuditAction.USER_ACTIVATED), eq("User"), any(), any());
+
+        service.enable(company, customer);
+        verify(users, org.mockito.Mockito.times(1)).save(u);
+    }
+
+    @Test
+    @DisplayName("enabling a customer with no portal account is not found")
+    void enableWithoutAccount() {
+        when(users.findByCustomerIdWithinCompany(customer, company)).thenReturn(Optional.empty());
+        assertThatThrownBy(() -> service.enable(company, customer))
+                .isInstanceOf(com.courier.shared.exception.ResourceNotFoundException.class);
+    }
 }
