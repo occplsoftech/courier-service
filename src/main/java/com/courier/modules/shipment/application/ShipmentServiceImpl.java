@@ -869,6 +869,73 @@ public class ShipmentServiceImpl implements ShipmentService {
         return saved;
     }
 
+    @Override
+    @Transactional
+    @PreAuthorize(WRITERS)
+    public List<BookingDateChange> changeBookingDate(List<UUID> shipmentIds, LocalDate bookingDate) {
+        UUID companyId = requireCompany();
+        if (bookingDate == null) {
+            throw new BusinessRuleException("Choose the new booking date.");
+        }
+        if (bookingDate.isAfter(LocalDate.now(java.time.ZoneId.of("Asia/Kolkata")))) {
+            throw new BusinessRuleException("The booking date cannot be in the future.");
+        }
+        List<UUID> ids = shipmentIds == null ? List.of() : shipmentIds.stream().filter(Objects::nonNull).distinct().toList();
+        if (ids.isEmpty()) {
+            throw new BusinessRuleException("Select at least one shipment.");
+        }
+        if (ids.size() > MAX_BULK_DATE_CHANGE) {
+            throw new BusinessRuleException("Change at most %d shipments at a time.".formatted(MAX_BULK_DATE_CHANGE));
+        }
+        boolean admin = SecurityUtils.requireCurrentUser().hasRole(Roles.COMPANY_ADMIN);
+
+        List<BookingDateChange> results = new java.util.ArrayList<>();
+        for (UUID id : ids) {
+            Shipment shipment = shipmentRepository.findByIdWithinCompany(id, companyId).orElse(null);
+            if (shipment == null) {
+                results.add(new BookingDateChange(id, null, BookingDateChange.REFUSED, "Shipment not found."));
+                continue;
+            }
+            String number = shipment.getShipmentNumber();
+            if (shipment.getStatus() == ShipmentStatus.CANCELLED) {
+                results.add(new BookingDateChange(id, number, BookingDateChange.REFUSED, "Cancelled."));
+                continue;
+            }
+            if (!shipment.isEditable() && !admin) {
+                results.add(new BookingDateChange(id, number, BookingDateChange.REFUSED,
+                        "Only a BOOKED shipment can be changed (it is %s).".formatted(shipment.getStatus())));
+                continue;
+            }
+            LocalDate previous = shipment.getBookingDate();
+            if (bookingDate.equals(previous)) {
+                results.add(new BookingDateChange(id, number, BookingDateChange.UNCHANGED, "Already on this date."));
+                continue;
+            }
+            // Before any setter: the delivery-time lookup reads the platform's pincode master (see update()).
+            ServiceType serviceType = serviceTypeService.getById(shipment.getServiceTypeId());
+            LocalDate expectedDelivery = expectedDeliveryDate(bookingDate, serviceType, shipment.getDeliveryPincode(),
+                    shipment.getPackageTypeId());
+            Map<String, String> before = editSnapshot(shipment);
+            shipment.setBookingDate(bookingDate);
+            shipment.setExpectedDeliveryDate(expectedDelivery);
+            Shipment saved = shipmentRepository.save(shipment);
+
+            Map<String, Object> details = new java.util.LinkedHashMap<>();
+            details.put("shipmentNumber", number);
+            details.put("changes", editChanges(before, editSnapshot(saved)));
+            details.put("bulk", "booking date only; charges unchanged");
+            auditService.record(AuditAction.SHIPMENT_UPDATED, ENTITY, saved.getId(), details);
+            results.add(new BookingDateChange(id, number, BookingDateChange.CHANGED,
+                    "%s → %s".formatted(previous, bookingDate)));
+        }
+        log.info("Booking date set to {} on {} of {} shipments in company {} by {}", bookingDate,
+                results.stream().filter(r -> BookingDateChange.CHANGED.equals(r.outcome())).count(), ids.size(),
+                companyId, currentActor());
+        return results;
+    }
+
+    static final int MAX_BULK_DATE_CHANGE = 500;
+
     private static UpdateShipmentCommand pinCharges(UpdateShipmentCommand c, ShipmentCharge stored) {
         return new UpdateShipmentCommand(c.expectedVersion(), c.pickupPincode(), c.deliveryPincode(),
                 c.senderName(), c.senderAddress(), c.senderContact(), c.receiverName(), c.receiverAddress(),

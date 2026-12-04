@@ -1,5 +1,6 @@
 package com.courier.modules.shipment.application;
 
+import java.time.LocalDate;
 import com.courier.modules.ewaybill.application.EwayBillService;
 import com.courier.modules.shipment.application.command.CreateShipmentCommand;
 import com.courier.modules.shipment.application.command.UpdateShipmentCommand;
@@ -133,6 +134,21 @@ public interface ShipmentService {
      * re-pricing an already-debited PREPAID booking.
      */
     Shipment update(UUID id, UpdateShipmentCommand command);
+
+    /** One shipment's outcome of {@link #changeBookingDate}: changed, unchanged (already that date) or refused, and why. */
+    record BookingDateChange(UUID shipmentId, String shipmentNumber, String outcome, String message) {
+        public static final String CHANGED = "CHANGED";
+        public static final String UNCHANGED = "UNCHANGED";
+        public static final String REFUSED = "REFUSED";
+    }
+
+    /**
+     * Moves the booking date of several shipments at once, with the same rights as {@link #update}: anyone with edit
+     * rights while BOOKED, the company admin at any status short of CANCELLED. Only the booking date and the expected
+     * delivery date change; charges, GST and the wallet stay exactly as booked (owner, 2026-12-04). Not a future date.
+     * A shipment that may not change is reported, not fatal: the others still move.
+     */
+    List<BookingDateChange> changeBookingDate(List<UUID> shipmentIds, LocalDate bookingDate);
 
     /**
      * {@code COMPANY_ADMIN} only: sets the Rate/KG of a still-{@code BOOKED} shipment and

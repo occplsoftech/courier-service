@@ -2033,6 +2033,51 @@ class ShipmentServiceImplTest {
     }
 
     @Test
+    @DisplayName("bulk booking date: moves booking + expected delivery only; cancelled refused, same date unchanged; charges and wallet untouched")
+    void bulkBookingDate() {
+        Shipment booked = existingShipment(ShipmentStatus.BOOKED);
+        Shipment delivered = existingShipment(ShipmentStatus.DELIVERED);
+        Shipment cancelled = existingShipment(ShipmentStatus.CANCELLED);
+        Shipment sameDay = existingShipment(ShipmentStatus.BOOKED);
+        LocalDate day = LocalDate.of(2026, 8, 2);
+        sameDay.setBookingDate(day);
+        for (Shipment x : List.of(booked, delivered, cancelled, sameDay)) {
+            when(shipmentRepository.findByIdWithinCompany(x.getId(), COMPANY)).thenReturn(Optional.of(x));
+        }
+        UUID missing = UUID.randomUUID();
+
+        List<ShipmentService.BookingDateChange> out = service.changeBookingDate(
+                List.of(booked.getId(), delivered.getId(), cancelled.getId(), sameDay.getId(), missing), day);
+
+        assertThat(out).extracting(ShipmentService.BookingDateChange::outcome)
+                .containsExactly("CHANGED", "CHANGED", "REFUSED", "UNCHANGED", "REFUSED");
+        assertThat(booked.getBookingDate()).isEqualTo(day);
+        assertThat(booked.getExpectedDeliveryDate()).isEqualTo(day.plusDays(2));
+        assertThat(delivered.getStatus()).isEqualTo(ShipmentStatus.DELIVERED);
+        assertThat(cancelled.getBookingDate()).isEqualTo(LocalDate.of(2026, 7, 30));
+        verify(shipmentRepository, org.mockito.Mockito.times(2)).save(any());
+        verify(chargeRepository, never()).save(any());
+        org.mockito.Mockito.verifyNoInteractions(walletService);
+    }
+
+    @Test
+    @DisplayName("bulk booking date: a branch manager moves only BOOKED ones; a future date is refused")
+    void bulkBookingDateRules() {
+        signedIn(Roles.BRANCH_MANAGER);
+        Shipment manifested = existingShipment(ShipmentStatus.MANIFEST_CREATED);
+        when(shipmentRepository.findByIdWithinCompany(manifested.getId(), COMPANY)).thenReturn(Optional.of(manifested));
+        assertThat(service.changeBookingDate(List.of(manifested.getId()), LocalDate.of(2026, 8, 2)))
+                .singleElement().satisfies(r -> {
+                    assertThat(r.outcome()).isEqualTo("REFUSED");
+                    assertThat(r.message()).contains("BOOKED");
+                });
+        assertThatThrownBy(() -> service.changeBookingDate(List.of(manifested.getId()),
+                LocalDate.now(java.time.ZoneId.of("Asia/Kolkata")).plusDays(1)))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("future");
+        verify(shipmentRepository, never()).save(any());
+    }
+
+    @Test
     @DisplayName("not even the company admin edits a cancelled shipment")
     void adminCannotEditCancelledShipment() {
         Shipment existing = existingShipment(ShipmentStatus.CANCELLED);
