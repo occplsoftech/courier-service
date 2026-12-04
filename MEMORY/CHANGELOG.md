@@ -8,6 +8,16 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-04 — Change the booking date of selected shipments
+
+### Added
+- `POST /api/v1/shipments/booking-date` {shipmentIds (≤500), bookingDate}: moves the booking date and expected delivery
+  date only; charges, GST and wallet stay as booked (owner, 2026-12-04). Same rights as an edit (BOOKED, or any status
+  short of cancelled for a company admin); not a future date. Each shipment reported CHANGED / UNCHANGED / REFUSED.
+  Audited as SHIPMENT_UPDATED with `bulk`.
+
+---
+
 ## 2026-12-04 — An approved cash handover or expense credits the branch wallet
 
 ### Added
