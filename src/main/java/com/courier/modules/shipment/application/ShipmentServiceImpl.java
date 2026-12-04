@@ -596,7 +596,7 @@ public class ShipmentServiceImpl implements ShipmentService {
 
     // ------------------------------------------------------------------- portal booking
 
-    /** The counter behind a business customer's own shipment-number series (V223); optional so older wiring keeps working. */
+    /** The counter behind a business customer's own shipment-number series (V224); optional so older wiring keeps working. */
     private com.courier.modules.shipment.domain.CustomerShipmentSequenceRepository customerShipmentSequences;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)

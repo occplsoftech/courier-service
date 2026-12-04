@@ -8,7 +8,7 @@ import org.springframework.data.repository.query.Param;
 import java.util.UUID;
 
 /**
- * Advances a business customer's own shipment-number counter (V223). {@link #advance} and {@link #nextValue}
+ * Advances a business customer's own shipment-number counter (V224). {@link #advance} and {@link #nextValue}
  * must run back to back on the same connection within the caller's transaction —
  * {@code LAST_INSERT_ID()} is connection-scoped, not row- or session-global, the same
  * MySQL upsert idiom used to hand out a value without a {@code SELECT ... FOR UPDATE}.

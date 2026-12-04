@@ -1,0 +1,108 @@
+package com.courier.modules.partnerapplication.domain;
+
+import com.courier.shared.domain.CompanyOwnedEntity;
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
+import jakarta.persistence.Table;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
+import lombok.Setter;
+import org.hibernate.annotations.Filter;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.annotations.SQLRestriction;
+import org.hibernate.type.SqlTypes;
+
+import java.time.Instant;
+
+/**
+ * One "Join with us" application from the public website. Written once by the applicant (after verifying their
+ * mobile); afterwards only {@link #status} changes, from the admin app, each change recorded in
+ * {@link PartnerApplicationHistory}. Holds no identity documents: those come later through KYC.
+ */
+@Entity
+@Getter
+@Setter
+@NoArgsConstructor
+@Table(name = "partner_applications")
+// Repeated deliberately: Hibernate does not inherit @Filter from a @MappedSuperclass.
+@Filter(name = CompanyOwnedEntity.COMPANY_FILTER, condition = "company_id = :companyId")
+@SQLRestriction("deleted = false")
+public class PartnerApplication extends CompanyOwnedEntity {
+
+    @Column(name = "reference_no", nullable = false, length = 20, updatable = false)
+    private String referenceNo;
+
+    @Enumerated(EnumType.STRING)
+    @JdbcTypeCode(SqlTypes.VARCHAR)
+    @Column(name = "kind", nullable = false, length = 20, updatable = false)
+    private PartnerApplicationKind kind;
+
+    @Enumerated(EnumType.STRING)
+    @JdbcTypeCode(SqlTypes.VARCHAR)
+    @Column(name = "status", nullable = false, length = 20)
+    private PartnerApplicationStatus status;
+
+    @Enumerated(EnumType.STRING)
+    @JdbcTypeCode(SqlTypes.VARCHAR)
+    @Column(name = "franchise_type", length = 20)
+    private FranchiseType franchiseType;
+
+    @Column(name = "owner_name", nullable = false, length = 150)
+    private String ownerName;
+
+    @Column(name = "firm_name", length = 150)
+    private String firmName;
+
+    @Column(name = "mobile", nullable = false, length = 15)
+    private String mobile;
+
+    @Column(name = "whatsapp", length = 15)
+    private String whatsapp;
+
+    @Column(name = "email", length = 255)
+    private String email;
+
+    @Column(name = "office_pincode", length = 6)
+    private String officePincode;
+
+    @Column(name = "office_area", length = 150)
+    private String officeArea;
+
+    @Column(name = "office_city", length = 150)
+    private String officeCity;
+
+    @Column(name = "office_district", length = 150)
+    private String officeDistrict;
+
+    @Column(name = "office_state", length = 150)
+    private String officeState;
+
+    @Column(name = "office_address", length = 500)
+    private String officeAddress;
+
+    @Column(name = "business_experience", length = 40)
+    private String businessExperience;
+
+    @Column(name = "logistics_experience")
+    private Boolean logisticsExperience;
+
+    @Column(name = "monthly_turnover", length = 40)
+    private String monthlyTurnover;
+
+    @Column(name = "gst_number", length = 15)
+    private String gstNumber;
+
+    @Column(name = "udyam_number", length = 30)
+    private String udyamNumber;
+
+    @Column(name = "mobile_verified_at", nullable = false)
+    private Instant mobileVerifiedAt;
+
+    @Column(name = "consent_at", nullable = false)
+    private Instant consentAt;
+
+    @Column(name = "source_ip", length = 45)
+    private String sourceIp;
+}

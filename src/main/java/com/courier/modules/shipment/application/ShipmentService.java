@@ -69,7 +69,7 @@ public interface ShipmentService {
     boolean isShipmentNumberInUse(UUID companyId, String shipmentNumber);
 
     /**
-     * The next number of a business customer's own series, {@code <CUSTOMER_CODE><4-digit serial>} (e.g. VIWA0001, V223), skipping one already
+     * The next number of a business customer's own series, {@code <CUSTOMER_CODE><4-digit serial>} (e.g. VIWA0001, V224), skipping one already
      * used. Null when the customer has no code or it is too long for a shipment number (the branch's number is used then).
      * No {@code @PreAuthorize}: the portal's bulk booking is the caller.
      */

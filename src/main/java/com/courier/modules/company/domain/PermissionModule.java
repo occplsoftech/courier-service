@@ -110,6 +110,8 @@ public enum PermissionModule {
     PDP_RATE("Partner Rates", 206),
     /** PDP earnings and billing statements. */
     PDP_BILLING("Partner Billing", 207),
+    /** Applications to join as a franchise partner, sent from the public website's "Join with us" form. */
+    PARTNER_APPLICATION("Partner Applications", 208),
 
     WALLET("Wallet", 210),
     PAYMENT("Payments", 220),

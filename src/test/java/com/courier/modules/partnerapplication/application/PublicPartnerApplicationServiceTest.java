@@ -1,0 +1,205 @@
+package com.courier.modules.partnerapplication.application;
+
+import com.courier.modules.company.domain.Company;
+import com.courier.modules.company.domain.CompanyRepository;
+import com.courier.modules.master.application.PincodeGeography;
+import com.courier.modules.partnerapplication.domain.FranchiseType;
+import com.courier.modules.partnerapplication.domain.PartnerApplication;
+import com.courier.modules.partnerapplication.domain.PartnerApplicationHistory;
+import com.courier.modules.partnerapplication.domain.PartnerApplicationHistoryRepository;
+import com.courier.modules.partnerapplication.domain.PartnerApplicationOtp;
+import com.courier.modules.partnerapplication.domain.PartnerApplicationOtpRepository;
+import com.courier.modules.partnerapplication.domain.PartnerApplicationPincode;
+import com.courier.modules.partnerapplication.domain.PartnerApplicationPincodeRepository;
+import com.courier.modules.partnerapplication.domain.PartnerApplicationRepository;
+import com.courier.modules.partnerapplication.domain.PartnerApplicationStatus;
+import com.courier.modules.partnerapplication.domain.PartnerService;
+import com.courier.modules.tariff.application.PublicRateService;
+import com.courier.shared.exception.BusinessRuleException;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.test.util.ReflectionTestUtils;
+
+import java.time.Instant;
+import java.util.EnumSet;
+import java.util.List;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+class PublicPartnerApplicationServiceTest {
+
+    private static final UUID COMPANY = UUID.randomUUID();
+    private static final String MOBILE = "9876543210";
+
+    private final CompanyRepository companies = mock(CompanyRepository.class);
+    private final PartnerApplicationRepository applications = mock(PartnerApplicationRepository.class);
+    private final PartnerApplicationPincodeRepository pincodes = mock(PartnerApplicationPincodeRepository.class);
+    private final PartnerApplicationHistoryRepository history = mock(PartnerApplicationHistoryRepository.class);
+    private final PartnerApplicationOtpRepository otps = mock(PartnerApplicationOtpRepository.class);
+    private final PasswordEncoder encoder = new BCryptPasswordEncoder(4);
+    private final PartnerApplicationNotifier notifier = mock(PartnerApplicationNotifier.class);
+    private final PublicRateService places = mock(PublicRateService.class);
+    private PublicPartnerApplicationService service;
+
+    @BeforeEach
+    void setUp() {
+        service = new PublicPartnerApplicationService(companies, applications, pincodes, history, otps, encoder, notifier,
+                new PartnerApplicationLimiter(), places);
+        ReflectionTestUtils.setField(service, "companyCode", "OCCPL");
+        Company company = mock(Company.class);
+        when(company.isActive()).thenReturn(true);
+        when(company.getCompanyId()).thenReturn(COMPANY);
+        when(companies.findByCompanyCode("OCCPL")).thenReturn(Optional.of(company));
+        when(applications.save(any())).thenAnswer(i -> i.getArgument(0));
+        when(applications.sequenceValue()).thenReturn(123L);
+        when(otps.save(any())).thenAnswer(i -> i.getArgument(0));
+        when(places.place(anyString())).thenReturn(Optional.of(
+                new PincodeGeography("411005", "Shivajinagar", "Pune City", "Pune", "Maharashtra")));
+        when(notifier.sendCode(any(), anyString(), anyString())).thenReturn(true);
+    }
+
+    private void codeOnFile(String code) {
+        PartnerApplicationOtp otp = new PartnerApplicationOtp();
+        otp.setMobile(MOBILE);
+        otp.setCodeHash(encoder.encode(code));
+        otp.setExpiresAt(Instant.now().plusSeconds(300));
+        when(otps.findRecent(eq(COMPANY), eq(MOBILE), any())).thenReturn(List.of(otp));
+    }
+
+    private static PublicPartnerApplicationService.SubmitCommand command(String code) {
+        return new PublicPartnerApplicationService.SubmitCommand("+91 98765 43210", code, FranchiseType.BOOKING, " Ramesh  Patil ",
+                "Patil Couriers", null, "ramesh@example.com", "411005", "Shop 4, FC Road", "1–3 years", true, "₹1 lakh – ₹3 lakh",
+                "27abcde1234f1z5", null,
+                List.of(new PublicPartnerApplicationService.PincodeEntry("411005", EnumSet.of(PartnerService.DOCUMENT, PartnerService.PARCEL)),
+                        new PublicPartnerApplicationService.PincodeEntry("411004", Set.of(PartnerService.REVERSE_PICKUP))),
+                true, null);
+    }
+
+    @Test
+    @DisplayName("sends a 6-digit code to the mobile and stores only its hash")
+    void sendsCode() {
+        long ttl = service.sendCode("98765 43210", "1.2.3.4");
+
+        assertThat(ttl).isEqualTo(600);
+        ArgumentCaptor<String> code = ArgumentCaptor.forClass(String.class);
+        verify(notifier).sendCode(eq(COMPANY), eq(MOBILE), code.capture());
+        assertThat(code.getValue()).matches("\\d{6}");
+        ArgumentCaptor<PartnerApplicationOtp> saved = ArgumentCaptor.forClass(PartnerApplicationOtp.class);
+        verify(otps).save(saved.capture());
+        assertThat(saved.getValue().getCodeHash()).isNotEqualTo(code.getValue());
+        assertThat(encoder.matches(code.getValue(), saved.getValue().getCodeHash())).isTrue();
+    }
+
+    @Test
+    @DisplayName("refuses a mobile number that is not a 10-digit Indian mobile")
+    void badMobile() {
+        assertThatThrownBy(() -> service.sendCode("12345", "1.2.3.4")).isInstanceOf(BusinessRuleException.class)
+                .hasMessageContaining("10-digit");
+    }
+
+    @Test
+    @DisplayName("says so when SMS is not set up, instead of pretending a code was sent")
+    void noSms() {
+        when(notifier.sendCode(any(), anyString(), anyString())).thenReturn(false);
+        assertThatThrownBy(() -> service.sendCode(MOBILE, "1.2.3.4")).isInstanceOf(BusinessRuleException.class)
+                .hasMessageContaining("could not send a code");
+    }
+
+    @Test
+    @DisplayName("with the right code: saves the application, its PIN codes and a timeline entry, and returns FR-000123")
+    void submits() {
+        codeOnFile("123456");
+
+        var result = service.submit(command("123456"), "1.2.3.4");
+
+        assertThat(result.referenceNo()).isEqualTo("FR-000123");
+        assertThat(result.alreadyApplied()).isFalse();
+        ArgumentCaptor<PartnerApplication> app = ArgumentCaptor.forClass(PartnerApplication.class);
+        verify(applications).save(app.capture());
+        PartnerApplication a = app.getValue();
+        assertThat(a.getStatus()).isEqualTo(PartnerApplicationStatus.NEW);
+        assertThat(a.getMobile()).isEqualTo(MOBILE);
+        assertThat(a.getOwnerName()).isEqualTo("Ramesh Patil");
+        assertThat(a.getOfficeDistrict()).isEqualTo("Pune");
+        assertThat(a.getGstNumber()).isEqualTo("27ABCDE1234F1Z5");
+        assertThat(a.getCompanyId()).isEqualTo(COMPANY);
+        ArgumentCaptor<PartnerApplicationPincode> pin = ArgumentCaptor.forClass(PartnerApplicationPincode.class);
+        verify(pincodes, org.mockito.Mockito.times(2)).save(pin.capture());
+        assertThat(pin.getAllValues().get(0).getServices()).isEqualTo("DOCUMENT,PARCEL");
+        verify(history).save(any(PartnerApplicationHistory.class));
+        verify(notifier).submitted(COMPANY, a);
+    }
+
+    @Test
+    @DisplayName("a wrong code is refused and counted; nothing is saved")
+    void wrongCode() {
+        codeOnFile("123456");
+
+        assertThatThrownBy(() -> service.submit(command("654321"), "1.2.3.4")).isInstanceOf(BusinessRuleException.class)
+                .hasMessageContaining("not right");
+        verify(applications, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("a mobile with an open application gets that reference back, not a second application")
+    void alreadyApplied() {
+        codeOnFile("123456");
+        PartnerApplication open = new PartnerApplication();
+        open.setReferenceNo("FR-000007");
+        open.setStatus(PartnerApplicationStatus.CONTACTED);
+        when(applications.findByMobile(COMPANY, MOBILE)).thenReturn(List.of(open));
+
+        var result = service.submit(command("123456"), "1.2.3.4");
+
+        assertThat(result.referenceNo()).isEqualTo("FR-000007");
+        assertThat(result.alreadyApplied()).isTrue();
+        verify(applications, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("a PIN code with no service chosen is refused before the code is checked")
+    void pincodeNeedsService() {
+        var c = command("123456");
+        var bad = new PublicPartnerApplicationService.SubmitCommand(c.mobile(), c.code(), c.franchiseType(), c.ownerName(),
+                c.firmName(), c.whatsapp(), c.email(), c.officePincode(), c.officeAddress(), c.businessExperience(),
+                c.logisticsExperience(), c.monthlyTurnover(), c.gstNumber(), c.udyamNumber(),
+                List.of(new PublicPartnerApplicationService.PincodeEntry("411005", Set.of())), true, null);
+
+        assertThatThrownBy(() -> service.submit(bad, "1.2.3.4")).hasMessageContaining("at least one service");
+        verify(otps, never()).findRecent(any(), anyString(), any());
+    }
+
+    @Test
+    @DisplayName("the hidden honeypot field filled in means a bot: refused")
+    void honeypot() {
+        var c = command("123456");
+        var bot = new PublicPartnerApplicationService.SubmitCommand(c.mobile(), c.code(), c.franchiseType(), c.ownerName(),
+                c.firmName(), c.whatsapp(), c.email(), c.officePincode(), c.officeAddress(), c.businessExperience(),
+                c.logisticsExperience(), c.monthlyTurnover(), c.gstNumber(), c.udyamNumber(), c.pincodes(), true, "http://spam");
+
+        assertThatThrownBy(() -> service.submit(bot, "1.2.3.4")).isInstanceOf(BusinessRuleException.class);
+        verify(applications, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("not available when the website's company is not set up")
+    void noCompany() {
+        ReflectionTestUtils.setField(service, "companyCode", "");
+        assertThatThrownBy(() -> service.sendCode(MOBILE, "1.2.3.4")).hasMessageContaining("not available");
+    }
+}

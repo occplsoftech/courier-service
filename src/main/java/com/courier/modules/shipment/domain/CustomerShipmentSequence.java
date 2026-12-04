@@ -14,7 +14,7 @@ import org.hibernate.type.SqlTypes;
 import java.util.UUID;
 
 /**
- * One row per business customer: the counter behind their own shipment numbers ({@code "<CUSTOMER_CODE><serial>"}, e.g. VIWA0001, V223).
+ * One row per business customer: the counter behind their own shipment numbers ({@code "<CUSTOMER_CODE><serial>"}, e.g. VIWA0001, V224).
  * Only accessed through {@link CustomerShipmentSequenceRepository}'s native upsert; this entity exists so Spring Data has a
  * table to attach the repository to.
  */

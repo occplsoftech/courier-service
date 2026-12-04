@@ -30,7 +30,7 @@ public record BookingRequest(UUID companyId,
                              boolean installationRequired,
                              /** The shipment number the customer gave on a bulk sheet row; null = generated. */
                              String shipmentNumber,
-                             /** A bulk-sheet row: without a number of its own, it is numbered from the customer's series (V223). */
+                             /** A bulk-sheet row: without a number of its own, it is numbered from the customer's series (V224). */
                              boolean customerSeries) {
 
     /** The same booking with this shipment number. */
