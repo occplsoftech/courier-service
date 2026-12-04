@@ -140,6 +140,27 @@ class RateComparisonServiceTest {
     }
 
     @Test
+    @DisplayName("a shipment number of the customer's own: only OCCPL Network is asked, and the quote keeps the number")
+    void ownShipmentNumberIsOccplOnly() {
+        RateComparisonService svc = service(
+                adapter("OCCPL_NETWORK", false, true, r -> priced("OCCPL_NETWORK", "100")),
+                adapter("SHIPROCKET", true, true, r -> priced("SHIPROCKET", "90")));
+        CompareCommand c = command("110001", "2.5");
+        PackageInput p = c.pkg();
+        PackageInput own = new PackageInput(p.actualWeightKg(), p.length(), p.breadth(), p.height(), p.dimensionUnit(), p.packageCount(),
+                p.contents(), p.declaredValue(), p.paymentMode(), null, null, "VIWA/0001");
+
+        QuoteView q = svc.compare(new CompareCommand(c.pickup(), c.delivery(), own));
+
+        assertThat(q.options()).extracting(RateComparisonService.OptionView::providerCode).containsExactly("OCCPL_NETWORK");
+        org.mockito.ArgumentCaptor<RateQuote> saved = org.mockito.ArgumentCaptor.forClass(RateQuote.class);
+        verify(store).save(saved.capture(), anyList());
+        @SuppressWarnings("unchecked")
+        java.util.Map<String, Object> pkg = (java.util.Map<String, Object>) saved.getValue().getRequest().get("package");
+        assertThat(pkg).containsEntry("shipmentNumber", "VIWA/0001");
+    }
+
+    @Test
     @DisplayName("installation required but the customer may not use OCCPL Network: no courier is asked")
     void installationWithoutOccplAccessHasNoOption() {
         allowed = java.util.Set.of("SHIPROCKET");

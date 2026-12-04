@@ -99,6 +99,16 @@ public class PickupServiceImpl implements PickupService {
 
     @Override
     @Transactional
+    public PickupRequest reserveShipmentNo(UUID id, String shipmentNo) {
+        PickupRequest p = load(id);
+        if (p.getShipmentId() == null) {
+            p.setShipmentNo(shipmentNo);
+        }
+        return pickups.save(p);
+    }
+
+    @Override
+    @Transactional
     public PickupRequest attachPortalShipment(UUID id, UUID shipmentId, String shipmentNo, UUID bookingBranchId) {
         PickupRequest p = load(id);
         p.setShipmentId(shipmentId);

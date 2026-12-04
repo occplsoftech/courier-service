@@ -596,6 +596,49 @@ public class ShipmentServiceImpl implements ShipmentService {
 
     // ------------------------------------------------------------------- portal booking
 
+    /** The counter behind a business customer's own shipment-number series (V224); optional so older wiring keeps working. */
+    private com.courier.modules.shipment.domain.CustomerShipmentSequenceRepository customerShipmentSequences;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setCustomerShipmentSequences(com.courier.modules.shipment.domain.CustomerShipmentSequenceRepository repository) {
+        this.customerShipmentSequences = repository;
+    }
+
+    @Override
+    @Transactional
+    public String nextCustomerShipmentNumber(UUID companyId, UUID customerId, String customerCode) {
+        if (customerShipmentSequences == null || customerId == null || customerCode == null || customerCode.isBlank()) {
+            return null;
+        }
+        String code = customerCode.trim().toUpperCase(java.util.Locale.ROOT);
+        if (code.length() + "0000".length() > SHIPMENT_NUMBER_MAX) {
+            log.warn("Customer code {} is too long for its own shipment-number series; the branch number is used", code);
+            return null;
+        }
+        byte[] id = TimeOrderedUuid.toBytes(customerId);
+        // A number typed earlier by hand can collide with the series: skip it, as many times as needed (bounded).
+        for (int i = 0; i < 1000; i++) {
+            customerShipmentSequences.advance(id);
+            String candidate = code + CUSTOMER_SERIAL.formatted(customerShipmentSequences.nextValue());
+            if (!shipmentRepository.existsByCompanyIdAndShipmentNumber(companyId, candidate)) {
+                return candidate;
+            }
+        }
+        throw new BusinessRuleException("No free shipment number is left in the series of customer " + code + ".");
+    }
+
+    /** {@code 0001}: the serial part of a customer's own shipment number, straight after the code (VIWA0001). */
+    private static final String CUSTOMER_SERIAL = "%04d";
+    /** The shipments.shipment_number column. */
+    private static final int SHIPMENT_NUMBER_MAX = 30;
+
+    @Override
+    @Transactional(readOnly = true)
+    public boolean isShipmentNumberInUse(UUID companyId, String shipmentNumber) {
+        return shipmentNumber != null && !shipmentNumber.isBlank()
+                && shipmentRepository.existsByCompanyIdAndShipmentNumber(companyId, shipmentNumber.trim());
+    }
+
     @Override
     @Transactional
     public Shipment createFromPortalBooking(com.courier.modules.shipment.application.command.PortalShipmentCommand c) {
@@ -614,8 +657,12 @@ public class ShipmentServiceImpl implements ShipmentService {
         WeightSummary weight = summariseWeight(items, serviceType.getVolumetricDivisor());
         LocalDate bookingDate = LocalDate.now();
 
+        String ownNumber = c.shipmentNumber() == null || c.shipmentNumber().isBlank() ? null : c.shipmentNumber().trim();
+        if (ownNumber != null && shipmentRepository.existsByCompanyIdAndShipmentNumber(companyId, ownNumber)) {
+            throw new BusinessRuleException("Shipment number '%s' is already in use.".formatted(ownNumber));
+        }
         Shipment shipment = Shipment.builder()
-                .shipmentNumber(nextShipmentNumber(c.bookingBranchId(), branch.branchCode()))
+                .shipmentNumber(ownNumber != null ? ownNumber : nextShipmentNumber(c.bookingBranchId(), branch.branchCode()))
                 .trackingNumber(nextTrackingNumber(companyId))
                 .bookingDate(bookingDate)
                 .bookingBranchId(c.bookingBranchId())

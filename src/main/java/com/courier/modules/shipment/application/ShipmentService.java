@@ -65,6 +65,16 @@ public interface ShipmentService {
      */
     Shipment createFromPortalBooking(com.courier.modules.shipment.application.command.PortalShipmentCommand command);
 
+    /** Whether a shipment of the company already has this shipment number. No {@code @PreAuthorize}: the portal checks a customer's own. */
+    boolean isShipmentNumberInUse(UUID companyId, String shipmentNumber);
+
+    /**
+     * The next number of a business customer's own series, {@code <CUSTOMER_CODE><4-digit serial>} (e.g. VIWA0001, V224), skipping one already
+     * used. Null when the customer has no code or it is too long for a shipment number (the branch's number is used then).
+     * No {@code @PreAuthorize}: the portal's bulk booking is the caller.
+     */
+    String nextCustomerShipmentNumber(UUID companyId, UUID customerId, String customerCode);
+
     /**
      * Step 1 of handing a shipment to a courier: marks it as being forwarded, so a second attempt is refused. Refused unless
      * {@link com.courier.modules.shipment.domain.Shipment#forwardBlocker()} is null. No {@code @PreAuthorize}: only the forwarding

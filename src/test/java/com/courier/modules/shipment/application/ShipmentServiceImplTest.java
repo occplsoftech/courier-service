@@ -209,6 +209,60 @@ class ShipmentServiceImplTest {
     // ------------------------------------------------------------------- create
 
     @Test
+    @DisplayName("customer series: code + 4-digit serial (VIWA0001), a number already used is skipped; no or too long a code gives none")
+    void customerSeriesNumbers() {
+        var seq = org.mockito.Mockito.mock(com.courier.modules.shipment.domain.CustomerShipmentSequenceRepository.class);
+        when(seq.nextValue()).thenReturn(1L, 2L, 3L);
+        service.setCustomerShipmentSequences(seq);
+        UUID customer = UUID.randomUUID();
+        when(shipmentRepository.existsByCompanyIdAndShipmentNumber(COMPANY, "VIWA0002")).thenReturn(true);
+
+        assertThat(service.nextCustomerShipmentNumber(COMPANY, customer, " viwa ")).isEqualTo("VIWA0001");
+        assertThat(service.nextCustomerShipmentNumber(COMPANY, customer, "VIWA")).isEqualTo("VIWA0003");
+        verify(seq, org.mockito.Mockito.times(3)).advance(any());
+
+        assertThat(service.nextCustomerShipmentNumber(COMPANY, customer, null)).isNull();
+        assertThat(service.nextCustomerShipmentNumber(COMPANY, customer, "X".repeat(27))).isNull();
+    }
+
+    @Test
+    @DisplayName("portal booking with the customer's own shipment number: issued with it; a number in use is refused")
+    void portalBookingWithOwnShipmentNumber() {
+        UUID branch = UUID.randomUUID();
+        when(branchLookup.findBranch(branch, COMPANY)).thenReturn(java.util.Optional.of(
+                new com.courier.modules.shipment.domain.BranchLookupPort.BranchRef(branch, "PUN", "Pune", true)));
+        // the branch's counter settings: company service charge 10%, branch 20% of the remaining freight
+        when(branchLookup.findCommissionRates(branch, COMPANY)).thenReturn(java.util.Optional.of(
+                new com.courier.modules.shipment.domain.BranchLookupPort.CommissionRates(BigDecimal.TEN, new BigDecimal("20"), new BigDecimal("30"))));
+        PaymentMode paid = paymentMode(true);
+        paid.setCompanyId(COMPANY);
+        PaymentMode toPay = paymentMode(false);
+        toPay.setCompanyId(COMPANY);
+        when(paymentModeRepository.findAll()).thenReturn(List.of(paid, toPay));
+        ServiceType surface = serviceType(2);
+        surface.setCompanyId(COMPANY);
+        when(serviceTypeRepository.findAll()).thenReturn(List.of(surface));
+        PackageType box = packageType(null);
+        box.setCompanyId(COMPANY);
+        when(packageTypeRepository.findAll()).thenReturn(List.of(box));
+
+        java.util.function.Function<String, com.courier.modules.shipment.application.command.PortalShipmentCommand> cmd = no ->
+                new com.courier.modules.shipment.application.command.PortalShipmentCommand(branch, UUID.randomUUID(), "ref-1",
+                "411016", "411004", "Acme", "12 MG Road", "9800000001", "Ravi", "5 Park St", "9800000002", "Pune", "Pune",
+                "PAID", "OCCPL_STD", "Garments", new BigDecimal("2000"), 1, new BigDecimal("3"), new BigDecimal("3"),
+                BigDecimal.TEN, BigDecimal.TEN, BigDecimal.TEN, new BigDecimal("150"), BigDecimal.ZERO, new BigDecimal("10"),
+                BigDecimal.ZERO, BigDecimal.ZERO, new BigDecimal("28.80"), BigDecimal.ZERO, new BigDecimal("189"), null, false, null, false, no);
+
+        assertThat(service.createFromPortalBooking(cmd.apply(" VIWA/0001 ")).getShipmentNumber()).isEqualTo("VIWA/0001");
+
+        when(shipmentRepository.existsByCompanyIdAndShipmentNumber(COMPANY, "VIWA/0002")).thenReturn(true);
+        assertThatThrownBy(() -> service.createFromPortalBooking(cmd.apply("VIWA/0002")))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("already in use");
+        assertThat(service.isShipmentNumberInUse(COMPANY, "VIWA/0002")).isTrue();
+        assertThat(service.isShipmentNumberInUse(COMPANY, " ")).isFalse();
+    }
+
+    @Test
     @DisplayName("Forwarding No. from the shipment page: trimmed and saved with an activity line; blank clears; not on a cancelled shipment")
     void setForwarderNumber() {
         Shipment s = Shipment.builder().shipmentNumber("PUN-7").status(ShipmentStatus.IN_SCAN)

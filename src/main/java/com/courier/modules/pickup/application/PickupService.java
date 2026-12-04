@@ -99,6 +99,12 @@ public interface PickupService {
     PickupRequest attachPortalShipment(UUID id, UUID shipmentId, String shipmentNo, UUID bookingBranchId);
 
     /**
+     * Keeps the shipment number a portal booking was given (the customer's series or the sheet's) on its pickup, before the
+     * shipment exists, so the branch sees it and books the parcel with it.
+     */
+    PickupRequest reserveShipmentNo(UUID id, String shipmentNo);
+
+    /**
      * A pickup booked by a business customer in the customer portal (OCCPL network service). No
      * {@code @PreAuthorize}: the portal has resolved the customer from the signed-in account and is the only
      * caller. Created REQUESTED like a staff-entered one; operations assign and book it as usual.

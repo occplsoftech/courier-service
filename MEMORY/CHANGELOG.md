@@ -8,6 +8,15 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-03 — Bulk booking sheet: Shipment No column
+
+- The portal bulk booking template has an optional **Shipment No** column. When filled, that number is the shipment's number
+  (instead of the branch's next `<BRANCH>-<serial>`): `PackageInput.shipmentNumber` → quote snapshot `package.shipmentNumber`
+  → `BookingRequest.shipmentNumber` → `PortalShipmentCommand.shipmentNumber` → `Shipment.shipmentNumber`.
+- Checked like a typed number on a staff booking: at most 30 characters, letters/digits/`-`/`/`, not already used in the
+  company (`ShipmentService.isShipmentNumberInUse`), and not repeated in the same sheet (the later row fails). A row with one is
+  quoted by OCCPL Network only (an outside courier issues its own AWB). At booking a number taken meanwhile refuses the row
+  (`SHIPMENT_NUMBER_TAKEN`); with no branch for the pickup pincode the pickup's remarks start "USE SHIPMENT NO …".
 ## 2026-12-04 — Join with us: franchise partner applications (phase 1)
 
 ### Added
