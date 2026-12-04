@@ -1,5 +1,5 @@
 -- =============================================================================
--- V221 - Partner Applications ("Join with us", phase 1: franchise partners)
+-- V223 - Partner Applications ("Join with us", phase 1: franchise partners)
 --
 -- The public website's "Join with us" form. A visitor verifies their mobile with a one-time code and applies to
 -- become a franchise partner (Super / Booking / Delivery). Applications land under the one company the website

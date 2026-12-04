@@ -1,6 +1,6 @@
 # Partner Applications ("Join with us")
 
-Package: `com.courier.modules.partnerapplication`. Migration: V221.
+Package: `com.courier.modules.partnerapplication`. Migration: V223.
 
 ## What it is
 The public website's "Join with us" form. A visitor verifies their mobile with a one-time code and applies to become
@@ -55,7 +55,7 @@ and only from shortlisted applicants.
 - Every change and note is written to `partner_application_history`.
 
 ### Permissions
-Module `PARTNER_APPLICATION`. COMPANY_ADMIN has both permissions (V221 grants them to existing companies).
+Module `PARTNER_APPLICATION`. COMPANY_ADMIN has both permissions (V223 grants them to existing companies).
 
 ## Notifications (`PartnerApplicationNotifier`, best effort)
 - Applicant: SMS with the reference number, plus an email if one was given.

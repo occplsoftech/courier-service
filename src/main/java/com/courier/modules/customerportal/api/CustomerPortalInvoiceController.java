@@ -29,6 +29,13 @@ import java.util.UUID;
 public class CustomerPortalInvoiceController {
 
     private final PortalInvoiceService service;
+    private final com.courier.modules.customerportal.application.CreditCustomerAmounts creditAmounts;
+
+    /** Credit customers see no money in the portal: the wallet and invoices are refused for them. */
+    @org.springframework.web.bind.annotation.ModelAttribute
+    void amountsShown() {
+        creditAmounts.requireShown();
+    }
 
     @GetMapping
     @Operation(summary = "Outstanding amount and the customer's approved invoices, newest first",

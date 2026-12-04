@@ -11,7 +11,7 @@ All notable changes to this project. Format based on
 ## 2026-12-04 — Join with us: franchise partner applications (phase 1)
 
 ### Added
-- V221: tables `partner_applications`, `_pincodes`, `_history`, `_otps` and `_sequences`.
+- V223: tables `partner_applications`, `_pincodes`, `_history`, `_otps` and `_sequences`.
 - Permissions `PARTNER_APPLICATION_READ` and `PARTNER_APPLICATION_UPDATE`, granted to COMPANY_ADMIN.
 - Public endpoints:
   - `POST /api/v1/public/partner-applications/otp`: SMS code.
@@ -24,6 +24,26 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-04 — Pickup self drop at the branch (V222)
+
+- `PATCH /api/v1/pickups/{id}/self-drop` {actualParcels?, actualWeightKg?}: the customer brought the parcel to the branch, so no
+  Pickup-Delivery Partner (delivery boy) is assigned. From Requested, Assigned or Accepted straight to Picked up
+  (`PickupRequest.receiveAtBranch`: any assignment is dropped), or on to Booked when the portal already issued the shipment
+  (customer told it was collected). Parcels and weight default to what was expected.
+- Branch staff of the pickup's branch or the company admin; a pickup with no branch yet becomes the dropping branch's.
+- `pickup_requests.self_drop`; `PickupResponse.selfDrop`. No partner earning, now or when the shipment is linked.
+
+## 2026-12-03 — Credit customers see no amounts in the customer portal
+
+- Business customers on the **Credit** payment mode are billed by the company and see no money in the portal.
+  `CreditCustomerAmounts.hidden()`: a CUSTOMER-role caller whose business customer's default payment mode is CREDIT.
+- `CreditCustomerAmountsAdvice` (ResponseBodyAdvice): for those callers, every `/api/v1/customer-portal/**` JSON answer
+  has its money fields removed (numeric `amount`, `totalAmount`, `total`, `taxAmount`, `baseFreight`, `markup*`, `spend`,
+  `averageSpend`, `okTotal`, `rtoCharge`, `installationCharge`, `price`, `balance`, `outstanding`…) and its charge lists
+  (`charges`, `breakdown`). The customer's own values (`declaredValue`, `codAmount`) stay. Other customers, staff and other
+  paths are untouched.
+- `/customer-portal/wallet/**` and `/customer-portal/invoices/**` are refused (403) for them; the shipments Excel export has
+  no Amount column.
 ## 2026-12-04 — Public tracking shows sender, receiver and current location
 
 - `GET /api/v1/track/{number}` now returns `parties`: sender and receiver name, address and phone, and the current location

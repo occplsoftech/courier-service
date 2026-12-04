@@ -118,6 +118,22 @@ class PortalExportServiceTest {
     }
 
     @Test
+    @DisplayName("shipments: a Credit customer's export has no Amount column")
+    void shipmentsExportWithoutAmountsForCredit() throws Exception {
+        when(shipments.list(any(), any(), any(), any(), any(), eq(0), anyInt()))
+                .thenReturn(new PageImpl<>(List.of(row("A1", "BOOKED")), PageRequest.of(0, 50), 1));
+        CreditCustomerAmounts credit = mock(CreditCustomerAmounts.class);
+        when(credit.hidden()).thenReturn(true);
+        service.setCreditAmounts(credit);
+
+        Sheet s = read(service.shipments(null, null, null, null, null));
+
+        assertThat(s.getRow(0).getLastCellNum()).isEqualTo((short) 12);
+        assertThat(s.getRow(0).getCell(11).getStringCellValue()).isEqualTo("Packages");
+        assertThat(s.getRow(1).getCell(12)).isNull();
+    }
+
+    @Test
     @DisplayName("shipments: every page of the filtered list is written, with readable statuses")
     void shipmentsExport() throws Exception {
         when(shipments.list(eq("BOOKED"), any(), any(), any(), any(), eq(0), anyInt()))
