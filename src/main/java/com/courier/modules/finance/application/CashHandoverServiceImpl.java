@@ -173,7 +173,8 @@ public class CashHandoverServiceImpl implements CashHandoverService {
         handover.approve(caller.userId(), now(), trimToNull(note, 500));
         CashHandover saved = repository.save(handover);
         // The approved cash (or cash spent for the branch) settles what the branch owes: credit its wallet (owner, 2026-12-04).
-        wallets.creditForCashHandover(saved.getBranchId(), saved.getAmount(), saved.getId(), walletRemarks(saved, "approved", null));
+        wallets.creditForCashHandover(new com.courier.modules.finance.application.command.CashHandoverCreditCommand(
+                saved.getBranchId(), saved.getAmount(), saved.getId(), walletRemarks(saved, "approved", null)));
         audit(AuditAction.CASH_HANDOVER_APPROVED, saved, saved.getDecisionRemarks());
         publish(saved, caller.userId(), saved.getDecisionRemarks());
         return saved;

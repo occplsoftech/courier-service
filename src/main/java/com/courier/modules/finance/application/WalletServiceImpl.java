@@ -1024,7 +1024,10 @@ public class WalletServiceImpl implements WalletService {
     @Override
     @Transactional
     @PreAuthorize(AUTHENTICATED)
-    public WalletTransaction creditForCashHandover(UUID branchId, BigDecimal amount, UUID handoverId, String remarks) {
+    public WalletTransaction creditForCashHandover(com.courier.modules.finance.application.command.CashHandoverCreditCommand command) {
+        UUID branchId = command.branchId(), handoverId = command.handoverId();
+        BigDecimal amount = command.amount();
+        String remarks = command.remarks();
         UUID companyId = requireCompany();
         requireBranchExists(branchId, companyId);
         BigDecimal validated = requirePositiveAmount(amount);

@@ -251,8 +251,13 @@ class CashHandoverServiceImplTest {
         assertThat(sent.getValue().userId()).as("the approval goes back to whoever handed over").isEqualTo(RAVI);
         assertThat(sent.getValue().actor()).isEqualTo(MANAGER);
         assertThat(sent.getValue().note()).isEqualTo("counted");
-        verify(wallets).creditForCashHandover(eq(BRANCH), eq(new BigDecimal("500")), eq(h.getId()),
-                org.mockito.ArgumentMatchers.startsWith("Cash handover (cash) from"));
+        ArgumentCaptor<com.courier.modules.finance.application.command.CashHandoverCreditCommand> credit =
+                ArgumentCaptor.forClass(com.courier.modules.finance.application.command.CashHandoverCreditCommand.class);
+        verify(wallets).creditForCashHandover(credit.capture());
+        assertThat(credit.getValue().branchId()).isEqualTo(BRANCH);
+        assertThat(credit.getValue().amount()).isEqualByComparingTo("500");
+        assertThat(credit.getValue().handoverId()).isEqualTo(h.getId());
+        assertThat(credit.getValue().remarks()).startsWith("Cash handover (cash) from");
         assertThatThrownBy(() -> service.reject(h.getId(), "late")).isInstanceOf(BusinessRuleException.class)
                 .hasMessageContaining("already been approved");
     }

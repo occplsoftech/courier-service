@@ -275,7 +275,7 @@ public interface WalletService {
      * Once per handover: a second call returns the credit already posted. The caller ({@code CashHandoverService})
      * has already checked who may approve.
      */
-    WalletTransaction creditForCashHandover(UUID branchId, BigDecimal amount, UUID handoverId, String remarks);
+    WalletTransaction creditForCashHandover(com.courier.modules.finance.application.command.CashHandoverCreditCommand command);
 
     /**
      * Debits back what {@link #creditForCashHandover} credited for a handover that is now voided. Returns
