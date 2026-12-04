@@ -8,6 +8,14 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-04 — Filter shipments by business customer
+
+### Added
+- `GET /api/v1/shipments` (and the reports built on it) takes `businessCustomerId`: only shipments booked for that
+  business customer (Credit / Business Customer booking, reverse shipments included).
+
+---
+
 ## 2026-12-04 — Bulk booking: a complete default pickup address is required
 
 - Bulk booking collects every row from the customer's **default pickup** address only (no longer the first address when none is

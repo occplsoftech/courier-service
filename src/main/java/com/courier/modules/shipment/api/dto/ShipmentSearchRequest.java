@@ -44,8 +44,21 @@ public record ShipmentSearchRequest(
         FlowType flowType,
         @Schema(description = "true: only reverse bookings (return pickups: collected from the sender, delivered to the "
                 + "business customer); false: only forward ones; omit for both")
-        Boolean returnPickup
+        Boolean returnPickup,
+        @Schema(description = "Only shipments booked for this business customer (Credit / Business Customer booking)")
+        UUID businessCustomerId
 ) {
+    /** Without the business-customer filter. */
+    public ShipmentSearchRequest(Set<ShipmentStatus> status, UUID bookingBranchId, UUID deliveryBranchId,
+                                 UUID currentLocationId, UUID nextLocationId, UUID manifestId,
+                                 LocalDate bookingDateFrom, LocalDate bookingDateTo, LocalDate deliveredDateFrom,
+                                 LocalDate deliveredDateTo, UUID paymentModeId, String search, String toCity,
+                                 Boolean unassignedDeliveryBranch, FlowType flowType, Boolean returnPickup) {
+        this(status, bookingBranchId, deliveryBranchId, currentLocationId, nextLocationId, manifestId,
+                bookingDateFrom, bookingDateTo, deliveredDateFrom, deliveredDateTo, paymentModeId, search, toCity,
+                unassignedDeliveryBranch, flowType, returnPickup, null);
+    }
+
     /** Without the return-pickup filter. */
     public ShipmentSearchRequest(Set<ShipmentStatus> status, UUID bookingBranchId, UUID deliveryBranchId,
                                  UUID currentLocationId, UUID nextLocationId, UUID manifestId,
@@ -54,7 +67,7 @@ public record ShipmentSearchRequest(
                                  Boolean unassignedDeliveryBranch, FlowType flowType) {
         this(status, bookingBranchId, deliveryBranchId, currentLocationId, nextLocationId, manifestId,
                 bookingDateFrom, bookingDateTo, deliveredDateFrom, deliveredDateTo, paymentModeId, search, toCity,
-                unassignedDeliveryBranch, flowType, null);
+                unassignedDeliveryBranch, flowType, null, null);
     }
 
     public static ShipmentSearchRequest empty() {
