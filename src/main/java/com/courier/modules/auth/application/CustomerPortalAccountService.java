@@ -6,6 +6,7 @@ import com.courier.modules.auth.domain.UserRepository;
 import com.courier.modules.auth.domain.UserStatus;
 import com.courier.shared.audit.application.AuditService;
 import com.courier.shared.audit.domain.AuditAction;
+import com.courier.shared.exception.BusinessRuleException;
 import com.courier.shared.exception.ResourceNotFoundException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -65,6 +66,38 @@ public class CustomerPortalAccountService {
             log.info("Disabled customer portal user {} of customer {}", user.getId(), customerId);
         }
         return view(user);
+    }
+
+    /**
+     * Makes the customer's portal login use {@code email} — the customer's current email — so the customer signs in
+     * with it. No account, a blank email or the same email: nothing changes. Refused when another account already
+     * signs in with that email. The password and open sessions stay as they are.
+     *
+     * @return the account after the change, when there is one
+     */
+    @Transactional
+    public Optional<CustomerPortalAccount> changeEmail(UUID companyId, UUID customerId, String email) {
+        Optional<User> found = userRepository.findByCustomerIdWithinCompany(customerId, companyId);
+        if (found.isEmpty() || email == null || email.isBlank()) {
+            return found.map(CustomerPortalAccountService::view);
+        }
+        User user = found.get();
+        String next = User.normaliseEmail(email);
+        if (next.equals(user.getEmail())) {
+            return Optional.of(view(user));
+        }
+        if (userRepository.findByEmailWithinCompany(next, companyId).isPresent()) {
+            throw new BusinessRuleException("The email " + next + " already signs in to another account of this company, so it cannot "
+                    + "become this customer's portal login. Use a different email.");
+        }
+        String previous = user.getEmail();
+        user.setEmail(next);
+        user.setEmailVerified(false);
+        userRepository.save(user);
+        auditService.record(AuditAction.USER_UPDATED, "User", user.getId(), Map.of("customerId", customerId.toString(),
+                "previousEmail", previous, "email", next, "reason", "customer email changed"));
+        log.info("Customer portal user {} of customer {} now signs in as the customer's new email", user.getId(), customerId);
+        return Optional.of(view(user));
     }
 
     private static CustomerPortalAccount view(User u) {

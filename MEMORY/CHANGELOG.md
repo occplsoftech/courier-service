@@ -8,6 +8,17 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-04 — A business customer's portal login follows its email
+
+### Fixed
+- Changing a business customer's email left its portal login on the old email, so the customer could not sign in with
+  the new one. Saving a customer (`PUT /api/v1/customers/{id}`) now gives its portal login the customer's email
+  (lowercased; password and sessions unchanged; audit `USER_UPDATED` with the previous email). A customer whose login
+  already drifted is put right by saving it once. An email another account of the company signs in with refuses the
+  save (422). New `CustomerEvent.CustomerEmailSaved`, handled synchronously by `PortalLoginEmailListener`.
+
+---
+
 ## 2026-12-04 — Bulk booking sheet: CREDIT / TBB payment mode
 
 - A Credit customer (default payment mode CREDIT) may write **CREDIT** or **TBB** in the sheet's payment mode. The row is booked

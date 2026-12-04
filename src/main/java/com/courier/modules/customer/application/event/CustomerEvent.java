@@ -24,6 +24,15 @@ public sealed interface CustomerEvent {
 
     Instant occurredAt();
 
+    /**
+     * A customer was saved through {@code CustomerService.update}, with the email it now has (null when cleared).
+     * Published on every save, not only when the email changed, so a portal login that drifted from the
+     * customer's email is put right by saving the customer. Consumed synchronously, inside the update's
+     * transaction: if the email cannot become the login (another account uses it), the save is refused.
+     */
+    record CustomerEmailSaved(UUID customerId, UUID companyId, String email, Instant occurredAt) implements CustomerEvent {
+    }
+
     record CustomerCreated(UUID customerId, UUID companyId, String customerCode, CustomerType customerType,
                            Instant occurredAt) implements CustomerEvent {
     }
