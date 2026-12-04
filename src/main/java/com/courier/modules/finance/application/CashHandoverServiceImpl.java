@@ -52,21 +52,23 @@ public class CashHandoverServiceImpl implements CashHandoverService {
     private final AuditService auditService;
     private final FileStoragePort fileStorage;
     private final ApplicationEventPublisher events;
+    private final WalletService wallets;
     private final Clock clock;
 
     @Autowired
     public CashHandoverServiceImpl(CashHandoverRepository repository, FinanceBranchScope scope, AuditService auditService,
-                                   FileStoragePort fileStorage, ApplicationEventPublisher events) {
-        this(repository, scope, auditService, fileStorage, events, Clock.systemUTC());
+                                   FileStoragePort fileStorage, ApplicationEventPublisher events, WalletService wallets) {
+        this(repository, scope, auditService, fileStorage, events, wallets, Clock.systemUTC());
     }
 
     CashHandoverServiceImpl(CashHandoverRepository repository, FinanceBranchScope scope, AuditService auditService,
-                            FileStoragePort fileStorage, ApplicationEventPublisher events, Clock clock) {
+                            FileStoragePort fileStorage, ApplicationEventPublisher events, WalletService wallets, Clock clock) {
         this.repository = repository;
         this.scope = scope;
         this.auditService = auditService;
         this.fileStorage = fileStorage;
         this.events = events;
+        this.wallets = wallets;
         this.clock = clock;
     }
 
@@ -170,6 +172,9 @@ public class CashHandoverServiceImpl implements CashHandoverService {
         CashHandover handover = decidable(handoverId, caller);
         handover.approve(caller.userId(), now(), trimToNull(note, 500));
         CashHandover saved = repository.save(handover);
+        // The approved cash (or cash spent for the branch) settles what the branch owes: credit its wallet (owner, 2026-12-04).
+        wallets.creditForCashHandover(new com.courier.modules.finance.application.command.CashHandoverCreditCommand(
+                saved.getBranchId(), saved.getAmount(), saved.getId(), walletRemarks(saved, "approved", null)));
         audit(AuditAction.CASH_HANDOVER_APPROVED, saved, saved.getDecisionRemarks());
         publish(saved, caller.userId(), saved.getDecisionRemarks());
         return saved;
@@ -204,6 +209,8 @@ public class CashHandoverServiceImpl implements CashHandoverService {
         }
         handover.voidWith(caller.userId(), now(), trimToNull(reason, 500));
         CashHandover saved = repository.save(handover);
+        // Undo the wallet credit the approval posted (none for a handover approved before credits existed).
+        wallets.reverseCashHandoverCredit(saved.getId(), walletRemarks(saved, "voided", saved.getVoidReason()));
         audit(AuditAction.CASH_HANDOVER_VOIDED, saved, saved.getVoidReason());
         publish(saved, caller.userId(), saved.getVoidReason());
         return saved;
@@ -270,6 +277,16 @@ public class CashHandoverServiceImpl implements CashHandoverService {
         events.publishEvent(new CashHandoverEvent(scope.requireCompany(), h.getId(), h.getBranchId(), h.getUserId(), actor,
                 h.getStatus(), h.getAmount(), h.getMode(), h.getHandoverDate(), note,
                 h.isExpense() && h.getExpenseCategory() != null ? h.getExpenseCategory().label() : null));
+    }
+
+    /** "Cash handover (bank deposit) from Ravi approved" / "Expense (Petrol) by Ravi voided: wrong amount". */
+    private String walletRemarks(CashHandover h, String what, String reason) {
+        String who = scope.displayName(h.getUserId(), h.getCompanyId());
+        String head = h.isExpense()
+                ? "Expense" + (h.getExpenseCategory() == null ? "" : " (" + h.getExpenseCategory().label() + ")") + " by " + who
+                : "Cash handover (" + h.getMode().name().replace('_', ' ').toLowerCase() + ") from " + who;
+        String text = head + " " + what + (reason == null ? "" : ": " + reason);
+        return text.length() > 500 ? text.substring(0, 500) : text;
     }
 
     private void audit(AuditAction action, CashHandover h, String note) {
