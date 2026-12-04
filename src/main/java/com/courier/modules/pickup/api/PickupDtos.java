@@ -48,6 +48,10 @@ public final class PickupDtos {
     public record CompleteRequest(@Min(1) int actualParcels, @NotNull @DecimalMin(value = "0", inclusive = false) BigDecimal actualWeightKg) {
     }
 
+    /** Self drop: what was received at the branch; either may be left out (the expected parcels / weight are used). */
+    public record SelfDropRequest(@Min(1) Integer actualParcels, @DecimalMin(value = "0", inclusive = false) BigDecimal actualWeightKg) {
+    }
+
     public record LinkShipmentRequest(@NotNull UUID shipmentId, @Size(max = 50) String shipmentNo) {
     }
 
@@ -59,7 +63,9 @@ public final class PickupDtos {
             Instant acceptedAt, Instant startedAt, Instant pickedUpAt, Integer actualParcels,
             BigDecimal actualWeightKg, String rejectReason, String failReason, String cancelReason,
             UUID shipmentId, String shipmentNo, UUID bookingBranchId, String bookingBranchCode, String bookingBranchName,
-            Instant createdDate, Instant updatedDate, Long version) {
+            Instant createdDate, Instant updatedDate, Long version,
+            /** The customer brought the parcel to the branch (V222). */
+            boolean selfDrop) {
     }
 
     public record StatsResponse(Map<PickupStatus, Long> byStatus, long open) {

@@ -3,6 +3,7 @@ package com.courier.modules.pickup.api;
 import com.courier.modules.company.domain.Branch;
 import com.courier.modules.pickup.api.PickupDtos.AssignRequest;
 import com.courier.modules.pickup.api.PickupDtos.CompleteRequest;
+import com.courier.modules.pickup.api.PickupDtos.SelfDropRequest;
 import com.courier.modules.pickup.api.PickupDtos.LinkShipmentRequest;
 import com.courier.modules.pickup.api.PickupDtos.PickupResponse;
 import com.courier.modules.pickup.api.PickupDtos.ReasonRequest;
@@ -139,6 +140,17 @@ public class PickupController {
                 new HashMap<>()), "Pickup collected");
     }
 
+    @PatchMapping("/{id}/self-drop")
+    @Operation(summary = "Self drop: the customer brought the parcel to the branch",
+            description = "Branch staff or the company admin. Collected at the counter, without a pickup partner: from Requested, "
+                    + "Assigned or Accepted straight to Picked up (or Booked, when the portal already issued the shipment). Parcels and "
+                    + "weight default to what was expected.")
+    public ApiResponse<PickupResponse> selfDrop(@PathVariable UUID id, @Valid @RequestBody(required = false) SelfDropRequest r) {
+        SelfDropRequest body = r == null ? new SelfDropRequest(null, null) : r;
+        return ApiResponse.success(toResponse(service.selfDrop(id, body.actualParcels(), body.actualWeightKg()), new HashMap<>()),
+                "Parcel received at the branch");
+    }
+
     @PatchMapping("/{id}/fail")
     @Operation(summary = "The pickup visit failed")
     public ApiResponse<PickupResponse> fail(@PathVariable UUID id, @Valid @RequestBody ReasonRequest r) {
@@ -175,7 +187,7 @@ public class PickupController {
                 p.getPickedUpAt(), p.getActualParcels(), p.getActualWeightKg(), p.getRejectReason(),
                 p.getFailReason(), p.getCancelReason(), p.getShipmentId(), p.getShipmentNo(), p.getBookingBranchId(),
                 own == null ? null : own.getBranchCode(), own == null ? null : own.getBranchName(), p.getCreatedAt(),
-                p.getUpdatedAt(), p.getVersion());
+                p.getUpdatedAt(), p.getVersion(), p.isSelfDrop());
     }
 
     private Branch branch(UUID id, Map<UUID, Branch> cache) {

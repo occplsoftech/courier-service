@@ -97,6 +97,11 @@ public class PickupRequest extends CompanyOwnedEntity {
     @Column(name = "picked_up_at")
     private Instant pickedUpAt;
 
+    /** The customer brought the parcel to the branch: received at the counter, no pickup partner (V222). */
+    @Column(name = "self_drop", nullable = false)
+    @Builder.Default
+    private boolean selfDrop = false;
+
     @Column(name = "actual_parcels")
     private Integer actualParcels;
 
@@ -131,6 +136,21 @@ public class PickupRequest extends CompanyOwnedEntity {
                     "A pickup that is %s cannot become %s.".formatted(status, next));
         }
         this.status = next;
+    }
+
+    /**
+     * Self drop (V222): the parcel was received at the branch, so the pickup is collected without a pickup partner. Allowed until a
+     * partner has set out for it (Requested, Assigned or Accepted); any assignment is dropped.
+     */
+    public void receiveAtBranch() {
+        if (status != PickupStatus.REQUESTED && status != PickupStatus.ASSIGNED && status != PickupStatus.ACCEPTED) {
+            throw new BusinessRuleException("A pickup that is %s cannot be marked as a self drop.".formatted(status));
+        }
+        this.status = PickupStatus.PICKED_UP;
+        this.selfDrop = true;
+        this.pdpBranchId = null;
+        this.assignedAt = null;
+        this.acceptedAt = null;
     }
 
     public void applyInvariants() {
