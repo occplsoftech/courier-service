@@ -39,6 +39,7 @@ import java.util.UUID;
  *                         resolved yet — Load Sheet's own eligibility filter, paired with
  *                         {@code toCity}
  * @param flowType         only shipments of this flow; null means both
+ * @param businessCustomerId only shipments booked for this business customer
  * @param returnPickup     true: only reverse (return pickup) bookings; false: only forward ones; null: both
  */
 public record ShipmentCriteria(
@@ -57,8 +58,20 @@ public record ShipmentCriteria(
         String toCity,
         Boolean unassignedDeliveryBranch,
         FlowType flowType,
-        Boolean returnPickup
+        Boolean returnPickup,
+        UUID businessCustomerId
 ) {
+    /** Without the business-customer filter. */
+    public ShipmentCriteria(Set<ShipmentStatus> statuses, UUID bookingBranchId, UUID deliveryBranchId,
+                            UUID currentLocationId, UUID nextLocationId, UUID manifestId,
+                            LocalDate bookingDateFrom, LocalDate bookingDateTo, LocalDate deliveredDateFrom,
+                            LocalDate deliveredDateTo, UUID paymentModeId, String search, String toCity,
+                            Boolean unassignedDeliveryBranch, FlowType flowType, Boolean returnPickup) {
+        this(statuses, bookingBranchId, deliveryBranchId, currentLocationId, nextLocationId, manifestId,
+                bookingDateFrom, bookingDateTo, deliveredDateFrom, deliveredDateTo, paymentModeId, search,
+                toCity, unassignedDeliveryBranch, flowType, returnPickup, null);
+    }
+
     /** Without the return-pickup filter. */
     public ShipmentCriteria(Set<ShipmentStatus> statuses, UUID bookingBranchId, UUID deliveryBranchId,
                             UUID currentLocationId, UUID nextLocationId, UUID manifestId,
@@ -67,7 +80,7 @@ public record ShipmentCriteria(
                             Boolean unassignedDeliveryBranch, FlowType flowType) {
         this(statuses, bookingBranchId, deliveryBranchId, currentLocationId, nextLocationId, manifestId,
                 bookingDateFrom, bookingDateTo, deliveredDateFrom, deliveredDateTo, paymentModeId, search,
-                toCity, unassignedDeliveryBranch, flowType, null);
+                toCity, unassignedDeliveryBranch, flowType, null, null);
     }
 
     /** The original shape, before MSRTC: no flow filter. */

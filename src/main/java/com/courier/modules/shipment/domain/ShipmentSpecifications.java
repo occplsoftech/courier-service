@@ -54,6 +54,9 @@ public final class ShipmentSpecifications {
             if (hasText(safe.toCity())) {
                 predicates.add(cb.equal(cb.lower(root.get("toCity")), safe.toCity().trim().toLowerCase()));
             }
+            if (safe.businessCustomerId() != null) {
+                predicates.add(cb.equal(root.get("businessCustomerId"), safe.businessCustomerId()));
+            }
             if (safe.returnPickup() != null) {
                 predicates.add(cb.equal(root.get("returnPickup"), safe.returnPickup()));
             }
