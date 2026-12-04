@@ -17,6 +17,15 @@ All notable changes to this project. Format based on
 
 ---
 
+---
+
+## 2026-12-04 — Portal shipments carry the Package Description as their item
+
+- `createFromPortalBooking` makes the shipment's item row the way the branch's Credit / Cash booking does: item name = the
+  customer's **Package Description** (the bulk sheet column, or the booking's contents; "Package" when blank, at most 150
+  characters), quantity = the number of packages, weight = the parcel's total, declared value = the shipment value. Before, every
+  portal shipment had one item named "Package" (quantity 1) and the description was only in the remarks, which keep it too.
+
 ## 2026-12-04 — A business customer's portal login follows its email
 
 ### Fixed
