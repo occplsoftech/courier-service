@@ -39,6 +39,8 @@ class PortalBulkBookingServiceTest {
         var pins = mock(com.courier.modules.master.application.PincodeService.class);
         when(pins.geography("400001")).thenReturn(java.util.Optional.of(
                 new com.courier.modules.master.application.PincodeGeography("400001", "Fort", "Mumbai", "Mumbai", "Maharashtra")));
+        when(pins.geography("411001")).thenReturn(java.util.Optional.of(
+                new com.courier.modules.master.application.PincodeGeography("411001", "Camp", "Pune", "Pune", "Maharashtra")));
         return new PortalBulkBookingService(comparison, booking, resolver, customers, book, pins);
     }
 
@@ -288,6 +290,65 @@ class PortalBulkBookingServiceTest {
         var row = service.checkRow(2, creditRow("CREDIT"));
         assertThat(row.ok()).isFalse();
         assertThat(row.error()).contains("only for credit accounts");
+        org.mockito.Mockito.verify(comparison, org.mockito.Mockito.never()).compareForBulk(any());
+    }
+
+    /** The same service with this address book (and the 400001 / 411001 pincode master of {@link #svc}). */
+    private static PortalBulkBookingService withPickup(RateComparisonService comparison,
+                                                       com.courier.modules.customer.application.CustomerPortalAddressBook.PortalAddress... addresses) {
+        PortalBulkBookingService base = svc(comparison, mock(PortalBookingService.class));
+        try {
+            var f = PortalBulkBookingService.class.getDeclaredField("addressBook");
+            f.setAccessible(true);
+            var book = mock(com.courier.modules.customer.application.CustomerPortalAddressBook.class);
+            when(book.list(any(), any())).thenReturn(List.of(addresses));
+            f.set(base, book);
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
+        return base;
+    }
+
+    private static com.courier.modules.customer.application.CustomerPortalAddressBook.PortalAddress address(
+            String line1, String pincode, boolean defaultPickup) {
+        return new com.courier.modules.customer.application.CustomerPortalAddressBook.PortalAddress(UUID.randomUUID(), "OFFICE", "BOTH",
+                line1, null, null, pincode, defaultPickup, false, 0L);
+    }
+
+    private static java.util.Map<String, String> anyRow() {
+        java.util.Map<String, String> f = new java.util.HashMap<>();
+        f.put("Delivery Name", "Ravi"); f.put("Delivery Phone", "9800000002"); f.put("Delivery Address", "5 Park Street");
+        f.put("Delivery Pincode", "400001"); f.put("Weight (kg)", "2");
+        return f;
+    }
+
+    @Test
+    void theDefaultPickupAddressIsUsedWithItsCityAndState() {
+        RateComparisonService comparison = mock(RateComparisonService.class);
+        withPickup(comparison, address("Other place", "400001", false), address("12 MG Road", "411001", true)).checkRow(2, anyRow());
+        var cap = org.mockito.ArgumentCaptor.forClass(RateComparisonService.CompareCommand.class);
+        org.mockito.Mockito.verify(comparison).compareForBulk(cap.capture());
+        assertThat(cap.getValue().pickup().address()).isEqualTo("12 MG Road");
+        assertThat(cap.getValue().pickup().pincode()).isEqualTo("411001");
+        assertThat(cap.getValue().pickup().city()).isEqualTo("Pune");
+        assertThat(cap.getValue().pickup().state()).isEqualTo("Maharashtra");
+    }
+
+    @Test
+    void anIncompleteOrMissingDefaultPickupAddressRefusesTheSheet() {
+        RateComparisonService comparison = mock(RateComparisonService.class);
+        // no address marked default pickup: another address is not used instead
+        assertThatThrownBy(() -> withPickup(comparison, address("12 MG Road", "411001", false)).checkRow(2, anyRow()))
+                .hasMessageContaining("Set a default pickup address");
+        // no Address Line 1
+        assertThatThrownBy(() -> withPickup(comparison, address(" ", "411001", true)).checkRow(2, anyRow()))
+                .hasMessageContaining("missing Address Line 1");
+        // a pincode the master does not know gives no city or state
+        assertThatThrownBy(() -> withPickup(comparison, address("12 MG Road", "999999", true)).checkRow(2, anyRow()))
+                .hasMessageContaining("missing City, State");
+        // not a 6-digit pincode
+        assertThatThrownBy(() -> withPickup(comparison, address("12 MG Road", "4110", true)).checkRow(2, anyRow()))
+                .hasMessageContaining("Pincode");
         org.mockito.Mockito.verify(comparison, org.mockito.Mockito.never()).compareForBulk(any());
     }
 

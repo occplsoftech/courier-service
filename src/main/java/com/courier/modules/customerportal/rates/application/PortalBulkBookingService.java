@@ -93,11 +93,14 @@ public class PortalBulkBookingService {
     }
 
     /** Where and by whom the parcels are handed over: the customer's own profile, so the sheet does not repeat it on every row. */
-    /** {@code credit}: the customer is on the Credit payment mode (billed on invoice, To Be Billed). */
-    record Contact(String name, String phone, String address, String pincode, boolean credit) {
+    /**
+     * The customer's default pickup address: where every row of the sheet is collected. {@code credit}: the customer is on the
+     * Credit payment mode (billed on invoice, To Be Billed).
+     */
+    record Contact(String name, String phone, String address, String pincode, String city, String state, boolean credit) {
 
         Contact(String name, String phone, String address, String pincode) {
-            this(name, phone, address, pincode, false);
+            this(name, phone, address, pincode, null, null, false);
         }
     }
 
@@ -105,13 +108,26 @@ public class PortalBulkBookingService {
         ActingCustomer acting = resolver.require();
         var c = customers.findActiveBusinessCustomer(acting.companyId(), acting.customerId())
                 .orElseThrow(() -> new BusinessRuleException("Your customer profile could not be found."));
-        var addresses = addressBook.list(acting.companyId(), acting.customerId());
-        var pickup = addresses.stream().filter(a -> a.defaultPickup()).findFirst()
-                .or(() -> addresses.stream().findFirst())
-                .orElseThrow(() -> new BusinessRuleException("Add a pickup address to your profile first: bulk booking picks up from it."));
+        // Only the customer's default pickup address is used, and it must be complete: Address Line 1, City, Pincode and State
+        // (city and state come from the pincode master), or the whole sheet is refused before any row is priced.
+        var pickup = addressBook.list(acting.companyId(), acting.customerId()).stream().filter(a -> a.defaultPickup()).findFirst()
+                .orElseThrow(() -> new BusinessRuleException(
+                        "Set a default pickup address in your profile first: bulk booking collects every shipment from it."));
+        String pin = pickup.pincode() == null ? "" : pickup.pincode().trim();
+        String city = pin.matches("\\d{6}") ? city(pin) : null;
+        String state = pin.matches("\\d{6}") ? state(pin) : null;
+        java.util.List<String> missing = new java.util.ArrayList<>();
+        if (blank(pickup.addressLine1())) missing.add("Address Line 1");
+        if (!pin.matches("\\d{6}")) missing.add("Pincode");
+        if (blank(city)) missing.add("City");
+        if (blank(state)) missing.add("State");
+        if (!missing.isEmpty()) {
+            throw new BusinessRuleException("Your default pickup address is missing " + String.join(", ", missing)
+                    + ". Complete it in your profile (a 6-digit pincode gives the city and state), then upload again.");
+        }
         String line = java.util.stream.Stream.of(pickup.addressLine1(), pickup.addressLine2(), pickup.landmark())
                 .filter(t -> t != null && !t.isBlank()).map(String::trim).collect(java.util.stream.Collectors.joining(", "));
-        return new Contact(blank(c.getContactPerson()) ? c.displayName() : c.getContactPerson().trim(), c.getMobile(), line, pickup.pincode(),
+        return new Contact(blank(c.getContactPerson()) ? c.displayName() : c.getContactPerson().trim(), c.getMobile(), line, pin, city, state,
                 c.getDefaultPaymentMode() == com.courier.modules.customer.domain.CustomerPaymentMode.CREDIT);
     }
 
@@ -158,7 +174,7 @@ public class PortalBulkBookingService {
             }
             Sheet help = wb.createSheet("Instructions");
             String[] lines = {
-                    "Pickup name, phone and address are your own contact person, mobile and default pickup address from your profile; you do not enter them. One row per shipment, starting on row 2 of the Shipments sheet (replace the sample row). Up to " + MAX_ROWS + " rows.",
+                    "Pickup name, phone and address are your own contact person, mobile and default pickup address from your profile; you do not enter them. The default pickup address must have Address Line 1 and a 6-digit pincode (which gives the city and state). One row per shipment, starting on row 2 of the Shipments sheet (replace the sample row). Up to " + MAX_ROWS + " rows.",
                     "Pincodes are 6 digits. Phone numbers are 10 digits. Weight is in kg, for the whole shipment.",
                     "Package Description: what is in the parcel (e.g. Ball, Documents). Blank means General goods.",
                     "Payment mode: PREPAID, COD or TOPAY (left blank means PREPAID); a credit account may also write CREDIT or TBB (billed on your invoice). For COD, put the amount to collect from the receiver in COD Amount (blank means the shipment value).",
@@ -330,7 +346,7 @@ public class PortalBulkBookingService {
                     "COD".equals(mode) && !blank(v.get(COD_AMOUNT)) ? decimal(v.get(COD_AMOUNT), "COD amount") : null, ucode,
                     shipmentNo);
             CompareCommand cmd = new CompareCommand(
-                    new PartyInput(contact.name(), contact.phone(), contact.address(), contact.pincode(), null, null),
+                    new PartyInput(contact.name(), contact.phone(), contact.address(), contact.pincode(), contact.city(), contact.state()),
                     new PartyInput(dName, v.get("Delivery Phone"), v.get("Delivery Address"), dPin, city(dPin), state(dPin)),
                     pkg, null, null, yesNo(v.get(INSTALLATION), "Installation Required"));
             BulkQuote q = comparison.compareForBulk(cmd);

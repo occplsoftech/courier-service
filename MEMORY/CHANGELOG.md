@@ -8,6 +8,13 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-04 — Bulk booking: a complete default pickup address is required
+
+- Bulk booking collects every row from the customer's **default pickup** address only (no longer the first address when none is
+  marked default). It must have Address Line 1 and a 6-digit pincode that the pincode master knows (giving City and State), or
+  the sheet (and a re-checked row) is refused before any row is priced: "Your default pickup address is missing …".
+- The pickup's city and state are now sent with every bulk row (they were empty). Delivery columns are unchanged.
+
 ## 2026-12-04 — Join with us: allow the public website's origin
 
 ### Fixed
