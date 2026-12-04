@@ -90,12 +90,12 @@ public class RateComparisonService {
     static final String OCCPL_NETWORK = "OCCPL_NETWORK";
 
     public QuoteView compare(CompareCommand c) {
-        return compareInternal(c, true).view();
+        return compareInternal(c, true, false).view();
     }
 
     /** One row of a bulk upload: the quote, and the option to book. The per-minute comparison cap does not apply (the batch size is capped instead). */
     public BulkQuote compareForBulk(CompareCommand c) {
-        Compared r = compareInternal(c, false);
+        Compared r = compareInternal(c, false, true);
         RateQuoteOption chosen = chooseForBulk(r.options());
         return new BulkQuote(r.view(), chosen == null ? null : chosen.getId(),
                 chosen == null ? null : (isBusinessRate(chosen) ? "BUSINESS_RATE" : "CHEAPEST"));
@@ -122,7 +122,8 @@ public class RateComparisonService {
     public record BulkQuote(QuoteView view, UUID optionId, String basis) {
     }
 
-    private Compared compareInternal(CompareCommand c, boolean limited) {
+    /** {@code bulk}: a bulk-sheet row, whose OCCPL Network shipment is numbered from the customer's own series. */
+    private Compared compareInternal(CompareCommand c, boolean limited, boolean bulk) {
         ActingCustomer acting = resolver.require();
         requireDifferentAddresses(c);
         if (limited) {
@@ -164,7 +165,7 @@ public class RateComparisonService {
                 .requestedBy(acting.userId())
                 .pickupPincode(request.pickupPincode())
                 .deliveryPincode(request.deliveryPincode())
-                .request(snapshot(c))
+                .request(bulk ? bulkSnapshot(c) : snapshot(c))
                 .actualWeightKg(request.actualWeightKg())
                 .volumetricWeightKg(volumetric)
                 .packageCount(request.packageCount())
@@ -434,6 +435,13 @@ public class RateComparisonService {
 
     private static BigDecimal cm(BigDecimal v, boolean inches) {
         return inches ? v.multiply(INCH_TO_CM).setScale(1, RoundingMode.HALF_UP) : v;
+    }
+
+    /** A bulk row's request: marked so its OCCPL Network shipment is numbered from the customer's own series. */
+    private static Map<String, Object> bulkSnapshot(CompareCommand c) {
+        Map<String, Object> m = snapshot(c);
+        m.put("bulk", true);
+        return m;
     }
 
     private static Map<String, Object> snapshot(CompareCommand c) {

@@ -211,9 +211,14 @@ public class OccplNetworkAdapter implements CourierProviderAdapter {
     }
 
     @Override
-    public BookingOutcome book(BookingRequest b) {
+    public BookingOutcome book(BookingRequest request) {
+        BookingRequest b = request;
         if (b.shipmentNumber() != null && shipmentService.isShipmentNumberInUse(b.companyId(), b.shipmentNumber())) {
             return BookingOutcome.rejected("SHIPMENT_NUMBER_TAKEN", "Shipment number " + b.shipmentNumber() + " is already in use.");
+        }
+        if (b.shipmentNumber() == null && b.customerSeries()) {
+            // A bulk-sheet row without a number of its own: the next number of the customer's own series (V221).
+            b = b.withShipmentNumber(customerSeriesNumber(b));
         }
         PincodeLocation pickupAt = pincodes.location(b.pickup().pincode()).orElse(null);
         PickupRequest p;
@@ -225,6 +230,10 @@ public class OccplNetworkAdapter implements CourierProviderAdapter {
         } catch (ApiException e) {
             // Local validation refused it inside our own transaction: nothing was created.
             return BookingOutcome.rejected("PICKUP_REFUSED", e.getMessage());
+        }
+        if (b.shipmentNumber() != null) {
+            // On the pickup from the start, so the branch sees the number and books the parcel with it if it is not issued now.
+            pickups.reserveShipmentNo(p.getId(), b.shipmentNumber());
         }
         // The shipment (AWB and shipment number) is issued now, at the branch the pickup pincode is mapped to, so the branch only
         // collects the parcel. If there is no such branch, or issuing fails, the pickup stands alone and the branch books it later.
@@ -244,8 +253,16 @@ public class OccplNetworkAdapter implements CourierProviderAdapter {
         } catch (RuntimeException e) {
             log.warn("Shipment not issued for pickup {}; the branch will book it: {}", p.getPickupNo(), e.getMessage());
         }
-        return BookingOutcome.booked(p.getPickupNo(), null, null,
-                "Pickup " + p.getPickupNo() + " requested. The tracking number is issued when the parcel is collected and booked.");
+        return BookingOutcome.booked(p.getPickupNo(), null, null, b.shipmentNumber() != null
+                ? "Pickup " + p.getPickupNo() + " requested. The branch books it as shipment " + b.shipmentNumber() + " when it is collected."
+                : "Pickup " + p.getPickupNo() + " requested. The tracking number is issued when the parcel is collected and booked.");
+    }
+
+    /** The next number of the customer's own series; null (the branch's number) when the customer has no usable code. */
+    private String customerSeriesNumber(BookingRequest b) {
+        String code = customers.findActiveBusinessCustomer(b.companyId(), b.customerId())
+                .map(com.courier.modules.customer.domain.Customer::getCustomerCode).orElse(null);
+        return shipmentService.nextCustomerShipmentNumber(b.companyId(), b.customerId(), code);
     }
 
     @Override
