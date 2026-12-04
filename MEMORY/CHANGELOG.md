@@ -8,6 +8,15 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-04 — Join with us: the SMS code is optional
+
+- `POST /api/v1/public/partner-applications` takes `code` as optional; the website's form no longer asks for it.
+  Without a code the application is saved unverified (V225: `mobile_verified_at` nullable). A code that is given is
+  still checked and marks the mobile verified. Protection without the code: honeypot, 5 submissions an hour per IP, the
+  website's nginx limit, and one open application per mobile.
+
+---
+
 ## 2026-12-04 — Reverse shipment booking (return pickup to a credit client)
 
 ### Added

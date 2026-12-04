@@ -1,6 +1,6 @@
 # Partner Applications ("Join with us")
 
-Package: `com.courier.modules.partnerapplication`. Migration: V223.
+Package: `com.courier.modules.partnerapplication`. Migrations: V223, V225 (code optional).
 
 ## What it is
 The public website's "Join with us" form. A visitor verifies their mobile with a one-time code and applies to become
@@ -23,6 +23,8 @@ and only from shortlisted applicants.
   - Limits: 1 code per minute and 5 per hour per mobile; 10 per hour per IP.
   - Only the BCrypt hash is stored (`partner_application_otps`).
 - `POST /api/v1/public/partner-applications` submits the application.
+  - `code` is optional (V225). The website no longer sends one, so the application is saved with
+    `mobile_verified_at` NULL. A code that is given must be right, and then marks the mobile verified.
   - Body: code, type, owner, office pincode and address, experience, GST/Udyam, and 1–50 pincodes, each with services
     (DOCUMENT, PARCEL, REVERSE_PICKUP).
   - Also requires `consent: true` and a honeypot field `website`, which must be empty.

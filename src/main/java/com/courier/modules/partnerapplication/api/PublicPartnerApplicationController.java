@@ -38,7 +38,7 @@ public class PublicPartnerApplicationController {
 
     @PostMapping
     @Operation(summary = "Submit a franchise application",
-            description = "Needs the code sent to the mobile. Returns the reference number; a mobile that already has "
+            description = "The code sent to the mobile is optional; when given it must be right and the mobile is marked verified. Returns the reference number; a mobile that already has "
                     + "an open application gets that one's reference back (alreadyApplied).")
     public ApiResponse<PublicApplicationResponse> submit(@Valid @RequestBody PublicApplicationRequest r, HttpServletRequest http) {
         var result = service.submit(new PublicPartnerApplicationService.SubmitCommand(r.mobile(), r.code(), r.franchiseType(),
