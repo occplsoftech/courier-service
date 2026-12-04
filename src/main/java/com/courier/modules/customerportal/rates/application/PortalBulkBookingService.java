@@ -52,7 +52,7 @@ public class PortalBulkBookingService {
 
     private static final String[] HEADERS = {
             "Delivery Name", "Delivery Phone", "Delivery Address", "Delivery Pincode",
-            "Weight (kg)", "Packages", "Contents",
+            "Weight (kg)", "Packages", "Description",
             "Payment Mode (PREPAID/COD/TOPAY)"};
 
     /** Optional: the amount to collect from the receiver on a COD row (blank means the declared value). Sheets without it still work. */
@@ -154,6 +154,7 @@ public class PortalBulkBookingService {
             String[] lines = {
                     "Pickup name, phone and address are your own contact person, mobile and default pickup address from your profile; you do not enter them. One row per shipment, starting on row 2 of the Shipments sheet (replace the sample row). Up to " + MAX_ROWS + " rows.",
                     "Pincodes are 6 digits. Phone numbers are 10 digits. Weight is in kg, for the whole shipment.",
+                    "Description: what is in the parcel (e.g. Ball, Documents). Blank means General goods.",
                     "Payment mode: PREPAID, COD or TOPAY (left blank means PREPAID). For COD, put the amount to collect from the receiver in COD Amount (blank means the shipment value).",
                     "U Code (optional): your reference printed on the Delivery Challan (DLC 2), up to " + MAX_UCODE + " characters.",
                     "Shipment No (optional): the shipment number to use for this shipment instead of a generated one. Letters, digits, - and /, up to " + MAX_SHIPMENT_NO + " characters, not used before and not repeated in the sheet. Only our own network (OCCPL) can book a row with a Shipment No.",
@@ -311,7 +312,7 @@ public class PortalBulkBookingService {
             String shipmentNo = shipmentNo(v.get(SHIPMENT_NO));
             PackageInput pkg = new PackageInput(weight, DEFAULT_DIMENSION_CM, DEFAULT_DIMENSION_CM, DEFAULT_DIMENSION_CM, "CM",
                     blank(v.get("Packages")) ? 1 : integer(v.get("Packages"), "Packages"),
-                    blank(v.get("Contents")) ? "General goods" : v.get("Contents"),
+                    blank(v.get("Description")) ? "General goods" : v.get("Description"),
                     DEFAULT_DECLARED_VALUE, mode,
                     "COD".equals(mode) && !blank(v.get(COD_AMOUNT)) ? decimal(v.get(COD_AMOUNT), "COD amount") : null, ucode,
                     shipmentNo);
@@ -439,6 +440,9 @@ public class PortalBulkBookingService {
             Map<Integer, String> cols = new HashMap<>();
             for (Cell c : head) {
                 String t = fmt.formatCellValue(c).trim();
+                if ("Contents".equalsIgnoreCase(t)) {
+                    t = "Description"; // the column's earlier name: sheets made from an older template still work
+                }
                 for (String known : COLUMNS) {
                     if (known.equalsIgnoreCase(t)) {
                         cols.put(c.getColumnIndex(), known);
