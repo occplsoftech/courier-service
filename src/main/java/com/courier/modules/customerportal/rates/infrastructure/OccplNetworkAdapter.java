@@ -217,7 +217,7 @@ public class OccplNetworkAdapter implements CourierProviderAdapter {
             return BookingOutcome.rejected("SHIPMENT_NUMBER_TAKEN", "Shipment number " + b.shipmentNumber() + " is already in use.");
         }
         if (b.shipmentNumber() == null && b.customerSeries()) {
-            // A bulk-sheet row without a number of its own: the next number of the customer's own series (V221).
+            // A bulk-sheet row without a number of its own: the next number of the customer's own series (V223).
             b = b.withShipmentNumber(customerSeriesNumber(b));
         }
         PincodeLocation pickupAt = pincodes.location(b.pickup().pincode()).orElse(null);

@@ -1,5 +1,5 @@
 -- =============================================================================
--- V221 — Shipment numbers from the customer's own series (bulk booking)
+-- V223 — Shipment numbers from the customer's own series (bulk booking)
 --
 -- A business customer's bulk-booked OCCPL Network shipment (no Shipment No given on the
 -- sheet) is numbered <CUSTOMER_CODE><4-digit serial>, e.g. VIWA0001, counting per
