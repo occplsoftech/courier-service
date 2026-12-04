@@ -611,7 +611,7 @@ public class ShipmentServiceImpl implements ShipmentService {
             return null;
         }
         String code = customerCode.trim().toUpperCase(java.util.Locale.ROOT);
-        if (code.length() + "-000000".length() > SHIPMENT_NUMBER_MAX) {
+        if (code.length() + "0000".length() > SHIPMENT_NUMBER_MAX) {
             log.warn("Customer code {} is too long for its own shipment-number series; the branch number is used", code);
             return null;
         }
@@ -627,8 +627,8 @@ public class ShipmentServiceImpl implements ShipmentService {
         throw new BusinessRuleException("No free shipment number is left in the series of customer " + code + ".");
     }
 
-    /** {@code -000001}: the serial part of a customer's own shipment number. */
-    private static final String CUSTOMER_SERIAL = "-%06d";
+    /** {@code 0001}: the serial part of a customer's own shipment number, straight after the code (VIWA0001). */
+    private static final String CUSTOMER_SERIAL = "%04d";
     /** The shipments.shipment_number column. */
     private static final int SHIPMENT_NUMBER_MAX = 30;
 

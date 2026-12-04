@@ -209,6 +209,23 @@ class ShipmentServiceImplTest {
     // ------------------------------------------------------------------- create
 
     @Test
+    @DisplayName("customer series: code + 4-digit serial (VIWA0001), a number already used is skipped; no or too long a code gives none")
+    void customerSeriesNumbers() {
+        var seq = org.mockito.Mockito.mock(com.courier.modules.shipment.domain.CustomerShipmentSequenceRepository.class);
+        when(seq.nextValue()).thenReturn(1L, 2L, 3L);
+        service.setCustomerShipmentSequences(seq);
+        UUID customer = UUID.randomUUID();
+        when(shipmentRepository.existsByCompanyIdAndShipmentNumber(COMPANY, "VIWA0002")).thenReturn(true);
+
+        assertThat(service.nextCustomerShipmentNumber(COMPANY, customer, " viwa ")).isEqualTo("VIWA0001");
+        assertThat(service.nextCustomerShipmentNumber(COMPANY, customer, "VIWA")).isEqualTo("VIWA0003");
+        verify(seq, org.mockito.Mockito.times(3)).advance(any());
+
+        assertThat(service.nextCustomerShipmentNumber(COMPANY, customer, null)).isNull();
+        assertThat(service.nextCustomerShipmentNumber(COMPANY, customer, "X".repeat(27))).isNull();
+    }
+
+    @Test
     @DisplayName("portal booking with the customer's own shipment number: issued with it; a number in use is refused")
     void portalBookingWithOwnShipmentNumber() {
         UUID branch = UUID.randomUUID();

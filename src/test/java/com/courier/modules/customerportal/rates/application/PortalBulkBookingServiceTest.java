@@ -225,7 +225,7 @@ class PortalBulkBookingServiceTest {
     }
 
     @Test
-    void descriptionColumnIsWhatIsInTheParcelAndOldContentsSheetsStillWork() throws Exception {
+    void packageDescriptionColumnIsWhatIsInTheParcelAndOldContentsSheetsStillWork() throws Exception {
         RateComparisonService comparison = mock(RateComparisonService.class);
         PortalBulkBookingService service = svc(comparison, mock(PortalBookingService.class));
         byte[] old;
@@ -234,7 +234,7 @@ class PortalBulkBookingServiceTest {
             var head = wb.getSheetAt(0).getRow(0);
             int col = -1;
             for (var c : head) {
-                if (c.getStringCellValue().equals("Description")) col = c.getColumnIndex();
+                if (c.getStringCellValue().equals("Package Description")) col = c.getColumnIndex();
             }
             assertThat(col).isNotNegative();
             head.getCell(col).setCellValue("Contents");            // a sheet made from the older template
@@ -249,7 +249,7 @@ class PortalBulkBookingServiceTest {
         var cap = org.mockito.ArgumentCaptor.forClass(RateComparisonService.CompareCommand.class);
         org.mockito.Mockito.verify(comparison).compareForBulk(cap.capture());
         assertThat(cap.getValue().pkg().contents()).isEqualTo("Ball");
-        assertThat(preview.rows().get(0).fields()).containsEntry("Description", "Ball");
+        assertThat(preview.rows().get(0).fields()).containsEntry("Package Description", "Ball");
     }
 
     @Test
