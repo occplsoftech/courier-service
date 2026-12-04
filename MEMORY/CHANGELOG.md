@@ -8,6 +8,14 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-04 — Join with us: allow the public website's origin
+
+### Fixed
+- The website's franchise form was refused with 403 "Invalid CORS request". `/api/v1/public/partner-applications` and its
+  `/otp` now accept the public website's origins (`app.cors.tracking-origins`), the same as tracking and the rate
+  calculator. The admin endpoints stay closed to the website (`TrackingCorsTest`).
+
+---
 ## 2026-12-04 — Enable a disabled customer portal account again
 
 ### Added
