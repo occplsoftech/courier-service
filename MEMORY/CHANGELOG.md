@@ -8,6 +8,17 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-04 — Enable a disabled customer portal account again
+
+### Added
+- `POST /api/v1/customers/{customerId}/portal-access/enable` (COMPANY_ADMIN, active business customers): turns a
+  disabled portal account back on. Same password; the login takes the customer's current email. Already active: no
+  change. Audit `USER_ACTIVATED`. Before this, access disabled by mistake could not be given back (grant answered 409).
+
+---
+
+---
+
 ## 2026-12-04 — Portal shipments carry the Package Description as their item
 
 - `createFromPortalBooking` makes the shipment's item row the way the branch's Credit / Cash booking does: item name = the

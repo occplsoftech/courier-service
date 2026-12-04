@@ -63,6 +63,14 @@ public class CustomerPortalAccessController {
         return ApiResponse.success(view(accessService.revoke(customerId)), "Customer portal access disabled");
     }
 
+    @PostMapping("/enable")
+    @Operation(summary = "Enable a disabled portal account again",
+            description = "`COMPANY_ADMIN`. Active business customers only. The customer signs in again with the same "
+                    + "password; the login takes the customer's current email. Already active: no change.")
+    public ApiResponse<AccessResponse> enable(@PathVariable UUID customerId) {
+        return ApiResponse.success(view(accessService.enable(customerId)), "Customer portal access enabled");
+    }
+
     private static AccessResponse view(CustomerPortalAccount a) {
         return new AccessResponse(true, a.userId(), a.email(), a.status(), a.lastLoginAt());
     }
