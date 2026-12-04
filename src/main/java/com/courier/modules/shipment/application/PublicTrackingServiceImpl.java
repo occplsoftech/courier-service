@@ -10,6 +10,7 @@ import com.courier.modules.shipment.api.dto.PublicShipmentTicketResponse;
 import com.courier.modules.shipment.api.dto.PublicTicketEventResponse;
 import com.courier.modules.shipment.api.dto.PublicTrackDetailResponse;
 import com.courier.modules.shipment.api.dto.PublicTrackEventResponse;
+import com.courier.modules.shipment.api.dto.PublicTrackPartiesResponse;
 import com.courier.modules.shipment.api.dto.PublicTrackPodResponse;
 import com.courier.modules.shipment.api.dto.PublicTrackProofPhotoResponse;
 import com.courier.modules.shipment.api.dto.PublicTrackResponse;
@@ -108,7 +109,11 @@ public class PublicTrackingServiceImpl implements PublicTrackingService {
                 shipment.getTrackingNumber(), shipment.getShipmentNumber(), shipment.getStatus(),
                 shipment.getBookingDate(), shipment.getExpectedDeliveryDate(),
                 shipment.getFromCity(), shipment.getToCity(), timeline), shipment.getCompanyId())
-                .withPod(publicPod(shipment));
+                .withPod(publicPod(shipment))
+                .withParties(new PublicTrackPartiesResponse(
+                        shipment.getSenderName(), shipment.getSenderAddress(), shipment.getSenderContact(),
+                        shipment.getReceiverName(), shipment.getReceiverAddress(), shipment.getReceiverContact(),
+                        resolveCurrentLocation(shipment, shipment.getCompanyId())));
     }
 
     /**

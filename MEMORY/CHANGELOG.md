@@ -8,6 +8,14 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-04 — Public tracking shows sender, receiver and current location
+
+- `GET /api/v1/track/{number}` now returns `parties`: sender and receiver name, address and phone, and the current location
+  (branch, city) — the same fields `POST /track/{number}/verify` gives, now with no phone check. Null for an outside courier's
+  booking. `/verify` and `/tickets` are unchanged.
+
+---
+
 ## 2026-12-04 — Shipment change history, field by field
 
 ### Added
