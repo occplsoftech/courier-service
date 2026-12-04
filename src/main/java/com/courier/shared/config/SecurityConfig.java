@@ -201,11 +201,14 @@ public class SecurityConfig {
         source.registerCorsConfiguration("/api/v1/track/**", trackingCorsConfiguration());
         source.registerCorsConfiguration("/api/v1/public/rates", trackingCorsConfiguration());
         source.registerCorsConfiguration("/api/v1/public/rates/pincodes/*", trackingCorsConfiguration());
+        // Join with us: the website posts its franchise application (and the optional mobile code) from its own domain.
+        source.registerCorsConfiguration("/api/v1/public/partner-applications", trackingCorsConfiguration());
+        source.registerCorsConfiguration("/api/v1/public/partner-applications/otp", trackingCorsConfiguration());
         source.registerCorsConfiguration("/**", configuration);
         return source;
     }
 
-    /** Public tracking and rates: the application's own origins plus the public website's. */
+    /** Public tracking, rates and Join with us: the application's own origins plus the public website's. */
     private CorsConfiguration trackingCorsConfiguration() {
         CorsConfiguration configuration = new CorsConfiguration();
         configuration.setAllowedOrigins(Stream.concat(

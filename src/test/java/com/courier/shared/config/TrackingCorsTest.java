@@ -49,6 +49,14 @@ class TrackingCorsTest {
     }
 
     @Test
+    void websiteMaySubmitJoinWithUsButNotReviewApplications() {
+        assertThat(cors("/api/v1/public/partner-applications").checkOrigin(WEBSITE)).isEqualTo(WEBSITE);
+        assertThat(cors("/api/v1/public/partner-applications/otp").checkOrigin(WEBSITE)).isEqualTo(WEBSITE);
+        assertThat(cors("/api/v1/partner-applications").checkOrigin(WEBSITE)).isNull();
+        assertThat(cors("/api/v1/public/partner-applications").checkOrigin("https://evil.example")).isNull();
+    }
+
+    @Test
     void websiteMayNotCallAnythingElse() {
         assertThat(cors("/api/v1/auth/login").checkOrigin(WEBSITE)).isNull();
     }
