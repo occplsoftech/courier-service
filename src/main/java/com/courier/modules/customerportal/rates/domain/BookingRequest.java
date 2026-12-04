@@ -27,7 +27,34 @@ public record BookingRequest(UUID companyId,
                              /** U Code (Delivery Challan DLC 2) given on a bulk sheet row; null when none. */
                              String ucode,
                              /** The customer asked for installation at delivery (V218). */
-                             boolean installationRequired) {
+                             boolean installationRequired,
+                             /** The shipment number the customer gave on a bulk sheet row; null = generated. */
+                             String shipmentNumber,
+                             /** A bulk-sheet row: without a number of its own, it is numbered from the customer's series (V224). */
+                             boolean customerSeries) {
+
+    /** The same booking with this shipment number. */
+    public BookingRequest withShipmentNumber(String number) {
+        return new BookingRequest(companyId, customerId, reference, serviceCode, rate, pickup, delivery, contents, customerTotal, charges,
+                chargeableWeightKg, pickupLocation, returnOf, ucode, installationRequired, number, customerSeries);
+    }
+
+    /** Not from a bulk sheet. */
+    public BookingRequest(UUID companyId, UUID customerId, String reference, String serviceCode, RateRequest rate, Party pickup,
+                          Party delivery, String contents, BigDecimal customerTotal, List<ChargeLine> charges,
+                          BigDecimal chargeableWeightKg, String pickupLocation, UUID returnOf, String ucode, boolean installationRequired,
+                          String shipmentNumber) {
+        this(companyId, customerId, reference, serviceCode, rate, pickup, delivery, contents, customerTotal, charges, chargeableWeightKg,
+                pickupLocation, returnOf, ucode, installationRequired, shipmentNumber, false);
+    }
+
+    /** Without a shipment number of the customer's own. */
+    public BookingRequest(UUID companyId, UUID customerId, String reference, String serviceCode, RateRequest rate, Party pickup,
+                          Party delivery, String contents, BigDecimal customerTotal, List<ChargeLine> charges,
+                          BigDecimal chargeableWeightKg, String pickupLocation, UUID returnOf, String ucode, boolean installationRequired) {
+        this(companyId, customerId, reference, serviceCode, rate, pickup, delivery, contents, customerTotal, charges, chargeableWeightKg,
+                pickupLocation, returnOf, ucode, installationRequired, null);
+    }
 
     /** Without installation. */
     public BookingRequest(UUID companyId, UUID customerId, String reference, String serviceCode, RateRequest rate, Party pickup,

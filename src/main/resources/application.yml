@@ -339,6 +339,15 @@ app:
     # SMS set up only — never on production.
     log-codes: ${KYC_LOG_CODES:false}
 
+  # "Join with us" franchise applications from the public website (PublicPartnerApplicationController).
+  partner-applications:
+    # The company applications belong to; empty = the website's rate-calculator company (app.public-rates).
+    company-code: ${PARTNER_APPLICATIONS_COMPANY_CODE:${app.public-rates.company-code:}}
+    # Comma-separated e-mails told about each new application; empty sends none.
+    notify-email: ${PARTNER_APPLICATIONS_NOTIFY_EMAIL:}
+    # Write each one-time code to the log too: development servers without SMS only.
+    log-codes: ${PARTNER_APPLICATIONS_LOG_CODES:${app.kyc.log-codes:false}}
+
   master:
     pincode-lookup:
       # India Post's free public directory, no key needed — on by default, unlike every

@@ -18,6 +18,51 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-03 — Bulk booking sheet: Shipment No column
+
+- The portal bulk booking template has an optional **Shipment No** column. When filled, that number is the shipment's number
+  (instead of the branch's next `<BRANCH>-<serial>`): `PackageInput.shipmentNumber` → quote snapshot `package.shipmentNumber`
+  → `BookingRequest.shipmentNumber` → `PortalShipmentCommand.shipmentNumber` → `Shipment.shipmentNumber`.
+- Checked like a typed number on a staff booking: at most 30 characters, letters/digits/`-`/`/`, not already used in the
+  company (`ShipmentService.isShipmentNumberInUse`), and not repeated in the same sheet (the later row fails). A row with one is
+  quoted by OCCPL Network only (an outside courier issues its own AWB). At booking a number taken meanwhile refuses the row
+  (`SHIPMENT_NUMBER_TAKEN`); with no branch for the pickup pincode the pickup's remarks start "USE SHIPMENT NO …".
+## 2026-12-04 — Join with us: franchise partner applications (phase 1)
+
+### Added
+- V223: tables `partner_applications`, `_pincodes`, `_history`, `_otps` and `_sequences`.
+- Permissions `PARTNER_APPLICATION_READ` and `PARTNER_APPLICATION_UPDATE`, granted to COMPANY_ADMIN.
+- Public endpoints:
+  - `POST /api/v1/public/partner-applications/otp`: SMS code.
+  - `POST /api/v1/public/partner-applications`: submit; returns an FR-reference.
+- Admin endpoints `/api/v1/partner-applications`: list, summary, detail, history, status change, notes.
+- Config:
+  - `PARTNER_APPLICATIONS_COMPANY_CODE`: the website's company; defaults to the public-rates company.
+  - `PARTNER_APPLICATIONS_NOTIFY_EMAIL`: staff alert email.
+- See `MEMORY/modules/partner-applications.md`.
+
+---
+
+## 2026-12-04 — Pickup self drop at the branch (V222)
+
+- `PATCH /api/v1/pickups/{id}/self-drop` {actualParcels?, actualWeightKg?}: the customer brought the parcel to the branch, so no
+  Pickup-Delivery Partner (delivery boy) is assigned. From Requested, Assigned or Accepted straight to Picked up
+  (`PickupRequest.receiveAtBranch`: any assignment is dropped), or on to Booked when the portal already issued the shipment
+  (customer told it was collected). Parcels and weight default to what was expected.
+- Branch staff of the pickup's branch or the company admin; a pickup with no branch yet becomes the dropping branch's.
+- `pickup_requests.self_drop`; `PickupResponse.selfDrop`. No partner earning, now or when the shipment is linked.
+
+## 2026-12-03 — Credit customers see no amounts in the customer portal
+
+- Business customers on the **Credit** payment mode are billed by the company and see no money in the portal.
+  `CreditCustomerAmounts.hidden()`: a CUSTOMER-role caller whose business customer's default payment mode is CREDIT.
+- `CreditCustomerAmountsAdvice` (ResponseBodyAdvice): for those callers, every `/api/v1/customer-portal/**` JSON answer
+  has its money fields removed (numeric `amount`, `totalAmount`, `total`, `taxAmount`, `baseFreight`, `markup*`, `spend`,
+  `averageSpend`, `okTotal`, `rtoCharge`, `installationCharge`, `price`, `balance`, `outstanding`…) and its charge lists
+  (`charges`, `breakdown`). The customer's own values (`declaredValue`, `codAmount`) stay. Other customers, staff and other
+  paths are untouched.
+- `/customer-portal/wallet/**` and `/customer-portal/invoices/**` are refused (403) for them; the shipments Excel export has
+  no Amount column.
 ## 2026-12-04 — Public tracking shows sender, receiver and current location
 
 - `GET /api/v1/track/{number}` now returns `parties`: sender and receiver name, address and phone, and the current location

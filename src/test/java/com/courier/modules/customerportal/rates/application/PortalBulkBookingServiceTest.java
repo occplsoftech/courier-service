@@ -145,7 +145,9 @@ class PortalBulkBookingServiceTest {
         PortalBulkBookingService service = svc(mock(RateComparisonService.class), mock(PortalBookingService.class));
         try (var wb = new org.apache.poi.xssf.usermodel.XSSFWorkbook(new ByteArrayInputStream(service.template()))) {
             var head = wb.getSheetAt(0).getRow(0);
-            assertThat(head.getCell(head.getLastCellNum() - 1).getStringCellValue()).isEqualTo("Installation Required (YES/NO)");
+            java.util.List<String> names = new java.util.ArrayList<>();
+            head.forEach(c -> names.add(c.getStringCellValue()));
+            assertThat(names).contains("Installation Required (YES/NO)");
         }
         RateComparisonService comparison = mock(RateComparisonService.class);
         service = svc(comparison, mock(PortalBookingService.class));
@@ -161,6 +163,93 @@ class PortalBulkBookingServiceTest {
         var bad = service.checkRow(3, f);
         assertThat(bad.ok()).isFalse();
         assertThat(bad.error()).contains("YES or NO");
+    }
+
+    @Test
+    void shipmentNoColumnIsUsedAndChecked() throws Exception {
+        PortalBulkBookingService service = svc(mock(RateComparisonService.class), mock(PortalBookingService.class));
+        try (var wb = new org.apache.poi.xssf.usermodel.XSSFWorkbook(new ByteArrayInputStream(service.template()))) {
+            var head = wb.getSheetAt(0).getRow(0);
+            assertThat(head.getCell(head.getLastCellNum() - 1).getStringCellValue()).isEqualTo("Shipment No");
+        }
+        RateComparisonService comparison = mock(RateComparisonService.class);
+        service = svc(comparison, mock(PortalBookingService.class));
+        var shipments = mock(com.courier.modules.shipment.application.ShipmentService.class);
+        when(shipments.isShipmentNumberInUse(any(), org.mockito.ArgumentMatchers.eq("PUN-9001"))).thenReturn(true);
+        service.setShipments(shipments);
+
+        java.util.Map<String, String> f = new java.util.HashMap<>();
+        f.put("Delivery Name", "Ravi"); f.put("Delivery Phone", "9800000002"); f.put("Delivery Address", "5 Park Street");
+        f.put("Delivery Pincode", "400001"); f.put("Weight (kg)", "2"); f.put("Shipment No", " VIWA/0001 ");
+        service.checkRow(2, f);
+        var cap = org.mockito.ArgumentCaptor.forClass(RateComparisonService.CompareCommand.class);
+        org.mockito.Mockito.verify(comparison).compareForBulk(cap.capture());
+        assertThat(cap.getValue().pkg().shipmentNumber()).isEqualTo("VIWA/0001");
+
+        f.put("Shipment No", "PUN-9001");
+        assertThat(service.checkRow(3, f).error()).contains("already in use");
+        f.put("Shipment No", "AB 12");
+        assertThat(service.checkRow(4, f).error()).contains("letters, digits");
+        f.put("Shipment No", "X".repeat(31));
+        assertThat(service.checkRow(5, f).error()).contains("at most 30");
+    }
+
+    @Test
+    void theSameShipmentNoOnTwoRowsFailsTheSecond() throws Exception {
+        RateComparisonService comparison = mock(RateComparisonService.class);
+        PortalBulkBookingService service = svc(comparison, mock(PortalBookingService.class));
+        byte[] sheet;
+        try (var wb = new org.apache.poi.xssf.usermodel.XSSFWorkbook(new ByteArrayInputStream(service.template()));
+             var out = new java.io.ByteArrayOutputStream()) {
+            var s = wb.getSheetAt(0);
+            var head = s.getRow(0);
+            int col = head.getLastCellNum() - 1;
+            s.getRow(1).createCell(col).setCellValue("VIWA-1");
+            var copy = s.createRow(2);
+            for (int i = 0; i < head.getLastCellNum(); i++) {
+                var c = s.getRow(1).getCell(i);
+                copy.createCell(i).setCellValue(c == null ? "" : new org.apache.poi.ss.usermodel.DataFormatter().formatCellValue(c));
+            }
+            copy.getCell(col).setCellValue("viwa-1");
+            wb.write(out);
+            sheet = out.toByteArray();
+        }
+
+        var preview = service.preview(new ByteArrayInputStream(sheet));
+
+        assertThat(preview.rows()).hasSize(2);
+        assertThat(preview.rows().get(1).ok()).isFalse();
+        assertThat(preview.rows().get(1).error()).contains("earlier row");
+        assertThat(preview.rows().get(1).fields()).containsEntry("Shipment No", "viwa-1");
+        org.mockito.Mockito.verify(comparison, org.mockito.Mockito.times(1)).compareForBulk(any());
+    }
+
+    @Test
+    void packageDescriptionColumnIsWhatIsInTheParcelAndOldContentsSheetsStillWork() throws Exception {
+        RateComparisonService comparison = mock(RateComparisonService.class);
+        PortalBulkBookingService service = svc(comparison, mock(PortalBookingService.class));
+        byte[] old;
+        try (var wb = new org.apache.poi.xssf.usermodel.XSSFWorkbook(new ByteArrayInputStream(service.template()));
+             var out = new java.io.ByteArrayOutputStream()) {
+            var head = wb.getSheetAt(0).getRow(0);
+            int col = -1;
+            for (var c : head) {
+                if (c.getStringCellValue().equals("Package Description")) col = c.getColumnIndex();
+            }
+            assertThat(col).isNotNegative();
+            head.getCell(col).setCellValue("Contents");            // a sheet made from the older template
+            wb.getSheetAt(0).getRow(1).getCell(col).setCellValue("Ball");
+            wb.write(out);
+            old = out.toByteArray();
+        }
+
+        var preview = service.preview(new ByteArrayInputStream(old));
+
+        assertThat(preview.rows()).hasSize(1);
+        var cap = org.mockito.ArgumentCaptor.forClass(RateComparisonService.CompareCommand.class);
+        org.mockito.Mockito.verify(comparison).compareForBulk(cap.capture());
+        assertThat(cap.getValue().pkg().contents()).isEqualTo("Ball");
+        assertThat(preview.rows().get(0).fields()).containsEntry("Package Description", "Ball");
     }
 
     @Test

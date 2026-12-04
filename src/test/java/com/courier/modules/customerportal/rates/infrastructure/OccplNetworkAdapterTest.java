@@ -503,6 +503,41 @@ class OccplNetworkAdapterTest {
     }
 
     @Test
+    @DisplayName("a shipment number of the customer's own is passed to the shipment, and a number in use refuses the booking")
+    void ownShipmentNumber() {
+        UUID pincodeId = UUID.randomUUID();
+        when(pincodes.location("411016")).thenReturn(Optional.of(new PincodeLocation(pincodeId, null, null, DISTRICT, true, true, false)));
+        PickupRequest pickup = PickupRequest.builder().pickupNo("PU-1").build();
+        pickup.setId(UUID.randomUUID());
+        when(pickups.createFromCustomerPortal(any())).thenReturn(pickup);
+        var branch = com.courier.modules.company.domain.Branch.builder().branchCode("PUN").branchName("Pune HQ")
+                .branchType(com.courier.modules.company.domain.BranchType.BRANCH).build();
+        branch.setId(UUID.randomUUID());
+        when(branchMappings.findBranchForPincode(pincodeId)).thenReturn(Optional.of(branch));
+        var shipment = com.courier.modules.shipment.domain.Shipment.builder().shipmentNumber("VIWA/0001").trackingNumber("261000000043").build();
+        shipment.setId(UUID.randomUUID());
+        when(shipmentService.createFromPortalBooking(any())).thenReturn(shipment);
+        var b = booking();
+        var own = new com.courier.modules.customerportal.rates.domain.BookingRequest(b.companyId(), b.customerId(), b.reference(),
+                b.serviceCode(), b.rate(), b.pickup(), b.delivery(), b.contents(), b.customerTotal(), b.charges(), b.chargeableWeightKg(),
+                null, null, null, false, "VIWA/0001");
+
+        var outcome = adapter.book(own);
+
+        assertThat(outcome.awbNumber()).isEqualTo("VIWA/0001");
+        var cmd = org.mockito.ArgumentCaptor.forClass(com.courier.modules.shipment.application.command.PortalShipmentCommand.class);
+        org.mockito.Mockito.verify(shipmentService).createFromPortalBooking(cmd.capture());
+        assertThat(cmd.getValue().shipmentNumber()).isEqualTo("VIWA/0001");
+        assertThat(OccplNetworkAdapter.remarks(own)).startsWith("USE SHIPMENT NO VIWA/0001.");
+
+        when(shipmentService.isShipmentNumberInUse(own.companyId(), "VIWA/0001")).thenReturn(true);
+        var refused = adapter.book(own);
+        assertThat(refused.result()).isEqualTo(com.courier.modules.customerportal.rates.domain.BookingOutcome.Result.REJECTED);
+        assertThat(refused.message()).contains("already in use");
+        org.mockito.Mockito.verify(pickups, org.mockito.Mockito.times(1)).createFromCustomerPortal(any());
+    }
+
+    @Test
     @DisplayName("booking falls back to a plain pickup when no branch is mapped to the pickup pincode")
     void bookingWithoutBranchIsPickupOnly() {
         UUID pincodeId = UUID.randomUUID();
