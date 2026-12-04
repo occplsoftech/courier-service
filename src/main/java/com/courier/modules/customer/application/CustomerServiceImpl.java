@@ -204,6 +204,9 @@ public class CustomerServiceImpl implements CustomerService {
         log.info("Customer {} updated in company {} by {} ({} field(s))",
                 saved.getCustomerCode(), companyId, currentActor(), changes.size());
         auditService.record(AuditAction.CUSTOMER_UPDATED, ENTITY, saved.getId(), changes);
+        // The portal login (if any) follows the customer's email; see CustomerEmailSaved.
+        eventPublisher.publishEvent(new com.courier.modules.customer.application.event.CustomerEvent.CustomerEmailSaved(
+                saved.getId(), companyId, saved.getEmail(), java.time.Instant.now()));
 
         return saved;
     }
