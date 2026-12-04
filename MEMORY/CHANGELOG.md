@@ -17,6 +17,17 @@ All notable changes to this project. Format based on
   company (`ShipmentService.isShipmentNumberInUse`), and not repeated in the same sheet (the later row fails). A row with one is
   quoted by OCCPL Network only (an outside courier issues its own AWB). At booking a number taken meanwhile refuses the row
   (`SHIPMENT_NUMBER_TAKEN`); with no branch for the pickup pincode the pickup's remarks start "USE SHIPMENT NO …".
+## 2026-12-03 — Credit customers see no amounts in the customer portal
+
+- Business customers on the **Credit** payment mode are billed by the company and see no money in the portal.
+  `CreditCustomerAmounts.hidden()`: a CUSTOMER-role caller whose business customer's default payment mode is CREDIT.
+- `CreditCustomerAmountsAdvice` (ResponseBodyAdvice): for those callers, every `/api/v1/customer-portal/**` JSON answer
+  has its money fields removed (numeric `amount`, `totalAmount`, `total`, `taxAmount`, `baseFreight`, `markup*`, `spend`,
+  `averageSpend`, `okTotal`, `rtoCharge`, `installationCharge`, `price`, `balance`, `outstanding`…) and its charge lists
+  (`charges`, `breakdown`). The customer's own values (`declaredValue`, `codAmount`) stay. Other customers, staff and other
+  paths are untouched.
+- `/customer-portal/wallet/**` and `/customer-portal/invoices/**` are refused (403) for them; the shipments Excel export has
+  no Amount column.
 ## 2026-12-04 — Public tracking shows sender, receiver and current location
 
 - `GET /api/v1/track/{number}` now returns `parties`: sender and receiver name, address and phone, and the current location
