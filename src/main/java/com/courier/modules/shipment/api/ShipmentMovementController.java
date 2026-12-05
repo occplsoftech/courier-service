@@ -439,4 +439,50 @@ public class ShipmentMovementController {
         shipmentService.removePod(shipmentId, reason);
         return ApiResponse.success("POD removed");
     }
+
+    @PostMapping(value = "/{shipmentId}/pod-files", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @Operation(summary = "Attach POD or proof files",
+            description = "Office staff (admin, branch / hub manager, operator) attach one or more images (JPEG/PNG/WEBP/HEIC) "
+                    + "or PDFs, as type POD or PROOF, at any status. Does not change the status or the POD photo. "
+                    + "Up to 20 files per shipment. Returns every attached file, newest first.")
+    public ApiResponse<java.util.List<com.courier.modules.shipment.api.dto.PodAttachmentResponse>> addPodFiles(
+            @PathVariable UUID shipmentId,
+            @RequestParam("files") java.util.List<MultipartFile> files,
+            @RequestParam("type") String type) {
+        if (files == null || files.isEmpty()) {
+            throw new BusinessRuleException("Choose at least one file.");
+        }
+        if (files.size() > ShipmentService.MAX_POD_ATTACHMENTS) {
+            throw new BusinessRuleException("Up to %d files at a time.".formatted(ShipmentService.MAX_POD_ATTACHMENTS));
+        }
+        for (MultipartFile file : files) {
+            byte[] content;
+            try {
+                content = file.getBytes();
+            } catch (IOException e) {
+                throw new BusinessRuleException("The uploaded file could not be read. Please retry.");
+            }
+            shipmentService.addPodAttachment(shipmentId, new ShipmentService.AddPodAttachmentCommand(
+                    content, file.getOriginalFilename(), file.getContentType(), type));
+        }
+        return ApiResponse.success(shipmentService.podAttachments(shipmentId).stream()
+                .map(shipmentMapper::toPodAttachment).toList(),
+                files.size() == 1 ? "File attached" : files.size() + " files attached");
+    }
+
+    @org.springframework.web.bind.annotation.GetMapping("/{shipmentId}/pod-files")
+    @Operation(summary = "POD and proof files attached by office staff, newest first")
+    public ApiResponse<java.util.List<com.courier.modules.shipment.api.dto.PodAttachmentResponse>> podFiles(
+            @PathVariable UUID shipmentId) {
+        return ApiResponse.success(shipmentService.podAttachments(shipmentId).stream()
+                .map(shipmentMapper::toPodAttachment).toList());
+    }
+
+    @org.springframework.web.bind.annotation.DeleteMapping("/{shipmentId}/pod-files/{fileId}")
+    @Operation(summary = "Remove an attached POD/proof file", description = "COMPANY_ADMIN only. The file is kept, marked removed, for the audit trail.")
+    public ApiResponse<Void> removePodFile(@PathVariable UUID shipmentId, @PathVariable UUID fileId,
+                                          @RequestParam(value = "reason", required = false) String reason) {
+        shipmentService.removePodAttachment(shipmentId, fileId, reason);
+        return ApiResponse.success("File removed");
+    }
 }

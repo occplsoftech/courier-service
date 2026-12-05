@@ -640,6 +640,24 @@ public interface ShipmentService {
     Shipment removePod(UUID shipmentId, String reason);
 
     /**
+     * Office staff attach a POD or proof file (image or PDF) to the shipment, at any status. It does not change the
+     * status, the delivered date or the POD photo/signature; up to {@value #MAX_POD_ATTACHMENTS} per shipment.
+     */
+    ShipmentAsset addPodAttachment(UUID shipmentId, AddPodAttachmentCommand command);
+
+    /** The shipment's POD and proof files attached by office staff, newest first. */
+    List<ShipmentAsset> podAttachments(UUID shipmentId);
+
+    /** Company admin only: hides one attached file; the row is kept, marked removed, for the audit trail. */
+    void removePodAttachment(UUID shipmentId, UUID attachmentId, String reason);
+
+    int MAX_POD_ATTACHMENTS = 20;
+
+    /** {@code type} is {@code POD} or {@code PROOF}. */
+    record AddPodAttachmentCommand(byte[] content, String filename, String contentType, String type) {
+    }
+
+    /**
      * @param targetStatus    required
      * @param reason          required, kept on {@code shipment_status_history.remarks}
      * @param deliveryUserId  used only when {@code targetStatus == OUT_FOR_DELIVERY}

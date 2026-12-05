@@ -2366,6 +2366,94 @@ class ShipmentServiceImplTest {
                 .isInstanceOf(BusinessRuleException.class).hasMessageContaining("no POD");
     }
 
+    // ------------------------------------------------------------- POD / proof attachments
+
+    @Test
+    @DisplayName("staff attach a POD file at any status (BOOKED) without changing the status")
+    void addPodAttachmentAtAnyStatus() {
+        Shipment existing = existingShipment(ShipmentStatus.BOOKED);
+        when(shipmentRepository.findByIdWithinCompanyForUpdate(existing.getId(), COMPANY)).thenReturn(Optional.of(existing));
+        when(shipmentAssetRepository.findAllByShipmentIdWithinCompany(existing.getId(), COMPANY)).thenReturn(List.of());
+        when(fileStoragePort.upload(any())).thenReturn(new FileStoragePort.StoredFile("https://store/a.pdf", "a.pdf"));
+        when(shipmentAssetRepository.save(any())).thenAnswer(i -> i.getArgument(0));
+
+        ShipmentAsset saved = service.addPodAttachment(existing.getId(),
+                new ShipmentService.AddPodAttachmentCommand(new byte[]{1}, "pod.PDF", "application/pdf", "pod"));
+
+        assertThat(saved.getAssetType()).isEqualTo(ShipmentAssetType.POD);
+        assertThat(saved.getKind()).isEqualTo("ATT_POD");
+        assertThat(existing.getStatus()).isEqualTo(ShipmentStatus.BOOKED);
+        verify(shipmentRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("a PROOF file is stored as ATT_PROOF and does not count as a delivery proof photo")
+    void addProofAttachmentKind() {
+        Shipment existing = existingShipment(ShipmentStatus.DELIVERED);
+        when(shipmentRepository.findByIdWithinCompanyForUpdate(existing.getId(), COMPANY)).thenReturn(Optional.of(existing));
+        when(shipmentRepository.findByIdWithinCompany(existing.getId(), COMPANY)).thenReturn(Optional.of(existing));
+        when(fileStoragePort.upload(any())).thenReturn(new FileStoragePort.StoredFile("https://store/a.jpg", "a.jpg"));
+        when(shipmentAssetRepository.save(any())).thenAnswer(i -> i.getArgument(0));
+        ShipmentAsset saved = service.addPodAttachment(existing.getId(),
+                new ShipmentService.AddPodAttachmentCommand(new byte[]{1}, "id.jpg", "image/jpeg", "PROOF"));
+        assertThat(saved.getKind()).isEqualTo("ATT_PROOF");
+
+        when(shipmentAssetRepository.findAllByShipmentIdWithinCompany(existing.getId(), COMPANY)).thenReturn(List.of(saved));
+        assertThat(service.proofPhotos(existing.getId())).isEmpty();
+        assertThat(service.podAttachments(existing.getId())).containsExactly(saved);
+    }
+
+    @Test
+    @DisplayName("an attachment of an unsupported type or kind is refused and nothing is stored")
+    void addPodAttachmentRefusals() {
+        Shipment existing = existingShipment(ShipmentStatus.OUT_FOR_DELIVERY);
+        when(shipmentRepository.findByIdWithinCompanyForUpdate(existing.getId(), COMPANY)).thenReturn(Optional.of(existing));
+        assertThatThrownBy(() -> service.addPodAttachment(existing.getId(),
+                new ShipmentService.AddPodAttachmentCommand(new byte[]{1}, "v.mp4", "video/mp4", "POD")))
+                .isInstanceOf(BusinessRuleException.class);
+        assertThatThrownBy(() -> service.addPodAttachment(existing.getId(),
+                new ShipmentService.AddPodAttachmentCommand(new byte[]{1}, "a.jpg", "image/jpeg", "OTHER")))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("POD or PROOF");
+        verify(fileStoragePort, never()).upload(any());
+    }
+
+    @Test
+    @DisplayName("the 21st attachment is refused")
+    void addPodAttachmentCap() {
+        Shipment existing = existingShipment(ShipmentStatus.DELIVERED);
+        when(shipmentRepository.findByIdWithinCompanyForUpdate(existing.getId(), COMPANY)).thenReturn(Optional.of(existing));
+        List<ShipmentAsset> twenty = java.util.stream.IntStream.range(0, 20).mapToObj(i -> ShipmentAsset.builder()
+                .shipmentId(existing.getId()).assetType(ShipmentAssetType.POD).kind("ATT_POD").assetUrl("u" + i).build()).toList();
+        when(shipmentAssetRepository.findAllByShipmentIdWithinCompany(existing.getId(), COMPANY)).thenReturn(twenty);
+        assertThatThrownBy(() -> service.addPodAttachment(existing.getId(),
+                new ShipmentService.AddPodAttachmentCommand(new byte[]{1}, "a.jpg", "image/jpeg", "POD")))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("Up to 20");
+        verify(fileStoragePort, never()).upload(any());
+    }
+
+    @Test
+    @DisplayName("removing an attachment marks only that file removed and audits it")
+    void removePodAttachmentMarksOne() {
+        Shipment existing = existingShipment(ShipmentStatus.DELIVERED);
+        when(shipmentRepository.findByIdWithinCompany(existing.getId(), COMPANY)).thenReturn(Optional.of(existing));
+        ShipmentAsset a = ShipmentAsset.builder().shipmentId(existing.getId()).assetType(ShipmentAssetType.POD)
+                .kind("ATT_POD").assetUrl("u1").build();
+        a.setId(UUID.randomUUID());
+        ShipmentAsset photo = ShipmentAsset.builder().shipmentId(existing.getId()).assetType(ShipmentAssetType.POD)
+                .kind("PHOTO").assetUrl("u2").build();
+        photo.setId(UUID.randomUUID());
+        when(shipmentAssetRepository.findAllByShipmentIdWithinCompany(existing.getId(), COMPANY)).thenReturn(List.of(a, photo));
+
+        service.removePodAttachment(existing.getId(), a.getId(), "wrong file");
+
+        assertThat(a.getRemovedAt()).isNotNull();
+        assertThat(photo.getRemovedAt()).isNull();
+        verify(auditService).record(org.mockito.ArgumentMatchers.eq(com.courier.shared.audit.domain.AuditAction.SHIPMENT_POD_REMOVED),
+                any(), any(), org.mockito.ArgumentMatchers.<java.util.Map<String, Object>>any());
+        assertThatThrownBy(() -> service.removePodAttachment(existing.getId(), photo.getId(), null))
+                .isInstanceOf(com.courier.shared.exception.ResourceNotFoundException.class);
+    }
+
     // ------------------------------------------------------------- uploadShipmentImage
 
     @Test
