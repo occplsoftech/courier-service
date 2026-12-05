@@ -8,6 +8,19 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-05 — Attach POD and proof files from the tracking page, at any status
+
+### Added
+- `POST /api/v1/shipment-movement/{id}/pod-files` (multipart `files`, `type` = `POD` | `PROOF`): office staff (admin, branch /
+  hub manager, operator) attach images (JPEG/PNG/WEBP/HEIC) or PDFs to a shipment at any status. Up to 20 per shipment. The
+  status, delivered date and the POD photo/signature are not changed. Stored as `shipment_assets` rows of type `POD`, kind
+  `ATT_POD` / `ATT_PROOF` (no migration); they never count as the app's proof photos.
+- `GET /api/v1/shipment-movement/{id}/pod-files`: the attached files, newest first, with uploader name and a signed link.
+- `DELETE /api/v1/shipment-movement/{id}/pod-files/{fileId}?reason=`: company admin only; the row is kept, marked removed, and
+  audited (`SHIPMENT_POD_REMOVED`). Uploads are audited as `SHIPMENT_POD_UPLOADED`.
+
+---
+
 ## 2026-12-04 — Filter shipments by business customer
 
 ### Added

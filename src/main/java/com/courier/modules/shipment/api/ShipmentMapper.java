@@ -343,4 +343,14 @@ public class ShipmentMapper {
                 d.getId(), d.getDocumentType(), d.getDocumentName(), links.of(d.getDocumentUrl()),
                 d.getRemarks(), d.getCreatedBy(), d.getCreatedAt());
     }
+
+    public com.courier.modules.shipment.api.dto.PodAttachmentResponse toPodAttachment(
+            com.courier.modules.shipment.domain.ShipmentAsset a) {
+        String name = a.getCreatedBy() == null ? null : userLookup.findUser(a.getCreatedBy(), a.getCompanyId())
+                .map(UserLookupPort.UserRef::fullName).orElse(null);
+        String url = a.getAssetUrl() == null ? "" : a.getAssetUrl().toLowerCase(java.util.Locale.ROOT);
+        return new com.courier.modules.shipment.api.dto.PodAttachmentResponse(a.getId(),
+                "ATT_PROOF".equals(a.getKind()) ? "PROOF" : "POD", links.of(a.getAssetUrl()),
+                url.contains(".pdf"), a.getCreatedAt(), a.getCreatedBy(), name);
+    }
 }

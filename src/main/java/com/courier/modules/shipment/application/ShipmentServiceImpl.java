@@ -3180,6 +3180,96 @@ public class ShipmentServiceImpl implements ShipmentService {
         return shipment;
     }
 
+    /** Asset kinds of the files office staff attach from the tracking page; never the POD PHOTO/SIGNATURE or a PROOF photo. */
+    static final Map<String, String> ATTACHMENT_KINDS = Map.of("POD", "ATT_POD", "PROOF", "ATT_PROOF");
+    private static final Set<String> ATTACHMENT_EXTENSIONS = Set.of("jpg", "jpeg", "png", "webp", "heic", "pdf");
+
+    private static boolean isAttachment(ShipmentAsset a) {
+        return a.getAssetType() == ShipmentAssetType.POD && ATTACHMENT_KINDS.containsValue(a.getKind());
+    }
+
+    @Override
+    @Transactional
+    @PreAuthorize("hasAnyRole('" + Roles.COMPANY_ADMIN + "', '" + Roles.BRANCH_MANAGER + "', '" + Roles.HUB_MANAGER
+            + "', '" + Roles.OPERATOR + "')")
+    public ShipmentAsset addPodAttachment(UUID shipmentId, AddPodAttachmentCommand command) {
+        UUID companyId = requireCompany();
+        // Locked first so two uploads at once cannot both pass the cap check.
+        Shipment shipment = shipmentRepository.findByIdWithinCompanyForUpdate(shipmentId, companyId)
+                .orElseThrow(() -> new ResourceNotFoundException(ENTITY, shipmentId));
+        String type = command.type() == null ? "" : command.type().trim().toUpperCase(java.util.Locale.ROOT);
+        String kind = ATTACHMENT_KINDS.get(type);
+        if (kind == null) {
+            throw new BusinessRuleException("Type must be POD or PROOF.");
+        }
+        if (command.content() == null || command.content().length == 0) {
+            throw new BusinessRuleException("The file is empty.");
+        }
+        String extension = extensionOf(command.filename());
+        if (!ATTACHMENT_EXTENSIONS.contains(extension)) {
+            throw new BusinessRuleException(ErrorCode.UNSUPPORTED_MEDIA_TYPE,
+                    "Only JPEG/PNG/WEBP/HEIC images or PDF can be attached.");
+        }
+        long count = shipmentAssetRepository.findAllByShipmentIdWithinCompany(shipmentId, companyId).stream()
+                .filter(ShipmentServiceImpl::isAttachment).count();
+        if (count >= MAX_POD_ATTACHMENTS) {
+            throw new BusinessRuleException("Up to %d POD/proof files per shipment. Remove one to add another."
+                    .formatted(MAX_POD_ATTACHMENTS));
+        }
+
+        String key = "%s/%s/%s-%s.%s".formatted(companyId, shipmentId, kind.toLowerCase(java.util.Locale.ROOT),
+                UUID.randomUUID(), extension);
+        FileStoragePort.StoredFile stored = fileStoragePort.upload(new FileStoragePort.UploadRequest(
+                command.content(), key, command.contentType(), "pod"));
+        ShipmentAsset asset = ShipmentAsset.builder()
+                .shipmentId(shipmentId)
+                .assetType(ShipmentAssetType.POD)
+                .kind(kind)
+                .assetUrl(stored.url())
+                .build();
+        asset.setCompanyId(companyId);
+        ShipmentAsset saved = shipmentAssetRepository.save(asset);
+
+        auditService.record(AuditAction.SHIPMENT_POD_UPLOADED, ENTITY, shipmentId,
+                Map.of("shipmentNumber", shipment.getShipmentNumber(), "kind", type, "attachment", "true"));
+        log.info("Shipment {} ({}) {} file attached by {}", shipment.getShipmentNumber(), shipmentId, type,
+                currentActor());
+        return saved;
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    @PreAuthorize(READERS)
+    public List<ShipmentAsset> podAttachments(UUID shipmentId) {
+        UUID companyId = requireCompany();
+        requireOwnDeliveryIfDeliveryPerson(shipmentId, companyId);
+        Shipment shipment = loadOrThrow(shipmentId, companyId);
+        return shipmentAssetRepository.findAllByShipmentIdWithinCompany(shipment.getId(), companyId).stream()
+                .filter(ShipmentServiceImpl::isAttachment).toList();
+    }
+
+    @Override
+    @Transactional
+    @PreAuthorize("hasRole('" + Roles.COMPANY_ADMIN + "')")
+    public void removePodAttachment(UUID shipmentId, UUID attachmentId, String reason) {
+        UUID companyId = requireCompany();
+        Shipment shipment = loadOrThrow(shipmentId, companyId);
+        ShipmentAsset asset = shipmentAssetRepository.findAllByShipmentIdWithinCompany(shipmentId, companyId).stream()
+                .filter(ShipmentServiceImpl::isAttachment).filter(a -> a.getId().equals(attachmentId))
+                .findFirst().orElseThrow(() -> new ResourceNotFoundException("POD file", attachmentId));
+        asset.setRemovedAt(Instant.now());
+        asset.setRemovedBy(SecurityUtils.getCurrentUserId().orElse(null));
+        shipmentAssetRepository.save(asset);
+
+        Map<String, Object> details = new java.util.LinkedHashMap<>();
+        details.put("shipmentNumber", shipment.getShipmentNumber());
+        details.put("removed", "ATT_POD".equals(asset.getKind()) ? "pod file" : "proof file");
+        if (reason != null && !reason.isBlank()) {
+            details.put("reason", reason.trim().length() > 255 ? reason.trim().substring(0, 255) : reason.trim());
+        }
+        auditService.record(AuditAction.SHIPMENT_POD_REMOVED, ENTITY, shipmentId, details);
+    }
+
     @SafeVarargs
     private static <T> T firstNonNull(T... values) {
         for (T v : values) {
