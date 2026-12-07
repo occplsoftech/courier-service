@@ -25,6 +25,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.Instant;
+import java.time.LocalTime;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Optional;
@@ -69,7 +70,7 @@ class PublicPartnerApplicationServiceTest {
         when(applications.sequenceValue()).thenReturn(123L);
         when(otps.save(any())).thenAnswer(i -> i.getArgument(0));
         when(places.place(anyString())).thenReturn(Optional.of(
-                new PincodeGeography("411005", "Shivajinagar", "Pune City", "Pune", "Maharashtra")));
+                new PincodeGeography("411005", "Shivajinagar", "Pune City", "Pune", "Maharashtra", "West")));
         when(notifier.sendCode(any(), anyString(), anyString())).thenReturn(true);
     }
 
@@ -81,13 +82,23 @@ class PublicPartnerApplicationServiceTest {
         when(otps.findRecent(eq(COMPANY), eq(MOBILE), any())).thenReturn(List.of(otp));
     }
 
+    private static final PublicPartnerApplicationService.Capacity CAPACITY =
+            new PublicPartnerApplicationService.Capacity(true, 250, true, 3, null, 1, 4);
+    private static final List<PublicPartnerApplicationService.PincodeEntry> PINS = List.of(
+            new PublicPartnerApplicationService.PincodeEntry("411005", EnumSet.of(PartnerService.DOCUMENT, PartnerService.PARCEL),
+                    LocalTime.of(10, 30), LocalTime.of(15, 0)),
+            new PublicPartnerApplicationService.PincodeEntry("411004", Set.of(PartnerService.REVERSE_PICKUP),
+                    LocalTime.of(9, 0), LocalTime.of(12, 0)));
+
     private static PublicPartnerApplicationService.SubmitCommand command(String code) {
+        return command(code, CAPACITY, PINS, "Ten years in courier booking in Pune.", null);
+    }
+
+    private static PublicPartnerApplicationService.SubmitCommand command(String code, PublicPartnerApplicationService.Capacity cap,
+            List<PublicPartnerApplicationService.PincodeEntry> pins, String reason, String honeypot) {
         return new PublicPartnerApplicationService.SubmitCommand("+91 98765 43210", code, FranchiseType.BOOKING, " Ramesh  Patil ",
                 "Patil Couriers", null, "ramesh@example.com", "411005", "Shop 4, FC Road", "1–3 years", true, "₹1 lakh – ₹3 lakh",
-                "27abcde1234f1z5", null,
-                List.of(new PublicPartnerApplicationService.PincodeEntry("411005", EnumSet.of(PartnerService.DOCUMENT, PartnerService.PARCEL)),
-                        new PublicPartnerApplicationService.PincodeEntry("411004", Set.of(PartnerService.REVERSE_PICKUP))),
-                true, null);
+                "₹10 lakh – ₹25 lakh", "27abcde1234f1z5", null, cap, pins, reason, true, honeypot);
     }
 
     @Test
@@ -139,9 +150,22 @@ class PublicPartnerApplicationServiceTest {
         assertThat(a.getGstNumber()).isEqualTo("27ABCDE1234F1Z5");
         assertThat(a.getCompanyId()).isEqualTo(COMPANY);
         assertThat(a.getMobileVerifiedAt()).isNotNull();
+        assertThat(a.getOfficeZone()).isEqualTo("West");
+        assertThat(a.getOfficeTaluka()).isEqualTo("Pune City");
+        assertThat(a.getAnnualIncome()).isEqualTo("₹10 lakh – ₹25 lakh");
+        assertThat(a.getOfficeAreaSqft()).isEqualTo(250);
+        assertThat(a.getTwoWheelers()).isEqualTo(3);
+        assertThat(a.getThreeWheelers()).isZero();
+        assertThat(a.getStaffCount()).isEqualTo(4);
+        assertThat(a.getReason()).startsWith("Ten years");
         ArgumentCaptor<PartnerApplicationPincode> pin = ArgumentCaptor.forClass(PartnerApplicationPincode.class);
         verify(pincodes, org.mockito.Mockito.times(2)).save(pin.capture());
         assertThat(pin.getAllValues().get(0).getServices()).isEqualTo("DOCUMENT,PARCEL");
+        assertThat(pin.getAllValues().get(0).getFirstCutoffTime()).isEqualTo(LocalTime.of(10, 30));
+        assertThat(pin.getAllValues().get(0).getSecondCutoffTime()).isEqualTo(LocalTime.of(15, 0));
+        assertThat(pin.getAllValues().get(0).getZone()).isEqualTo("West");
+        // Cut-offs belong to Premium / Document only: dropped where it is not offered.
+        assertThat(pin.getAllValues().get(1).getFirstCutoffTime()).isNull();
         verify(history).save(any(PartnerApplicationHistory.class));
         verify(notifier).submitted(COMPANY, a);
     }
@@ -189,10 +213,8 @@ class PublicPartnerApplicationServiceTest {
     @DisplayName("a PIN code with no service chosen is refused before the code is checked")
     void pincodeNeedsService() {
         var c = command("123456");
-        var bad = new PublicPartnerApplicationService.SubmitCommand(c.mobile(), c.code(), c.franchiseType(), c.ownerName(),
-                c.firmName(), c.whatsapp(), c.email(), c.officePincode(), c.officeAddress(), c.businessExperience(),
-                c.logisticsExperience(), c.monthlyTurnover(), c.gstNumber(), c.udyamNumber(),
-                List.of(new PublicPartnerApplicationService.PincodeEntry("411005", Set.of())), true, null);
+        var bad = command(c.code(), CAPACITY, List.of(new PublicPartnerApplicationService.PincodeEntry("411005", Set.of())),
+                c.reason(), null);
 
         assertThatThrownBy(() -> service.submit(bad, "1.2.3.4")).hasMessageContaining("at least one service");
         verify(otps, never()).findRecent(any(), anyString(), any());
@@ -202,9 +224,7 @@ class PublicPartnerApplicationServiceTest {
     @DisplayName("the hidden honeypot field filled in means a bot: refused")
     void honeypot() {
         var c = command("123456");
-        var bot = new PublicPartnerApplicationService.SubmitCommand(c.mobile(), c.code(), c.franchiseType(), c.ownerName(),
-                c.firmName(), c.whatsapp(), c.email(), c.officePincode(), c.officeAddress(), c.businessExperience(),
-                c.logisticsExperience(), c.monthlyTurnover(), c.gstNumber(), c.udyamNumber(), c.pincodes(), true, "http://spam");
+        var bot = command(c.code(), CAPACITY, PINS, c.reason(), "http://spam");
 
         assertThatThrownBy(() -> service.submit(bot, "1.2.3.4")).isInstanceOf(BusinessRuleException.class);
         verify(applications, never()).save(any());
@@ -215,5 +235,41 @@ class PublicPartnerApplicationServiceTest {
     void noCompany() {
         ReflectionTestUtils.setField(service, "companyCode", "");
         assertThatThrownBy(() -> service.sendCode(MOBILE, "1.2.3.4")).hasMessageContaining("not available");
+    }
+
+    @Test
+    @DisplayName("Premium / Document needs both cut-offs, the second later than the first")
+    void premiumNeedsCutoffs() {
+        var none = command(null, CAPACITY, List.of(new PublicPartnerApplicationService.PincodeEntry("411005",
+                Set.of(PartnerService.DOCUMENT))), "Reason", null);
+        assertThatThrownBy(() -> service.submit(none, "1.2.3.4")).hasMessageContaining("both Premium delivery cut-off");
+        var backwards = command(null, CAPACITY, List.of(new PublicPartnerApplicationService.PincodeEntry("411005",
+                Set.of(PartnerService.DOCUMENT), LocalTime.of(15, 0), LocalTime.of(11, 0))), "Reason", null);
+        assertThatThrownBy(() -> service.submit(backwards, "1.2.3.4")).hasMessageContaining("later than the first");
+        verify(applications, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("office, vehicles, staff and the reason are required; office area and vehicle counts only when Yes")
+    void capacityAndReason() {
+        assertThatThrownBy(() -> service.submit(command(null, new PublicPartnerApplicationService.Capacity(null, null, false,
+                null, null, null, 2), PINS, "R", null), "10.0.0.1")).hasMessageContaining("whether you have an office");
+        assertThatThrownBy(() -> service.submit(command(null, new PublicPartnerApplicationService.Capacity(true, null, false,
+                null, null, null, 2), PINS, "R", null), "10.0.0.2")).hasMessageContaining("square feet");
+        assertThatThrownBy(() -> service.submit(command(null, new PublicPartnerApplicationService.Capacity(false, null, true,
+                0, 0, 0, 2), PINS, "R", null), "10.0.0.3")).hasMessageContaining("2-, 3- or 4-wheelers");
+        assertThatThrownBy(() -> service.submit(command(null, new PublicPartnerApplicationService.Capacity(false, null, false,
+                null, null, null, null), PINS, "R", null), "10.0.0.4")).hasMessageContaining("number of staff");
+        assertThatThrownBy(() -> service.submit(command(null, CAPACITY, PINS, "  ", null), "10.0.0.5"))
+                .hasMessageContaining("why you have chosen OCCPL");
+        verify(applications, never()).save(any());
+
+        service.submit(command(null, new PublicPartnerApplicationService.Capacity(false, 900, false, 5, 5, 5, 0), PINS, "R",
+                null), "10.0.0.6");
+        ArgumentCaptor<PartnerApplication> app = ArgumentCaptor.forClass(PartnerApplication.class);
+        verify(applications).save(app.capture());
+        assertThat(app.getValue().getOfficeAreaSqft()).isNull();
+        assertThat(app.getValue().getTwoWheelers()).isNull();
+        assertThat(app.getValue().getStaffCount()).isZero();
     }
 }

@@ -12,6 +12,7 @@ import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.annotations.SQLRestriction;
 import org.hibernate.type.SqlTypes;
 
+import java.time.LocalTime;
 import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.Set;
@@ -35,8 +36,21 @@ public class PartnerApplicationPincode extends CompanyOwnedEntity {
     @Column(name = "pincode", nullable = false, length = 6)
     private String pincode;
 
+    @Column(name = "zone", length = 150)
+    private String zone;
+
     @Column(name = "area", length = 150)
     private String area;
+
+    @Column(name = "taluka", length = 150)
+    private String taluka;
+
+    /** Premium / Document only: the 1st and 2nd delivery cut-off of the day at this PIN code. */
+    @Column(name = "first_cutoff_time")
+    private LocalTime firstCutoffTime;
+
+    @Column(name = "second_cutoff_time")
+    private LocalTime secondCutoffTime;
 
     @Column(name = "district", length = 150)
     private String district;
