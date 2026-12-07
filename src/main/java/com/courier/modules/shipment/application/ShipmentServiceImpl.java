@@ -1919,6 +1919,23 @@ public class ShipmentServiceImpl implements ShipmentService {
     @Override
     @Transactional
     @PreAuthorize(WRITERS)
+    public void releaseFromDeletedManifest(UUID manifestId) {
+        UUID companyId = requireCompany();
+        for (Shipment s : shipmentRepository.findAllByCompanyIdAndManifestIdIn(companyId, List.of(manifestId))) {
+            if (s.getStatus() == ShipmentStatus.MANIFEST_CREATED) {
+                detachFromManifest(s.getId(), manifestId);
+            } else {
+                s.setManifestId(null);
+                shipmentRepository.save(s);
+                log.info("Shipment {} ({}) released from deleted manifest {} at status {}", s.getShipmentNumber(),
+                        s.getId(), manifestId, s.getStatus());
+            }
+        }
+    }
+
+    @Override
+    @Transactional
+    @PreAuthorize(WRITERS)
     public Shipment detachFromManifest(UUID shipmentId, UUID manifestId) {
         UUID companyId = requireCompany();
         Shipment shipment = loadOrThrow(shipmentId, companyId);
@@ -3053,8 +3070,16 @@ public class ShipmentServiceImpl implements ShipmentService {
         }
 
         shipment.forceStatus(target);
+        // BOOKED / READY_FOR_MANIFEST mean "waiting for a manifest": the shipment is on none, else DRS and the
+        // tracking page keep treating it as on the old one (which may later be deleted).
+        UUID leftManifest = null;
+        if ((target == ShipmentStatus.BOOKED || target == ShipmentStatus.READY_FOR_MANIFEST) && shipment.getManifestId() != null) {
+            leftManifest = shipment.getManifestId();
+            shipment.setManifestId(null);
+        }
         Shipment saved = shipmentRepository.save(shipment);
-        appendManualOverrideHistory(saved, companyId, previous, target, reason);
+        appendManualOverrideHistory(saved, companyId, previous, target,
+                leftManifest == null ? reason : reason + " (removed from its manifest)");
         auditService.record(AuditAction.SHIPMENT_STATUS_OVERRIDDEN, ENTITY, saved.getId(),
                 Map.of("shipmentNumber", saved.getShipmentNumber(), "from", previous.name(),
                         "to", target.name(), "reason", reason));

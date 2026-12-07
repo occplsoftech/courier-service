@@ -331,7 +331,7 @@ class ManifestServiceImplTest {
                 draft.getDestinationCity(), false);
 
         service.deleteDraft(draft.getId());
-        verify(shipmentService).detachFromManifest(onIt.getId(), draft.getId());
+        verify(shipmentService).releaseFromDeletedManifest(draft.getId());
         assertThat(draft.isDeleted()).isTrue();
 
         Manifest sent = existingManifest(ManifestStatus.DISPATCHED);

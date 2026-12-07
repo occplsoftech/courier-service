@@ -577,9 +577,9 @@ public class ManifestServiceImpl implements ManifestService {
     public void deleteDraft(UUID manifestId) {
         UUID companyId = requireCompany();
         Manifest manifest = loadDraft(manifestId, companyId);
-        for (Shipment s : shipmentService.findManifestCreatedShipments(manifest.getId())) {
-            shipmentService.detachFromManifest(s.getId(), manifest.getId());
-        }
+        // Every shipment still linked is released, not only MANIFEST_CREATED ones: one whose status was overridden
+        // would otherwise keep pointing at a deleted manifest ("Manifest not found", left out of DRS).
+        shipmentService.releaseFromDeletedManifest(manifest.getId());
         manifest.softDelete(SecurityUtils.requireCurrentUser().userId());
         manifestRepository.save(manifest);
         log.info("Draft manifest {} ({}) deleted in company {} by {}", manifest.getManifestNumber(), manifestId, companyId, currentActor());
