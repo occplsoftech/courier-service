@@ -16,6 +16,17 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-07 — Public tracking: personal details and photos need the phone check again
+
+- **Breaking:** `GET /api/v1/track/{number}` no longer returns `parties` or `pod`. Shipment numbers are sequential, so anyone could
+  read names, addresses, phones, signatures and delivery photos by guessing. It returns status, cities, timeline, brand and the
+  new `currentLocation` (branch, city).
+- `POST /api/v1/track/{number}/verify` (last 4 digits of the receiver's phone, 5 wrong tries per 15 minutes) now returns everything
+  the open lookup did: the latest POD photo and signature whatever their review status, and `pod.proofPhotos`.
+- A receiver phone of 9999999999 (the "no number" placeholder) never passes the check.
+
+---
+
 ## 2026-12-07 — Join with us: revised franchise form
 
 ### Added

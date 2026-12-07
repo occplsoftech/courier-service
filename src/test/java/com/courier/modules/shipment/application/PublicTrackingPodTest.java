@@ -1,5 +1,7 @@
 package com.courier.modules.shipment.application;
 
+import com.courier.modules.company.domain.Branch;
+import com.courier.modules.company.domain.BranchRepository;
 import com.courier.modules.pod.domain.PodVerification;
 import com.courier.modules.pod.domain.PodVerificationRepository;
 import com.courier.modules.pod.domain.PodVerificationStatus;
@@ -13,6 +15,8 @@ import com.courier.modules.shipment.domain.ShipmentAssetRepository;
 import com.courier.modules.shipment.domain.ShipmentAssetType;
 import com.courier.modules.shipment.domain.ShipmentRepository;
 import com.courier.modules.shipment.domain.ShipmentStatus;
+import com.courier.shared.exception.BusinessRuleException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -23,12 +27,15 @@ import java.util.Optional;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-/** The verified public tracking view's proof of delivery: POD Review first, else the Delivery Updation record. */
+/** Public tracking: status for anyone; names, addresses, phones, POD and proof photos only after the phone check. */
 class PublicTrackingPodTest {
 
     private static final UUID COMPANY = UUID.randomUUID();
@@ -40,6 +47,8 @@ class PublicTrackingPodTest {
     private final PodVerificationRepository verifications = mock(PodVerificationRepository.class);
     private final DeliveryAssignmentRepository deliveries = mock(DeliveryAssignmentRepository.class);
     private final FileStoragePort storage = mock(FileStoragePort.class);
+    private final BranchRepository branches = mock(BranchRepository.class);
+    private final PublicTrackVerificationLimiter limiter = mock(PublicTrackVerificationLimiter.class);
     private final Shipment shipment = mock(Shipment.class);
     private PublicTrackingServiceImpl service;
 
@@ -51,8 +60,8 @@ class PublicTrackingPodTest {
                 mock(com.courier.modules.support.domain.TicketCategoryRepository.class),
                 mock(com.courier.modules.support.domain.TicketStatusHistoryRepository.class),
                 mock(com.courier.modules.support.domain.CompanyTicketSequenceRepository.class),
-                mock(com.courier.modules.company.domain.BranchRepository.class), mock(com.courier.modules.company.domain.CompanyRepository.class), storage,
-                mock(PublicTrackVerificationLimiter.class), Optional.empty());
+                branches, mock(com.courier.modules.company.domain.CompanyRepository.class), storage,
+                limiter, Optional.empty());
         service.setDeliveryAssignments(deliveries);
 
         when(shipment.getId()).thenReturn(SHIPMENT);
@@ -101,107 +110,111 @@ class PublicTrackingPodTest {
     }
 
     @Test
-    @DisplayName("a capture POD Review holds (awaiting or rejected) stays hidden, even with a delivery record")
-    void reviewHoldWins() {
+    @DisplayName("after the phone check the POD photo is shown even while POD Review holds it")
+    void heldPodPhotoShownAfterCheck() {
         PodVerification v = mock(PodVerification.class);
         when(v.getVerificationStatus()).thenReturn(PodVerificationStatus.PENDING);
         when(verifications.findLatestByShipmentIdWithinCompany(SHIPMENT, COMPANY)).thenReturn(Optional.of(v));
         DeliveryAssignment a = delivered("Ramesh", null);
         when(deliveries.findByShipmentIdWithinCompany(SHIPMENT, COMPANY)).thenReturn(Optional.of(a));
 
-        assertThat(service.verifyAndGetDetail("AWB1", "3210").pod()).isNull();
+        var pod = service.verifyAndGetDetail("AWB1", "3210").pod();
+
+        assertThat(pod.photoUrl()).isEqualTo("s3://pod/photo.jpg?signed");
+        assertThat(pod.deliveredAt()).isEqualTo(DELIVERED);
+        assertThat(pod.receivedBy()).isEqualTo("Ramesh");
     }
 
     @Test
-    @DisplayName("nothing is shown before the shipment is delivered")
-    void notDeliveredHidden() {
-        when(shipment.getStatus()).thenReturn(ShipmentStatus.OUT_FOR_DELIVERY);
-        DeliveryAssignment a = delivered("Ramesh", null);
-        when(deliveries.findByShipmentIdWithinCompany(SHIPMENT, COMPANY)).thenReturn(Optional.of(a));
-
-        assertThat(service.verifyAndGetDetail("AWB1", "3210").pod()).isNull();
-    }
-
-    @Test
-    @DisplayName("public tracking shows the POD and every proof photo with no phone check")
-    void publicTrackShowsPodAndProofPhotos() {
-        DeliveryAssignment a = delivered("Ramesh", "Security");
-        when(deliveries.findByShipmentIdWithinCompany(SHIPMENT, COMPANY)).thenReturn(Optional.of(a));
+    @DisplayName("after the phone check every proof photo is shown, newest first")
+    void proofPhotosShownAfterCheck() {
         ShipmentAsset photo = asset("PHOTO", "s3://pod/photo.jpg", null);
         ShipmentAsset newer = asset("PROOF", "s3://pod/proof-2.jpg", Instant.parse("2026-11-26T06:29:00Z"));
         ShipmentAsset older = asset("PROOF", "s3://pod/proof-1.jpg", Instant.parse("2026-11-25T06:29:00Z"));
         when(assets.findAllByShipmentIdWithinCompany(SHIPMENT, COMPANY)).thenReturn(List.of(newer, photo, older));
 
-        var pod = service.track("AWB1").pod();
+        var pod = service.verifyAndGetDetail("AWB1", "3210").pod();
 
-        assertThat(pod).isNotNull();
-        assertThat(pod.photoUrl()).isEqualTo("s3://pod/photo.jpg?signed");
-        assertThat(pod.receivedBy()).isEqualTo("Ramesh (Security)");
         assertThat(pod.proofPhotos()).extracting(p -> p.url())
                 .containsExactly("s3://pod/proof-2.jpg?signed", "s3://pod/proof-1.jpg?signed");
         assertThat(pod.proofPhotos().get(0).capturedAt()).isEqualTo(Instant.parse("2026-11-26T06:29:00Z"));
     }
 
     @Test
-    @DisplayName("public tracking shows proof photos from a failed attempt before delivery")
-    void publicTrackProofPhotosBeforeDelivery() {
+    @DisplayName("after the phone check proof photos from a failed attempt are shown before delivery")
+    void proofPhotosBeforeDelivery() {
         when(shipment.getStatus()).thenReturn(ShipmentStatus.OUT_FOR_DELIVERY);
         ShipmentAsset proof = asset("PROOF", "s3://pod/proof-1.jpg", null);
         when(assets.findAllByShipmentIdWithinCompany(SHIPMENT, COMPANY)).thenReturn(List.of(proof));
 
-        var pod = service.track("AWB1").pod();
+        var pod = service.verifyAndGetDetail("AWB1", "3210").pod();
 
-        assertThat(pod).isNotNull();
         assertThat(pod.photoUrl()).isNull();
         assertThat(pod.proofPhotos()).extracting(p -> p.url()).containsExactly("s3://pod/proof-1.jpg?signed");
     }
 
     @Test
-    @DisplayName("public tracking has no POD block when there is nothing to show")
-    void publicTrackNoPod() {
+    @DisplayName("no POD block when there is nothing to show")
+    void noPod() {
         when(shipment.getStatus()).thenReturn(ShipmentStatus.OUT_FOR_DELIVERY);
         when(assets.findAllByShipmentIdWithinCompany(SHIPMENT, COMPANY)).thenReturn(List.of());
 
-        assertThat(service.track("AWB1").pod()).isNull();
-    }
-
-    @Test
-    @DisplayName("public tracking shows the POD photo even while POD Review holds it")
-    void publicTrackShowsHeldPodPhoto() {
-        PodVerification v = mock(PodVerification.class);
-        when(v.getVerificationStatus()).thenReturn(PodVerificationStatus.PENDING);
-        when(verifications.findLatestByShipmentIdWithinCompany(SHIPMENT, COMPANY)).thenReturn(Optional.of(v));
-        DeliveryAssignment a = delivered("Ramesh", null);
-        when(deliveries.findByShipmentIdWithinCompany(SHIPMENT, COMPANY)).thenReturn(Optional.of(a));
-
-        var pod = service.track("AWB1").pod();
-
-        assertThat(pod).isNotNull();
-        assertThat(pod.photoUrl()).isEqualTo("s3://pod/photo.jpg?signed");
-        assertThat(pod.deliveredAt()).isEqualTo(DELIVERED);
-        assertThat(pod.receivedBy()).isEqualTo("Ramesh");
-        // the verified view keeps the review gate
         assertThat(service.verifyAndGetDetail("AWB1", "3210").pod()).isNull();
     }
 
     @Test
-    @DisplayName("public tracking shows sender and receiver name, address and phone with no phone check")
-    void publicTrackShowsParties() {
+    @DisplayName("tracking without the phone check gives status and current branch, and nothing personal")
+    void openTrackingHasNothingPersonal() throws Exception {
+        people();
+        UUID branchId = UUID.randomUUID();
+        when(shipment.getCurrentLocationId()).thenReturn(branchId);
+        Branch branch = mock(Branch.class);
+        when(branch.getBranchName()).thenReturn("Pune Hub");
+        when(branch.getCity()).thenReturn("Pune");
+        when(branches.findByIdWithinCompany(branchId, COMPANY)).thenReturn(Optional.of(branch));
+        DeliveryAssignment a = delivered("Ramesh", "Security");
+        when(deliveries.findByShipmentIdWithinCompany(SHIPMENT, COMPANY)).thenReturn(Optional.of(a));
+        ShipmentAsset photo = asset("PHOTO", "s3://pod/photo.jpg", null);
+        ShipmentAsset proof = asset("PROOF", "s3://pod/proof-1.jpg", null);
+        when(assets.findAllByShipmentIdWithinCompany(SHIPMENT, COMPANY)).thenReturn(List.of(proof, photo));
+
+        var open = service.track("AWB1");
+
+        assertThat(open.status()).isEqualTo(ShipmentStatus.DELIVERED);
+        assertThat(open.currentLocation()).isEqualTo("Pune Hub, Pune");
+        String json = new ObjectMapper().findAndRegisterModules().writeValueAsString(open);
+        assertThat(json).doesNotContain("Pioneer Surgicals", "Shaniwar Peth", "9000000001",
+                "Udhir Kadam", "Deccan Gymkhana", "9876543210", "Ramesh", "s3://");
+        verify(storage, never()).presignGet(anyString(), any());
+    }
+
+    @Test
+    @DisplayName("the phone check unlocks sender and receiver; wrong digits unlock nothing and are counted")
+    void phoneCheck() {
+        people();
+
+        var who = service.verifyAndGetDetail("AWB1", "3210");
+        assertThat(who.senderName()).isEqualTo("Pioneer Surgicals");
+        assertThat(who.receiverAddress()).isEqualTo("Deccan Gymkhana, Pune");
+
+        assertThatThrownBy(() -> service.verifyAndGetDetail("AWB1", "0000")).isInstanceOf(BusinessRuleException.class);
+        verify(limiter).recordFailure("SHP-1");
+    }
+
+    @Test
+    @DisplayName("the 9999999999 placeholder (no number) never passes the phone check")
+    void placeholderNeverPasses() {
+        when(shipment.getReceiverContact()).thenReturn("+91 99999 99999");
+
+        assertThatThrownBy(() -> service.verifyAndGetDetail("AWB1", "9999")).isInstanceOf(BusinessRuleException.class);
+    }
+
+    private void people() {
         when(shipment.getSenderName()).thenReturn("Pioneer Surgicals");
         when(shipment.getSenderAddress()).thenReturn("Shaniwar Peth, Pune");
         when(shipment.getSenderContact()).thenReturn("9000000001");
         when(shipment.getReceiverName()).thenReturn("Udhir Kadam");
         when(shipment.getReceiverAddress()).thenReturn("Deccan Gymkhana, Pune");
-
-        var who = service.track("AWB1").parties();
-
-        assertThat(who).isNotNull();
-        assertThat(who.senderName()).isEqualTo("Pioneer Surgicals");
-        assertThat(who.senderAddress()).isEqualTo("Shaniwar Peth, Pune");
-        assertThat(who.senderContact()).isEqualTo("9000000001");
-        assertThat(who.receiverName()).isEqualTo("Udhir Kadam");
-        assertThat(who.receiverAddress()).isEqualTo("Deccan Gymkhana, Pune");
-        assertThat(who.receiverContact()).isEqualTo("9876543210");
     }
 
     private static ShipmentAsset asset(String kind, String url, Instant capturedAt) {

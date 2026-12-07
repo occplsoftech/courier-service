@@ -36,9 +36,8 @@ public class PublicTrackController {
 
     @GetMapping("/{number}")
     @Operation(summary = "Track a shipment (public)",
-            description = "Redacted projection — status, cities, timeline, and the proof of "
-                    + "delivery with every proof photo (short-lived links); no address/contact/"
-                    + "pricing detail. Matched against either the tracking number (AWB) or the "
+            description = "Redacted projection — status, cities, timeline and the current "
+                    + "branch; no name, address, contact, photo or pricing detail (see /verify). Matched against either the tracking number (AWB) or the "
                     + "shipment number.")
     public ApiResponse<PublicTrackResponse> track(@PathVariable String number) {
         return ApiResponse.success(publicTrackingService.track(number));
@@ -48,7 +47,7 @@ public class PublicTrackController {
     @Operation(summary = "Unlock full detail for a shipment (public, verified)",
             description = "Given the last 4 digits of the receiver's phone number, returns "
                     + "sender/receiver name+address+phone, current hub location, proof of "
-                    + "delivery and any customer-care tickets. Rate-limited per shipment; "
+                    + "delivery with every proof photo (short-lived links) and any customer-care tickets. Rate-limited per shipment; "
                     + "a wrong code or too many attempts both fail the request.")
     public ApiResponse<PublicTrackDetailResponse> verify(
             @PathVariable String number, @Valid @RequestBody PublicTrackVerifyRequest request) {
