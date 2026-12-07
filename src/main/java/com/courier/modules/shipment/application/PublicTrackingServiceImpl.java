@@ -2,6 +2,7 @@ package com.courier.modules.shipment.application;
 
 import com.courier.modules.company.domain.Branch;
 import com.courier.modules.company.domain.BranchRepository;
+import com.courier.modules.customer.domain.Customer;
 import com.courier.modules.pod.domain.PodVerification;
 import com.courier.modules.pod.domain.PodVerificationRepository;
 import com.courier.modules.pod.domain.PodVerificationStatus;
@@ -10,7 +11,6 @@ import com.courier.modules.shipment.api.dto.PublicShipmentTicketResponse;
 import com.courier.modules.shipment.api.dto.PublicTicketEventResponse;
 import com.courier.modules.shipment.api.dto.PublicTrackDetailResponse;
 import com.courier.modules.shipment.api.dto.PublicTrackEventResponse;
-import com.courier.modules.shipment.api.dto.PublicTrackPartiesResponse;
 import com.courier.modules.shipment.api.dto.PublicTrackPodResponse;
 import com.courier.modules.shipment.api.dto.PublicTrackProofPhotoResponse;
 import com.courier.modules.shipment.api.dto.PublicTrackResponse;
@@ -109,19 +109,15 @@ public class PublicTrackingServiceImpl implements PublicTrackingService {
                 shipment.getTrackingNumber(), shipment.getShipmentNumber(), shipment.getStatus(),
                 shipment.getBookingDate(), shipment.getExpectedDeliveryDate(),
                 shipment.getFromCity(), shipment.getToCity(), timeline), shipment.getCompanyId())
-                .withPod(publicPod(shipment))
-                .withParties(new PublicTrackPartiesResponse(
-                        shipment.getSenderName(), shipment.getSenderAddress(), shipment.getSenderContact(),
-                        shipment.getReceiverName(), shipment.getReceiverAddress(), shipment.getReceiverContact(),
-                        resolveCurrentLocation(shipment, shipment.getCompanyId())));
+                .withCurrentLocation(resolveCurrentLocation(shipment, shipment.getCompanyId()));
     }
 
     /**
-     * Proof of delivery and every proof photo for anyone tracking the shipment — no phone check and no POD Review
-     * gate: the latest POD photo and signature are shown whatever their review status. Delivered time / by / received
+     * Proof of delivery and every proof photo, for a caller who passed the phone check. No POD Review gate: the latest
+     * POD photo and signature are shown whatever their review status. Delivered time / by / received
      * by come from {@link #resolvePod} when it has them, else from the delivery record. Null when there is nothing.
      */
-    private PublicTrackPodResponse publicPod(Shipment shipment) {
+    private PublicTrackPodResponse verifiedPod(Shipment shipment) {
         UUID companyId = shipment.getCompanyId();
         List<ShipmentAsset> assets = shipmentAssetRepository.findAllByShipmentIdWithinCompany(shipment.getId(), companyId);
         String photo = latestAssetUrl(assets, ShipmentAssetType.POD, "PHOTO");
@@ -174,7 +170,7 @@ public class PublicTrackingServiceImpl implements PublicTrackingService {
 
         UUID companyId = shipment.getCompanyId();
         String currentLocation = resolveCurrentLocation(shipment, companyId);
-        PublicTrackPodResponse pod = resolvePod(shipment, companyId);
+        PublicTrackPodResponse pod = verifiedPod(shipment);
         List<PublicTrackTicketResponse> tickets = ticketRepository
                 .findAllByRelatedShipmentIdWithinCompany(shipment.getId(), companyId)
                 .stream()
@@ -309,7 +305,8 @@ public class PublicTrackingServiceImpl implements PublicTrackingService {
             return false;
         }
         String digits = contact.replaceAll("\\D", "");
-        if (digits.length() < 4) {
+        // The placeholder means "no number": its last 4 digits are known to everyone, so it proves nothing.
+        if (digits.length() < 4 || digits.endsWith(Customer.PLACEHOLDER_MOBILE)) {
             return false;
         }
         return digits.substring(digits.length() - 4).equals(phoneLast4);
@@ -333,7 +330,7 @@ public class PublicTrackingServiceImpl implements PublicTrackingService {
     }
 
     /**
-     * Proof of delivery for a verified caller.
+     * Delivered time, by and receiver (with the photo and signature) as POD Review and the delivery record allow.
      * <ul>
      *   <li>POD Review approved the capture ({@code PASS}): shown, with the reviewer's delivered-by and time.</li>
      *   <li>POD Review holds the capture (awaiting review or rejected): not shown; the reviewer's decision wins.</li>
