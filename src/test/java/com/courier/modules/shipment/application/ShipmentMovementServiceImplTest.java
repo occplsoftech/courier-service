@@ -3,6 +3,7 @@ package com.courier.modules.shipment.application;
 import com.courier.modules.company.application.BranchService;
 import com.courier.modules.company.application.UserService;
 import com.courier.modules.company.domain.Branch;
+import com.courier.modules.company.domain.BranchType;
 import com.courier.modules.finance.application.WalletService;
 import com.courier.modules.master.application.PackageTypeService;
 import com.courier.modules.master.application.PaymentModeService;
@@ -800,9 +801,63 @@ class ShipmentMovementServiceImplTest {
         assertThat(saved.getValue().getDeliveryUserId()).isNull();
         org.mockito.Mockito.verify(coLoaderLookup).requireActive(coLoader);
         assertThatThrownBy(() -> service.assignOutForDelivery(List.of(shipment.getId()), null, null, null, null, null))
-                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("delivery boy or the co-loader");
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("the co-loader or the vendor");
         assertThatThrownBy(() -> service.assignOutForDelivery(List.of(shipment.getId()), UUID.randomUUID(), null, null, null, coLoader))
                 .isInstanceOf(BusinessRuleException.class);
+    }
+
+    @Test
+    @DisplayName("a DRS by a vendor records the vendor only: the parcel stays with its own delivery branch")
+    void outForDeliveryByVendor() {
+        Shipment shipment = shipment(ShipmentStatus.IN_SCAN);
+        UUID deliveryBranch = shipment.getDeliveryBranchId();
+        UUID vendorId = UUID.randomUUID();
+        Branch vendor = branchOf(vendorId, BranchType.PICKUP_DELIVERY_PARTNER);
+        when(branchService.listActiveDirectory()).thenReturn(List.of(vendor));
+        // Branch staff cannot load another branch: the vendor check must not need it.
+        org.mockito.Mockito.lenient().when(branchService.getById(vendorId))
+                .thenThrow(new com.courier.shared.exception.ResourceNotFoundException("Branch", vendorId));
+        when(shipmentRepository.findByIdWithinCompany(shipment.getId(), COMPANY)).thenReturn(Optional.of(shipment));
+        when(deliveryAssignmentRepository.findByShipmentIdWithinCompany(shipment.getId(), COMPANY)).thenReturn(Optional.empty());
+        org.mockito.ArgumentCaptor<DeliveryAssignment> saved = org.mockito.ArgumentCaptor.forClass(DeliveryAssignment.class);
+        when(deliveryAssignmentRepository.save(saved.capture())).thenAnswer(inv -> inv.getArgument(0));
+
+        var result = service.assignOutForDelivery(List.of(shipment.getId()), null, null, null, null, null, vendorId, null);
+
+        assertThat(result.successCount()).isEqualTo(1);
+        assertThat(saved.getValue().getVendorBranchId()).isEqualTo(vendorId);
+        assertThat(saved.getValue().getDeliveryUserId()).isNull();
+        assertThat(saved.getValue().getCoLoaderId()).isNull();
+        assertThat(saved.getValue().getDeliveryBranchId()).isEqualTo(deliveryBranch);
+        assertThat(shipment.getDeliveryBranchId()).isEqualTo(deliveryBranch);
+
+        // Back to a delivery boy: the vendor comes off.
+        saved.getValue().reassign(UUID.randomUUID(), null, deliveryBranch);
+        assertThat(saved.getValue().getVendorBranchId()).isNull();
+    }
+
+    @Test
+    @DisplayName("a DRS vendor must be an active Pickup-Delivery Partner, and the only one chosen")
+    void outForDeliveryVendorRefused() {
+        List<UUID> ids = List.of(UUID.randomUUID());
+        UUID plain = UUID.randomUUID();
+        UUID closed = UUID.randomUUID();
+        Branch plainBranch = branchOf(plain, BranchType.BRANCH);
+        when(branchService.listActiveDirectory()).thenReturn(List.of(plainBranch));   // a closed vendor is not in it
+
+        assertThatThrownBy(() -> service.assignOutForDelivery(ids, null, null, null, null, null, plain, null))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("active vendor");
+        assertThatThrownBy(() -> service.assignOutForDelivery(ids, null, null, null, null, null, closed, null))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("active vendor");
+        assertThatThrownBy(() -> service.assignOutForDelivery(ids, null, null, null, null, UUID.randomUUID(), closed, null))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("Choose one");
+        verify(deliveryAssignmentRepository, never()).save(any());
+    }
+
+    private static Branch branchOf(UUID id, BranchType type) {
+        Branch b = Branch.builder().branchName("Shree Vendor").branchType(type).build();
+        b.setId(id);
+        return b;
     }
 
     @Test

@@ -334,7 +334,7 @@ public class ShipmentActivityService {
         });
     }
 
-    /** "Rider: Name" / "Co-loader: Name" for an assignment's audit details. */
+    /** "Rider: Name" / "Co-loader: Name" / "Vendor: Name" for an assignment's audit details. */
     private String person(Map<String, Object> d) {
         try {
             if (d.get("deliveryUserId") != null) {
@@ -346,6 +346,11 @@ public class ShipmentActivityService {
                 Object n = single("SELECT name FROM co_loaders WHERE id = :id",
                         TimeOrderedUuid.toBytes(UUID.fromString(d.get("coLoaderId").toString())));
                 return n == null ? null : "Co-loader: " + n;
+            }
+            if (d.get("vendorBranchId") != null) {
+                Object n = single("SELECT branch_name FROM branches WHERE id = :id",
+                        TimeOrderedUuid.toBytes(UUID.fromString(d.get("vendorBranchId").toString())));
+                return n == null ? null : "Vendor: " + n;
             }
         } catch (RuntimeException e) {
             log.debug("Activity: no rider name: {}", e.getMessage());
