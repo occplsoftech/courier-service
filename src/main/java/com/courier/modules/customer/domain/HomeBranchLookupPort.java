@@ -11,4 +11,7 @@ public interface HomeBranchLookupPort {
 
     /** True when the branch exists, is active and belongs to the company. */
     boolean isActiveBranch(UUID companyId, UUID branchId);
+
+    /** The branch the user works in: the one they are placed in, else the one they manage. Empty for a company-level user. */
+    Optional<UUID> branchOfUser(UUID companyId, UUID userId);
 }

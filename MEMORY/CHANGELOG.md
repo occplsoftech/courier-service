@@ -8,6 +8,21 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-07 — Branch Customers: each branch sees only its assigned business customers
+
+### Added
+- `branch_business_customers` (V229): which business customers each branch may see. A customer can be in several branches.
+  Seeded from each business customer's home branch.
+- `GET /api/v1/branch-customers` (all assignments) and `PUT /api/v1/branch-customers/{branchId}` `{customerIds}` (the list
+  becomes exactly that branch's customers). COMPANY_ADMIN only; audited as `BRANCH_CUSTOMERS_ASSIGNED`.
+
+### Changed
+- `GET /api/v1/customers` and `GET /api/v1/customers/{id}`: a user placed in or managing a branch (anyone but the company
+  admin / platform operators) sees only the business customers assigned to that branch; others read as not found. A business
+  customer in no branch is company-admin only. Individual customers and company-level users with no branch are unchanged.
+
+---
+
 ## 2026-12-07 — Join with us: second Premium cut-off is optional
 
 ### Changed
