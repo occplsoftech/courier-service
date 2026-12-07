@@ -6,6 +6,7 @@ import com.courier.modules.partnerapplication.domain.PartnerApplicationStatus;
 import com.courier.modules.partnerapplication.domain.PartnerService;
 
 import java.time.Instant;
+import java.time.LocalTime;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -27,17 +28,29 @@ public record PartnerApplicationResponse(
         String officeCity,
         String officeDistrict,
         String officeState,
+        String officeTaluka,
+        String officeZone,
         String officeAddress,
         String businessExperience,
         Boolean logisticsExperience,
         String monthlyTurnover,
+        String annualIncome,
         String gstNumber,
         String udyamNumber,
+        Boolean hasOffice,
+        Integer officeAreaSqft,
+        Boolean hasVehicles,
+        Integer twoWheelers,
+        Integer threeWheelers,
+        Integer fourWheelers,
+        Integer staffCount,
+        String reason,
         Instant mobileVerifiedAt,
         Instant createdAt,
         Instant updatedAt,
         List<Pincode> pincodes
 ) {
-    public record Pincode(String pincode, String area, String district, String state, Set<PartnerService> services) {
+    public record Pincode(String pincode, String area, String taluka, String district, String state, String zone,
+                          Set<PartnerService> services, LocalTime firstCutoff, LocalTime secondCutoff) {
     }
 }

@@ -1,6 +1,6 @@
 # Partner Applications ("Join with us")
 
-Package: `com.courier.modules.partnerapplication`. Migrations: V223, V225 (code optional).
+Package: `com.courier.modules.partnerapplication`. Migrations: V223; V225 (code optional); V226 (revised form).
 
 ## What it is
 The public website's "Join with us" form. A visitor verifies their mobile with a one-time code and applies to become
@@ -11,8 +11,10 @@ Phase 1 covers franchise partners only (`kind = FRANCHISE`). RIDER and BUSINESS_
 | Franchise type | Becomes (phase 3) |
 |---|---|
 | SUPER | Hub |
+| FRANCHISE | Works under a Super Franchise that OCCPL assigns (not chosen on the form) |
 | BOOKING | CP (booking branch) |
 | DELIVERY | PDP |
+| BOOKING_COUNTER | Counter booking only: no pickup or delivery |
 
 No identity documents are collected here. Aadhaar, PAN and other documents are taken later through the KYC module,
 and only from shortlisted applicants.
@@ -34,6 +36,21 @@ and only from shortlisted applicants.
   - Office and per-pincode geography is filled from `PublicRateService.place`.
 - Company: `app.partner-applications.company-code`. Defaults to `app.public-rates.company-code`. Env:
   `PARTNER_APPLICATIONS_COMPANY_CODE`.
+
+## Revised form (V226)
+- **Office PIN code and every serviceable PIN code** also store `zone` and `taluka` from the pincode master.
+  - Zone is the regional zone (V171).
+  - Taluka is the master's city (V141 keeps Maharashtra's talukas as cities).
+  - The public `GET /public/rates/pincodes/{pin}` now also returns `taluka` and `zone`.
+- **Required:**
+  - `hasOffice`, and `officeAreaSqft` when it is yes.
+  - `hasVehicles`, and when it is yes, at least one of `twoWheelers` / `threeWheelers` / `fourWheelers`.
+  - `staffCount`, and `reason` (up to 2000 characters).
+- **Optional:** `annualIncome`, a range like the monthly turnover.
+- **Premium / Document (DOCUMENT) at a PIN code** needs `firstCutoff` and `secondCutoff` ("HH:mm"), the second later
+  than the first. They are stored per PIN code and dropped for other services.
+- **Aadhaar and other uploads stay at KYC**, for shortlisted applicants only.
+- **Contact number** on the form and in this module's messages: 93711 21219.
 
 ## Admin API (`PARTNER_APPLICATION_READ` / `_UPDATE`)
 `/api/v1/partner-applications`:

@@ -6,6 +6,10 @@ package com.courier.modules.partnerapplication.domain;
  */
 public enum FranchiseType {
     SUPER,
+    /** All permitted operations, under a Super Franchise that OCCPL assigns. */
+    FRANCHISE,
     BOOKING,
-    DELIVERY
+    DELIVERY,
+    /** Books parcels at its office counter only: no pickup or delivery. */
+    BOOKING_COUNTER
 }

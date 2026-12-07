@@ -43,9 +43,13 @@ public class PublicPartnerApplicationController {
     public ApiResponse<PublicApplicationResponse> submit(@Valid @RequestBody PublicApplicationRequest r, HttpServletRequest http) {
         var result = service.submit(new PublicPartnerApplicationService.SubmitCommand(r.mobile(), r.code(), r.franchiseType(),
                 r.ownerName(), r.firmName(), r.whatsapp(), r.email(), r.officePincode(), r.officeAddress(),
-                r.businessExperience(), r.logisticsExperience(), r.monthlyTurnover(), r.gstNumber(), r.udyamNumber(),
-                r.pincodes().stream().map(p -> new PublicPartnerApplicationService.PincodeEntry(p.pincode(), p.services())).toList(),
-                r.consent(), r.website()), clientIp(http));
+                r.businessExperience(), r.logisticsExperience(), r.monthlyTurnover(), r.annualIncome(), r.gstNumber(),
+                r.udyamNumber(),
+                new PublicPartnerApplicationService.Capacity(r.hasOffice(), r.officeAreaSqft(), r.hasVehicles(),
+                        r.twoWheelers(), r.threeWheelers(), r.fourWheelers(), r.staffCount()),
+                r.pincodes().stream().map(p -> new PublicPartnerApplicationService.PincodeEntry(p.pincode(), p.services(),
+                        p.firstCutoff(), p.secondCutoff())).toList(),
+                r.reason(), r.consent(), r.website()), clientIp(http));
         return ApiResponse.success(new PublicApplicationResponse(result.referenceNo(), result.alreadyApplied()));
     }
 

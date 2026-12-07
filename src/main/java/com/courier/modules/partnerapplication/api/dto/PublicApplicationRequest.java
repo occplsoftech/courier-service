@@ -9,12 +9,13 @@ import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 
+import java.time.LocalTime;
 import java.util.List;
 import java.util.Set;
 
 /**
- * Body of {@code POST /public/partner-applications}: the "Join with us" franchise form, with the one-time code sent
- * to {@link #mobile}. {@link #website} is a hidden honeypot field the form leaves empty; anything in it is a bot.
+ * Body of {@code POST /public/partner-applications}: the "Join with us" franchise form; the one-time code sent to
+ * {@link #mobile} is optional. {@link #website} is a hidden honeypot field the form leaves empty; anything in it is a bot.
  */
 @Schema(name = "PublicPartnerApplicationRequest")
 public record PublicApplicationRequest(
@@ -30,12 +31,23 @@ public record PublicApplicationRequest(
         @Size(max = 40) String businessExperience,
         Boolean logisticsExperience,
         @Size(max = 40) String monthlyTurnover,
+        @Size(max = 40) String annualIncome,
         @Size(max = 15) String gstNumber,
         @Size(max = 30) String udyamNumber,
+        Boolean hasOffice,
+        Integer officeAreaSqft,
+        Boolean hasVehicles,
+        Integer twoWheelers,
+        Integer threeWheelers,
+        Integer fourWheelers,
+        Integer staffCount,
         @NotEmpty(message = "Add at least one serviceable PIN code") @Size(max = 50) List<@Valid Pincode> pincodes,
+        @Size(max = 2000, message = "Keep the reason under 2000 characters") String reason,
         boolean consent,
         @Size(max = 200) String website
 ) {
-    public record Pincode(@NotBlank @Size(max = 6) String pincode, @NotEmpty Set<PartnerService> services) {
+    /** {@code firstCutoff} / {@code secondCutoff} ("HH:mm"): required with DOCUMENT (Premium / Document), else ignored. */
+    public record Pincode(@NotBlank @Size(max = 6) String pincode, @NotEmpty Set<PartnerService> services,
+                          LocalTime firstCutoff, LocalTime secondCutoff) {
     }
 }

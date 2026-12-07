@@ -8,6 +8,22 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-07 — Join with us: revised franchise form
+
+### Added
+- V226 adds these fields:
+  - Office and per-PIN-code zone and taluka.
+  - Annual income.
+  - Office yes/no with its area in sq ft; vehicles yes/no with 2-, 3- and 4-wheeler counts; staff count.
+  - Reason for choosing OCCPL.
+  - Premium / Document 1st and 2nd delivery cut-off times per PIN code.
+- Two new franchise types: FRANCHISE (under an assigned Super Franchise) and BOOKING_COUNTER.
+- `GET /api/v1/public/rates/pincodes/{pin}` also returns `taluka` and `zone`. `PincodeGeography` carries
+  `regionalZoneName`.
+- See `MEMORY/modules/partner-applications.md`.
+
+---
+
 ## 2026-12-05 — Attach POD and proof files from the tracking page, at any status
 
 ### Added

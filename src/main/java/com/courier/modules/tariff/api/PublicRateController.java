@@ -77,18 +77,23 @@ public class PublicRateController {
     public record DivisorsResponse(List<Divisor> divisors) {
     }
 
-    /** {@code matched=false}: no such pincode on file (the names are then null). */
-    public record Place(boolean matched, String area, String city, String district, String state) {
+    /**
+     * {@code matched=false}: no such pincode on file (the names are then null). {@code taluka} is the city on file (the
+     * master keeps Maharashtra's talukas as cities); {@code zone} the pincode's regional zone, when it has one.
+     */
+    public record Place(boolean matched, String area, String city, String district, String state, String taluka,
+                        String zone) {
     }
 
     @GetMapping("/pincodes/{pincode}")
-    @Operation(summary = "Where a pincode is (public)", description = "Area, city, district and state on file for a 6-digit "
+    @Operation(summary = "Where a pincode is (public)", description = "Area, city (taluka), district, state and regional zone on file for a 6-digit "
             + "pincode, shown by the website's rate calculator. Read-only. Rate-limited per caller address, apart from rate checks.")
     public ApiResponse<Place> place(@PathVariable String pincode, HttpServletRequest http) {
         limiter.check("pincode " + clientIp(http));
         return ApiResponse.success(service.place(pincode)
-                .map(g -> new Place(true, g.areaName(), g.cityName(), g.districtName(), g.stateName()))
-                .orElseGet(() -> new Place(false, null, null, null, null)));
+                .map(g -> new Place(true, g.areaName(), g.cityName(), g.districtName(), g.stateName(), g.cityName(),
+                        g.regionalZoneName()))
+                .orElseGet(() -> new Place(false, null, null, null, null, null, null)));
     }
 
     @GetMapping

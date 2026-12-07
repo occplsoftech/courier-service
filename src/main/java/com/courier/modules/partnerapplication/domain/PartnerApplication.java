@@ -97,6 +97,41 @@ public class PartnerApplication extends CompanyOwnedEntity {
     @Column(name = "udyam_number", length = 30)
     private String udyamNumber;
 
+    // ---- revised form (V226)
+    @Column(name = "office_zone", length = 150)
+    private String officeZone;
+
+    @Column(name = "office_taluka", length = 150)
+    private String officeTaluka;
+
+    @Column(name = "annual_income", length = 40)
+    private String annualIncome;
+
+    @Column(name = "has_office")
+    private Boolean hasOffice;
+
+    @Column(name = "office_area_sqft")
+    private Integer officeAreaSqft;
+
+    @Column(name = "has_vehicles")
+    private Boolean hasVehicles;
+
+    @Column(name = "two_wheelers")
+    private Integer twoWheelers;
+
+    @Column(name = "three_wheelers")
+    private Integer threeWheelers;
+
+    @Column(name = "four_wheelers")
+    private Integer fourWheelers;
+
+    @Column(name = "staff_count")
+    private Integer staffCount;
+
+    /** Why the applicant chose OCCPL and this franchise type. */
+    @Column(name = "reason", length = 2000)
+    private String reason;
+
     @Column(name = "mobile_verified_at")
     private Instant mobileVerifiedAt;
 
