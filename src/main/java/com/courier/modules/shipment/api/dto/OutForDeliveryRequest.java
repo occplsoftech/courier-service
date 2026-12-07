@@ -10,7 +10,7 @@ import java.util.UUID;
 
 public record OutForDeliveryRequest(
         @NotEmpty List<UUID> shipmentIds,
-        /** The staff delivery boy; or leave it out and give coLoaderId. Exactly one of the two. */
+        /** The staff delivery boy; or leave it out and give coLoaderId or vendorBranchId. Exactly one of the three. */
         UUID deliveryUserId,
         /** Optional — the delivery boy's own vehicle for this run. Validated active here
          *  (the controller, not ShipmentService — see its class doc for why). */
@@ -21,14 +21,17 @@ public record OutForDeliveryRequest(
         UUID coLoaderId,
         /** "With Forwarder No.": shipment id → the co-loader's own number for it (max 60), saved on the shipment and
          *  printed on the DRS. Optional; shipments left out keep theirs. */
-        java.util.Map<UUID, String> forwarderNumbers
+        java.util.Map<UUID, String> forwarderNumbers,
+        /** A vendor (active Pickup-Delivery Partner branch) takes it out. Recorded on the DRS only: the delivery branch,
+         *  its commission and the vendor's own earnings do not change. */
+        UUID vendorBranchId
 ) {
     public OutForDeliveryRequest(List<UUID> shipmentIds, UUID deliveryUserId, UUID vehicleId, BigDecimal fuelCost, BigDecimal deliveryCharge) {
-        this(shipmentIds, deliveryUserId, vehicleId, fuelCost, deliveryCharge, null, null);
+        this(shipmentIds, deliveryUserId, vehicleId, fuelCost, deliveryCharge, null, null, null);
     }
 
     public OutForDeliveryRequest(List<UUID> shipmentIds, UUID deliveryUserId, UUID vehicleId, BigDecimal fuelCost,
                                  BigDecimal deliveryCharge, UUID coLoaderId) {
-        this(shipmentIds, deliveryUserId, vehicleId, fuelCost, deliveryCharge, coLoaderId, null);
+        this(shipmentIds, deliveryUserId, vehicleId, fuelCost, deliveryCharge, coLoaderId, null, null);
     }
 }

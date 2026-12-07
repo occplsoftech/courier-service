@@ -558,6 +558,16 @@ public interface ShipmentService {
                                              java.math.BigDecimal deliveryCharge, UUID coLoaderId,
                                              java.util.Map<UUID, String> forwarderNumbers);
 
+    /**
+     * As above, or taken out by a vendor ({@code vendorBranchId}, an active Pickup-Delivery Partner branch); exactly one of
+     * delivery user, co-loader and vendor. The vendor is only recorded on the DRS: the delivery branch does not change, so
+     * that branch closes the delivery and earns its commission, and no vendor earning accrues.
+     */
+    BulkMovementResult assignOutForDelivery(Collection<UUID> shipmentIds, UUID deliveryUserId,
+                                             UUID vehicleId, java.math.BigDecimal fuelCost,
+                                             java.math.BigDecimal deliveryCharge, UUID coLoaderId, UUID vendorBranchId,
+                                             java.util.Map<UUID, String> forwarderNumbers);
+
     /** Result of a successful delivery-OTP request — mirrors {@code ManifestService
      *  .DispatchOtpIssued}, kept as its own record since {@code modules.shipment} must not
      *  depend on {@code modules.manifest} (see {@code ManifestServiceImpl}'s class doc). */
@@ -738,16 +748,16 @@ public interface ShipmentService {
      *  (pre-V31, number null) still group by delivery user + delivery branch + calendar day. */
     record DrsSummary(UUID deliveryUserId, UUID deliveryBranchId, java.time.LocalDate runDate,
                       String drsNumber, int shipmentCount, int deliveredCount, int pendingCount, UUID coLoaderId,
-                      int failedCount) {
+                      int failedCount, UUID vendorBranchId) {
         public DrsSummary(UUID deliveryUserId, UUID deliveryBranchId, java.time.LocalDate runDate,
                           String drsNumber, int shipmentCount, int deliveredCount, int pendingCount, UUID coLoaderId) {
             this(deliveryUserId, deliveryBranchId, runDate, drsNumber, shipmentCount, deliveredCount, pendingCount,
-                    coLoaderId, 0);
+                    coLoaderId, 0, null);
         }
 
         public DrsSummary(UUID deliveryUserId, UUID deliveryBranchId, java.time.LocalDate runDate,
                           String drsNumber, int shipmentCount, int deliveredCount, int pendingCount) {
-            this(deliveryUserId, deliveryBranchId, runDate, drsNumber, shipmentCount, deliveredCount, pendingCount, null, 0);
+            this(deliveryUserId, deliveryBranchId, runDate, drsNumber, shipmentCount, deliveredCount, pendingCount, null, 0, null);
         }
     }
 

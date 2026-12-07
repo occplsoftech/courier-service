@@ -58,13 +58,20 @@ public class DeliveryAssignment extends CompanyOwnedEntity {
     private UUID deliveryBranchId;
 
     @JdbcTypeCode(SqlTypes.BINARY)
-    /** The staff delivery boy, or null when a co-loader delivers it ({@link #coLoaderId}); exactly one is set. */
+    /** The staff delivery boy, or null when a co-loader ({@link #coLoaderId}) or a vendor
+     *  ({@link #vendorBranchId}) delivers it; exactly one of the three is set. */
     @Column(name = "delivery_user_id", columnDefinition = "BINARY(16)")
     private UUID deliveryUserId;
 
     @org.hibernate.annotations.JdbcTypeCode(org.hibernate.type.SqlTypes.BINARY)
     @Column(name = "co_loader_id", columnDefinition = "BINARY(16)")
     private UUID coLoaderId;
+
+    /** The vendor (a Pickup-Delivery Partner branch) who takes the run out. A name on the DRS only: the parcel stays with
+     *  {@link #deliveryBranchId}, which closes the delivery and keeps its commission. */
+    @JdbcTypeCode(SqlTypes.BINARY)
+    @Column(name = "vendor_branch_id", columnDefinition = "BINARY(16)")
+    private UUID vendorBranchId;
 
     @Column(name = "assigned_at", nullable = false)
     private Instant assignedAt;
@@ -143,8 +150,14 @@ public class DeliveryAssignment extends CompanyOwnedEntity {
 
     /** Re-assigned to a co-loader (or back to a staff user, with {@code coLoaderId} null). */
     public void reassign(UUID deliveryUserId, UUID coLoaderId, UUID deliveryBranchId) {
+        reassign(deliveryUserId, coLoaderId, null, deliveryBranchId);
+    }
+
+    /** Re-assigned to whichever one of the three is given; the other two are cleared. */
+    public void reassign(UUID deliveryUserId, UUID coLoaderId, UUID vendorBranchId, UUID deliveryBranchId) {
         reassign(deliveryUserId, deliveryBranchId);
         this.coLoaderId = coLoaderId;
+        this.vendorBranchId = vendorBranchId;
     }
 
     /**
