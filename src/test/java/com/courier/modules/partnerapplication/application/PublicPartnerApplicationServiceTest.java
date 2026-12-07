@@ -238,15 +238,20 @@ class PublicPartnerApplicationServiceTest {
     }
 
     @Test
-    @DisplayName("Premium / Document needs both cut-offs, the second later than the first")
+    @DisplayName("Premium / Document needs the first cut-off; the second is optional but must be later")
     void premiumNeedsCutoffs() {
         var none = command(null, CAPACITY, List.of(new PublicPartnerApplicationService.PincodeEntry("411005",
                 Set.of(PartnerService.DOCUMENT))), "Reason", null);
-        assertThatThrownBy(() -> service.submit(none, "1.2.3.4")).hasMessageContaining("both Premium delivery cut-off");
+        assertThatThrownBy(() -> service.submit(none, "1.2.3.4")).hasMessageContaining("first Premium delivery cut-off");
         var backwards = command(null, CAPACITY, List.of(new PublicPartnerApplicationService.PincodeEntry("411005",
                 Set.of(PartnerService.DOCUMENT), LocalTime.of(15, 0), LocalTime.of(11, 0))), "Reason", null);
         assertThatThrownBy(() -> service.submit(backwards, "1.2.3.4")).hasMessageContaining("later than the first");
         verify(applications, never()).save(any());
+
+        var firstOnly = command(null, CAPACITY, List.of(new PublicPartnerApplicationService.PincodeEntry("411005",
+                Set.of(PartnerService.DOCUMENT), LocalTime.of(10, 30), null)), "Reason", null);
+        service.submit(firstOnly, "1.2.3.5");
+        verify(applications).save(any());
     }
 
     @Test

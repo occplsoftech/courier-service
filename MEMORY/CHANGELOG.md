@@ -8,6 +8,14 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-07 — Join with us: second Premium cut-off is optional
+
+### Changed
+- Premium / Document at a PIN code needs only the first delivery cut-off. The second is optional; when given it must still
+  be later than the first.
+
+---
+
 ## 2026-12-07 — A DRS can name a vendor
 
 ### Added
