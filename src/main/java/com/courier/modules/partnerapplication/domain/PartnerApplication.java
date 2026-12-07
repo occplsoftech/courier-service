@@ -97,7 +97,7 @@ public class PartnerApplication extends CompanyOwnedEntity {
     @Column(name = "udyam_number", length = 30)
     private String udyamNumber;
 
-    // ---- revised form (V226)
+    // ---- revised form (V227)
     @Column(name = "office_zone", length = 150)
     private String officeZone;
 

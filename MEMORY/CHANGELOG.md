@@ -11,7 +11,7 @@ All notable changes to this project. Format based on
 ## 2026-12-07 — Join with us: revised franchise form
 
 ### Added
-- V226 adds these fields:
+- V227 adds these fields:
   - Office and per-PIN-code zone and taluka.
   - Annual income.
   - Office yes/no with its area in sq ft; vehicles yes/no with 2-, 3- and 4-wheeler counts; staff count.
@@ -21,6 +21,18 @@ All notable changes to this project. Format based on
 - `GET /api/v1/public/rates/pincodes/{pin}` also returns `taluka` and `zone`. `PincodeGeography` carries
   `regionalZoneName`.
 - See `MEMORY/modules/partner-applications.md`.
+
+---
+
+## 2026-12-07 — Shipments no longer stay linked to a deleted manifest
+
+### Fixed
+- Deleting a draft manifest now releases **every** shipment still linked to it, not only those at MANIFEST_CREATED. A
+  shipment whose status had been changed kept the link, so tracking showed "Manifest not found" and DRS generation refused
+  it ("Cannot be assigned — currently BOOKED").
+- A status override to BOOKED or READY_FOR_MANIFEST takes the shipment off its manifest.
+- V226 repairs existing data: every shipment linked to a deleted or missing manifest loses the link (one still
+  MANIFEST_CREATED goes back to BOOKED, or READY_FOR_MANIFEST away from its booking branch).
 
 ---
 

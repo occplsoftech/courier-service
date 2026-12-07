@@ -1,5 +1,5 @@
 -- =============================================================================
--- V226 - Join with us: revised franchise form
+-- V227 - Join with us: revised franchise form
 --
 -- The revised onboarding requirement adds:
 --   * zone and taluka of the office PIN code and of every serviceable PIN code (from the pincode master);

@@ -1,6 +1,6 @@
 # Partner Applications ("Join with us")
 
-Package: `com.courier.modules.partnerapplication`. Migrations: V223; V225 (code optional); V226 (revised form).
+Package: `com.courier.modules.partnerapplication`. Migrations: V223; V225 (code optional); V227 (revised form).
 
 ## What it is
 The public website's "Join with us" form. A visitor verifies their mobile with a one-time code and applies to become
@@ -37,7 +37,7 @@ and only from shortlisted applicants.
 - Company: `app.partner-applications.company-code`. Defaults to `app.public-rates.company-code`. Env:
   `PARTNER_APPLICATIONS_COMPANY_CODE`.
 
-## Revised form (V226)
+## Revised form (V227)
 - **Office PIN code and every serviceable PIN code** also store `zone` and `taluka` from the pincode master.
   - Zone is the regional zone (V171).
   - Taluka is the master's city (V141 keeps Maharashtra's talukas as cities).
