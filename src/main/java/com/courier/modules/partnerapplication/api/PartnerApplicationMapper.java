@@ -25,11 +25,15 @@ final class PartnerApplicationMapper {
     private static PartnerApplicationResponse toResponse(PartnerApplication a, List<PartnerApplicationPincode> pins) {
         return new PartnerApplicationResponse(a.getId(), a.getReferenceNo(), a.getKind(), a.getStatus(), a.getFranchiseType(),
                 a.getOwnerName(), a.getFirmName(), a.getMobile(), a.getWhatsapp(), a.getEmail(), a.getOfficePincode(),
-                a.getOfficeArea(), a.getOfficeCity(), a.getOfficeDistrict(), a.getOfficeState(), a.getOfficeAddress(),
-                a.getBusinessExperience(), a.getLogisticsExperience(), a.getMonthlyTurnover(), a.getGstNumber(),
-                a.getUdyamNumber(), a.getMobileVerifiedAt(), a.getCreatedAt(), a.getUpdatedAt(),
+                a.getOfficeArea(), a.getOfficeCity(), a.getOfficeDistrict(), a.getOfficeState(), a.getOfficeTaluka(),
+                a.getOfficeZone(), a.getOfficeAddress(),
+                a.getBusinessExperience(), a.getLogisticsExperience(), a.getMonthlyTurnover(), a.getAnnualIncome(),
+                a.getGstNumber(), a.getUdyamNumber(), a.getHasOffice(), a.getOfficeAreaSqft(), a.getHasVehicles(),
+                a.getTwoWheelers(), a.getThreeWheelers(), a.getFourWheelers(), a.getStaffCount(), a.getReason(),
+                a.getMobileVerifiedAt(), a.getCreatedAt(), a.getUpdatedAt(),
                 pins == null ? null : pins.stream().map(p -> new PartnerApplicationResponse.Pincode(p.getPincode(),
-                        p.getArea(), p.getDistrict(), p.getState(), p.services())).toList());
+                        p.getArea(), p.getTaluka(), p.getDistrict(), p.getState(), p.getZone(), p.services(),
+                        p.getFirstCutoffTime(), p.getSecondCutoffTime())).toList());
     }
 
     static PartnerApplicationHistoryResponse toResponse(PartnerApplicationHistory h, String changedByName) {

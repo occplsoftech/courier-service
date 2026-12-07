@@ -544,6 +544,46 @@ class ShipmentServiceImplTest {
     }
 
     @Test
+    @DisplayName("overriding a manifested shipment back to BOOKED takes it off its manifest")
+    void overrideToBookedClearsManifest() {
+        signedIn(Roles.COMPANY_ADMIN);
+        Shipment s = existingShipment(ShipmentStatus.MANIFEST_CREATED);
+        s.setManifestId(UUID.randomUUID());
+        when(shipmentRepository.findByIdWithinCompany(s.getId(), COMPANY)).thenReturn(Optional.of(s));
+        org.mockito.Mockito.lenient().when(shipmentRepository.findByIdWithinCompanyForUpdate(s.getId(), COMPANY)).thenReturn(Optional.of(s));
+        org.mockito.Mockito.lenient().when(shipmentRepository.save(any())).thenAnswer(i -> i.getArgument(0));
+        when(companySettingsService.get()).thenReturn(com.courier.modules.company.domain.CompanySettings.builder()
+                .toPayCharge(BigDecimal.ZERO).manualStatusOverrideEnabled(true).build());
+
+        service.overrideStatus(s.getId(), new ShipmentService.OverrideStatusCommand(
+                ShipmentStatus.BOOKED, "wrong manifest", null, null, null, null, null, null, null, null));
+
+        assertThat(s.getStatus()).isEqualTo(ShipmentStatus.BOOKED);
+        assertThat(s.getManifestId()).isNull();
+    }
+
+    @Test
+    @DisplayName("a deleted draft manifest releases every linked shipment, whatever its status")
+    void releaseFromDeletedManifestClearsEveryLink() {
+        UUID manifest = UUID.randomUUID();
+        Shipment onIt = existingShipment(ShipmentStatus.MANIFEST_CREATED);
+        onIt.setManifestId(manifest);
+        Shipment overridden = existingShipment(ShipmentStatus.BOOKED);
+        overridden.setId(UUID.randomUUID());
+        overridden.setManifestId(manifest);
+        when(shipmentRepository.findAllByCompanyIdAndManifestIdIn(COMPANY, List.of(manifest)))
+                .thenReturn(List.of(onIt, overridden));
+        when(shipmentRepository.findByIdWithinCompany(onIt.getId(), COMPANY)).thenReturn(Optional.of(onIt));
+
+        service.releaseFromDeletedManifest(manifest);
+
+        assertThat(onIt.getManifestId()).isNull();
+        assertThat(onIt.getStatus()).isEqualTo(ShipmentStatus.BOOKED);
+        assertThat(overridden.getManifestId()).isNull();
+        assertThat(overridden.getStatus()).isEqualTo(ShipmentStatus.BOOKED);
+    }
+
+    @Test
     @DisplayName("deliveryPersonCannotForceDeliveredThroughStatusOverride")
     void deliveryPersonCannotForceDeliveredThroughStatusOverride() {
         signedIn(Roles.DELIVERY_PERSON);

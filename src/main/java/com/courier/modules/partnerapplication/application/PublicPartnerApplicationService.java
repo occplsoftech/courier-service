@@ -31,6 +31,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.security.SecureRandom;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalTime;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
@@ -57,7 +58,7 @@ public class PublicPartnerApplicationService {
     private static final int MAX_ATTEMPTS = 5;
     private static final int MAX_PINCODES = 50;
     private static final SecureRandom RANDOM = new SecureRandom();
-    private static final String UNAVAILABLE = "Online applications are not available right now. Please call 93703 21219.";
+    private static final String UNAVAILABLE = "Online applications are not available right now. Please call 93711 21219.";
 
     private final CompanyRepository companies;
     private final PartnerApplicationRepository applications;
@@ -76,14 +77,26 @@ public class PublicPartnerApplicationService {
     @Value("${app.partner-applications.log-codes:${app.kyc.log-codes:false}}")
     private boolean logCodes;
 
-    public record PincodeEntry(String pincode, Set<PartnerService> services) {
+    /**
+     * A serviceable PIN code. {@code firstCutoff} / {@code secondCutoff}: the day's two delivery cut-offs, required when
+     * {@link PartnerService#DOCUMENT} (Premium / Document) is offered there and ignored otherwise.
+     */
+    public record PincodeEntry(String pincode, Set<PartnerService> services, LocalTime firstCutoff, LocalTime secondCutoff) {
+        public PincodeEntry(String pincode, Set<PartnerService> services) {
+            this(pincode, services, null, null);
+        }
+    }
+
+    /** Office, vehicles and staff. Counts of vehicles only when {@code hasVehicles}, the area only when {@code hasOffice}. */
+    public record Capacity(Boolean hasOffice, Integer officeAreaSqft, Boolean hasVehicles, Integer twoWheelers,
+                           Integer threeWheelers, Integer fourWheelers, Integer staffCount) {
     }
 
     public record SubmitCommand(String mobile, String code, FranchiseType franchiseType, String ownerName, String firmName,
                                 String whatsapp, String email, String officePincode, String officeAddress,
                                 String businessExperience, Boolean logisticsExperience, String monthlyTurnover,
-                                String gstNumber, String udyamNumber, List<PincodeEntry> pincodes, boolean consent,
-                                String honeypot) {
+                                String annualIncome, String gstNumber, String udyamNumber, Capacity capacity,
+                                List<PincodeEntry> pincodes, String reason, boolean consent, String honeypot) {
     }
 
     public record Submitted(String referenceNo, boolean alreadyApplied) {
@@ -120,7 +133,7 @@ public class PublicPartnerApplicationService {
             }
             if (!sent && !logCodes) {
                 throw new BusinessRuleException(ErrorCode.SERVICE_UNAVAILABLE,
-                        "We could not send a code right now. Please try again later or call 93703 21219.");
+                        "We could not send a code right now. Please try again later or call 93711 21219.");
             }
             return CODE_TTL.toSeconds();
         });
@@ -133,7 +146,7 @@ public class PublicPartnerApplicationService {
         limiter.check("partner-submit " + clientIp, 5, Duration.ofHours(1));
         if (c.honeypot() != null && !c.honeypot().isBlank()) {
             log.info("Partner application from {} dropped: honeypot field filled", clientIp);
-            throw new BusinessRuleException("Your application could not be accepted. Please call 93703 21219.");
+            throw new BusinessRuleException("Your application could not be accepted. Please call 93711 21219.");
         }
         String m = mobile(c.mobile());
         validate(c);
@@ -165,13 +178,26 @@ public class PublicPartnerApplicationService {
                 a.setOfficeCity(g.cityName());
                 a.setOfficeDistrict(g.districtName());
                 a.setOfficeState(g.stateName());
+                a.setOfficeTaluka(g.cityName());
+                a.setOfficeZone(g.regionalZoneName());
             });
             a.setOfficeAddress(text(c.officeAddress(), 500));
             a.setBusinessExperience(text(c.businessExperience(), 40));
             a.setLogisticsExperience(c.logisticsExperience());
             a.setMonthlyTurnover(text(c.monthlyTurnover(), 40));
+            a.setAnnualIncome(text(c.annualIncome(), 40));
             a.setGstNumber(upper(c.gstNumber(), 15));
             a.setUdyamNumber(upper(c.udyamNumber(), 30));
+            Capacity cap = c.capacity();
+            a.setHasOffice(cap.hasOffice());
+            a.setOfficeAreaSqft(Boolean.TRUE.equals(cap.hasOffice()) ? cap.officeAreaSqft() : null);
+            a.setHasVehicles(cap.hasVehicles());
+            boolean vehicles = Boolean.TRUE.equals(cap.hasVehicles());
+            a.setTwoWheelers(vehicles ? zeroIfNull(cap.twoWheelers()) : null);
+            a.setThreeWheelers(vehicles ? zeroIfNull(cap.threeWheelers()) : null);
+            a.setFourWheelers(vehicles ? zeroIfNull(cap.fourWheelers()) : null);
+            a.setStaffCount(cap.staffCount());
+            a.setReason(text(c.reason(), 2000));
             a.setMobileVerifiedAt(verifiedAt);
             a.setConsentAt(Instant.now());
             a.setSourceIp(clientIp);
@@ -186,8 +212,14 @@ public class PublicPartnerApplicationService {
                     p.setArea(g.areaName());
                     p.setDistrict(g.districtName());
                     p.setState(g.stateName());
+                    p.setTaluka(g.cityName());
+                    p.setZone(g.regionalZoneName());
                 });
                 p.services(e.services());
+                if (e.services().contains(PartnerService.DOCUMENT)) {
+                    p.setFirstCutoffTime(e.firstCutoff());
+                    p.setSecondCutoffTime(e.secondCutoff());
+                }
                 pincodes.save(p);
             }
 
@@ -245,6 +277,32 @@ public class PublicPartnerApplicationService {
         if (c.email() != null && !c.email().isBlank() && !c.email().trim().matches("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$")) {
             throw new BusinessRuleException("Enter a valid e-mail address.");
         }
+        Capacity cap = c.capacity();
+        if (cap == null || cap.hasOffice() == null) {
+            throw new BusinessRuleException("Tell us whether you have an office.");
+        }
+        if (cap.hasOffice() && (cap.officeAreaSqft() == null || cap.officeAreaSqft() < 1 || cap.officeAreaSqft() > 1_000_000)) {
+            throw new BusinessRuleException("Enter the office area in square feet.");
+        }
+        if (cap.hasVehicles() == null) {
+            throw new BusinessRuleException("Tell us whether you have vehicles.");
+        }
+        if (cap.hasVehicles()) {
+            for (Integer n : new Integer[]{cap.twoWheelers(), cap.threeWheelers(), cap.fourWheelers()}) {
+                if (n != null && (n < 0 || n > 9999)) {
+                    throw new BusinessRuleException("Enter each number of vehicles from 0 to 9999.");
+                }
+            }
+            if (zeroIfNull(cap.twoWheelers()) + zeroIfNull(cap.threeWheelers()) + zeroIfNull(cap.fourWheelers()) == 0) {
+                throw new BusinessRuleException("Enter how many 2-, 3- or 4-wheelers you have.");
+            }
+        }
+        if (cap.staffCount() == null || cap.staffCount() < 0 || cap.staffCount() > 99_999) {
+            throw new BusinessRuleException("Enter the number of staff you have now (0 if none).");
+        }
+        if (c.reason() == null || c.reason().isBlank()) {
+            throw new BusinessRuleException("Tell us why you have chosen OCCPL Logistics and this franchise type.");
+        }
         List<PincodeEntry> list = c.pincodes() == null ? List.of() : c.pincodes();
         if (list.isEmpty()) {
             throw new BusinessRuleException("Add at least one serviceable PIN code.");
@@ -262,6 +320,16 @@ public class PublicPartnerApplicationService {
             }
             if (e.services() == null || e.services().isEmpty()) {
                 throw new BusinessRuleException("Choose at least one service for PIN code " + e.pincode().trim() + ".");
+            }
+            if (e.services().contains(PartnerService.DOCUMENT)) {
+                if (e.firstCutoff() == null || e.secondCutoff() == null) {
+                    throw new BusinessRuleException("Enter both Premium delivery cut-off times for PIN code "
+                            + e.pincode().trim() + ".");
+                }
+                if (!e.secondCutoff().isAfter(e.firstCutoff())) {
+                    throw new BusinessRuleException("For PIN code " + e.pincode().trim()
+                            + ", the second cut-off must be later than the first.");
+                }
             }
         }
     }
@@ -298,6 +366,10 @@ public class PublicPartnerApplicationService {
             throw new BusinessRuleException("Enter a valid 10-digit mobile number.");
         }
         return d;
+    }
+
+    private static int zeroIfNull(Integer n) {
+        return n == null ? 0 : n;
     }
 
     private static boolean pincode(String p) {

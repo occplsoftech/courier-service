@@ -264,7 +264,9 @@ public class PincodeServiceImpl extends AbstractMasterDataService<Pincode> imple
                             area != null ? area.getName() : null,
                             city != null ? city.getName() : null,
                             district != null ? district.getName() : null,
-                            state != null ? state.getName() : null);
+                            state != null ? state.getName() : null,
+                            pincode.getRegionalZoneId() == null ? null : regionalZones.findById(pincode.getRegionalZoneId())
+                                    .map(z -> z.getName()).orElse(null));
                 }));
     }
 
