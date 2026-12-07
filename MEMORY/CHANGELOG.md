@@ -8,6 +8,18 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-07 — A DRS can name a vendor
+
+### Added
+- V228 adds `delivery_assignment.vendor_branch_id`. `POST /shipment-movement/out-for-delivery` takes `vendorBranchId`
+  (an active Pickup-Delivery Partner branch); exactly one of `deliveryUserId`, `coLoaderId` and `vendorBranchId` is needed.
+- `GET /shipment-movement/drs` returns `vendorBranchId`. Parcels added to the run later keep its vendor, and the
+  shipment's activity shows "Vendor: name".
+- The vendor is a name on the DRS only (owner, 2026-12-07). The delivery branch, its commission and POD rules do not
+  change, the parcel does not appear in the vendor's login, and no `pdp_earnings` row is made.
+
+---
+
 ## 2026-12-07 — Join with us: revised franchise form
 
 ### Added
