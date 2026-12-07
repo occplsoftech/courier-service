@@ -440,6 +440,13 @@ public interface ShipmentService {
      */
     Shipment detachFromManifest(UUID shipmentId, UUID manifestId);
 
+    /**
+     * A draft manifest is being deleted: every shipment still linked to it is released. One still
+     * {@code MANIFEST_CREATED} reverts as {@link #detachFromManifest} does; any other (e.g. its status was overridden)
+     * keeps its status and only loses the link, so it is no longer "on a manifest" for DRS or tracking.
+     */
+    void releaseFromDeletedManifest(UUID manifestId);
+
     /** Read-only — {@code ManifestServiceImpl.dispatch} uses this to enforce "at least one
      * shipment on the manifest" before it will dispatch. Loading Sheet folded into
      * {@code MANIFEST_CREATED} itself (V20, on direct request) — adding a shipment to a
