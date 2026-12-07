@@ -78,8 +78,9 @@ public class PublicPartnerApplicationService {
     private boolean logCodes;
 
     /**
-     * A serviceable PIN code. {@code firstCutoff} / {@code secondCutoff}: the day's two delivery cut-offs, required when
-     * {@link PartnerService#DOCUMENT} (Premium / Document) is offered there and ignored otherwise.
+     * A serviceable PIN code. {@code firstCutoff} / {@code secondCutoff}: the day's delivery cut-offs when
+     * {@link PartnerService#DOCUMENT} (Premium / Document) is offered there, ignored otherwise. The first is required, the
+     * second optional.
      */
     public record PincodeEntry(String pincode, Set<PartnerService> services, LocalTime firstCutoff, LocalTime secondCutoff) {
         public PincodeEntry(String pincode, Set<PartnerService> services) {
@@ -322,11 +323,11 @@ public class PublicPartnerApplicationService {
                 throw new BusinessRuleException("Choose at least one service for PIN code " + e.pincode().trim() + ".");
             }
             if (e.services().contains(PartnerService.DOCUMENT)) {
-                if (e.firstCutoff() == null || e.secondCutoff() == null) {
-                    throw new BusinessRuleException("Enter both Premium delivery cut-off times for PIN code "
+                if (e.firstCutoff() == null) {
+                    throw new BusinessRuleException("Enter the first Premium delivery cut-off time for PIN code "
                             + e.pincode().trim() + ".");
                 }
-                if (!e.secondCutoff().isAfter(e.firstCutoff())) {
+                if (e.secondCutoff() != null && !e.secondCutoff().isAfter(e.firstCutoff())) {
                     throw new BusinessRuleException("For PIN code " + e.pincode().trim()
                             + ", the second cut-off must be later than the first.");
                 }

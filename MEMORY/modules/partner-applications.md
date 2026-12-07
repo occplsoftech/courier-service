@@ -47,8 +47,8 @@ and only from shortlisted applicants.
   - `hasVehicles`, and when it is yes, at least one of `twoWheelers` / `threeWheelers` / `fourWheelers`.
   - `staffCount`, and `reason` (up to 2000 characters).
 - **Optional:** `annualIncome`, a range like the monthly turnover.
-- **Premium / Document (DOCUMENT) at a PIN code** needs `firstCutoff` and `secondCutoff` ("HH:mm"), the second later
-  than the first. They are stored per PIN code and dropped for other services.
+- **Premium / Document (DOCUMENT) at a PIN code** needs `firstCutoff` ("HH:mm"); `secondCutoff` is optional and, when
+  given, must be later than the first. They are stored per PIN code and dropped for other services.
 - **Aadhaar and other uploads stay at KYC**, for shortlisted applicants only.
 - **Contact number** on the form and in this module's messages: 93711 21219.
 
