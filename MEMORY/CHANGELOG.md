@@ -8,6 +8,22 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-08 — Portal bulk booking: shipment number at booking (customer OCCPL0013)
+
+Reported: bulk-uploaded portal shipments got no shipment number. Cause: an OCCPL Network booking issues its shipment only at the
+branch its pickup pincode is mapped to (active, bookings allowed, not a pickup-and-delivery partner); without one, or when the
+shipment was refused, the booking silently became a pickup request with no number, and the portal showed a bare "Booked".
+
+- `OccplNetworkAdapter`: when the pickup pincode has no branch taking bookings, the shipment is issued at the customer's **home
+  branch** (same conditions). Neither: still a pickup request, but the booking message says why ("pickup pincode … is not mapped to
+  a branch, and no home branch is set"; a refused shipment's own reason, e.g. "No CREDIT payment mode is set up").
+- Bulk preview rows gain `warning` for an OCCPL Network row that would not get its number (no branch, or the company's set-up:
+  payment mode for the row's kind, service type, package type — `ShipmentService.portalBookingSetupProblem`), via the new
+  `ShipmentNumberCheck`. The row stays bookable.
+- Bulk `book` results keep that reason on a booked row without a number (also in the results Excel) instead of "Booked".
+- `BranchPincodeMappingService.findBranchInCompany`: a customer may load their home branch (`BranchService.getById` hides branches
+  from users not placed at them).
+
 ## 2026-12-08 — MIS Shipment Report: column filters; Account MIS changes
 
 ### Added

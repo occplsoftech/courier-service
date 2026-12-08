@@ -743,6 +743,21 @@ public class ShipmentServiceImpl implements ShipmentService {
         return saved;
     }
 
+    @Override
+    @Transactional(readOnly = true)
+    public java.util.Optional<String> portalBookingSetupProblem(String paymentKind, String serviceCode) {
+        UUID companyId = requireCompany();
+        try {
+            portalPaymentMode(companyId, paymentKind);
+            portalServiceType(companyId, serviceCode);
+            boolean packageType = packageTypeRepository.findAll().stream()
+                    .anyMatch(p -> companyId.equals(p.getCompanyId()) && p.isActive());
+            return packageType ? java.util.Optional.empty() : java.util.Optional.of("No active package type is set up.");
+        } catch (BusinessRuleException e) {
+            return java.util.Optional.of(e.getMessage());
+        }
+    }
+
     private static BigDecimal nz(BigDecimal v) {
         return v == null ? BigDecimal.ZERO : v;
     }
