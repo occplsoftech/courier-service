@@ -57,6 +57,7 @@ public class ShipmentPaymentService {
     private final CompanyPaymentGatewayResolver gatewayResolver;
     private final WalletService walletService;
     private final AuditService auditService;
+    private final com.courier.modules.finance.application.CashHandoverService cashHandovers;
 
     /** Refuses a Razorpay booking before anything is created when the company has no Razorpay keys. */
     public void requireRazorpayReady(UUID companyId) {
@@ -70,6 +71,35 @@ public class ShipmentPaymentService {
     @Transactional(propagation = Propagation.MANDATORY)
     public ShipmentPayment recordAtBooking(Shipment shipment, ShipmentPayment.Method method, String reference,
                                            BigDecimal amount) {
+        return recordAtBooking(shipment, method, reference, amount, null);
+    }
+
+    /** Before anything is booked: a QR/UPI payment must name an active company admin (V235). */
+    public void requireUpiReceiver(UUID adminUserId) {
+        cashHandovers.requireUpiReceiver(adminUserId);
+    }
+
+    /**
+     * As above; {@code receivedBy} (UPI_QR only, V235): the company admin whose QR/UPI the customer paid into. A
+     * handover entry from the booking user to that admin is raised in the same transaction; the wallet is left alone.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public ShipmentPayment recordAtBooking(Shipment shipment, ShipmentPayment.Method method, String reference,
+                                           BigDecimal amount, UUID receivedBy) {
+        ShipmentPayment saved = record(shipment, method, reference, amount,
+                method == ShipmentPayment.Method.UPI_QR ? receivedBy : null);
+        if (saved.getReceivedByUserId() != null) {
+            UUID bookedBy = com.courier.shared.security.SecurityUtils.getCurrentUserId()
+                    .orElseThrow(() -> new BusinessRuleException("A QR/UPI booking needs the user who booked it."));
+            cashHandovers.recordUpiBooking(new com.courier.modules.finance.application.CashHandoverService.UpiBookingCommand(
+                    shipment.getBookingBranchId(), bookedBy, saved.getReceivedByUserId(), saved.getAmount(),
+                    shipment.getShipmentNumber()));
+        }
+        return saved;
+    }
+
+    private ShipmentPayment record(Shipment shipment, ShipmentPayment.Method method, String reference,
+                                   BigDecimal amount, UUID receivedBy) {
         ShipmentPayment p = new ShipmentPayment();
         p.setShipmentId(shipment.getId());
         p.setShipmentNumber(shipment.getShipmentNumber());
@@ -84,7 +114,15 @@ public class ShipmentPaymentService {
             p.setPaidAt(Instant.now());
             p.setReference(cutReference(reference));
         }
+        p.setReceivedByUserId(receivedBy);
         return repository.save(p);
+    }
+
+    /** The booking never debited the branch wallet: paid by Razorpay, or by QR/UPI into a company admin's account (V235). */
+    @Transactional(readOnly = true)
+    public boolean walletUntouched(UUID shipmentId, UUID companyId) {
+        return repository.findByShipmentWithinCompany(shipmentId, companyId)
+                .map(p -> p.getMethod() == ShipmentPayment.Method.RAZORPAY || p.getReceivedByUserId() != null).orElse(false);
     }
 
     @Transactional(readOnly = true)

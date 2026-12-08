@@ -322,10 +322,18 @@ public class UserPerformanceServiceImpl implements UserPerformanceService {
                 add.accept(d.deliveryUserId(), Map.entry(day(d.deliveredAt()), d.amountToCollect()));
             }
         }
+        // A QR/UPI cash booking paid into an admin's account (V235): the booking user owes it from the day it was booked
+        // (whatever the entry's status) until that admin approves it (below).
+        for (CashHandover h : facts.allHandovers) {
+            if (h.getKind() == com.courier.modules.finance.domain.CashHandoverKind.UPI_BOOKING) {
+                add.accept(h.getUserId(), Map.entry(h.getHandoverDate(), h.getAmount()));
+            }
+        }
         for (CashHandover h : facts.approvedHandovers) {
             add.accept(h.getUserId(), Map.entry(h.getHandoverDate(), h.getAmount().negate()));
-            // Handed to a colleague (V234): the cash is now theirs to hand over.
-            if (h.getToUserId() != null) {
+            // Handed to a colleague (V234): the cash is now theirs to hand over. Not for a QR/UPI booking: the money is
+            // already in the admin's account.
+            if (h.getToUserId() != null && h.getKind() != com.courier.modules.finance.domain.CashHandoverKind.UPI_BOOKING) {
                 add.accept(h.getToUserId(), Map.entry(h.getHandoverDate(), h.getAmount()));
             }
         }

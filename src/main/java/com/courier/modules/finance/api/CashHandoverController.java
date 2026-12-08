@@ -145,6 +145,14 @@ public class CashHandoverController {
     public record RecipientResponse(UUID userId, String name) {
     }
 
+    @GetMapping("/upi-receivers")
+    @Operation(summary = "Company admins a QR/UPI cash booking can be paid into",
+            description = "V235: pick one as paymentReceivedBy on a cash booking paid by QR/UPI.")
+    public ApiResponse<List<RecipientResponse>> upiReceivers() {
+        return ApiResponse.success(service.upiReceivers().stream()
+                .map(u -> new RecipientResponse(u.userId(), u.displayName())).toList());
+    }
+
     @GetMapping("/recipients")
     @Operation(summary = "Who you can hand cash to",
             description = "Active users of the branch (placed there or managing it), you left out. Pick one as toUserId.")

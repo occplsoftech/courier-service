@@ -148,6 +148,9 @@ public record CreateShipmentRequest(
         com.courier.modules.shipment.domain.ShipmentPayment.Method paymentMethod,
         @Schema(description = "UPI_QR: the UPI reference (UTR) the customer's app shows. Optional.")
         @Size(max = 100) String paymentReference,
+        @Schema(description = "UPI_QR on a cash booking (V235): the company admin whose QR/UPI the customer paid into. "
+                + "The branch wallet is then not debited; the booking user owes it until that admin approves.")
+        java.util.UUID paymentReceivedBy,
         @Schema(description = "The final amount (GST included) the operator typed in place of the system's. Optional. "
                 + "Allowed between the company's Net Amount limits (Settings → Finance: max % lower / higher) and "
                 + "needs finalAmountReason. Freight is worked back from it at the company GST %; GST is the rest.")

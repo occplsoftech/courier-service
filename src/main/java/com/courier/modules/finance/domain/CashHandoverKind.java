@@ -5,5 +5,8 @@ public enum CashHandoverKind {
     /** Cash given to the branch / company (V191). */
     HANDOVER,
     /** Cash spent for the branch: petrol, tea, stationery ... (V206). */
-    EXPENSE
+    EXPENSE,
+    /** Raised by a cash booking paid by QR/UPI into a company admin's account (V235): the booking user owes it until
+     *  that admin approves. */
+    UPI_BOOKING
 }

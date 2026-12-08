@@ -8,6 +8,15 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-08 — Cash booking paid by QR/UPI into a company admin's account (V235)
+
+- `CreateShipmentRequest.paymentReceivedBy` with `paymentMethod: UPI_QR`: the company admin whose QR/UPI the customer
+  paid into (`GET /branch-wallet/cash-handovers/upi-receivers` lists the active company admins). Stored on
+  `shipment_payments.received_by_user_id` (V235). The branch wallet is neither checked nor debited; a PENDING handover
+  (kind `UPI_BOOKING`, mode UPI, reference = shipment number) is raised from the booking user to that admin, who alone
+  approves it. The booking user owes the amount (User Performance outstanding) until approval; the admin never does.
+  Payment-mode change / edit treat it like Razorpay (wallet untouched). Without `paymentReceivedBy`: UPI QR as before.
+
 ## 2026-12-08 — Hand cash over to a colleague (V234); handovers and expenses never touch the wallet
 
 - `cash_handovers.to_user_id` (V234). `POST .../cash-handovers` takes optional `toUserId`: an active user of the branch

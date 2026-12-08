@@ -102,7 +102,7 @@ public class ShipmentController {
             @Valid @RequestBody CreateShipmentRequest request) {
         Shipment created = shipmentService.create(mapper.toCommand(request),
                 new com.courier.modules.shipment.application.command.CounterPayment(
-                        request.paymentMethod(), request.paymentReference()));
+                        request.paymentMethod(), request.paymentReference(), request.paymentReceivedBy()));
         return ResponseEntity
                 .created(UriComponentsBuilder.fromPath("/api/v1/shipments/{id}")
                         .buildAndExpand(created.getId()).toUri())
