@@ -50,6 +50,9 @@ public class ShipmentPayment extends CompanyOwnedEntity {
     @Column(name = "status", nullable = false, length = 20) private Status status;
     @Column(name = "amount", nullable = false, precision = 19, scale = 4) private BigDecimal amount;
     @Column(name = "reference", length = 100) private String reference;
+    /** UPI_QR into a company admin's account (V235): that admin. */
+    @org.hibernate.annotations.JdbcTypeCode(org.hibernate.type.SqlTypes.BINARY)
+    @Column(name = "received_by_user_id", columnDefinition = "BINARY(16)") private UUID receivedByUserId;
 
     /** Razorpay Checkout: the order opened for the amount (V200). */
     @Column(name = "gateway_order_id", length = 64) private String gatewayOrderId;

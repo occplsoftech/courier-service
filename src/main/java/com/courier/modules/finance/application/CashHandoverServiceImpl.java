@@ -259,6 +259,55 @@ public class CashHandoverServiceImpl implements CashHandoverService {
     }
 
     @Override
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public CashHandover recordUpiBooking(UpiBookingCommand command) {
+        UUID companyId = scope.requireCompany();
+        requireUpiReceiver(command.adminUserId());
+        if (command.bookingUserId() == null) {
+            throw new BusinessRuleException("A QR/UPI booking needs the user who booked it.");
+        }
+        CashHandover saved = repository.save(CashHandover.builder()
+                .branchId(command.branchId())
+                .userId(command.bookingUserId())
+                .toUserId(command.adminUserId())
+                .kind(CashHandoverKind.UPI_BOOKING)
+                .mode(CashHandoverMode.UPI)
+                .amount(command.amount().setScale(Wallet.MONEY_SCALE, java.math.RoundingMode.HALF_UP))
+                .reference(trimToNull(command.shipmentNumber(), 100))
+                .remarks(trimToNull("QR/UPI payment for shipment " + command.shipmentNumber() + " received by "
+                        + scope.displayName(command.adminUserId(), companyId), 500))
+                .handoverDate(LocalDate.now(clock.withZone(IST)))
+                .submittedAt(now())
+                .build());
+        log.info("QR/UPI booking {} raised handover {} ({}) from user {} to admin {}", command.shipmentNumber(),
+                saved.getId(), saved.getAmount().toPlainString(), command.bookingUserId(), command.adminUserId());
+        Map<String, Object> details = new LinkedHashMap<>();
+        details.put("branchId", command.branchId().toString());
+        details.put("amount", saved.getAmount().toPlainString());
+        details.put("kind", "UPI_BOOKING");
+        details.put("shipmentNumber", command.shipmentNumber());
+        details.put("toUserId", command.adminUserId().toString());
+        auditService.record(AuditAction.CASH_HANDOVER_SUBMITTED, ENTITY, saved.getId(), details);
+        publish(saved, command.bookingUserId(), null);
+        return saved;
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    @PreAuthorize(FinanceBranchScope.COMPANY_USERS_ONLY)
+    public List<com.courier.modules.finance.domain.BranchDirectoryPort.UserRef> upiReceivers() {
+        return scope.activeCompanyAdmins(scope.requireCompany());
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public void requireUpiReceiver(UUID userId) {
+        if (userId == null || scope.activeCompanyAdmins(scope.requireCompany()).stream().noneMatch(u -> u.userId().equals(userId))) {
+            throw new BusinessRuleException("Choose the company admin whose QR/UPI the customer paid into.");
+        }
+    }
+
+    @Override
     @Transactional(readOnly = true)
     @PreAuthorize(FinanceBranchScope.COMPANY_USERS_ONLY)
     public List<com.courier.modules.finance.domain.BranchDirectoryPort.UserRef> recipients(UUID branchId) {
@@ -281,6 +330,9 @@ public class CashHandoverServiceImpl implements CashHandoverService {
         if (toColleague != null) {
             if (!caller.userId().equals(toColleague.getToUserId())) {
                 throw new AccessDeniedException("Only the user this cash was handed to can approve or reject it.");
+            }
+            if (toColleague.getKind() == CashHandoverKind.UPI_BOOKING && !caller.hasRole(Roles.COMPANY_ADMIN)) {
+                throw new AccessDeniedException("Only a company admin approves a QR/UPI booking payment.");
             }
             return toColleague;
         }

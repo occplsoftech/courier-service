@@ -97,6 +97,16 @@ public class FinanceBranchScope {
                 .orElse("Unknown user");
     }
 
+    /** Active company admins of the company, by name (V235). */
+    public java.util.List<com.courier.modules.finance.domain.BranchDirectoryPort.UserRef> activeCompanyAdmins(UUID companyId) {
+        return branchDirectory.usersWithAnyRole(companyId, null, java.util.Set.of(Roles.COMPANY_ADMIN)).stream().distinct()
+                .map(id -> branchDirectory.findUser(id, companyId))
+                .flatMap(java.util.Optional::stream)
+                .sorted(java.util.Comparator.comparing(com.courier.modules.finance.domain.BranchDirectoryPort.UserRef::displayName,
+                        String.CASE_INSENSITIVE_ORDER))
+                .toList();
+    }
+
     /** Active users of the branch (placed there or managing it), by name. */
     public java.util.List<com.courier.modules.finance.domain.BranchDirectoryPort.UserRef> activeUsersOfBranch(UUID companyId, UUID branchId) {
         return branchDirectory.activeUsersOfBranch(companyId, branchId);

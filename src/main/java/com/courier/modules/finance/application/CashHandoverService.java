@@ -71,6 +71,22 @@ public interface CashHandoverService {
      *  access). */
     List<CashHandover> pending(UUID branchId);
 
+    /**
+     * A cash booking paid by QR/UPI into a company admin's account (V235): raises a PENDING handover (kind UPI_BOOKING,
+     * mode UPI, reference = the shipment number) from the booking user to that admin, who approves it. Until then the
+     * amount is outstanding on the booking user. Never touches the wallet.
+     */
+    record UpiBookingCommand(UUID branchId, UUID bookingUserId, UUID adminUserId, BigDecimal amount, String shipmentNumber) {
+    }
+
+    CashHandover recordUpiBooking(UpiBookingCommand command);
+
+    /** The company admins a QR/UPI booking can be paid into (V235). */
+    List<com.courier.modules.finance.domain.BranchDirectoryPort.UserRef> upiReceivers();
+
+    /** Fails unless {@code userId} is an active company admin (who a QR/UPI booking can be paid into). */
+    void requireUpiReceiver(UUID userId);
+
     /** Who the caller can hand cash to (V234): the branch's active users, the caller left out. */
     List<com.courier.modules.finance.domain.BranchDirectoryPort.UserRef> recipients(UUID branchId);
 }

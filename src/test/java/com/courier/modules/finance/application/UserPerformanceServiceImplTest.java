@@ -179,6 +179,32 @@ class UserPerformanceServiceImplTest {
     }
 
     @Test
+    @DisplayName("QR/UPI booking paid to an admin (V235): outstanding on the booking user until the admin approves; never the admin's")
+    void upiBookingOutstanding() {
+        java.util.function.Function<Boolean, CashHandover> upi = (ok) -> {
+            CashHandover h = CashHandover.builder().branchId(BRANCH).userId(RAVI).toUserId(MANAGER)
+                    .kind(com.courier.modules.finance.domain.CashHandoverKind.UPI_BOOKING)
+                    .mode(com.courier.modules.finance.domain.CashHandoverMode.UPI).amount(new BigDecimal("90"))
+                    .handoverDate(D28).submittedAt(Instant.now(CLOCK)).build();
+            h.setCompanyId(COMPANY);
+            if (ok) h.approve(MANAGER, ist(D28, 20), null);
+            return h;
+        };
+        signedInAs(MANAGER, Roles.BRANCH_MANAGER);
+        when(handovers.findForBranchBetween(COMPANY, BRANCH, LocalDate.of(2026, 11, 20), D28)).thenReturn(List.of(
+                approved(RAVI, D26, "600"), approved(RAVI, D28, "500"), upi.apply(false)));
+        Report pending = service.report(null, D27, D28, null);
+        assertThat(row(pending, RAVI).closingOutstanding()).as("400 before, plus 90 by QR/UPI not yet approved").isEqualByComparingTo("490");
+
+        when(handovers.findForBranchBetween(COMPANY, BRANCH, LocalDate.of(2026, 11, 20), D28)).thenReturn(List.of(
+                approved(RAVI, D26, "600"), approved(RAVI, D28, "500"), upi.apply(true)));
+        Report done = service.report(null, D27, D28, null);
+        assertThat(row(done, RAVI).closingOutstanding()).as("approved: settled").isEqualByComparingTo("400");
+        assertThat(done.rows().stream().filter(r -> MANAGER.equals(r.userId())).findFirst()
+                .map(Row::closingOutstanding).orElse(BigDecimal.ZERO)).as("the admin does not owe it").isEqualByComparingTo("0");
+    }
+
+    @Test
     @DisplayName("a manager gets a row per user with bookings, cash, deliveries, wallet debits and outstanding cash")
     void managerView() {
         signedInAs(MANAGER, Roles.BRANCH_MANAGER);

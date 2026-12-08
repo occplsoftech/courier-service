@@ -45,11 +45,12 @@ class ShipmentPaymentServiceTest {
     private final PaymentGatewayPort gateway = mock(PaymentGatewayPort.class);
     private final WalletService walletService = mock(WalletService.class);
     private final AuditService auditService = mock(AuditService.class);
+    private final com.courier.modules.finance.application.CashHandoverService cashHandovers = mock(com.courier.modules.finance.application.CashHandoverService.class);
     private ShipmentPaymentService service;
 
     @BeforeEach
     void setUp() {
-        service = new ShipmentPaymentService(repository, shipmentRepository, resolver, walletService, auditService);
+        service = new ShipmentPaymentService(repository, shipmentRepository, resolver, walletService, auditService, cashHandovers);
         CompanyContext.setCompanyId(COMPANY);
         when(resolver.resolve(COMPANY)).thenReturn(gateway);
         when(gateway.name()).thenReturn("RAZORPAY");
@@ -286,5 +287,46 @@ class ShipmentPaymentServiceTest {
                 ShipmentPayment.Method.RAZORPAY, null, new BigDecimal("1"));
         assertThat(p.getAmount()).isEqualByComparingTo("780");
         assertThat(p.isPaid()).isTrue();
+    }
+
+    @Test
+    @DisplayName("QR/UPI into a company admin's account (V235): the admin is kept on the payment and a handover entry is "
+            + "raised from the booking user to them; the wallet is left alone")
+    void upiToAdmin() {
+        UUID admin = UUID.randomUUID();
+        UUID booker = UUID.randomUUID();
+        com.courier.shared.security.AuthenticatedUser principal = new com.courier.shared.security.AuthenticatedUser(
+                booker, COMPANY, "b@test", java.util.Set.of("BOOKING_OPERATOR"), "jti");
+        org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(
+                new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(principal, null, principal.authorities()));
+        try {
+            Shipment shipment = mock(Shipment.class);
+            when(shipment.getId()).thenReturn(SHIPMENT);
+            when(shipment.getShipmentNumber()).thenReturn("TEST_BR-000021");
+            when(shipment.getBookingBranchId()).thenReturn(BRANCH);
+
+            ShipmentPayment p = service.recordAtBooking(shipment, ShipmentPayment.Method.UPI_QR, "UTR1", new BigDecimal("90"), admin);
+
+            assertThat(p.getReceivedByUserId()).isEqualTo(admin);
+            assertThat(p.getStatus()).isEqualTo(ShipmentPayment.Status.PAID);
+            org.mockito.ArgumentCaptor<com.courier.modules.finance.application.CashHandoverService.UpiBookingCommand> cmd =
+                    org.mockito.ArgumentCaptor.forClass(com.courier.modules.finance.application.CashHandoverService.UpiBookingCommand.class);
+            verify(cashHandovers).recordUpiBooking(cmd.capture());
+            assertThat(cmd.getValue().bookingUserId()).isEqualTo(booker);
+            assertThat(cmd.getValue().adminUserId()).isEqualTo(admin);
+            assertThat(cmd.getValue().amount()).isEqualByComparingTo("90");
+            assertThat(cmd.getValue().shipmentNumber()).isEqualTo("TEST_BR-000021");
+            org.mockito.Mockito.verifyNoInteractions(walletService);
+
+            when(repository.findByShipmentWithinCompany(SHIPMENT, COMPANY)).thenReturn(Optional.of(p));
+            assertThat(service.walletUntouched(SHIPMENT, COMPANY)).isTrue();
+
+            // Plain UPI QR (no admin) and cash: as before, no entry.
+            service.recordAtBooking(shipment, ShipmentPayment.Method.UPI_QR, null, new BigDecimal("90"), null);
+            service.recordAtBooking(shipment, ShipmentPayment.Method.CASH, null, new BigDecimal("90"), admin);
+            verify(cashHandovers, org.mockito.Mockito.times(1)).recordUpiBooking(any());
+        } finally {
+            org.springframework.security.core.context.SecurityContextHolder.clearContext();
+        }
     }
 }

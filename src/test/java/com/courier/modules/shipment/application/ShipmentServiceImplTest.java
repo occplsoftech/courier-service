@@ -1562,7 +1562,7 @@ class ShipmentServiceImplTest {
         verify(walletService, never()).getForBranch(any());
         verify(shipmentPaymentService).recordAtBooking(any(Shipment.class),
                 org.mockito.ArgumentMatchers.eq(com.courier.modules.shipment.domain.ShipmentPayment.Method.RAZORPAY),
-                org.mockito.ArgumentMatchers.isNull(), any(BigDecimal.class));
+                org.mockito.ArgumentMatchers.isNull(), any(BigDecimal.class), org.mockito.ArgumentMatchers.isNull());
         verify(eventPublisher, never()).publishEvent(any(ShipmentEvent.PrepaidBookingConfirmed.class));
         assertThat(created.getStatus()).isEqualTo(ShipmentStatus.BOOKED);
     }
@@ -1580,8 +1580,26 @@ class ShipmentServiceImplTest {
 
         verify(shipmentPaymentService).recordAtBooking(any(Shipment.class),
                 org.mockito.ArgumentMatchers.eq(com.courier.modules.shipment.domain.ShipmentPayment.Method.UPI_QR),
-                org.mockito.ArgumentMatchers.eq("412345678901"), any(BigDecimal.class));
+                org.mockito.ArgumentMatchers.eq("412345678901"), any(BigDecimal.class), org.mockito.ArgumentMatchers.isNull());
         verify(eventPublisher).publishEvent(any(ShipmentEvent.PrepaidBookingConfirmed.class));
+    }
+
+    @Test
+    @DisplayName("QR/UPI into a company admin's account (V235): no wallet check or debit; the admin is recorded with the payment")
+    void upiToAdminSkipsWallet() {
+        when(paymentModeService.getById(PAYMENT_MODE)).thenReturn(paymentMode(true));
+        UUID admin = UUID.randomUUID();
+
+        Shipment created = service.create(command(), new com.courier.modules.shipment.application.command.CounterPayment(
+                com.courier.modules.shipment.domain.ShipmentPayment.Method.UPI_QR, "412345678901", admin));
+
+        verify(shipmentPaymentService).requireUpiReceiver(admin);
+        verify(walletService, never()).getForBranch(any());
+        verify(shipmentPaymentService).recordAtBooking(any(Shipment.class),
+                org.mockito.ArgumentMatchers.eq(com.courier.modules.shipment.domain.ShipmentPayment.Method.UPI_QR),
+                org.mockito.ArgumentMatchers.eq("412345678901"), any(BigDecimal.class), org.mockito.ArgumentMatchers.eq(admin));
+        verify(eventPublisher, never()).publishEvent(any(ShipmentEvent.PrepaidBookingConfirmed.class));
+        assertThat(created.getStatus()).isEqualTo(ShipmentStatus.BOOKED);
     }
 
     @Test

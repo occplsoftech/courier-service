@@ -170,6 +170,36 @@ class CashHandoverServiceImplTest {
     }
 
     @Test
+    @DisplayName("QR/UPI booking (V235): an entry from the booking user to the company admin it was paid to; only that admin decides")
+    void upiBooking() {
+        UUID admin = UUID.randomUUID();
+        when(branchDirectory.usersWithAnyRole(COMPANY, null, java.util.Set.of(Roles.COMPANY_ADMIN))).thenReturn(List.of(admin));
+        when(branchDirectory.findUser(admin, COMPANY)).thenReturn(Optional.of(new BranchDirectoryPort.UserRef(admin, COMPANY, "Owner")));
+        signedInAs(RAVI);
+        assertThat(service.upiReceivers()).extracting(BranchDirectoryPort.UserRef::userId).containsExactly(admin);
+        assertThatThrownBy(() -> service.requireUpiReceiver(MANAGER)).isInstanceOf(BusinessRuleException.class)
+                .hasMessageContaining("company admin");
+
+        CashHandover h = service.recordUpiBooking(new CashHandoverService.UpiBookingCommand(BRANCH, RAVI, admin,
+                new BigDecimal("90"), "TEST_BR-000021"));
+        assertThat(h.getKind()).isEqualTo(CashHandoverKind.UPI_BOOKING);
+        assertThat(h.getMode()).isEqualTo(CashHandoverMode.UPI);
+        assertThat(h.getUserId()).isEqualTo(RAVI);
+        assertThat(h.getToUserId()).isEqualTo(admin);
+        assertThat(h.getReference()).isEqualTo("TEST_BR-000021");
+        assertThat(h.isPending()).isTrue();
+        org.mockito.Mockito.verifyNoInteractions(wallets);
+
+        when(repository.findByIdWithinCompany(h.getId(), COMPANY)).thenReturn(Optional.of(h));
+        when(branchDirectory.branchOfUser(admin, COMPANY)).thenReturn(Optional.empty());
+        signedInAs(MANAGER, Roles.BRANCH_MANAGER);
+        assertThatThrownBy(() -> service.approve(h.getId(), null)).isInstanceOf(AccessDeniedException.class);
+        signedInAs(admin, Roles.COMPANY_ADMIN);
+        assertThat(service.approve(h.getId(), null).isApproved()).isTrue();
+        org.mockito.Mockito.verifyNoInteractions(wallets);
+    }
+
+    @Test
     @DisplayName("who you can hand cash to: the branch's active users, you left out")
     void recipients() {
         branchUsers(RAVI, SHAM, MANAGER);
