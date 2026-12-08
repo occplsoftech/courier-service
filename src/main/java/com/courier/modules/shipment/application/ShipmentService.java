@@ -77,7 +77,7 @@ public interface ShipmentService {
 
     /**
      * The next number of a business customer's own series, {@code <CUSTOMER_CODE><4-digit serial>} (e.g. VIWA0001, V224), skipping one already
-     * used. Null when the customer has no code or it is too long for a shipment number (the branch's number is used then).
+     * used. Null when the customer has no code or it is too long for a shipment number (the monthly number is used then).
      * No {@code @PreAuthorize}: the portal's bulk booking is the caller.
      */
     String nextCustomerShipmentNumber(UUID companyId, UUID customerId, String customerCode);

@@ -37,6 +37,16 @@ shipment was refused, the booking silently became a pickup request with no numbe
 - Bulk `book` results keep that reason on a booked row without a number (also in the results Excel) instead of "Booked".
 - `BranchPincodeMappingService.findBranchInCompany`: a customer may load their home branch (`BranchService.getById` hides branches
   from users not placed at them).
+## 2026-12-08 — Shipment numbers by month: YYMM0001 (V232)
+
+### Changed
+- A booking with no Shipment No typed is numbered `<YYMM><4-digit serial>` (`26120001`, `27010001`) instead of
+  `<BRANCH_CODE>-<6 digits>`. The serial starts again each month (India time, the day it is entered) and grows to five digits past 9999.
+- One series for all companies: public tracking is not told the company and refuses a number two companies share.
+- A number already typed by hand is skipped. A booking cancelled in the same month gives its number back to the company.
+- Unchanged: existing shipments, typed numbers, a business customer's own bulk series, partner API series, tracking numbers.
+
+---
 
 ## 2026-12-08 — MIS Shipment Report: column filters; Account MIS changes
 

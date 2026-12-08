@@ -314,7 +314,7 @@ public class OccplNetworkAdapter implements CourierProviderAdapter,
         return shipmentService.portalBookingSetupProblem(kind, serviceCode);
     }
 
-    /** The next number of the customer's own series; null (the branch's number) when the customer has no usable code. */
+    /** The next number of the customer's own series; null (the monthly number) when the customer has no usable code. */
     private String customerSeriesNumber(BookingRequest b) {
         String code = customers.findActiveBusinessCustomer(b.companyId(), b.customerId())
                 .map(com.courier.modules.customer.domain.Customer::getCustomerCode).orElse(null);

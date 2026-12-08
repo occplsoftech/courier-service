@@ -8,8 +8,7 @@ import org.springframework.data.repository.query.Param;
 import java.util.UUID;
 
 /**
- * Advances a company's tracking-number counter. Same contract as
- * {@link BranchShipmentSequenceRepository}: {@link #advance} and {@link #nextValue} must
+ * Advances a company's tracking-number counter. {@link #advance} and {@link #nextValue} must
  * run back to back on the same connection within the caller's transaction, and the insert
  * branch wraps its seed value in {@code LAST_INSERT_ID(1)} — without it, MySQL only
  * populates {@code LAST_INSERT_ID()} from the {@code ON DUPLICATE KEY UPDATE} branch, so a
