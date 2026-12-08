@@ -87,6 +87,8 @@ public class ShipmentController {
 
     private final ShipmentService shipmentService;
     private final ShipmentMapper mapper;
+    private final com.courier.modules.shipment.application.BookingOnceService bookingOnceService;
+    private final com.fasterxml.jackson.databind.ObjectMapper objectMapper;
     private final com.courier.modules.shipment.application.ShipmentActivityService activityService;
 
     @PostMapping
@@ -97,12 +99,16 @@ public class ShipmentController {
                     + "happen inside that one call), generates the AWB and shipment number, "
                     + "and — for a payment mode that collects at booking — checks the "
                     + "branch wallet can afford it before committing, then debits it once "
-                    + "the booking has committed.")
+                    + "the booking has committed. Optional `Idempotency-Key` header: send a new key "
+                    + "per booking and reuse it for retries, and a repeat returns the first shipment.")
     public ResponseEntity<ApiResponse<ShipmentResponse>> create(
-            @Valid @RequestBody CreateShipmentRequest request) {
-        Shipment created = shipmentService.create(mapper.toCommand(request),
-                new com.courier.modules.shipment.application.command.CounterPayment(
-                        request.paymentMethod(), request.paymentReference()));
+            @Valid @RequestBody CreateShipmentRequest request,
+            @org.springframework.web.bind.annotation.RequestHeader(value = "Idempotency-Key", required = false)
+            String idempotencyKey) throws com.fasterxml.jackson.core.JsonProcessingException {
+        Shipment created = bookingOnceService.book(idempotencyKey, objectMapper.writeValueAsString(request),
+                () -> shipmentService.create(mapper.toCommand(request),
+                        new com.courier.modules.shipment.application.command.CounterPayment(
+                                request.paymentMethod(), request.paymentReference())));
         return ResponseEntity
                 .created(UriComponentsBuilder.fromPath("/api/v1/shipments/{id}")
                         .buildAndExpand(created.getId()).toUri())
@@ -110,6 +116,17 @@ public class ShipmentController {
                         mapper.toResponse(created, shipmentService.getItems(created.getId()),
                                 shipmentService.getEwayBill(created.getId()).orElse(null)),
                         "Shipment booked"));
+    }
+
+    @PostMapping("/preview")
+    @Operation(summary = "Price a booking without making it",
+            description = "Takes the booking body, checks and prices it with the code that books, and saves nothing. "
+                    + "Refuses what cannot be priced or booked on this route; a short wallet (`walletSufficient`) and "
+                    + "a needed E-Way Bill (`ewayBillRequired`) are only reported. The shipment's own field rules are "
+                    + "checked when it is booked. Needs SHIPMENT_CREATE, like booking.")
+    public ApiResponse<com.courier.modules.shipment.api.dto.BookingPreviewResponse> preview(
+            @Valid @RequestBody CreateShipmentRequest request) {
+        return ApiResponse.success(mapper.toResponse(shipmentService.preview(mapper.toCommand(request))));
     }
 
     @PutMapping("/{id}")

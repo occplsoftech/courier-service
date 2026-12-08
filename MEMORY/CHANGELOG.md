@@ -8,6 +8,33 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-08 — Sign-in under load, lost replies, reset by company code
+
+### Fixed
+- **1,000 delivery persons signing in within a minute took the server down.** A login held one database connection
+  for its session-cap lock while it waited for a second one; with 20 logins in there the pool was empty and nobody
+  could finish. `SessionService.openSession` now saves the session first and trims to the cap afterwards, one
+  connection at a time, with no lock.
+- A delivery person's own DRS list and run detail read every row the whole company had assigned in the date range.
+  They now read only that person's (or that branch's) rows; indexes in **V234**.
+- A database failure during sign-in answered 401, which reads as a wrong password. It is now 503.
+- **A lost renewal reply signed the user out.** When a token was renewed but the reply never arrived, asking again
+  with the old token returns the same next token, for 10 minutes, only while that next token is unused and the same
+  User-Agent asks. Anything else is still a replay (`TokenIssuer.LOST_REPLY_WINDOW`).
+- Forgot password by company code never sent a link: the company was bound from the (empty) company id.
+- **In-scan raised shortage tickets for parcels that had arrived.** A parcel received earlier (Quick In-scan, a part
+  receipt) but still on the caller's missing list went on the ticket. Only parcels still DISPATCHED, and numbers we do
+  not know, are reported now; with none left there is no ticket.
+
+### Added
+- `POST /api/v1/shipments` takes an optional `Idempotency-Key` header: a booking sent again with the same key returns
+  the first shipment instead of booking twice (**V235** `booking_request`). Without the header nothing changes.
+- `POST /api/v1/shipments/preview` prices a booking body and saves nothing. `ShipmentServiceImpl.quote` holds the checks
+  and pricing for both it and booking, so the two cannot differ. A short wallet and a needed E-Way Bill are reported,
+  not refused. The mobile app already asked for this address and fell back to its own, wrong, estimate.
+
+---
+
 ## 2026-12-08 — Sign-in reply lists every role
 
 ### Fixed
