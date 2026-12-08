@@ -8,6 +8,13 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-08 — Staff MIS reports (MIS, Account MIS, Shipment Report)
+- `GET /api/v1/mis-reports/{mis|account|shipment}` (paged) and `/export` (.xlsx, up to 50,000 rows), laid out as the company's MIS workbook: same sheet names and column headings.
+- Booking-date range (max 1 year), branch, business customer, cancelled excluded unless asked. Company admin and finance see the whole company (as on User Performance); other staff, accounts included, are held to their own branch (booked / delivers / holds / next), as on the shipment list; delivery person, driver and customer get 403.
+- Account MIS splits stored GST into CGST+SGST (same state: GSTIN state codes, else booking-branch state vs customer billing state) or IGST. Pickup, AWB, Green Tax, Reverse Pickup, Labour, Value Cargo, Special Vehicle, FOV are not stored separately and show 0; Other Ch = other + applicable + to-pay charges.
+
+---
+
 ## 2026-12-07 — Branch Customers: each branch sees only its assigned business customers
 
 ### Added
@@ -124,8 +131,6 @@ All notable changes to this project. Format based on
 - `POST /api/v1/customers/{customerId}/portal-access/enable` (COMPANY_ADMIN, active business customers): turns a
   disabled portal account back on. Same password; the login takes the customer's current email. Already active: no
   change. Audit `USER_ACTIVATED`. Before this, access disabled by mistake could not be given back (grant answered 409).
-
----
 
 ---
 
