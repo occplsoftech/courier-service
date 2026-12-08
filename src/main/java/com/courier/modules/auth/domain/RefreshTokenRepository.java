@@ -21,6 +21,9 @@ public interface RefreshTokenRepository extends JpaRepository<RefreshToken, UUID
 
     List<RefreshToken> findByFamilyId(UUID familyId);
 
+    /** The successor of a rotated token ({@code replacedByJti}); it is always in the same family. */
+    Optional<RefreshToken> findByFamilyIdAndJti(UUID familyId, String jti);
+
     List<RefreshToken> findByUserIdAndRevokedAtIsNull(UUID userId);
 
     List<RefreshToken> findBySessionIdAndRevokedAtIsNull(UUID sessionId);

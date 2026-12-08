@@ -138,6 +138,20 @@ public interface ShipmentService {
     Shipment create(CreateShipmentCommand command);
 
     /**
+     * Checks and prices a booking with the same code as {@link #create}, saving nothing. Refuses what cannot be
+     * priced or booked on this route, but only reports a short wallet and a needed E-Way Bill. The shipment's own field
+     * rules (such as invoice value equal to declared value) are checked when it is booked.
+     */
+    BookingPreview preview(CreateShipmentCommand command);
+
+    /** {@code walletSufficient} and {@code walletAvailable} are null when the wallet does not pay this booking. */
+    record BookingPreview(ShipmentCharges charges, java.math.BigDecimal actualWeight,
+                          java.math.BigDecimal volumetricWeight, java.math.BigDecimal chargeableWeight,
+                          String destinationCityName, String weightSlabLabel, java.math.BigDecimal ratePerKg,
+                          boolean ewayBillRequired, Boolean walletSufficient, java.math.BigDecimal walletAvailable) {
+    }
+
+    /**
      * Books, recording how the customer pays a Paid booking ({@code counterPayment} null: cash, as before).
      * Razorpay: booked with the payment pending (a QR for the final amount is opened next) and the branch
      * wallet is not debited.

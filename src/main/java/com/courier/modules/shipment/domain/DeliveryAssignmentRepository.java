@@ -51,6 +51,22 @@ public interface DeliveryAssignmentRepository extends JpaRepository<DeliveryAssi
                                                                 @Param("from") Instant from,
                                                                 @Param("to") Instant to);
 
+    /** {@link #findByCompanyAndAssignedAtBetween} for one delivery person: what their own phone asks for (V237 index). */
+    @Query("select d from DeliveryAssignment d where d.companyId = :companyId and d.deliveryUserId = :userId "
+            + "and d.assignedAt >= :from and d.assignedAt < :to order by d.assignedAt desc")
+    List<DeliveryAssignment> findByDeliveryUserAndAssignedAtBetween(@Param("companyId") UUID companyId,
+                                                                     @Param("userId") UUID userId,
+                                                                     @Param("from") Instant from,
+                                                                     @Param("to") Instant to);
+
+    /** {@link #findByCompanyAndAssignedAtBetween} for one delivery branch (V237 index). */
+    @Query("select d from DeliveryAssignment d where d.companyId = :companyId and d.deliveryBranchId = :branchId "
+            + "and d.assignedAt >= :from and d.assignedAt < :to order by d.assignedAt desc")
+    List<DeliveryAssignment> findByBranchAndAssignedAtBetween(@Param("companyId") UUID companyId,
+                                                               @Param("branchId") UUID branchId,
+                                                               @Param("from") Instant from,
+                                                               @Param("to") Instant to);
+
     /**
      * Delivery Updation lists (V178): assignments in one status, optionally one delivery branch and one shipment status,
      * searched by AWB, shipment number, consignee or DRS number ({@code q} lower-case, wrapped in %). Sort comes with

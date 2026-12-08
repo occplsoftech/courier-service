@@ -251,116 +251,35 @@ public class ShipmentServiceImpl implements ShipmentService {
     public Shipment create(CreateShipmentCommand command,
                            com.courier.modules.shipment.application.command.CounterPayment counterPayment) {
         UUID companyId = requireCompany();
-        if (command.returnPickup() && command.businessCustomerId() == null) {
-            throw new BusinessRuleException("A reverse booking needs the business customer it goes back to.");
-        }
-
-        List<ShipmentItem> items = buildItems(command.items(), command.actualWeight(),
-                command.length(), command.width(), command.height());
-        WeightSummary weight = summariseWeight(items, command.serviceTypeId(), companyId, command.businessCustomerId());
-        requireWithinPackageTypeCeiling(command.packageTypeId(), weight.actualWeight());
-
-        LocalDate bookingDate = command.bookingDate() == null ? LocalDate.now() : command.bookingDate();
-
-        boolean crossing = Boolean.TRUE.equals(command.crossing());
-        if (crossing && (command.crossingBranchIds() == null || command.crossingBranchIds().isEmpty())) {
-            throw new BusinessRuleException(
-                    "Pick at least one branch this shipment is crossing through, or turn Crossing off.");
-        }
-        UUID firstCrossingBranch = crossing ? command.crossingBranchIds().get(0) : null;
-
-        com.courier.modules.company.domain.Branch bookingBranch = branchService.getById(command.bookingBranchId());
-
-        // MSRTC books straight to a delivery branch picked (or resolved from the pincode) at
-        // the counter, so it is the one flow that writes deliveryBranchId at booking. STANDARD
-        // is untouched: its delivery branch is still assigned later, by Load Sheet.
-        FlowType flowType = command.flowType() == null ? FlowType.STANDARD : command.flowType();
-        UUID msrtcDeliveryBranchId = null;
-        if (flowType == FlowType.MSRTC) {
-            msrtcDeliveryBranchId = requireMsrtcDeliveryBranch(companyId, command.bookingBranchId(),
-                    command.deliveryBranchId(), crossing);
-        }
-
-        String manualShipmentNumber = command.manualShipmentNumber() == null
-                ? null : command.manualShipmentNumber().trim();
-        if (manualShipmentNumber != null && !manualShipmentNumber.isEmpty()
-                && shipmentRepository.existsByCompanyIdAndShipmentNumber(companyId, manualShipmentNumber)) {
-            throw new BusinessRuleException(
-                    "Shipment number '%s' is already in use.".formatted(manualShipmentNumber));
-        }
-
-        // E-Way Bill gate, ahead of pricing and AWB generation, exactly where the brief's
-        // own booking flow places it: no-op when invoiceValue does not exceed the
-        // company's threshold, otherwise requires command.ewayBill() to carry at least an
-        // invoice number/date — the minimum a Part-A request needs. Only missing *data*
-        // blocks the booking; the actual provider call (below, after the shipment has an
-        // id) never does — its failure is caught and persisted as FAILED, retryable later.
-        boolean ewayBillRequired = ewayBillService.isRequired(command.invoiceValue());
-        ewayBillService.requireBookingData(command.invoiceValue(), command.ewayBill());
-
-        // Freight is District Level Freight's own job now, not the Pricing Engine's —
-        // authoritative, mandatory, never trusted from the frontend. Computed ahead of
-        // `priceIt` (which still supplies fuel/handling/insurance/discount/round-off/GST%,
-        // untouched) so a missing configuration blocks the booking before anything else
-        // is validated. See `FreightCalculationServiceImpl` for the full sequence.
-        FreightCalculationResult freightCalc = freightCalculationService.calculate(
-                command.bookingBranchId(), command.deliveryPincode(), command.destinationAreaId(),
-                weight.chargeableWeight(), command.businessCustomerId(), command.declaredValue(),
-                new FreightCalculationService.TariffInput(command.serviceTypeId(), command.packageTypeId(),
-                        totalQuantity(items), bookingDate, command.pickupPincode()));
-        requireRateNotDecreased(command.ratePerKgOverride(), freightCalc);
-        requireCustomerExtraCharges(command.otherCharges(), freightCalc);
-
-        // Delivery Branch is no longer picked, decided, or even resolved at booking —
-        // Load Sheet is the only place a shipment's deliveryBranchId gets written, by
-        // destination city (see ShipmentServiceImpl.attachToManifest), or never at all
-        // for Direct Company Delivery. Pricing (Route/Rate's old branch-pair matching)
-        // runs with no delivery branch every time now; District Level Freight (the
-        // authoritative freight figure) never needed one — it keys off district, not
-        // branch.
-        PricingResult priced = priceIt(command.bookingBranchId(), null,
-                command.pickupPincode(), command.deliveryPincode(), command.serviceTypeId(),
-                command.packageTypeId(), command.paymentModeId(), weight.chargeableWeight(),
-                command.declaredValue(), bookingDate, command.freightFactorOverride(),
-                weight.actualWeight(), totalQuantity(items));
-
-        PaymentMode paymentMode = paymentModeService.getById(command.paymentModeId());
-        ServiceType serviceType = serviceTypeService.getById(command.serviceTypeId());
-
-        // Charges Master (V192): the charges the clerk ticked (COD from the master), the rest riding as Other Charges.
-        BigDecimal codAmount = codAmountFor(paymentMode, command.codAmount());
-        BigDecimal appointmentDeliveryCharge = command.appointmentDeliveryCharge() == null
-                ? BigDecimal.ZERO : command.appointmentDeliveryCharge();
-        boolean insuranceApplicable = Boolean.TRUE.equals(command.insuranceApplicable());
-        DeliveryType deliveryType = command.deliveryType() == null ? DeliveryType.DOOR : command.deliveryType();
-        BigDecimal doorDeliveryCharge = deliveryType == DeliveryType.DOOR && command.doorDeliveryCharge() != null
-                ? command.doorDeliveryCharge() : BigDecimal.ZERO;
-        BigDecimal toPayCharge = toPayChargeFor(paymentMode);
-        Extras extras = extras(command.businessCustomerId(), command.serviceTypeId(), command.otherCharges(),
-                command.additionalCharges(), List.of(), freightCalc, command.ratePerKgOverride(), command.odaCharge(),
-                weight.chargeableWeight(), totalQuantity(items), codAmount, insuranceApplicable,
-                fovValue(command.invoiceValue(), command.declaredValue()));
-        BigDecimal otherCharges = extras.otherCharges();
-        BigDecimal codCharge = extras.codCharge();
-        BigDecimal fovAmount = extras.fovAmount();
-        List<com.courier.modules.charge.application.BookingChargeService.Line> chargeLines = extras.lines();
-        BigDecimal netAmount = netAmountWithOtherCharges(priced, otherCharges, command.odaCharge(), bookingBranch,
-                freightCalc, command.ratePerKgOverride(), appointmentDeliveryCharge, insuranceApplicable,
-                doorDeliveryCharge, toPayCharge, codCharge, fovAmount);
-        // The operator may type the final amount instead (within the company's limits, with a reason): everything
-        // from here on (wallet check, payment, audit) uses it; the charge is adjusted to it after it is saved.
-        BigDecimal systemNetAmount = netAmount;
-        BigDecimal finalAmount = requireFinalAmountAllowed(command.finalAmount(), command.finalAmountReason(), netAmount);
-        if (finalAmount != null) {
-            netAmount = finalAmount;
-        }
-
-        if (paymentMode.isCashOnDelivery() && codAmount == null) {
-            throw new BusinessRuleException("Enter the COD collection amount: what the rider collects from the consignee.");
-        }
-        // Counter COD: the shipper pays freight + COD charge now (the rider collects only the COD amount). Credit COD: billed.
-        boolean paidAtBooking = paymentMode.isCollectAtBooking()
-                || (codCharge.signum() > 0 && command.businessCustomerId() == null);
+        // Everything that can refuse or price the booking, shared with preview so that the two cannot differ.
+        BookingQuote quote = quote(command, companyId, true);
+        List<ShipmentItem> items = quote.items();
+        WeightSummary weight = quote.weight();
+        LocalDate bookingDate = quote.bookingDate();
+        boolean crossing = quote.crossing();
+        UUID firstCrossingBranch = quote.firstCrossingBranch();
+        com.courier.modules.company.domain.Branch bookingBranch = quote.bookingBranch();
+        FlowType flowType = quote.flowType();
+        UUID msrtcDeliveryBranchId = quote.msrtcDeliveryBranchId();
+        String manualShipmentNumber = quote.manualShipmentNumber();
+        boolean ewayBillRequired = quote.ewayBillRequired();
+        FreightCalculationResult freightCalc = quote.freightCalc();
+        PricingResult priced = quote.priced();
+        ServiceType serviceType = quote.serviceType();
+        BigDecimal codAmount = quote.codAmount();
+        BigDecimal otherCharges = quote.otherCharges();
+        BigDecimal appointmentDeliveryCharge = quote.appointmentDeliveryCharge();
+        boolean insuranceApplicable = quote.insuranceApplicable();
+        DeliveryType deliveryType = quote.deliveryType();
+        BigDecimal doorDeliveryCharge = quote.doorDeliveryCharge();
+        BigDecimal toPayCharge = quote.toPayCharge();
+        BigDecimal codCharge = quote.codCharge();
+        BigDecimal fovAmount = quote.fovAmount();
+        List<com.courier.modules.charge.application.BookingChargeService.Line> chargeLines = quote.chargeLines();
+        BigDecimal systemNetAmount = quote.systemNetAmount();
+        BigDecimal finalAmount = quote.finalAmount();
+        BigDecimal netAmount = quote.netAmount();
+        boolean paidAtBooking = quote.paidAtBooking();
         // Razorpay: booked with the payment pending; the customer scans a QR for this exact amount into the
         // company's Razorpay account, so the branch wallet is neither checked nor debited. Cash / UPI QR: the
         // wallet pays, as before.
@@ -499,6 +418,165 @@ public class ShipmentServiceImpl implements ShipmentService {
     }
 
 
+    @Override
+    // Not read-only: a branch without a wallet row yet gets one when its balance is read.
+    @Transactional
+    @PreAuthorize("hasAuthority('SHIPMENT_CREATE')")
+    public BookingPreview preview(CreateShipmentCommand command) {
+        UUID companyId = requireCompany();
+        BookingQuote quote = quote(command, companyId, false);
+        ShipmentCharge charge = toCharge(quote.priced(), quote.otherCharges(), command.odaCharge(), quote.bookingBranch(),
+                quote.freightCalc(), command.ratePerKgOverride(), quote.appointmentDeliveryCharge(),
+                quote.insuranceApplicable(), quote.doorDeliveryCharge(), quote.toPayCharge(), quote.codCharge(),
+                quote.fovAmount());
+        if (quote.finalAmount() != null) {
+            applyFinalAmount(charge, quote.finalAmount(), command.finalAmountReason(), quote.bookingBranch());
+        }
+        ShipmentCharges charges = new ShipmentCharges(charge, resolveRouteCode(charge), resolveRateCode(charge),
+                applicableChargesCalculator.resolve(command.serviceTypeId(), quote.weight().chargeableWeight(),
+                        quote.weight().actualWeight(), totalQuantity(quote.items()), command.bookingBranchId(), null,
+                        charge.getFreight()));
+        BigDecimal available = quote.paidAtBooking()
+                ? walletService.getForBranch(command.bookingBranchId()).getAvailableBalance() : null;
+        return new BookingPreview(charges, quote.weight().actualWeight(), quote.weight().volumetricWeight(),
+                quote.weight().chargeableWeight(), quote.freightCalc().destinationCityName(),
+                quote.freightCalc().weightSlabLabel(), quote.freightCalc().ratePerKg(), quote.ewayBillRequired(),
+                available == null ? null : available.compareTo(quote.netAmount()) >= 0, available);
+    }
+
+    /** A checked and priced booking, nothing saved. {@code netAmount} is {@code finalAmount} when the operator typed one. */
+    private record BookingQuote(
+            List<ShipmentItem> items, WeightSummary weight, LocalDate bookingDate, boolean crossing,
+            UUID firstCrossingBranch, com.courier.modules.company.domain.Branch bookingBranch, FlowType flowType,
+            UUID msrtcDeliveryBranchId, String manualShipmentNumber, boolean ewayBillRequired,
+            FreightCalculationResult freightCalc, PricingResult priced, ServiceType serviceType, BigDecimal codAmount,
+            BigDecimal otherCharges, BigDecimal appointmentDeliveryCharge, boolean insuranceApplicable,
+            DeliveryType deliveryType, BigDecimal doorDeliveryCharge, BigDecimal toPayCharge, BigDecimal codCharge,
+            BigDecimal fovAmount, List<com.courier.modules.charge.application.BookingChargeService.Line> chargeLines,
+            BigDecimal systemNetAmount, BigDecimal finalAmount, BigDecimal netAmount, boolean paidAtBooking) {
+    }
+
+    /** @param booking false for a preview, which reports a missing E-Way Bill instead of refusing it */
+    private BookingQuote quote(CreateShipmentCommand command, UUID companyId, boolean booking) {
+        if (command.returnPickup() && command.businessCustomerId() == null) {
+            throw new BusinessRuleException("A reverse booking needs the business customer it goes back to.");
+        }
+
+        List<ShipmentItem> items = buildItems(command.items(), command.actualWeight(),
+                command.length(), command.width(), command.height());
+        WeightSummary weight = summariseWeight(items, command.serviceTypeId(), companyId, command.businessCustomerId());
+        requireWithinPackageTypeCeiling(command.packageTypeId(), weight.actualWeight());
+
+        LocalDate bookingDate = command.bookingDate() == null ? LocalDate.now() : command.bookingDate();
+
+        boolean crossing = Boolean.TRUE.equals(command.crossing());
+        if (crossing && (command.crossingBranchIds() == null || command.crossingBranchIds().isEmpty())) {
+            throw new BusinessRuleException(
+                    "Pick at least one branch this shipment is crossing through, or turn Crossing off.");
+        }
+        UUID firstCrossingBranch = crossing ? command.crossingBranchIds().get(0) : null;
+
+        com.courier.modules.company.domain.Branch bookingBranch = branchService.getById(command.bookingBranchId());
+
+        // MSRTC books straight to a delivery branch picked (or resolved from the pincode) at
+        // the counter, so it is the one flow that writes deliveryBranchId at booking. STANDARD
+        // is untouched: its delivery branch is still assigned later, by Load Sheet.
+        FlowType flowType = command.flowType() == null ? FlowType.STANDARD : command.flowType();
+        UUID msrtcDeliveryBranchId = null;
+        if (flowType == FlowType.MSRTC) {
+            msrtcDeliveryBranchId = requireMsrtcDeliveryBranch(companyId, command.bookingBranchId(),
+                    command.deliveryBranchId(), crossing);
+        }
+
+        String manualShipmentNumber = command.manualShipmentNumber() == null
+                ? null : command.manualShipmentNumber().trim();
+        if (manualShipmentNumber != null && !manualShipmentNumber.isEmpty()
+                && shipmentRepository.existsByCompanyIdAndShipmentNumber(companyId, manualShipmentNumber)) {
+            throw new BusinessRuleException(
+                    "Shipment number '%s' is already in use.".formatted(manualShipmentNumber));
+        }
+
+        // E-Way Bill gate, ahead of pricing and AWB generation, exactly where the brief's
+        // own booking flow places it: no-op when invoiceValue does not exceed the
+        // company's threshold, otherwise requires command.ewayBill() to carry at least an
+        // invoice number/date — the minimum a Part-A request needs. Only missing *data*
+        // blocks the booking; the actual provider call (below, after the shipment has an
+        // id) never does — its failure is caught and persisted as FAILED, retryable later.
+        boolean ewayBillRequired = ewayBillService.isRequired(command.invoiceValue());
+        if (booking) {
+            ewayBillService.requireBookingData(command.invoiceValue(), command.ewayBill());
+        }
+
+        // Freight is District Level Freight's own job now, not the Pricing Engine's —
+        // authoritative, mandatory, never trusted from the frontend. Computed ahead of
+        // `priceIt` (which still supplies fuel/handling/insurance/discount/round-off/GST%,
+        // untouched) so a missing configuration blocks the booking before anything else
+        // is validated. See `FreightCalculationServiceImpl` for the full sequence.
+        FreightCalculationResult freightCalc = freightCalculationService.calculate(
+                command.bookingBranchId(), command.deliveryPincode(), command.destinationAreaId(),
+                weight.chargeableWeight(), command.businessCustomerId(), command.declaredValue(),
+                new FreightCalculationService.TariffInput(command.serviceTypeId(), command.packageTypeId(),
+                        totalQuantity(items), bookingDate, command.pickupPincode()));
+        requireRateNotDecreased(command.ratePerKgOverride(), freightCalc);
+        requireCustomerExtraCharges(command.otherCharges(), freightCalc);
+
+        // Delivery Branch is no longer picked, decided, or even resolved at booking —
+        // Load Sheet is the only place a shipment's deliveryBranchId gets written, by
+        // destination city (see ShipmentServiceImpl.attachToManifest), or never at all
+        // for Direct Company Delivery. Pricing (Route/Rate's old branch-pair matching)
+        // runs with no delivery branch every time now; District Level Freight (the
+        // authoritative freight figure) never needed one — it keys off district, not
+        // branch.
+        PricingResult priced = priceIt(command.bookingBranchId(), null,
+                command.pickupPincode(), command.deliveryPincode(), command.serviceTypeId(),
+                command.packageTypeId(), command.paymentModeId(), weight.chargeableWeight(),
+                command.declaredValue(), bookingDate, command.freightFactorOverride(),
+                weight.actualWeight(), totalQuantity(items));
+
+        PaymentMode paymentMode = paymentModeService.getById(command.paymentModeId());
+        ServiceType serviceType = serviceTypeService.getById(command.serviceTypeId());
+
+        // Charges Master (V192): the charges the clerk ticked (COD from the master), the rest riding as Other Charges.
+        BigDecimal codAmount = codAmountFor(paymentMode, command.codAmount());
+        BigDecimal appointmentDeliveryCharge = command.appointmentDeliveryCharge() == null
+                ? BigDecimal.ZERO : command.appointmentDeliveryCharge();
+        boolean insuranceApplicable = Boolean.TRUE.equals(command.insuranceApplicable());
+        DeliveryType deliveryType = command.deliveryType() == null ? DeliveryType.DOOR : command.deliveryType();
+        BigDecimal doorDeliveryCharge = deliveryType == DeliveryType.DOOR && command.doorDeliveryCharge() != null
+                ? command.doorDeliveryCharge() : BigDecimal.ZERO;
+        BigDecimal toPayCharge = toPayChargeFor(paymentMode);
+        Extras extras = extras(command.businessCustomerId(), command.serviceTypeId(), command.otherCharges(),
+                command.additionalCharges(), List.of(), freightCalc, command.ratePerKgOverride(), command.odaCharge(),
+                weight.chargeableWeight(), totalQuantity(items), codAmount, insuranceApplicable,
+                fovValue(command.invoiceValue(), command.declaredValue()));
+        BigDecimal otherCharges = extras.otherCharges();
+        BigDecimal codCharge = extras.codCharge();
+        BigDecimal fovAmount = extras.fovAmount();
+        List<com.courier.modules.charge.application.BookingChargeService.Line> chargeLines = extras.lines();
+        BigDecimal netAmount = netAmountWithOtherCharges(priced, otherCharges, command.odaCharge(), bookingBranch,
+                freightCalc, command.ratePerKgOverride(), appointmentDeliveryCharge, insuranceApplicable,
+                doorDeliveryCharge, toPayCharge, codCharge, fovAmount);
+        // The operator may type the final amount instead (within the company's limits, with a reason): everything
+        // from here on (wallet check, payment, audit) uses it; the charge is adjusted to it after it is saved.
+        BigDecimal systemNetAmount = netAmount;
+        BigDecimal finalAmount = requireFinalAmountAllowed(command.finalAmount(), command.finalAmountReason(), netAmount);
+        if (finalAmount != null) {
+            netAmount = finalAmount;
+        }
+
+        if (paymentMode.isCashOnDelivery() && codAmount == null) {
+            throw new BusinessRuleException("Enter the COD collection amount: what the rider collects from the consignee.");
+        }
+        // Counter COD: the shipper pays freight + COD charge now (the rider collects only the COD amount). Credit COD: billed.
+        boolean paidAtBooking = paymentMode.isCollectAtBooking()
+                || (codCharge.signum() > 0 && command.businessCustomerId() == null);
+        return new BookingQuote(
+                items, weight, bookingDate, crossing, firstCrossingBranch, bookingBranch, flowType,
+                msrtcDeliveryBranchId, manualShipmentNumber, ewayBillRequired, freightCalc, priced, serviceType,
+                codAmount, otherCharges, appointmentDeliveryCharge, insuranceApplicable, deliveryType,
+                doorDeliveryCharge, toPayCharge, codCharge, fovAmount, chargeLines, systemNetAmount, finalAmount,
+                netAmount, paidAtBooking);
+    }
 
     // ------------------------------------------------------------------- forwarding to a courier partner
 
@@ -2595,9 +2673,15 @@ public class ShipmentServiceImpl implements ShipmentService {
         for (String trackingNumber : trackingNumbers) {
             outcomes.add(scanOneIn(companyId, receivingBranchId, trackingNumber, remarks, photoUrl));
         }
-        String shortageTicketNumber = (missingTrackingNumbers == null || missingTrackingNumbers.isEmpty())
+        // A parcel received before (Quick In-scan, an earlier part of the same manifest) may still be on the caller's
+        // list: it has arrived, so it is not missing. A number we do not know stays on the ticket.
+        List<String> stillMissing = missingTrackingNumbers == null ? List.of() : missingTrackingNumbers.stream()
+                .filter(n -> findByTrackingOrPackageId(companyId, n)
+                        .map(s -> s.getStatus() == ShipmentStatus.DISPATCHED).orElse(true))
+                .toList();
+        String shortageTicketNumber = stillMissing.isEmpty()
                 ? null
-                : raiseShortageTicket(receivingBranchId, manifestNumber, missingTrackingNumbers);
+                : raiseShortageTicket(receivingBranchId, manifestNumber, stillMissing);
         return new BulkMovementResult(outcomes, null, shortageTicketNumber);
     }
 
@@ -4290,20 +4374,17 @@ public class ShipmentServiceImpl implements ShipmentService {
         UUID companyId = requireCompany();
         // A delivery person only ever sees their own runs: the branch argument is ignored.
         UUID ownOnly = deliveryPersonId();
-        if (ownOnly != null) {
-            deliveryBranchId = null;
-        }
         LocalDate rangeFrom = from != null ? from : LocalDate.now().minusDays(30);
         LocalDate rangeTo = to != null ? to : LocalDate.now();
-        List<DeliveryAssignment> rows = deliveryAssignmentRepository.findByCompanyAndAssignedAtBetween(
-                companyId, rangeFrom.atStartOfDay(ZoneOffset.UTC).toInstant(),
-                rangeTo.plusDays(1).atStartOfDay(ZoneOffset.UTC).toInstant());
-        if (deliveryBranchId != null) {
-            UUID branchFilter = deliveryBranchId;
-            rows = rows.stream().filter(d -> d.getDeliveryBranchId().equals(branchFilter)).toList();
-        }
+        Instant start = rangeFrom.atStartOfDay(ZoneOffset.UTC).toInstant();
+        Instant end = rangeTo.plusDays(1).atStartOfDay(ZoneOffset.UTC).toInstant();
+        List<DeliveryAssignment> rows;
         if (ownOnly != null) {
-            rows = rows.stream().filter(d -> ownOnly.equals(d.getDeliveryUserId())).toList();
+            rows = deliveryAssignmentRepository.findByDeliveryUserAndAssignedAtBetween(companyId, ownOnly, start, end);
+        } else if (deliveryBranchId != null) {
+            rows = deliveryAssignmentRepository.findByBranchAndAssignedAtBetween(companyId, deliveryBranchId, start, end);
+        } else {
+            rows = deliveryAssignmentRepository.findByCompanyAndAssignedAtBetween(companyId, start, end);
         }
 
         return rows.stream()
@@ -4374,9 +4455,11 @@ public class ShipmentServiceImpl implements ShipmentService {
             throw new ResourceNotFoundException("DRS", deliveryUserId);
         }
         boolean byNumber = drsNumber != null && !drsNumber.isBlank();
-        List<DeliveryAssignment> assignments = deliveryAssignmentRepository.findByCompanyAndAssignedAtBetween(
-                companyId, runDate.atStartOfDay(ZoneOffset.UTC).toInstant(),
-                runDate.plusDays(1).atStartOfDay(ZoneOffset.UTC).toInstant())
+        Instant start = runDate.atStartOfDay(ZoneOffset.UTC).toInstant();
+        Instant end = runDate.plusDays(1).atStartOfDay(ZoneOffset.UTC).toInstant();
+        List<DeliveryAssignment> assignments = (deliveryUserId != null
+                ? deliveryAssignmentRepository.findByDeliveryUserAndAssignedAtBetween(companyId, deliveryUserId, start, end)
+                : deliveryAssignmentRepository.findByBranchAndAssignedAtBetween(companyId, deliveryBranchId, start, end))
                 .stream()
                 .filter(d -> Objects.equals(d.getDeliveryUserId(), deliveryUserId)
                         && Objects.equals(d.getCoLoaderId(), coLoaderId)

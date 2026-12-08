@@ -320,6 +320,12 @@ public class ShipmentMapper {
                 c.charge().getSystemNetAmount(), c.charge().getFinalAmountReason());
     }
 
+    public com.courier.modules.shipment.api.dto.BookingPreviewResponse toResponse(ShipmentService.BookingPreview p) {
+        return new com.courier.modules.shipment.api.dto.BookingPreviewResponse(toResponse(p.charges()),
+                p.actualWeight(), p.volumetricWeight(), p.chargeableWeight(), p.destinationCityName(),
+                p.weightSlabLabel(), p.ratePerKg(), p.ewayBillRequired(), p.walletSufficient(), p.walletAvailable());
+    }
+
     public ShipmentStatusHistoryResponse toResponse(ShipmentStatusHistory h) {
         return new ShipmentStatusHistoryResponse(
                 h.getId(), h.getStatus(), h.getPreviousStatus(), h.getRemarks(),

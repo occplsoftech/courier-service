@@ -370,7 +370,9 @@ class ShipmentServiceImplTest {
                 com.courier.modules.shipment.domain.DeliveryAssignment.builder().shipmentId(sid).deliveryBranchId(DELIVERY_BRANCH)
                         .deliveryUserId(boy).assignedAt(now).drsNumber(no).build();
         UUID s1 = UUID.randomUUID(), s2 = UUID.randomUUID(), s3 = UUID.randomUUID();
-        when(deliveryAssignmentRepository.findByCompanyAndAssignedAtBetween(org.mockito.ArgumentMatchers.eq(COMPANY), any(), any()))
+        when(deliveryAssignmentRepository.findByBranchAndAssignedAtBetween(org.mockito.ArgumentMatchers.eq(COMPANY), org.mockito.ArgumentMatchers.eq(DELIVERY_BRANCH), any(), any()))
+                .thenReturn(List.of(da.apply("DRS000007", s3), da.apply("DRS000007", s2), da.apply("DRS000006", s1)));
+        when(deliveryAssignmentRepository.findByDeliveryUserAndAssignedAtBetween(org.mockito.ArgumentMatchers.eq(COMPANY), org.mockito.ArgumentMatchers.eq(boy), any(), any()))
                 .thenReturn(List.of(da.apply("DRS000007", s3), da.apply("DRS000007", s2), da.apply("DRS000006", s1)));
 
         var runs = service.listDrs(null, null, DELIVERY_BRANCH);
@@ -397,14 +399,29 @@ class ShipmentServiceImplTest {
     void deliveryPersonListDrsSeesOnlyOwn() {
         signedIn(Roles.DELIVERY_PERSON);
         UUID otherBranch = UUID.randomUUID();
-        when(deliveryAssignmentRepository.findByCompanyAndAssignedAtBetween(org.mockito.ArgumentMatchers.eq(COMPANY), any(), any()))
-                .thenReturn(List.of(drsRow(CALLER, DELIVERY_BRANCH, "DRS1"), drsRow(CALLER, otherBranch, "DRS3"),
-                        drsRow(UUID.randomUUID(), DELIVERY_BRANCH, "DRS2")));
+        when(deliveryAssignmentRepository.findByDeliveryUserAndAssignedAtBetween(org.mockito.ArgumentMatchers.eq(COMPANY), org.mockito.ArgumentMatchers.eq(CALLER), any(), any()))
+                .thenReturn(List.of(drsRow(CALLER, DELIVERY_BRANCH, "DRS1"), drsRow(CALLER, otherBranch, "DRS3")));
 
         var runs = service.listDrs(null, null, otherBranch);
 
         assertThat(runs).extracting(ShipmentService.DrsSummary::drsNumber).containsExactlyInAnyOrder("DRS1", "DRS3");
         assertThat(runs).extracting(ShipmentService.DrsSummary::deliveryUserId).containsOnly(CALLER);
+        // 1,000 delivery persons opening the app must not each load the whole company's rows.
+        verify(deliveryAssignmentRepository, never()).findByCompanyAndAssignedAtBetween(any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("the run of a co-loader or vendor (no delivery user) is read by its branch")
+    void partnerRunDetailReadsTheBranch() {
+        UUID coLoader = UUID.randomUUID();
+        var row = drsRow(null, DELIVERY_BRANCH, "DRS9");
+        row.setCoLoaderId(coLoader);
+        when(deliveryAssignmentRepository.findByBranchAndAssignedAtBetween(org.mockito.ArgumentMatchers.eq(COMPANY), org.mockito.ArgumentMatchers.eq(DELIVERY_BRANCH), any(), any()))
+                .thenReturn(List.of(row, drsRow(CALLER, DELIVERY_BRANCH, "DRS8")));
+
+        var detail = service.getDrsDetail(null, coLoader, DELIVERY_BRANCH, java.time.LocalDate.now(java.time.ZoneOffset.UTC), null);
+
+        assertThat(detail.drsNumber()).isEqualTo("DRS9");
     }
 
     @Test
@@ -412,7 +429,7 @@ class ShipmentServiceImplTest {
     void deliveryPersonOtherRunDetailIs404() {
         signedIn(Roles.DELIVERY_PERSON);
         UUID other = UUID.randomUUID();
-        when(deliveryAssignmentRepository.findByCompanyAndAssignedAtBetween(org.mockito.ArgumentMatchers.eq(COMPANY), any(), any()))
+        when(deliveryAssignmentRepository.findByDeliveryUserAndAssignedAtBetween(org.mockito.ArgumentMatchers.eq(COMPANY), org.mockito.ArgumentMatchers.eq(other), any(), any()))
                 .thenReturn(List.of(drsRow(other, DELIVERY_BRANCH, "DRS2")));
 
         assertThatThrownBy(() -> service.getDrsDetail(other, null, DELIVERY_BRANCH,
@@ -900,7 +917,7 @@ class ShipmentServiceImplTest {
         failedBeforeThisRun.setId(UUID.randomUUID());
         var deliveredRow = da.apply(delivered.getId());
         deliveredRow.setStatus(com.courier.modules.shipment.domain.DeliveryAssignmentStatus.DELIVERED);
-        when(deliveryAssignmentRepository.findByCompanyAndAssignedAtBetween(org.mockito.ArgumentMatchers.eq(COMPANY), any(), any()))
+        when(deliveryAssignmentRepository.findByBranchAndAssignedAtBetween(org.mockito.ArgumentMatchers.eq(COMPANY), org.mockito.ArgumentMatchers.eq(DELIVERY_BRANCH), any(), any()))
                 .thenReturn(List.of(deliveredRow, da.apply(failed.getId()), da.apply(stillOut.getId()),
                         da.apply(failedBeforeThisRun.getId())));
         when(shipmentRepository.findAllByCompanyIdAndIdIn(org.mockito.ArgumentMatchers.eq(COMPANY), any()))
@@ -1014,9 +1031,8 @@ class ShipmentServiceImplTest {
     void branchManagerListDrsUnchanged() {
         signedIn(Roles.BRANCH_MANAGER);
         UUID otherBranch = UUID.randomUUID();
-        when(deliveryAssignmentRepository.findByCompanyAndAssignedAtBetween(org.mockito.ArgumentMatchers.eq(COMPANY), any(), any()))
-                .thenReturn(List.of(drsRow(CALLER, DELIVERY_BRANCH, "DRS1"), drsRow(UUID.randomUUID(), DELIVERY_BRANCH, "DRS2"),
-                        drsRow(UUID.randomUUID(), otherBranch, "DRS3")));
+        when(deliveryAssignmentRepository.findByBranchAndAssignedAtBetween(org.mockito.ArgumentMatchers.eq(COMPANY), org.mockito.ArgumentMatchers.eq(DELIVERY_BRANCH), any(), any()))
+                .thenReturn(List.of(drsRow(CALLER, DELIVERY_BRANCH, "DRS1"), drsRow(UUID.randomUUID(), DELIVERY_BRANCH, "DRS2")));
 
         assertThat(service.listDrs(null, null, DELIVERY_BRANCH))
                 .extracting(ShipmentService.DrsSummary::drsNumber).containsExactlyInAnyOrder("DRS1", "DRS2");
@@ -1482,6 +1498,90 @@ class ShipmentServiceImplTest {
         assertThat(ShipmentServiceImpl.codCharge(new BigDecimal("1000"))).isEqualByComparingTo("100");
         assertThat(ShipmentServiceImpl.codCharge(new BigDecimal("12500"))).isEqualByComparingTo("250");
         assertThat(ShipmentServiceImpl.codCharge(null)).isEqualByComparingTo("0");
+    }
+
+    @Test
+    @DisplayName("In Scan: only parcels still on the way are reported missing; one already received is left out")
+    void shortageTicketLeavesOutReceivedParcels() {
+        Shipment received = existingShipment(ShipmentStatus.IN_SCAN);
+        Shipment onTheWay = existingShipment(ShipmentStatus.DISPATCHED);
+        when(shipmentRepository.findByCompanyIdAndTrackingNumber(COMPANY, "AWB-IN")).thenReturn(Optional.of(received));
+        when(shipmentRepository.findByCompanyIdAndTrackingNumber(COMPANY, "AWB-WAY")).thenReturn(Optional.of(onTheWay));
+        var category = mock(com.courier.modules.support.domain.TicketCategory.class);
+        when(category.isActive()).thenReturn(true);
+        when(category.getName()).thenReturn("Shipment Issue");
+        when(ticketCategoryService.listCategories()).thenReturn(List.of(category));
+        var ticket = mock(com.courier.modules.support.domain.Ticket.class);
+        when(ticket.getTicketNumber()).thenReturn("TKT-1");
+        when(ticketService.create(any())).thenReturn(ticket);
+
+        var none = service.inScan(DELIVERY_BRANCH, List.of(), "MFT-1", List.of("AWB-IN"), null, null);
+        assertThat(none.shortageTicketNumber()).isNull();
+        verify(ticketService, never()).create(any());
+
+        var one = service.inScan(DELIVERY_BRANCH, List.of(), "MFT-1", List.of("AWB-IN", "AWB-WAY", "AWB-UNKNOWN"), null, null);
+        assertThat(one.shortageTicketNumber()).isEqualTo("TKT-1");
+        var raised = org.mockito.ArgumentCaptor.forClass(com.courier.modules.support.application.command.CreateTicketCommand.class);
+        verify(ticketService).create(raised.capture());
+        assertThat(raised.getValue().subject()).contains("2 shipment(s)");
+        assertThat(raised.getValue().description()).contains("AWB-WAY").contains("AWB-UNKNOWN").doesNotContain("AWB-IN");
+    }
+
+    @Test
+    @DisplayName("preview gives the charges booking then stores, and saves nothing")
+    void previewMatchesTheBooking() {
+        configureToPayCharge("50.00");
+        when(freightCalculationService.calculate(any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(freightCalculationResult(new BigDecimal("170.00"), new BigDecimal("250.00")));
+
+        var preview = service.preview(command());
+
+        verify(shipmentRepository, never()).save(any());
+        verify(chargeRepository, never()).save(any());
+        verify(itemRepository, never()).save(any());
+        verify(customerService, never()).findOrCreateForBooking(any(), any());
+        verify(monthlyShipmentNumberRepository, never()).next(any());
+        verify(companyShipmentSequenceRepository, never()).nextValue();
+        verify(eventPublisher, never()).publishEvent(any());
+        verify(walletService, never()).getForBranch(any());
+        assertThat(preview.walletSufficient()).isNull();
+        assertThat(preview.chargeableWeight()).isEqualByComparingTo("5.000");
+
+        var booked = bookAndCaptureCharge();
+        assertThat(preview.charges().charge()).usingRecursiveComparison()
+                .ignoringFields("id", "companyId", "shipmentId").isEqualTo(booked);
+        assertThat(booked.getToPayCharge()).isEqualByComparingTo("50.00");
+    }
+
+    @Test
+    @DisplayName("preview of a Paid booking reports a short wallet and a needed E-Way Bill instead of refusing")
+    void previewReportsShortWalletAndEwayBill() {
+        when(paymentModeService.getById(PAYMENT_MODE)).thenReturn(paymentMode(true));
+        Wallet wallet = mock(Wallet.class);
+        when(wallet.getAvailableBalance()).thenReturn(new BigDecimal("10.00"));
+        when(walletService.getForBranch(BOOKING_BRANCH)).thenReturn(wallet);
+        when(ewayBillService.isRequired(any())).thenReturn(true);
+
+        var preview = service.preview(command());
+
+        assertThat(preview.walletSufficient()).isFalse();
+        assertThat(preview.walletAvailable()).isEqualByComparingTo("10.00");
+        assertThat(preview.ewayBillRequired()).isTrue();
+        verify(ewayBillService, never()).requireBookingData(any(), any());
+
+        when(wallet.getAvailableBalance()).thenReturn(preview.charges().charge().getNetAmount());
+        assertThat(service.preview(command()).walletSufficient()).isTrue();
+    }
+
+    @Test
+    @DisplayName("preview refuses what booking would refuse: COD without the amount to collect")
+    void previewRefusesWhatBookingRefuses() {
+        PaymentMode cod = paymentMode(false);
+        cod.setCashOnDelivery(true);
+        when(paymentModeService.getById(PAYMENT_MODE)).thenReturn(cod);
+
+        assertThatThrownBy(() -> service.preview(command()))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("COD collection amount");
     }
 
     private void allowWallet() {

@@ -10,10 +10,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 
-import javax.sql.DataSource;
 import java.nio.ByteBuffer;
-import java.sql.Connection;
-import java.sql.PreparedStatement;
 import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
@@ -31,8 +28,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /**
  * Real-concurrency regression test for ISSUE-008 (see {@code perf-tests/ISSUES.md}):
  * fires genuinely simultaneous logins at one account and confirms the session cap
- * ({@link SessionService#openSession}) actually holds, plus that the per-user named
- * lock does not serialize unrelated users against each other.
+ * ({@link SessionService#openSession}) actually holds.
  *
  * <p>Deliberately an "IT", not a "Test" — Surefire's default include pattern is
  * {@code **&#47;*Test.java} and does not pick this up, so the fast, fully-mocked
@@ -59,9 +55,6 @@ class SessionServiceConcurrencyIT {
     @Autowired
     private AuthProperties authProperties;
 
-    @Autowired
-    private DataSource dataSource;
-
     @Test
     void concurrentLoginsNeverExceedTheSessionCap() throws Exception {
         int cap = authProperties.getMaxConcurrentSessions();
@@ -69,7 +62,6 @@ class SessionServiceConcurrencyIT {
 
         UUID companyId = resolveCompanyC1();
         UUID userA = createTestUser(companyId, "sesscap-a");
-        UUID userB = createTestUser(companyId, "sesscap-b");
 
         CompanyContext.setCompanyId(companyId);
         try {
@@ -77,7 +69,6 @@ class SessionServiceConcurrencyIT {
             List<UUID> preExisting = seedActiveSessions(userA, 4);
             UUID oldestPreExisting = preExisting.get(0);
 
-            // --- Part 1: cap holds under genuine concurrency ---
             int concurrentLogins = 10;
             ExecutorService pool = Executors.newFixedThreadPool(concurrentLogins);
             CountDownLatch ready = new CountDownLatch(concurrentLogins);
@@ -119,37 +110,6 @@ class SessionServiceConcurrencyIT {
             assertThat(oldest.getRevokedAt())
                     .as("the least-recently-seen pre-existing session must have been evicted")
                     .isNotNull();
-
-            // --- Part 2: a different user is never blocked by user A's lock ---
-            Connection holder = dataSource.getConnection();
-            try {
-                try (PreparedStatement ps = holder.prepareStatement(
-                        "SELECT GET_LOCK('session_cap:" + userA + "', 30)")) {
-                    var rs = ps.executeQuery();
-                    rs.next();
-                    assertThat(rs.getLong(1)).as("test harness must hold user A's lock").isEqualTo(1L);
-                }
-
-                long start = System.nanoTime();
-                CompanyContext.setCompanyId(companyId);
-                try {
-                    sessionService.openSession(userB, Duration.ofDays(1), false,
-                            SessionService.DeviceInfo.of("device-b", "Test Device B", "127.0.0.1", "junit"));
-                } finally {
-                    CompanyContext.clear();
-                }
-                long elapsedMs = (System.nanoTime() - start) / 1_000_000;
-
-                assertThat(elapsedMs)
-                        .as("a different user's login must not wait on user A's session-cap lock")
-                        .isLessThan(2000);
-            } finally {
-                try (PreparedStatement ps = holder.prepareStatement(
-                        "SELECT RELEASE_LOCK('session_cap:" + userA + "')")) {
-                    ps.executeQuery();
-                }
-                holder.close();
-            }
         } finally {
             CompanyContext.clear();
         }

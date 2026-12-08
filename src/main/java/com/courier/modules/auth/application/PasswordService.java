@@ -87,7 +87,8 @@ public class PasswordService {
             return;
         }
 
-        CompanyContext.setCompanyId(companyId);
+        // Not the request's companyId: that is null when the company was named by its code.
+        CompanyContext.setCompanyId(company.get().id());
 
         Optional<User> maybeUser = userRepository.findByEmail(email);
         if (maybeUser.isEmpty()) {

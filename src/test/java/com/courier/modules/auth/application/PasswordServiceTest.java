@@ -120,7 +120,10 @@ class PasswordServiceTest {
     void forgotByCompanyCode() {
         when(companyDirectory.findByCode("OCCPL"))
                 .thenReturn(Optional.of(new CompanyDirectoryPort.CompanyRef(companyId, "OCCPL", true, null, null)));
-        when(userRepository.findByEmail("ops@acme.test")).thenReturn(Optional.of(user));
+        // The user is found, and the link saved, only inside that company.
+        when(userRepository.findByEmail("ops@acme.test")).thenAnswer(i ->
+                companyId.equals(com.courier.shared.company.CompanyContext.getCompanyId().orElse(null))
+                        ? Optional.of(user) : Optional.empty());
 
         passwordService.forgotPassword(null, " OCCPL ", "ops@acme.test", "10.0.0.1");
 

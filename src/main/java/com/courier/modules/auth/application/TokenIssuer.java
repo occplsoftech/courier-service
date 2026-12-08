@@ -20,6 +20,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Optional;
@@ -39,6 +40,12 @@ import java.util.UUID;
  *       tell which, so the entire family is destroyed and both parties must
  *       re-authenticate.</li>
  * </ol>
+ *
+ * <p>One exception to point 3, for phones on a weak signal: the reply to a renewal can
+ * get lost, and the client then only has the old token. For {@link #LOST_REPLY_WINDOW}
+ * the old token is answered with the <b>same</b> successor again, as long as that
+ * successor was never used and the same kind of client asks. The chain never branches,
+ * so the first use of the successor closes the exception.
  *
  * <p>Point 3 is what bounds the damage of a stolen refresh token: the thief gets at
  * most one use before the theft becomes self-evident and the family dies.
@@ -91,6 +98,10 @@ public class TokenIssuer {
                 .orElseThrow(() -> invalidRefresh("no matching refresh token row"));
 
         if (stored.isRevoked()) {
+            RefreshToken unused = undeliveredSuccessor(stored, userAgent, Instant.now());
+            if (unused != null) {
+                return new RotationResult(stored, UUID.fromString(claims.getSubject()), unused);
+            }
             if (isConcurrentRotation(stored, Instant.now())) {
                 // Two requests (or two tabs) renewed with the same token at the same moment: the other one already
                 // got the successor. Refuse this one, but do not end the user's session over it — the client
@@ -107,20 +118,25 @@ public class TokenIssuer {
             throw invalidRefresh("refresh token expired");
         }
 
-        return new RotationResult(stored, UUID.fromString(claims.getSubject()));
+        return new RotationResult(stored, UUID.fromString(claims.getSubject()), null);
     }
 
     /**
      * Completes a rotation: revokes the old row and issues the successor inside the
-     * same family.
+     * same family, or hands out the existing successor again when its reply was lost.
      */
     @Transactional
     public TokenPair completeRotation(User user,
                                       UserSession session,
-                                      RefreshToken presented,
+                                      RotationResult rotation,
                                       Duration refreshTtl,
                                       String ipAddress,
                                       String userAgent) {
+
+        RefreshToken presented = rotation.storedToken();
+        if (rotation.undelivered() != null) {
+            return redeliver(user, session, rotation.undelivered(), refreshTtl);
+        }
 
         TokenPair pair = issue(user, session, presented.getFamilyId(), refreshTtl, ipAddress, userAgent);
 
@@ -157,21 +173,10 @@ public class TokenIssuer {
                             String ipAddress,
                             String userAgent) {
 
-        CompanyDirectoryPort.CompanyRef company = companyDirectory.findById(user.getCompanyId()).orElse(null);
-        // Union: the legacy JWT-authority Role enum (user_roles) plus any role granted
-        // through Role/Permission Management (user_company_roles) — see UserCompanyRolesPort.
-        Set<String> roles = effectiveRoles(user);
-        String accessToken = jwtTokenProvider.generateAccessToken(
-                user.getId(), user.getCompanyId(), user.getEmail(), roles,
-                userPermissionsPort.resolveEffectivePermissions(user.getId(), roles),
-                user.getBranchId(), user.getHubId(),
-                company != null ? company.name() : null, company != null ? company.logo() : null);
-        String refreshToken = jwtTokenProvider.generateRefreshToken(user.getId(), user.getCompanyId());
-
-        String jti = jwtTokenProvider.parseRefreshToken(refreshToken)
-                .map(Claims::getId)
-                .orElseThrow(() -> new IllegalStateException(
-                        "Freshly minted refresh token failed to parse — check JwtTokenProvider"));
+        // Whole seconds, like the token's own claims: redeliver() works the issue time out again from expiresAt.
+        Instant issuedAt = Instant.now().truncatedTo(ChronoUnit.SECONDS);
+        String jti = UUID.randomUUID().toString();
+        String refreshToken = jwtTokenProvider.generateRefreshToken(user.getId(), user.getCompanyId(), jti, issuedAt);
 
         RefreshToken row = RefreshToken.builder()
                 .userId(user.getId())
@@ -180,14 +185,43 @@ public class TokenIssuer {
                 .jti(jti)
                 // Only the hash is persisted: a leaked table must not yield live tokens.
                 .tokenHash(TokenHasher.hash(refreshToken))
-                .expiresAt(Instant.now().plus(refreshTtl))
+                .expiresAt(issuedAt.plus(refreshTtl))
                 .ipAddress(ipAddress)
                 .userAgent(userAgent)
                 .build();
         refreshTokenRepository.save(row);
 
-        return new TokenPair(accessToken, refreshToken,
+        return new TokenPair(accessToken(user), refreshToken,
                 jwtTokenProvider.accessTokenTtl(), refreshTtl, session.getId());
+    }
+
+    /** The successor the client never received, built again from its row: the table only holds its hash. */
+    private TokenPair redeliver(User user, UserSession session, RefreshToken successor, Duration refreshTtl) {
+        String refreshToken = jwtTokenProvider.generateRefreshToken(
+                user.getId(), user.getCompanyId(), successor.getJti(), successor.getExpiresAt().minus(refreshTtl));
+        if (!TokenHasher.matches(refreshToken, successor.getTokenHash())) {
+            // Signing key or lifetime changed in between.
+            throw invalidRefresh("undelivered successor could not be rebuilt");
+        }
+        auditService.record(AuditAction.TOKEN_REFRESHED, "RefreshToken", successor.getId(),
+                Map.of("userId", user.getId().toString(),
+                        "sessionId", session.getId().toString(),
+                        "familyId", successor.getFamilyId().toString(),
+                        "redelivered", true));
+        return new TokenPair(accessToken(user), refreshToken,
+                jwtTokenProvider.accessTokenTtl(), refreshTtl, session.getId());
+    }
+
+    private String accessToken(User user) {
+        CompanyDirectoryPort.CompanyRef company = companyDirectory.findById(user.getCompanyId()).orElse(null);
+        // Union: the legacy JWT-authority Role enum (user_roles) plus any role granted
+        // through Role/Permission Management (user_company_roles) — see UserCompanyRolesPort.
+        Set<String> roles = effectiveRoles(user);
+        return jwtTokenProvider.generateAccessToken(
+                user.getId(), user.getCompanyId(), user.getEmail(), roles,
+                userPermissionsPort.resolveEffectivePermissions(user.getId(), roles),
+                user.getBranchId(), user.getHubId(),
+                company != null ? company.name() : null, company != null ? company.logo() : null);
     }
 
     /**
@@ -212,6 +246,22 @@ public class TokenIssuer {
                 false);
     }
 
+    /** How long an unused successor may be handed out again to a client whose renewal reply was lost. */
+    static final Duration LOST_REPLY_WINDOW = Duration.ofMinutes(10);
+
+    /** The successor of a token rotated within {@link #LOST_REPLY_WINDOW} that this client never got to use, or null. */
+    private RefreshToken undeliveredSuccessor(RefreshToken rotated, String userAgent, Instant now) {
+        if (!RefreshToken.RevokeReason.ROTATED.equals(rotated.getRevokedReason())
+                || rotated.getReplacedByJti() == null
+                || rotated.getRevokedAt().isBefore(now.minus(LOST_REPLY_WINDOW))) {
+            return null;
+        }
+        return refreshTokenRepository.findByFamilyIdAndJti(rotated.getFamilyId(), rotated.getReplacedByJti())
+                .filter(RefreshToken::isUsable)
+                .filter(next -> userAgent != null && userAgent.equals(next.getUserAgent()))
+                .orElse(null);
+    }
+
     /** How long after a rotation a second use of the same token counts as a harmless concurrent refresh. */
     static final java.time.Duration CONCURRENT_ROTATION_GRACE = java.time.Duration.ofSeconds(60);
 
@@ -230,7 +280,10 @@ public class TokenIssuer {
                 "Refresh token is invalid or has already been used");
     }
 
-    /** The validated row plus the subject extracted from the token. */
-    public record RotationResult(RefreshToken storedToken, UUID userId) {
+    /**
+     * The validated row plus the subject extracted from the token. {@code undelivered} is set when the row was
+     * already rotated and its unused successor is to be handed out again.
+     */
+    public record RotationResult(RefreshToken storedToken, UUID userId, RefreshToken undelivered) {
     }
 }
