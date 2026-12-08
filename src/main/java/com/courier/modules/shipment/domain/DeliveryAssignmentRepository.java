@@ -23,6 +23,12 @@ public interface DeliveryAssignmentRepository extends JpaRepository<DeliveryAssi
             + "WHERE company_id = :companyId AND shipment_id = :shipmentId AND deleted = TRUE", nativeQuery = true)
     int restoreRemoved(@Param("companyId") byte[] companyId, @Param("shipmentId") byte[] shipmentId);
 
+    /** {@link #restoreRemoved} for many shipments at once. */
+    @org.springframework.data.jpa.repository.Modifying
+    @Query(value = "UPDATE delivery_assignment SET deleted = FALSE, deleted_at = NULL, deleted_by = NULL "
+            + "WHERE company_id = :companyId AND shipment_id IN (:shipmentIds) AND deleted = TRUE", nativeQuery = true)
+    int restoreAllRemoved(@Param("companyId") byte[] companyId, @Param("shipmentIds") Collection<byte[]> shipmentIds);
+
 
     @Query("select d from DeliveryAssignment d where d.shipmentId = :shipmentId and d.companyId = :companyId")
     Optional<DeliveryAssignment> findByShipmentIdWithinCompany(@Param("shipmentId") UUID shipmentId,

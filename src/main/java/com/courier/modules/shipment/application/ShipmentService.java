@@ -274,6 +274,9 @@ public interface ShipmentService {
      */
     Map<UUID, String> ewayBillNumbersFor(Collection<UUID> shipmentIds);
 
+    /** The packed items per shipment, batch-fetched for a list. A shipment missing from the map has none. */
+    Map<UUID, List<ShipmentItem>> itemsFor(Collection<UUID> shipmentIds);
+
     /**
      * Every POD-kind asset (photo + signature, every historical upload, newest first) per
      * shipment, for the POD Review table's photo-preview column — batch-fetched the same way
