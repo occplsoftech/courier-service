@@ -69,7 +69,7 @@ public record LoginResponse(
                 result.user().getCompanyId(),
                 result.user().getEmail(),
                 result.user().displayName(),
-                result.user().roleNames(),
+                result.roles(),
                 result.permissions(),
                 result.user().getBranchId(),
                 result.user().getHubId(),

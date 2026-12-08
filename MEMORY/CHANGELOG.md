@@ -27,6 +27,12 @@ All notable changes to this project. Format based on
 ### Changed
 - Shipment Report: Order ID is headed Shipment No; the raw Dimension column is gone (LxWxH stays).
 - Account MIS: no Network column; To Be Billed (TBB) reads Credit under Bill Type.
+## 2026-12-08 — Sign-in reply lists every role
+
+### Fixed
+- `roles` in the replies of login, refresh, platform sign-in, impersonation and `GET /auth/me` now match the access
+  token: roles granted through Role Management are included. `DELIVERY_PERSON` was missing, so the mobile app opened the
+  staff home for delivery people. `permissions` in the sign-in replies is resolved from the same roles.
 
 ---
 

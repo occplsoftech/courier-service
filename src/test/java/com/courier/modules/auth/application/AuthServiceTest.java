@@ -1,9 +1,13 @@
 package com.courier.modules.auth.application;
 
+import com.courier.modules.auth.api.dto.CurrentUserResponse;
+import com.courier.modules.auth.api.dto.ImpersonationResponse;
+import com.courier.modules.auth.api.dto.LoginResponse;
 import com.courier.modules.auth.application.port.BranchDirectoryPort;
 import com.courier.modules.auth.application.port.CompanyDirectoryPort;
 import com.courier.modules.auth.application.port.UserPermissionsPort;
 import com.courier.modules.auth.domain.LoginFailureReason;
+import com.courier.modules.auth.domain.RefreshToken;
 import com.courier.modules.auth.domain.RefreshTokenRepository;
 import com.courier.modules.auth.domain.Role;
 import com.courier.modules.auth.domain.User;
@@ -212,6 +216,21 @@ class AuthServiceTest {
         assertThat(result.tokens().accessToken()).isEqualTo("access");
         assertThat(result.tokens().refreshToken()).isEqualTo("refresh");
         verify(loginAttemptService).recordSuccess(eq(userId), any(), eq("10.0.0.1"), eq("JUnit"));
+    }
+
+    @Test
+    @DisplayName("the sign-in reply carries the same roles as the token, company-granted ones included")
+    void loginReplyCarriesCompanyRoles() {
+        // A delivery person holds DELIVERY_PERSON only through user_company_roles, never in the legacy enum.
+        stubSuccessfulAuthentication();
+        Set<String> effective = Set.of("OPERATOR", "DELIVERY_PERSON");
+        when(tokenIssuer.effectiveRoles(user)).thenReturn(effective);
+        when(userPermissionsPort.resolveEffectivePermissions(userId, effective)).thenReturn(Set.of("DRS_VIEW"));
+
+        LoginResponse reply = LoginResponse.from(authService.login(command("correct-password", false)));
+
+        assertThat(reply.roles()).containsExactlyInAnyOrder("OPERATOR", "DELIVERY_PERSON");
+        assertThat(reply.permissions()).containsExactly("DRS_VIEW");
     }
 
     @Test
@@ -575,6 +594,15 @@ class AuthServiceTest {
         verify(userRepository, never()).findFirstByMobileOrderByCreatedAtAsc(anyString());
     }
 
+    @Test
+    @DisplayName("the current-user reply carries company-granted roles too")
+    void currentUserReplyCarriesCompanyRoles() {
+        when(tokenIssuer.effectiveRoles(user)).thenReturn(Set.of("OPERATOR", "DELIVERY_PERSON"));
+
+        assertThat(CurrentUserResponse.from(user, authService.rolesOf(user), null).roles())
+                .containsExactlyInAnyOrder("OPERATOR", "DELIVERY_PERSON");
+    }
+
     // ---------------------------------------------------------------- refresh
 
     @Test
@@ -588,6 +616,29 @@ class AuthServiceTest {
                 .isEqualTo(ErrorCode.INVALID_REFRESH_TOKEN);
 
         verify(tokenIssuer, never()).rotate(anyString(), any(), any());
+    }
+
+    @Test
+    @DisplayName("the refresh reply keeps the company-granted roles")
+    void refreshReplyCarriesCompanyRoles() {
+        UserSession session = UserSession.builder().userId(userId).lastSeenAt(Instant.now())
+                .expiresAt(Instant.now().plus(Duration.ofDays(7))).build();
+        session.setId(UUID.randomUUID());
+        io.jsonwebtoken.Claims claims = org.mockito.Mockito.mock(io.jsonwebtoken.Claims.class);
+        when(jwtTokenProvider.parseRefreshToken("raw")).thenReturn(Optional.of(claims));
+        when(jwtTokenProvider.companyClaim(claims)).thenReturn(companyId.toString());
+        RefreshToken stored = RefreshToken.builder().userId(userId).sessionId(session.getId()).build();
+        when(tokenIssuer.rotate(eq("raw"), any(), any())).thenReturn(new TokenIssuer.RotationResult(stored, userId));
+        when(userRepository.findByIdWithinCompany(userId, companyId)).thenReturn(Optional.of(user));
+        when(sessionService.findActive(session.getId(), userId)).thenReturn(Optional.of(session));
+        when(tokenIssuer.completeRotation(any(), any(), any(), any(), any(), any()))
+                .thenReturn(new TokenIssuer.TokenPair("access", "refresh",
+                        Duration.ofMinutes(15), Duration.ofDays(7), session.getId()));
+        when(tokenIssuer.effectiveRoles(user)).thenReturn(Set.of("OPERATOR", "DELIVERY_PERSON"));
+
+        LoginResponse reply = LoginResponse.from(authService.refresh("raw", "10.0.0.1", "JUnit"));
+
+        assertThat(reply.roles()).containsExactlyInAnyOrder("OPERATOR", "DELIVERY_PERSON");
     }
 
     // ------------------------------------------------------------ impersonate
@@ -787,8 +838,11 @@ class AuthServiceTest {
                 eq(managerId), eq(companyId), eq("manager@acme.test"), anySet(), anySet(),
                 any(), any(), eq("Acme Co"), any(), eq(companyAdminId), eq("admin@acme.test"), any()))
                 .thenReturn("impersonation-jwt");
+        when(tokenIssuer.effectiveRoles(branchManager)).thenReturn(Set.of("BRANCH_MANAGER", "HUB_MANAGER"));
 
         AuthService.ImpersonationResult result = authService.impersonateBranch(targetBranchId, "10.0.0.1");
+
+        assertThat(ImpersonationResponse.from(result).roles()).containsExactlyInAnyOrder("BRANCH_MANAGER", "HUB_MANAGER");
 
         assertThat(result.accessToken()).isEqualTo("impersonation-jwt");
         assertThat(result.impersonatedUser().getId()).isEqualTo(managerId);

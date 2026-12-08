@@ -229,8 +229,9 @@ public class AuthService {
         log.info("User {} signed in to company {} (session {}, rememberMe={})",
                 user.getId(), companyId, session.getId(), command.rememberMe());
 
-        return new AuthResult(user, tokens, session, companyBrand(companyId),
-                userPermissionsPort.resolveEffectivePermissions(user.getId(), user.roleNames()));
+        Set<String> roles = tokenIssuer.effectiveRoles(user);
+        return new AuthResult(user, tokens, session, companyBrand(companyId), roles,
+                userPermissionsPort.resolveEffectivePermissions(user.getId(), roles));
     }
 
     /**
@@ -449,11 +450,16 @@ public class AuthService {
                 superAdmin.getId(), superAdmin.getEmail(), targetCompanyId, company.name(),
                 target.getId(), target.getEmail());
 
-        return new ImpersonationResult(target, company, accessToken, IMPERSONATION_TTL, superAdmin);
+        return new ImpersonationResult(target, targetRoles, company, accessToken, IMPERSONATION_TTL, superAdmin);
     }
 
-    /** Outcome of {@link #impersonateCompany} or {@link #impersonateBranch}. */
+    /**
+     * Outcome of {@link #impersonateCompany} or {@link #impersonateBranch}.
+     *
+     * @param roles the roles the access token carries
+     */
     public record ImpersonationResult(User impersonatedUser,
+                                      Set<String> roles,
                                       CompanyDirectoryPort.CompanyRef company,
                                       String accessToken,
                                       Duration accessTokenTtl,
@@ -495,10 +501,11 @@ public class AuthService {
         User target = managers.get(0);
 
         CompanyDirectoryPort.CompanyRef company = companyBrand(principal.companyId());
+        Set<String> targetRoles = tokenIssuer.effectiveRoles(target);
 
         String accessToken = jwtTokenProvider.generateImpersonationAccessToken(
-                target.getId(), principal.companyId(), target.getEmail(), tokenIssuer.effectiveRoles(target),
-                userPermissionsPort.resolveEffectivePermissions(target.getId(), tokenIssuer.effectiveRoles(target)),
+                target.getId(), principal.companyId(), target.getEmail(), targetRoles,
+                userPermissionsPort.resolveEffectivePermissions(target.getId(), targetRoles),
                 target.getBranchId(), target.getHubId(),
                 company != null ? company.name() : null, company != null ? company.logo() : null,
                 companyAdmin.getId(), companyAdmin.getEmail(), IMPERSONATION_TTL);
@@ -515,7 +522,7 @@ public class AuthService {
                 companyAdmin.getId(), companyAdmin.getEmail(), targetBranchId, branch.name(),
                 target.getId(), target.getEmail());
 
-        return new ImpersonationResult(target, company, accessToken, IMPERSONATION_TTL, companyAdmin);
+        return new ImpersonationResult(target, targetRoles, company, accessToken, IMPERSONATION_TTL, companyAdmin);
     }
 
     // ----------------------------------------------------------------- refresh
@@ -567,8 +574,9 @@ public class AuthService {
         TokenIssuer.TokenPair tokens = tokenIssuer.completeRotation(
                 user, session, presented, refreshTtl, ipAddress, userAgent);
 
-        return new AuthResult(user, tokens, session, companyBrand(companyId),
-                userPermissionsPort.resolveEffectivePermissions(user.getId(), user.roleNames()));
+        Set<String> roles = tokenIssuer.effectiveRoles(user);
+        return new AuthResult(user, tokens, session, companyBrand(companyId), roles,
+                userPermissionsPort.resolveEffectivePermissions(user.getId(), roles));
     }
 
     /** Display name and logo for the session's brand — best-effort, null when unresolvable. */
@@ -656,6 +664,12 @@ public class AuthService {
                 .orElseThrow(() -> new ResourceNotFoundException("User", principal.userId()));
     }
 
+    /** Every role {@code user} holds, the same set a newly issued token would carry. */
+    @Transactional(readOnly = true)
+    public Set<String> rolesOf(User user) {
+        return tokenIssuer.effectiveRoles(user);
+    }
+
     // ---------------------------------------------------------------- commands
 
     /** Everything the login use case needs, assembled by the controller. */
@@ -701,9 +715,12 @@ public class AuthService {
      *
      * @param company display name/logo of the signed-in company, for session branding;
      *                null in the unexpected case the company row cannot be resolved
+     * @param roles   the roles the access token carries ({@link TokenIssuer#effectiveRoles}), not just the
+     *                legacy enum: DELIVERY_PERSON, for one, is only ever granted through company roles
      */
     public record AuthResult(User user, TokenIssuer.TokenPair tokens, UserSession session,
                              CompanyDirectoryPort.CompanyRef company,
-                             java.util.Set<String> permissions) {
+                             Set<String> roles,
+                             Set<String> permissions) {
     }
 }

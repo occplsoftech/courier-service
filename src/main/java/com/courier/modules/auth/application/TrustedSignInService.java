@@ -106,7 +106,8 @@ public class TrustedSignInService {
 
         log.info("User {} signed in to company {} through the platform (session {})",
                 user.getId(), companyId, session.getId());
-        return new AuthService.AuthResult(user, tokens, session, company,
-                userPermissionsPort.resolveEffectivePermissions(user.getId(), user.roleNames()));
+        Set<String> roles = tokenIssuer.effectiveRoles(user);
+        return new AuthService.AuthResult(user, tokens, session, company, roles,
+                userPermissionsPort.resolveEffectivePermissions(user.getId(), roles));
     }
 }
