@@ -17,6 +17,9 @@ All notable changes to this project. Format based on
   their own branch; a company admin any or all.
 - V239: menu item MIS > Razorpay Payments (`/mis/razorpay`). The page offers Check (asks Razorpay again) and Collect
   (opens the Razorpay popup) on pending rows, and a CSV export.
+- **Every heading of the Razorpay list filters like Excel** (tick values, search; Razorpay status searchable as worded,
+  e.g. "QR open"): `POST /shipment-payments/razorpay/search` and `POST /shipment-payments/razorpay/values/{column}`.
+  Totals, paging and the export follow the filters.
 
 ---
 

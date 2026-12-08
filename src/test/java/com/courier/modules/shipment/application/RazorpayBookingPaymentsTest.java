@@ -19,4 +19,15 @@ class RazorpayBookingPaymentsTest {
         assertThat(RazorpayBookingPayments.gatewayStatus("PENDING", "order_1", null, null, NOW)).isEqualTo(GatewayStatus.CHECKOUT_OPENED);
         assertThat(RazorpayBookingPayments.gatewayStatus("PENDING", null, null, null, NOW)).isEqualTo(GatewayStatus.NOT_STARTED);
     }
+
+    @Test
+    void onlyListedColumnsFilter() {
+        var svc = new RazorpayBookingPayments(null, null);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> svc.values(
+                        new RazorpayBookingPayments.Filter(null, null, null, null, null), "senderContact", ""))
+                .isInstanceOf(com.courier.shared.exception.BusinessRuleException.class)
+                .hasMessageContaining("senderContact");
+        assertThat(RazorpayBookingPayments.COLUMNS).containsKeys("bookingDate", "shipmentNumber", "gatewayStatus", "paymentStatus",
+                "status", "paidAt", "amount");
+    }
 }
