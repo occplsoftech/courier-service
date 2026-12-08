@@ -11,7 +11,11 @@ import java.util.List;
 import java.util.UUID;
 
 /**
- * Cash a branch user hands over. The user who holds the cash {@linkplain #submit submits} it with a proof image; a
+ * Cash a branch user hands over. V234: it can be handed to another user of the branch, who approves or rejects it; the
+ * amount then moves from the giver's outstanding cash to the receiver's. Handovers and expenses never touch the wallet
+ * (owner, 2026-12-08).
+ *
+ * <p>Cash a branch user hands over. The user who holds the cash {@linkplain #submit submits} it with a proof image; a
  * branch manager, the branch's ACCOUNTS desk or a company admin views the proof and {@linkplain #approve approves} or
  * {@linkplain #reject rejects} it. Only approved handovers settle the user's outstanding cash on the User Performance
  * Report; the branch wallet is never touched. See {@link FinanceBranchScope} for who may do what.
@@ -28,11 +32,28 @@ public interface CashHandoverService {
      * @param proofImageUrl from {@link #uploadProof}; required
      */
     record SubmitCommand(UUID branchId, BigDecimal amount, CashHandoverMode mode, String reference, String remarks,
-                         LocalDate handoverDate, String proofImageUrl, CashHandoverKind kind, ExpenseCategory category) {
+                         LocalDate handoverDate, String proofImageUrl, CashHandoverKind kind, ExpenseCategory category,
+                         /** V234: the user of the branch the cash is handed to (they approve it); null = the branch desk. */
+                         UUID toUserId,
+                         /** V236: a shipment whose payment is pending; approving the handover turns it PAID. */
+                         String shipmentNumber) {
+        /** V234: a handover to a colleague or the branch desk. */
+        public SubmitCommand(UUID branchId, BigDecimal amount, CashHandoverMode mode, String reference, String remarks,
+                             LocalDate handoverDate, String proofImageUrl, CashHandoverKind kind, ExpenseCategory category,
+                             UUID toUserId) {
+            this(branchId, amount, mode, reference, remarks, handoverDate, proofImageUrl, kind, category, toUserId, null);
+        }
+
+        /** A handover or expense to the branch desk (V206). */
+        public SubmitCommand(UUID branchId, BigDecimal amount, CashHandoverMode mode, String reference, String remarks,
+                             LocalDate handoverDate, String proofImageUrl, CashHandoverKind kind, ExpenseCategory category) {
+            this(branchId, amount, mode, reference, remarks, handoverDate, proofImageUrl, kind, category, null, null);
+        }
+
         /** A handover (V191). */
         public SubmitCommand(UUID branchId, BigDecimal amount, CashHandoverMode mode, String reference, String remarks,
                              LocalDate handoverDate, String proofImageUrl) {
-            this(branchId, amount, mode, reference, remarks, handoverDate, proofImageUrl, CashHandoverKind.HANDOVER, null);
+            this(branchId, amount, mode, reference, remarks, handoverDate, proofImageUrl, CashHandoverKind.HANDOVER, null, null, null);
         }
     }
 
@@ -58,4 +79,29 @@ public interface CashHandoverService {
     /** Every handover of the branch waiting for approval, whatever its date, oldest first (own only without team
      *  access). */
     List<CashHandover> pending(UUID branchId);
+
+    /**
+     * A cash booking paid by QR/UPI into a company admin's account (V235): raises a PENDING handover (kind UPI_BOOKING,
+     * mode UPI, reference = the shipment number) from the booking user to that admin, who approves it. Until then the
+     * amount is outstanding on the booking user. Never touches the wallet.
+     */
+    record UpiBookingCommand(UUID branchId, UUID bookingUserId, UUID adminUserId, BigDecimal amount, String shipmentNumber) {
+    }
+
+    CashHandover recordUpiBooking(UpiBookingCommand command);
+
+    /** The company admins a QR/UPI booking can be paid into (V235). */
+    List<com.courier.modules.finance.domain.BranchDirectoryPort.UserRef> upiReceivers();
+
+    /** Fails unless {@code userId} is an active company admin (who a QR/UPI booking can be paid into). */
+    void requireUpiReceiver(UUID userId);
+
+    /** Who the caller can hand cash to (V234): the branch's active users, the caller left out. */
+    List<com.courier.modules.finance.domain.BranchDirectoryPort.UserRef> recipients(UUID branchId);
+
+    /**
+     * V236: the shipment a handover may name, with what is due on it. Refused when it is not the branch's shipment,
+     * has no pending payment, is cancelled, or another handover for it is waiting.
+     */
+    com.courier.modules.finance.domain.ShipmentPaymentPort.Due shipmentDue(UUID branchId, String shipmentNumber);
 }

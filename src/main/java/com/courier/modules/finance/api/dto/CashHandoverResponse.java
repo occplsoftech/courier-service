@@ -16,6 +16,9 @@ public record CashHandoverResponse(
         UUID decidedBy, String decidedByName, Instant decidedAt, String decisionRemarks,
         UUID voidedBy, String voidedByName, Instant voidedAt, String voidReason,
         @Schema(description = "HANDOVER or EXPENSE") String kind,
-        @Schema(description = "EXPENSE only") String category, String categoryLabel
+        @Schema(description = "EXPENSE only") String category, String categoryLabel,
+        @Schema(description = "V234: the user the cash was handed to (they decide); null = the branch desk") UUID toUserId,
+        String toUserName,
+        @Schema(description = "V236: the shipment whose pending payment this cash settles") String shipmentNumber
 ) {
 }

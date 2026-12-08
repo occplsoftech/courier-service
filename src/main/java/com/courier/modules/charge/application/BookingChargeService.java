@@ -96,6 +96,13 @@ public interface BookingChargeService {
     Resolved resolve(UUID customerId, UUID serviceTypeId, List<Picked> picked, BigDecimal freight, BigDecimal chargeableKg,
                      int pieces, BigDecimal codAmount);
 
+    /**
+     * As {@link #resolve} on an edit: a charge already on the booking ({@code booked}) may stay although the Charges Master
+     * has since switched it off.
+     */
+    Resolved resolveOnEdit(UUID customerId, UUID serviceTypeId, List<Picked> picked, BigDecimal freight, BigDecimal chargeableKg,
+                           int pieces, BigDecimal codAmount, List<Line> booked);
+
     /** The customer's FOV on this value, or null when they have no FOV rule (the system's 0.2%, min 100 applies). */
     BigDecimal fov(UUID customerId, UUID serviceTypeId, BigDecimal value);
 
@@ -107,6 +114,9 @@ public interface BookingChargeService {
 
     /** Keeps a booking's picked charges with it. */
     void record(UUID shipmentId, List<Line> lines);
+
+    /** Puts {@code lines} in place of the ones a booking has; unchanged lines are left alone. */
+    void replace(UUID shipmentId, List<Line> lines);
 
     List<Line> linesFor(UUID shipmentId);
 }

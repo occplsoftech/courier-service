@@ -103,4 +103,19 @@ public class CompanyBranchDirectory implements BranchDirectoryPort {
                         branchId == null ? null : com.courier.shared.domain.TimeOrderedUuid.toBytes(branchId), roleCodes)
                 .stream().map(com.courier.shared.domain.TimeOrderedUuid::fromBytes).toList();
     }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<UserRef> activeUsersOfBranch(UUID companyId, UUID branchId) {
+        if (companyId == null || branchId == null) {
+            return List.of();
+        }
+        return userRepository.findActiveIdsAtBranch(com.courier.shared.domain.TimeOrderedUuid.toBytes(companyId),
+                        com.courier.shared.domain.TimeOrderedUuid.toBytes(branchId)).stream()
+                .map(com.courier.shared.domain.TimeOrderedUuid::fromBytes)
+                .map(id -> findUser(id, companyId))
+                .flatMap(java.util.Optional::stream)
+                .sorted(java.util.Comparator.comparing(UserRef::displayName, String.CASE_INSENSITIVE_ORDER))
+                .toList();
+    }
 }

@@ -16,7 +16,7 @@ All notable changes to this project. Format based on
   could finish. `SessionService.openSession` now saves the session first and trims to the cap afterwards, one
   connection at a time, with no lock.
 - A delivery person's own DRS list and run detail read every row the whole company had assigned in the date range.
-  They now read only that person's (or that branch's) rows; indexes in **V234**.
+  They now read only that person's (or that branch's) rows; indexes in **V237**.
 - A database failure during sign-in answered 401, which reads as a wrong password. It is now 503.
 - **A lost renewal reply signed the user out.** When a token was renewed but the reply never arrived, asking again
   with the old token returns the same next token, for 10 minutes, only while that next token is unused and the same
@@ -28,7 +28,7 @@ All notable changes to this project. Format based on
 
 ### Added
 - `POST /api/v1/shipments` takes an optional `Idempotency-Key` header: a booking sent again with the same key returns
-  the first shipment instead of booking twice (**V235** `booking_request`). Without the header nothing changes.
+  the first shipment instead of booking twice (**V238** `booking_request`). Without the header nothing changes.
 - `POST /api/v1/shipments/preview` prices a booking body and saves nothing. `ShipmentServiceImpl.quote` holds the checks
   and pricing for both it and booking, so the two cannot differ. A short wallet and a needed E-Way Bill are reported,
   not refused. The mobile app already asked for this address and fell back to its own, wrong, estimate.
@@ -42,6 +42,101 @@ All notable changes to this project. Format based on
   token: roles granted through Role Management are included. `DELIVERY_PERSON` was missing, so the mobile app opened the
   staff home for delivery people. `permissions` in the sign-in replies is resolved from the same roles.
 
+## 2026-12-08 — Cash handover for a shipment whose payment is pending (V236)
+
+- `SubmitCashHandoverRequest.shipmentNumber` (optional, HANDOVER only): a Paid booking of the branch whose counter
+  payment is PENDING. Refused when it is already paid, cancelled, of another branch, or another handover for it is
+  waiting; the amount must cover what is due (`GET /branch-wallet/cash-handovers/shipment-due?shipmentNumber=` returns
+  it). Approving the handover turns `shipment_payments` PENDING → PAID (`settled_by_handover_id`); voiding it puts the
+  payment back to PENDING. Outstanding: the giver's collect + hand over nets to zero; a colleague receiver gains it.
+- A QR/UPI booking paid into a company admin (V235) now stays **Payment pending** until that admin approves its entry,
+  then turns PAID the same way (`cash_handovers.shipment_number` is set on the entry).
+
+## 2026-12-08 — Cash booking paid by QR/UPI into a company admin's account (V235)
+
+- `CreateShipmentRequest.paymentReceivedBy` with `paymentMethod: UPI_QR`: the company admin whose QR/UPI the customer
+  paid into (`GET /branch-wallet/cash-handovers/upi-receivers` lists the active company admins). Stored on
+  `shipment_payments.received_by_user_id` (V235). The branch wallet is neither checked nor debited; a PENDING handover
+  (kind `UPI_BOOKING`, mode UPI, reference = shipment number) is raised from the booking user to that admin, who alone
+  approves it. The booking user owes the amount (User Performance outstanding) until approval; the admin never does.
+  Payment-mode change / edit treat it like Razorpay (wallet untouched). Without `paymentReceivedBy`: UPI QR as before.
+
+## 2026-12-08 — Hand cash over to a colleague (V234); handovers and expenses never touch the wallet
+
+- `cash_handovers.to_user_id` (V234). `POST .../cash-handovers` takes optional `toUserId`: an active user of the branch
+  (not yourself; not for an expense). No proof needed. Only that user approves / rejects it (pending list and
+  notification go to them); on approval the amount leaves the giver's outstanding cash and joins the receiver's (User
+  Performance). `GET .../cash-handovers/recipients`: who you can hand cash to. Without `toUserId`: the branch desk, as
+  before.
+- Owner: approving a handover or an expense no longer credits the branch wallet (it did from 2026-12-04). Credits already
+  posted stay; voiding one of those still reverses its credit.
+
+## 2026-12-08 — CI and Release: the image job no longer downloads its Maven plugins
+
+- The shared Maven cache was saved by the job that only ran `mvn test`, so the clean, jar and Spring Boot plugins were downloaded on
+  every run; Maven Central's rate limit (HTTP 429) then failed the image job. The test job now runs `mvn package` (same tests) and is
+  the only one to save the cache; the image job reads it and no longer runs `clean`.
+- A changed `pom.xml` starts from the previous cache instead of an empty one.
+## 2026-12-08 — Business customer codes: OCCPL0001 series
+
+### Changed
+- A business customer created with no code gets the next `OCCPL0001` number after the company's highest one (typed, imported and
+  deleted customers included), instead of a random `CUST…` code. Past 9999 it grows to five digits.
+- Unchanged: a typed code, individual customers (`CUST…`), and the codes of existing customers.
+
+---
+## 2026-12-08 — TEMPORARY: issue shipment numbers for existing pickup-only portal bookings
+
+- `POST /api/v1/customers/{customerId}/portal-bookings/issue-shipments` (COMPANY_ADMIN; web: customer page → "Portal shipment
+  numbers (temporary)"): every booked OCCPL Network portal booking of the customer without a shipment number is issued from its own
+  quote (same parcel and price), with the number its pickup reserved, at the pickup pincode's branch or the customer's home branch
+  (`PortalShipmentBackfillService`, `PortalShipmentIssuer` = `OccplNetworkAdapter.issueForPickup`). One line per booking; safe to
+  repeat. Audited `PORTAL_BOOKING_SHIPMENT_ISSUED`. **Remove** the endpoint, service and web card once no such bookings are left.
+
+## 2026-12-08 — Portal bulk booking: shipment number at booking (customer OCCPL0013)
+
+Reported: bulk-uploaded portal shipments got no shipment number. Cause: an OCCPL Network booking issues its shipment only at the
+branch its pickup pincode is mapped to (active, bookings allowed, not a pickup-and-delivery partner); without one, or when the
+shipment was refused, the booking silently became a pickup request with no number, and the portal showed a bare "Booked".
+
+- `OccplNetworkAdapter`: when the pickup pincode has no branch taking bookings, the shipment is issued at the customer's **home
+  branch** (same conditions). Neither: still a pickup request, but the booking message says why ("pickup pincode … is not mapped to
+  a branch, and no home branch is set"; a refused shipment's own reason, e.g. "No CREDIT payment mode is set up").
+- Bulk preview rows gain `warning` for an OCCPL Network row that would not get its number (no branch, or the company's set-up:
+  payment mode for the row's kind, service type, package type — `ShipmentService.portalBookingSetupProblem`), via the new
+  `ShipmentNumberCheck`. The row stays bookable.
+- Bulk `book` results keep that reason on a booked row without a number (also in the results Excel) instead of "Booked".
+- `BranchPincodeMappingService.findBranchInCompany`: a customer may load their home branch (`BranchService.getById` hides branches
+  from users not placed at them).
+## 2026-12-08 — Shipment numbers by month: YYMM0001 (V232)
+
+### Changed
+- A booking with no Shipment No typed is numbered `<YYMM><4-digit serial>` (`26120001`, `27010001`) instead of
+  `<BRANCH_CODE>-<6 digits>`. The serial starts again each month (India time, the day it is entered) and grows to five digits past 9999.
+- One series for all companies: public tracking is not told the company and refuses a number two companies share.
+- A number already typed by hand is skipped. A booking cancelled in the same month gives its number back to the company.
+- Unchanged: existing shipments, typed numbers, a business customer's own bulk series, partner API series, tracking numbers.
+## 2026-12-08 — Edit a shipment on the screen it was booked on
+
+### Added
+- `shipments.booked_via` (V233, filled in for existing shipments): Shipment, Business Customer, MSRTC, Quick, Cash or Credit booking,
+  bulk, customer portal, partner API or old software. `POST /api/v1/shipments` accepts `bookedVia`.
+- `GET /api/v1/shipments/{id}/edit-form`: the screen to open, the saved values the shipment itself does not carry, the locked fields
+  with the reason, and what must be corrected by hand when the amount changes.
+- `PUT /api/v1/shipments/{id}` takes an optional `form` with the rest of the booking screen: shipment number, booking branch, customer,
+  COD amount, U Code, reverse pickup, added charges, final amount with reason, how it was paid, crossing and delivery branch.
+
+### Changed
+- While BOOKED, branch staff can also change the customer, charges and final amount, within the booking limits. After BOOKED only the
+  company admin edits.
+- The branch wallet follows the amount: the old booking charge is returned and the new one made, also when the number, branch or payment
+  mode changes. The counter payment follows too.
+- Shipment number and booking branch: company admin, while BOOKED. A shipment cannot cross through its own booking branch.
+- On an invoice, or with money already collected: only the company admin changes the amount, after a warning. The invoice and the
+  collected money are not changed.
+- Portal and old-software shipments keep their price; the company admin can type another final amount with a reason.
+- The edit history also shows the customer, branch, receiver area, charges, payment, crossing branches, E-Way Bill details and parcels.
+
 ---
 
 ## 2026-12-08 — MIS Shipment Report: column filters; Account MIS changes
@@ -54,6 +149,12 @@ All notable changes to this project. Format based on
 ### Changed
 - Shipment Report: Order ID is headed Shipment No; the raw Dimension column is gone (LxWxH stays).
 - Account MIS: no Network column; To Be Billed (TBB) reads Credit under Bill Type.
+## 2026-12-08 — Sign-in reply lists every role
+
+### Fixed
+- `roles` in the replies of login, refresh, platform sign-in, impersonation and `GET /auth/me` now match the access
+  token: roles granted through Role Management are included. `DELIVERY_PERSON` was missing, so the mobile app opened the
+  staff home for delivery people. `permissions` in the sign-in replies is resolved from the same roles.
 
 ---
 

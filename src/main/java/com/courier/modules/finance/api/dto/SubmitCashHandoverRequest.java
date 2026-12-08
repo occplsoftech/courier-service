@@ -34,6 +34,13 @@ public record SubmitCashHandoverRequest(
         String proofImageUrl,
         @Schema(description = "HANDOVER (default) or EXPENSE: cash spent for the branch") CashHandoverKind kind,
         @Schema(description = "EXPENSE only: PETROL, REFRESHMENTS, STATIONERY, LOCAL_CONVEYANCE, REPAIRS, UTILITIES, OTHER")
-        ExpenseCategory category
+        ExpenseCategory category,
+        @Schema(description = "HANDOVER only (V234): the user of the branch you hand the cash to; they approve or reject "
+                + "it. Omit to hand it to the branch desk (manager / accounts approve).")
+        UUID toUserId,
+        @Size(max = 40)
+        @Schema(description = "HANDOVER only (V236): a shipment whose payment is pending; approving the handover marks "
+                + "it paid. The amount must cover what is due.")
+        String shipmentNumber
 ) {
 }

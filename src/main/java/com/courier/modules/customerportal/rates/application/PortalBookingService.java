@@ -391,6 +391,12 @@ public class PortalBookingService {
                 Boolean.TRUE.equals(snapshot.get("bulk")));
     }
 
+    /** The booking request a stored booking was made with (no map pins): what the shipment backfill issues from. */
+    BookingRequest requestFor(ActingCustomer acting, PortalBooking booking, RateQuote quote,
+                              com.courier.modules.customerportal.rates.domain.RateQuoteOption option) {
+        return request(acting, booking, quote, option, Pins.NONE);
+    }
+
     /** The delivered booking a return pickup brings back, as stored on its quote (Phase 12.1 B). */
     static UUID returnOf(Map<String, Object> snapshot) {
         Object v = snapshot == null ? null : snapshot.get("returnOf");

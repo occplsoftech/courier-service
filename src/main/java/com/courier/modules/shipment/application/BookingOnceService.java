@@ -23,7 +23,7 @@ import java.util.function.Supplier;
 import java.util.regex.Pattern;
 
 /**
- * Books a shipment once however often the request arrives (V235). On a weak signal the app can lose the reply of a
+ * Books a shipment once however often the request arrives (V238). On a weak signal the app can lose the reply of a
  * booking that was saved; it sends the booking again with the same {@code Idempotency-Key} and gets that shipment.
  */
 @Service

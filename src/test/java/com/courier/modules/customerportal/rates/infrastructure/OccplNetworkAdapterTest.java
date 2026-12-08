@@ -574,6 +574,196 @@ class OccplNetworkAdapterTest {
         assertThat(outcome.awbNumber()).isNull();
     }
 
+    // ------------------------------------------------------------------ where the shipment is issued (home-branch fallback)
+
+    private static com.courier.modules.company.domain.Branch branch(String code, String name) {
+        var b = com.courier.modules.company.domain.Branch.builder().branchCode(code).branchName(name)
+                .branchType(com.courier.modules.company.domain.BranchType.BRANCH).build();
+        b.setId(UUID.randomUUID());
+        return b;
+    }
+
+    private UUID pickupPincodeMapped(Optional<com.courier.modules.company.domain.Branch> mapped) {
+        UUID pincodeId = UUID.randomUUID();
+        when(pincodes.location("411016")).thenReturn(Optional.of(new PincodeLocation(pincodeId, null, null, DISTRICT, true, true, false)));
+        when(branchMappings.findBranchForPincode(pincodeId)).thenReturn(mapped);
+        return pincodeId;
+    }
+
+    private void homeBranch(com.courier.modules.company.domain.Branch home) {
+        var c = new com.courier.modules.customer.domain.Customer();
+        c.setHomeBranchId(home == null ? null : home.getId());
+        when(customers.findActiveBusinessCustomer(any(), any())).thenReturn(Optional.of(c));
+        if (home != null) {
+            when(branchMappings.findBranchInCompany(home.getId())).thenReturn(Optional.of(home));
+        }
+    }
+
+    private PickupRequest pickup(String no) {
+        PickupRequest p = PickupRequest.builder().pickupNo(no).build();
+        p.setId(UUID.randomUUID());
+        when(pickups.createFromCustomerPortal(any())).thenReturn(p);
+        return p;
+    }
+
+    @Test
+    @DisplayName("no branch at the pickup pincode: the shipment is issued at the customer's home branch")
+    void homeBranchWhenPickupPincodeUnmapped() {
+        pickupPincodeMapped(Optional.empty());
+        var home = branch("BAR", "Baramati");
+        homeBranch(home);
+        PickupRequest p = pickup("PU-4");
+        var shipment = com.courier.modules.shipment.domain.Shipment.builder().shipmentNumber("OCCPL00130001").trackingNumber("261").build();
+        shipment.setId(UUID.randomUUID());
+        when(shipmentService.createFromPortalBooking(any())).thenReturn(shipment);
+
+        var outcome = adapter.book(booking());
+
+        assertThat(outcome.awbNumber()).isEqualTo("OCCPL00130001");
+        assertThat(outcome.message()).contains("Baramati");
+        var cmd = org.mockito.ArgumentCaptor.forClass(com.courier.modules.shipment.application.command.PortalShipmentCommand.class);
+        org.mockito.Mockito.verify(shipmentService).createFromPortalBooking(cmd.capture());
+        assertThat(cmd.getValue().bookingBranchId()).isEqualTo(home.getId());
+        org.mockito.Mockito.verify(pickups).attachPortalShipment(p.getId(), shipment.getId(), "OCCPL00130001", home.getId());
+    }
+
+    @Test
+    @DisplayName("a mapped branch not taking bookings also falls back to the home branch")
+    void homeBranchWhenMappedBranchClosed() {
+        var closed = branch("PDP", "Partner");
+        closed.setAllowBooking(false);
+        pickupPincodeMapped(Optional.of(closed));
+        var home = branch("BAR", "Baramati");
+        homeBranch(home);
+        pickup("PU-5");
+        var shipment = com.courier.modules.shipment.domain.Shipment.builder().shipmentNumber("BAR-000009").trackingNumber("262").build();
+        shipment.setId(UUID.randomUUID());
+        when(shipmentService.createFromPortalBooking(any())).thenReturn(shipment);
+
+        assertThat(adapter.book(booking()).awbNumber()).isEqualTo("BAR-000009");
+    }
+
+    @Test
+    @DisplayName("neither branch: a pickup request whose message says why there is no shipment number")
+    void noBranchSaysWhy() {
+        pickupPincodeMapped(Optional.empty());
+        homeBranch(null);
+        pickup("PU-6");
+
+        var outcome = adapter.book(booking());
+
+        assertThat(outcome.result()).isEqualTo(com.courier.modules.customerportal.rates.domain.BookingOutcome.Result.BOOKED);
+        assertThat(outcome.awbNumber()).isNull();
+        assertThat(outcome.message()).contains("PU-6").contains("no shipment number yet")
+                .contains("pickup pincode 411016 is not mapped to a branch").contains("no home branch is set");
+    }
+
+    @Test
+    @DisplayName("a refused shipment keeps the pickup and tells the customer the refusal")
+    void refusalReasonInMessage() {
+        pickupPincodeMapped(Optional.of(branch("PUN", "Pune HQ")));
+        homeBranch(null);
+        pickup("PU-7");
+        when(shipmentService.createFromPortalBooking(any()))
+                .thenThrow(new com.courier.shared.exception.BusinessRuleException("No CREDIT payment mode is set up for this company."));
+
+        var outcome = adapter.book(booking());
+
+        assertThat(outcome.awbNumber()).isNull();
+        assertThat(outcome.message()).contains("No CREDIT payment mode is set up");
+    }
+
+    @Test
+    @DisplayName("the preview check: no reason when a branch and the set-up are there; the reason otherwise")
+    void whyNoShipmentNumber() {
+        UUID company = UUID.randomUUID(), customer = UUID.randomUUID();
+        pickupPincodeMapped(Optional.of(branch("PUN", "Pune HQ")));
+        homeBranch(null);
+        when(shipmentService.portalBookingSetupProblem(any(), any())).thenReturn(Optional.empty());
+        assertThat(adapter.whyNoShipmentNumber(company, customer, "411016", "PREPAID", null)).isEmpty();
+
+        when(shipmentService.portalBookingSetupProblem("COD", null)).thenReturn(Optional.of("No COD payment mode is set up for this company."));
+        assertThat(adapter.whyNoShipmentNumber(company, customer, "411016", "COD", null)).contains("No COD payment mode is set up for this company.");
+
+        pickupPincodeMapped(Optional.empty());
+        assertThat(adapter.whyNoShipmentNumber(company, customer, "411016", "PREPAID", null)).get().asString()
+                .contains("not mapped to a branch");
+    }
+
+    @Test
+    @DisplayName("the preview check uses the payment kind booking uses: a credit customer's PREPAID / TBB row is CREDIT")
+    void whyNoShipmentNumberCredit() {
+        pickupPincodeMapped(Optional.of(branch("PUN", "Pune HQ")));
+        var c = new com.courier.modules.customer.domain.Customer();
+        c.setDefaultPaymentMode(com.courier.modules.customer.domain.CustomerPaymentMode.CREDIT);
+        when(customers.findActiveBusinessCustomer(any(), any())).thenReturn(Optional.of(c));
+        when(shipmentService.portalBookingSetupProblem(any(), any())).thenReturn(Optional.empty());
+
+        adapter.whyNoShipmentNumber(UUID.randomUUID(), UUID.randomUUID(), "411016", "TBB", null);
+        adapter.whyNoShipmentNumber(UUID.randomUUID(), UUID.randomUUID(), "411016", "TOPAY", null);
+
+        org.mockito.Mockito.verify(shipmentService).portalBookingSetupProblem("CREDIT", null);
+        org.mockito.Mockito.verify(shipmentService).portalBookingSetupProblem("TOPAY", null);
+    }
+
+    // ------------------------------------------------------------------ issuing an existing pickup's shipment (temporary backfill)
+
+    private PickupRequest openPickup(String no, String reserved, com.courier.modules.pickup.domain.PickupStatus status) {
+        PickupRequest p = PickupRequest.builder().pickupNo(no).shipmentNo(reserved).status(status).build();
+        p.setId(UUID.randomUUID());
+        when(pickups.findByNumberForCustomer(org.mockito.ArgumentMatchers.eq(no), any())).thenReturn(Optional.of(p));
+        return p;
+    }
+
+    @Test
+    @DisplayName("an open pickup gets its shipment with the number it reserved, at the home branch when the pincode has none")
+    void issueForPickupUsesReservedNumber() {
+        pickupPincodeMapped(Optional.empty());
+        var home = branch("BAR", "Baramati");
+        homeBranch(home);
+        PickupRequest p = openPickup("PU-8", "OCCPL00130007", com.courier.modules.pickup.domain.PickupStatus.REQUESTED);
+        var shipment = com.courier.modules.shipment.domain.Shipment.builder().shipmentNumber("OCCPL00130007").trackingNumber("263").build();
+        shipment.setId(UUID.randomUUID());
+        when(shipmentService.createFromPortalBooking(any())).thenReturn(shipment);
+
+        var outcome = adapter.issueForPickup(booking(), "PU-8");
+
+        assertThat(outcome.result()).isEqualTo(com.courier.modules.customerportal.rates.domain.BookingOutcome.Result.BOOKED);
+        assertThat(outcome.awbNumber()).isEqualTo("OCCPL00130007");
+        var cmd = org.mockito.ArgumentCaptor.forClass(com.courier.modules.shipment.application.command.PortalShipmentCommand.class);
+        org.mockito.Mockito.verify(shipmentService).createFromPortalBooking(cmd.capture());
+        assertThat(cmd.getValue().shipmentNumber()).isEqualTo("OCCPL00130007");
+        assertThat(cmd.getValue().bookingBranchId()).isEqualTo(home.getId());
+        org.mockito.Mockito.verify(pickups).attachPortalShipment(p.getId(), shipment.getId(), "OCCPL00130007", home.getId());
+        org.mockito.Mockito.verify(pickups, org.mockito.Mockito.never()).createFromCustomerPortal(any());
+    }
+
+    @Test
+    @DisplayName("a pickup that already has a shipment reports it; a closed one, a taken number or no branch is refused unchanged")
+    void issueForPickupRefusals() {
+        PickupRequest done = openPickup("PU-9", "PUN-000004", com.courier.modules.pickup.domain.PickupStatus.BOOKED);
+        done.setShipmentId(UUID.randomUUID());
+        var already = adapter.issueForPickup(booking(), "PU-9");
+        assertThat(already.awbNumber()).isEqualTo("PUN-000004");
+
+        openPickup("PU-10", null, com.courier.modules.pickup.domain.PickupStatus.CANCELLED);
+        assertThat(adapter.issueForPickup(booking(), "PU-10").message()).contains("cancelled");
+
+        openPickup("PU-11", "OCCPL00130002", com.courier.modules.pickup.domain.PickupStatus.REQUESTED);
+        when(shipmentService.isShipmentNumberInUse(any(), org.mockito.ArgumentMatchers.eq("OCCPL00130002"))).thenReturn(true);
+        assertThat(adapter.issueForPickup(booking(), "PU-11").message()).contains("already used");
+
+        pickupPincodeMapped(Optional.empty());
+        homeBranch(null);
+        openPickup("PU-12", null, com.courier.modules.pickup.domain.PickupStatus.ASSIGNED);
+        var none = adapter.issueForPickup(booking(), "PU-12");
+        assertThat(none.result()).isEqualTo(com.courier.modules.customerportal.rates.domain.BookingOutcome.Result.REJECTED);
+        assertThat(none.message()).contains("not mapped to a branch").contains("no home branch");
+
+        assertThat(adapter.issueForPickup(booking(), "PU-404").message()).contains("not found");
+        org.mockito.Mockito.verify(shipmentService, org.mockito.Mockito.never()).createFromPortalBooking(any());
+    }
+
     @Test
     @DisplayName("labels are never downloaded from OCCPL; the portal prints them")
     void noLabels() {

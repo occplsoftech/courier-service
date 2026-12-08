@@ -51,7 +51,7 @@ public interface DeliveryAssignmentRepository extends JpaRepository<DeliveryAssi
                                                                 @Param("from") Instant from,
                                                                 @Param("to") Instant to);
 
-    /** {@link #findByCompanyAndAssignedAtBetween} for one delivery person: what their own phone asks for (V234 index). */
+    /** {@link #findByCompanyAndAssignedAtBetween} for one delivery person: what their own phone asks for (V237 index). */
     @Query("select d from DeliveryAssignment d where d.companyId = :companyId and d.deliveryUserId = :userId "
             + "and d.assignedAt >= :from and d.assignedAt < :to order by d.assignedAt desc")
     List<DeliveryAssignment> findByDeliveryUserAndAssignedAtBetween(@Param("companyId") UUID companyId,
@@ -59,7 +59,7 @@ public interface DeliveryAssignmentRepository extends JpaRepository<DeliveryAssi
                                                                      @Param("from") Instant from,
                                                                      @Param("to") Instant to);
 
-    /** {@link #findByCompanyAndAssignedAtBetween} for one delivery branch (V234 index). */
+    /** {@link #findByCompanyAndAssignedAtBetween} for one delivery branch (V237 index). */
     @Query("select d from DeliveryAssignment d where d.companyId = :companyId and d.deliveryBranchId = :branchId "
             + "and d.assignedAt >= :from and d.assignedAt < :to order by d.assignedAt desc")
     List<DeliveryAssignment> findByBranchAndAssignedAtBetween(@Param("companyId") UUID companyId,

@@ -18,11 +18,8 @@ import java.util.UUID;
  *
  * <p>Single-row loads go through {@link #findByIdWithinCompany} — a primary-key load
  * bypasses the Hibernate filter, the same reasoning every other module's repository
- * documents. Neither {@code shipmentNumber} nor {@code trackingNumber} needs an
- * existence check before insert any more — both are counters
- * ({@code BranchShipmentSequenceRepository} / {@code CompanyShipmentSequenceRepository})
- * that can't collide, unlike {@code finance.domain.WalletRepository}'s own generated,
- * dated-random numbers.
+ * documents. An auto-generated {@code shipmentNumber} comes from {@link MonthlyShipmentNumberRepository},
+ * {@code trackingNumber} from {@link CompanyShipmentSequenceRepository}.
  */
 public interface ShipmentRepository extends JpaRepository<Shipment, UUID>,
         JpaSpecificationExecutor<Shipment> {
@@ -32,6 +29,16 @@ public interface ShipmentRepository extends JpaRepository<Shipment, UUID>,
     @org.springframework.data.jpa.repository.Modifying
     @Query(value = "UPDATE shipments SET shipment_number = :newNumber WHERE id = :id", nativeQuery = true)
     void renameShipmentNumber(@Param("id") byte[] id, @Param("newNumber") String newNumber);
+
+    /** An admin's correction of a BOOKED shipment's number or booking branch; both columns are {@code updatable = false}. */
+    @org.springframework.data.jpa.repository.Modifying
+    @Query(value = "UPDATE shipments SET shipment_number = :number, booking_branch_id = :branchId WHERE id = :id", nativeQuery = true)
+    void correctNumberAndBranch(@Param("id") byte[] id, @Param("number") String number, @Param("branchId") byte[] branchId);
+
+    /** The pickup request a shipment was booked from shows its number too. */
+    @org.springframework.data.jpa.repository.Modifying
+    @Query(value = "UPDATE pickup_requests SET shipment_no = :number WHERE shipment_id = :id", nativeQuery = true)
+    void renameOnPickupRequests(@Param("id") byte[] id, @Param("number") String number);
 
 
     /**

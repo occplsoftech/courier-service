@@ -57,7 +57,9 @@ import java.util.Optional;
 @Slf4j
 @Component
 @RequiredArgsConstructor
-public class OccplNetworkAdapter implements CourierProviderAdapter {
+public class OccplNetworkAdapter implements CourierProviderAdapter,
+        com.courier.modules.customerportal.rates.application.ShipmentNumberCheck,
+        com.courier.modules.customerportal.rates.application.PortalShipmentIssuer {
 
     public static final String CODE = "OCCPL_NETWORK";
     /** Service code of the option priced from the customer's own rate card (the bulk upload prefers it). */
@@ -235,30 +237,119 @@ public class OccplNetworkAdapter implements CourierProviderAdapter {
             // On the pickup from the start, so the branch sees the number and books the parcel with it if it is not issued now.
             pickups.reserveShipmentNo(p.getId(), b.shipmentNumber());
         }
-        // The shipment (AWB and shipment number) is issued now, at the branch the pickup pincode is mapped to, so the branch only
-        // collects the parcel. If there is no such branch, or issuing fails, the pickup stands alone and the branch books it later.
-        try {
-            com.courier.modules.company.domain.Branch branch = pickupAt == null ? null
-                    : branchMappings.findBranchForPincode(pickupAt.pincodeId())
-                    .filter(x -> x.isActive() && x.isAllowBooking()
-                            && x.getBranchType() != com.courier.modules.company.domain.BranchType.PICKUP_DELIVERY_PARTNER)
-                    .orElse(null);
-            if (branch != null) {
+        // The shipment (AWB and shipment number) is issued now, at the branch the pickup pincode is mapped to — or, when that pincode
+        // has no branch taking bookings, at the customer's home branch — so the branch only collects the parcel. If there is no
+        // such branch, or issuing fails, the pickup stands alone and the branch books it later; the reason goes back to the customer.
+        String why;
+        Issuing issuing = issuingBranch(b.customerId(), b.companyId(), b.pickup().pincode(), pickupAt);
+        if (issuing.branch() != null) {
+            try {
+                com.courier.modules.company.domain.Branch branch = issuing.branch();
                 com.courier.modules.shipment.domain.Shipment s = shipmentService.createFromPortalBooking(portalShipment(b, branch));
                 pickups.attachPortalShipment(p.getId(), s.getId(), s.getShipmentNumber(), branch.getId());
                 return BookingOutcome.booked(p.getPickupNo(), s.getShipmentNumber(), null,   // the number customers see
                         "Shipment " + s.getShipmentNumber() + " booked. "
                                 + branch.getBranchName() + " will arrange the pickup (" + p.getPickupNo() + ").");
+            } catch (RuntimeException e) {
+                log.warn("Shipment not issued for pickup {} at branch {}; the branch will book it: {}", p.getPickupNo(),
+                        issuing.branch().getBranchCode(), e.getMessage(), e);
+                why = e instanceof ApiException && e.getMessage() != null ? e.getMessage() : "the shipment could not be created";
             }
-        } catch (RuntimeException e) {
-            log.warn("Shipment not issued for pickup {}; the branch will book it: {}", p.getPickupNo(), e.getMessage());
+        } else {
+            log.warn("Shipment not issued for pickup {}: {}", p.getPickupNo(), issuing.problem());
+            why = issuing.problem();
         }
         return BookingOutcome.booked(p.getPickupNo(), null, null, b.shipmentNumber() != null
-                ? "Pickup " + p.getPickupNo() + " requested. The branch books it as shipment " + b.shipmentNumber() + " when it is collected."
-                : "Pickup " + p.getPickupNo() + " requested. The tracking number is issued when the parcel is collected and booked.");
+                ? "Pickup " + p.getPickupNo() + " requested; no shipment number yet (" + why + "). The branch books it as shipment "
+                        + b.shipmentNumber() + " when it is collected."
+                : "Pickup " + p.getPickupNo() + " requested; no shipment number yet (" + why + "). The branch issues it when the "
+                        + "parcel is collected and booked.");
     }
 
-    /** The next number of the customer's own series; null (the branch's number) when the customer has no usable code. */
+    @Override
+    public BookingOutcome issueForPickup(BookingRequest request, String pickupNo) {
+        PickupRequest p = pickupNo == null ? null : pickups.findByNumberForCustomer(pickupNo, request.customerId()).orElse(null);
+        if (p == null) {
+            return BookingOutcome.rejected("PICKUP_NOT_FOUND", "Pickup " + pickupNo + " was not found for this customer.");
+        }
+        if (p.getShipmentId() != null) {
+            return BookingOutcome.booked(p.getPickupNo(), p.getShipmentNo(), null, "Already has shipment " + p.getShipmentNo() + ".");
+        }
+        if (p.getStatus() == PickupStatus.CANCELLED || p.getStatus() == PickupStatus.FAILED || p.getStatus() == PickupStatus.BOOKED) {
+            return BookingOutcome.rejected("PICKUP_CLOSED", "Pickup " + p.getPickupNo() + " is " + p.getStatus().name().toLowerCase()
+                    + "; nothing to issue.");
+        }
+        // The number reserved on the pickup at booking (the sheet's own or the customer's series), else the branch numbers it.
+        String number = p.getShipmentNo() != null && !p.getShipmentNo().isBlank() ? p.getShipmentNo().trim() : request.shipmentNumber();
+        BookingRequest b = number == null ? request : request.withShipmentNumber(number);
+        if (number != null && shipmentService.isShipmentNumberInUse(b.companyId(), number)) {
+            return BookingOutcome.rejected("SHIPMENT_NUMBER_TAKEN", "Shipment number " + number + " is already used by another shipment.");
+        }
+        PincodeLocation pickupAt = pincodes.location(b.pickup().pincode()).orElse(null);
+        Issuing issuing = issuingBranch(b.customerId(), b.companyId(), b.pickup().pincode(), pickupAt);
+        if (issuing.branch() == null) {
+            return BookingOutcome.rejected("NO_BRANCH", "No shipment number: " + issuing.problem() + ".");
+        }
+        try {
+            com.courier.modules.shipment.domain.Shipment s = shipmentService.createFromPortalBooking(portalShipment(b, issuing.branch()));
+            pickups.attachPortalShipment(p.getId(), s.getId(), s.getShipmentNumber(), issuing.branch().getId());
+            return BookingOutcome.booked(p.getPickupNo(), s.getShipmentNumber(), null,
+                    "Shipment " + s.getShipmentNumber() + " issued at " + issuing.branch().getBranchName() + ".");
+        } catch (ApiException e) {
+            return BookingOutcome.rejected("SHIPMENT_REFUSED", e.getMessage());
+        }
+    }
+
+    /** The branch a portal shipment is issued at, or why there is none. */
+    record Issuing(com.courier.modules.company.domain.Branch branch, String problem) {
+    }
+
+    /**
+     * The branch the pickup pincode is mapped to when it takes bookings, else the customer's home branch when that one does
+     * (active, bookings allowed, not a pickup-and-delivery partner). Both missing: no branch, with the reason in words.
+     */
+    Issuing issuingBranch(UUID customerId, UUID companyId, String pickupPincode, PincodeLocation pickupAt) {
+        Optional<com.courier.modules.company.domain.Branch> mapped = pickupAt == null ? Optional.empty()
+                : branchMappings.findBranchForPincode(pickupAt.pincodeId());
+        if (mapped.filter(OccplNetworkAdapter::takesBookings).isPresent()) {
+            return new Issuing(mapped.get(), null);
+        }
+        Optional<com.courier.modules.company.domain.Branch> home = customers.findActiveBusinessCustomer(companyId, customerId)
+                .map(com.courier.modules.customer.domain.Customer::getHomeBranchId)
+                .flatMap(branchMappings::findBranchInCompany);
+        if (home.filter(OccplNetworkAdapter::takesBookings).isPresent()) {
+            return new Issuing(home.get(), null);
+        }
+        String atPickup = pickupAt == null ? "pickup pincode " + pickupPincode + " is not in the pincode master"
+                : mapped.map(x -> "branch " + x.getBranchName() + " (pickup pincode " + pickupPincode + ") is not taking bookings")
+                .orElse("pickup pincode " + pickupPincode + " is not mapped to a branch");
+        String atHome = home.map(x -> "home branch " + x.getBranchName() + " is not taking bookings")
+                .orElse("no home branch is set for this customer");
+        return new Issuing(null, atPickup + ", and " + atHome);
+    }
+
+    private static boolean takesBookings(com.courier.modules.company.domain.Branch x) {
+        return x.isActive() && x.isAllowBooking()
+                && x.getBranchType() != com.courier.modules.company.domain.BranchType.PICKUP_DELIVERY_PARTNER;
+    }
+
+    @Override
+    public Optional<String> whyNoShipmentNumber(UUID companyId, UUID customerId, String pickupPincode, String paymentMode,
+                                                String serviceCode) {
+        PincodeLocation pickupAt = pickupPincode == null ? null : pincodes.location(pickupPincode).orElse(null);
+        Issuing issuing = issuingBranch(customerId, companyId, pickupPincode, pickupAt);
+        if (issuing.branch() == null) {
+            return Optional.of(issuing.problem());
+        }
+        String mode = paymentMode == null ? "PREPAID" : paymentMode.toUpperCase(java.util.Locale.ROOT);
+        boolean credit = customers.findActiveBusinessCustomer(companyId, customerId)
+                .map(c -> c.getDefaultPaymentMode() == com.courier.modules.customer.domain.CustomerPaymentMode.CREDIT).orElse(false);
+        // The same payment kind portalShipment() books with.
+        String kind = "TOPAY".equals(mode) ? "TOPAY" : "COD".equals(mode) ? "COD" : credit ? "CREDIT" : "PAID";
+        return shipmentService.portalBookingSetupProblem(kind, serviceCode);
+    }
+
+    /** The next number of the customer's own series; null (the monthly number) when the customer has no usable code. */
     private String customerSeriesNumber(BookingRequest b) {
         String code = customers.findActiveBusinessCustomer(b.companyId(), b.customerId())
                 .map(com.courier.modules.customer.domain.Customer::getCustomerCode).orElse(null);

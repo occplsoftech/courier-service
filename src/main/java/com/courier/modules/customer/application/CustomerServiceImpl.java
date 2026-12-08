@@ -67,7 +67,9 @@ public class CustomerServiceImpl implements CustomerService {
 
         String code = Customer.normaliseCode(command.customerCode());
         if (code == null) {
-            code = nextCustomerCode(companyId);
+            code = command.customerType() == CustomerType.BUSINESS
+                    ? CustomerCodeGenerator.business(repository.lockAndFindLastSeriesNumber(companyId) + 1)
+                    : nextCustomerCode(companyId);
         } else {
             requireCodeAvailable(companyId, code, null);
         }
@@ -147,7 +149,7 @@ public class CustomerServiceImpl implements CustomerService {
                 null, null, null, null, null, null, null, null);
     }
 
-    /** Retries on collision, same shape as {@code WalletServiceImpl.nextWalletNumber()}. */
+    /** An individual's random code. Retries on collision, same shape as {@code WalletServiceImpl.nextWalletNumber()}. */
     private String nextCustomerCode(UUID companyId) {
         for (int attempt = 0; attempt < CODE_ATTEMPTS; attempt++) {
             String candidate = CustomerCodeGenerator.generate();

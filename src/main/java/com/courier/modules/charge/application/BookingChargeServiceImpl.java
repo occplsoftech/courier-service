@@ -382,6 +382,13 @@ public class BookingChargeServiceImpl implements BookingChargeService {
     @Transactional(readOnly = true)
     public Resolved resolve(UUID customerId, UUID serviceTypeId, List<Picked> picked, BigDecimal freight,
                             BigDecimal chargeableKg, int pieces, BigDecimal codAmount) {
+        return resolveOnEdit(customerId, serviceTypeId, picked, freight, chargeableKg, pieces, codAmount, List.of());
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Resolved resolveOnEdit(UUID customerId, UUID serviceTypeId, List<Picked> picked, BigDecimal freight,
+                                  BigDecimal chargeableKg, int pieces, BigDecimal codAmount, List<Line> booked) {
         UUID companyId = requireCompany();
         Map<BookingChargeCode, Rate> effective = effectiveRates(companyId, customerId, serviceTypeId, new HashSet<>());
         Settings s = effectiveSettings(customerId, serviceTypeId);
@@ -403,7 +410,7 @@ public class BookingChargeServiceImpl implements BookingChargeService {
                 throw new BusinessRuleException("%s is added twice.".formatted(p.code().label()));
             }
             Rate r = effective.get(p.code());
-            if (!r.active()) {
+            if (!r.active() && booked.stream().noneMatch(l -> l.code() == p.code())) {
                 throw new BusinessRuleException("%s is not active in the Charges Master.".formatted(p.code().label()));
             }
             BigDecimal calculated = amount(r, s, freight, chargeableKg, pieces, codAmount);
@@ -486,6 +493,23 @@ public class BookingChargeServiceImpl implements BookingChargeService {
             return;
         }
         picked.forEach(l -> lines.save(ShipmentBookingCharge.of(shipmentId, l.code(), l.amount())));
+    }
+
+    @Override
+    @Transactional
+    public void replace(UUID shipmentId, List<Line> wanted) {
+        Map<BookingChargeCode, Line> left = new LinkedHashMap<>();
+        wanted.forEach(l -> left.put(l.code(), l));
+        for (ShipmentBookingCharge row : lines.findForShipment(requireCompany(), shipmentId)) {
+            Line same = left.get(row.getCode());
+            if (same != null && same.amount().compareTo(row.getAmount()) == 0) {
+                left.remove(row.getCode());
+            } else {
+                lines.delete(row);
+            }
+        }
+        lines.flush();   // before the new rows go in
+        record(shipmentId, List.copyOf(left.values()));
     }
 
     @Override

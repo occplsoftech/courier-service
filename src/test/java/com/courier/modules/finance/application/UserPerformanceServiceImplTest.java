@@ -161,6 +161,67 @@ class UserPerformanceServiceImplTest {
     }
 
     @Test
+    @DisplayName("cash handed to a colleague (approved) leaves the giver's outstanding and joins the receiver's")
+    void handedToColleague() {
+        CashHandover toSuresh = approved(RAVI, D28, "300");
+        CashHandover moved = CashHandover.builder().branchId(toSuresh.getBranchId()).userId(RAVI).toUserId(SURESH)
+                .amount(new BigDecimal("300")).mode(toSuresh.getMode()).handoverDate(D28).submittedAt(toSuresh.getSubmittedAt()).build();
+        moved.setCompanyId(COMPANY);
+        moved.approve(SURESH, ist(D28, 20), null);
+        when(handovers.findForBranchBetween(COMPANY, BRANCH, LocalDate.of(2026, 11, 20), D28)).thenReturn(List.of(
+                approved(RAVI, D26, "600"), approved(RAVI, D28, "500"), moved));
+        signedInAs(MANAGER, Roles.BRANCH_MANAGER);
+        Report r = service.report(null, D27, D28, null);
+
+        assertThat(row(r, RAVI).closingOutstanding()).as("400 before, less 300 handed to Suresh").isEqualByComparingTo("100");
+        assertThat(row(r, SURESH).closingOutstanding()).as("1150 collected, plus 300 from Ravi").isEqualByComparingTo("1450");
+        assertThat(r.total().closingOutstanding()).as("cash only moved between them").isEqualByComparingTo("1550");
+    }
+
+    @Test
+    @DisplayName("cash handed over for a shipment whose payment was pending (V236): collected and handed over, net zero for the giver")
+    void handedForShipment() {
+        CashHandover forShipment = CashHandover.builder().branchId(BRANCH).userId(RAVI).toUserId(SURESH)
+                .amount(new BigDecimal("250")).mode(com.courier.modules.finance.domain.CashHandoverMode.CASH)
+                .shipmentNumber("TEST_BR-000033").handoverDate(D28).submittedAt(Instant.now(CLOCK)).build();
+        forShipment.setCompanyId(COMPANY);
+        forShipment.approve(SURESH, ist(D28, 20), null);
+        when(handovers.findForBranchBetween(COMPANY, BRANCH, LocalDate.of(2026, 11, 20), D28)).thenReturn(List.of(
+                approved(RAVI, D26, "600"), approved(RAVI, D28, "500"), forShipment));
+        signedInAs(MANAGER, Roles.BRANCH_MANAGER);
+        Report r = service.report(null, D27, D28, null);
+
+        assertThat(row(r, RAVI).closingOutstanding()).as("unchanged: the shipment's cash came and went").isEqualByComparingTo("400");
+        assertThat(row(r, SURESH).closingOutstanding()).as("1150 collected, plus the 250 now with him").isEqualByComparingTo("1400");
+    }
+
+    @Test
+    @DisplayName("QR/UPI booking paid to an admin (V235): outstanding on the booking user until the admin approves; never the admin's")
+    void upiBookingOutstanding() {
+        java.util.function.Function<Boolean, CashHandover> upi = (ok) -> {
+            CashHandover h = CashHandover.builder().branchId(BRANCH).userId(RAVI).toUserId(MANAGER)
+                    .kind(com.courier.modules.finance.domain.CashHandoverKind.UPI_BOOKING)
+                    .mode(com.courier.modules.finance.domain.CashHandoverMode.UPI).amount(new BigDecimal("90"))
+                    .handoverDate(D28).submittedAt(Instant.now(CLOCK)).build();
+            h.setCompanyId(COMPANY);
+            if (ok) h.approve(MANAGER, ist(D28, 20), null);
+            return h;
+        };
+        signedInAs(MANAGER, Roles.BRANCH_MANAGER);
+        when(handovers.findForBranchBetween(COMPANY, BRANCH, LocalDate.of(2026, 11, 20), D28)).thenReturn(List.of(
+                approved(RAVI, D26, "600"), approved(RAVI, D28, "500"), upi.apply(false)));
+        Report pending = service.report(null, D27, D28, null);
+        assertThat(row(pending, RAVI).closingOutstanding()).as("400 before, plus 90 by QR/UPI not yet approved").isEqualByComparingTo("490");
+
+        when(handovers.findForBranchBetween(COMPANY, BRANCH, LocalDate.of(2026, 11, 20), D28)).thenReturn(List.of(
+                approved(RAVI, D26, "600"), approved(RAVI, D28, "500"), upi.apply(true)));
+        Report done = service.report(null, D27, D28, null);
+        assertThat(row(done, RAVI).closingOutstanding()).as("approved: settled").isEqualByComparingTo("400");
+        assertThat(done.rows().stream().filter(r -> MANAGER.equals(r.userId())).findFirst()
+                .map(Row::closingOutstanding).orElse(BigDecimal.ZERO)).as("the admin does not owe it").isEqualByComparingTo("0");
+    }
+
+    @Test
     @DisplayName("a manager gets a row per user with bookings, cash, deliveries, wallet debits and outstanding cash")
     void managerView() {
         signedInAs(MANAGER, Roles.BRANCH_MANAGER);

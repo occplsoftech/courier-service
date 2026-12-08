@@ -16,7 +16,7 @@ import org.hibernate.type.SqlTypes;
 
 import java.util.UUID;
 
-/** The request key of one booking (V235), unique per (company, user, key), and the shipment it made. */
+/** The request key of one booking (V238), unique per (company, user, key), and the shipment it made. */
 @Entity
 @Getter
 @Setter

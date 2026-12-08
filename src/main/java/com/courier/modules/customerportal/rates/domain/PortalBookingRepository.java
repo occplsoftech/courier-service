@@ -114,4 +114,12 @@ public interface PortalBookingRepository extends JpaRepository<PortalBooking, UU
     @Query("update PortalBooking b set b.nextTrackingSyncAt = :when where b.id = :id and b.companyId = :companyId "
             + "and b.status = com.courier.modules.customerportal.rates.domain.PortalBooking.Status.BOOKED")
     int syncSoon(@Param("id") UUID id, @Param("companyId") UUID companyId, @Param("when") java.time.Instant when);
+
+    /** A customer's booked OCCPL Network bookings that never got a shipment number (pickup requests the branch has to number),
+     *  oldest first. */
+    @Query("select b from PortalBooking b where b.companyId = :companyId and b.customerId = :customerId "
+            + "and b.providerCode = 'OCCPL_NETWORK' "
+            + "and b.status = com.courier.modules.customerportal.rates.domain.PortalBooking.Status.BOOKED "
+            + "and (b.awbNumber is null or b.awbNumber = '') order by b.submittedAt")
+    List<PortalBooking> findBookedWithoutShipmentNumber(@Param("companyId") UUID companyId, @Param("customerId") UUID customerId);
 }

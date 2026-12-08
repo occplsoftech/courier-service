@@ -37,7 +37,7 @@ import java.util.UUID;
 public record CreateShipmentRequest(
         @NotNull UUID bookingBranchId,
         @Schema(description = "Optional — enter a specific shipment number instead of "
-                + "the auto-generated \"<BRANCH_CODE>-<serial>\" one. Must be unique "
+                + "the auto-generated \"<YYMM><serial>\" one (26120001). Must be unique "
                 + "within the company; booking is refused with a 422 if it's already in use.")
         @Size(max = 30) String manualShipmentNumber,
         @NotBlank @Size(max = 10) String pickupPincode,
@@ -148,6 +148,9 @@ public record CreateShipmentRequest(
         com.courier.modules.shipment.domain.ShipmentPayment.Method paymentMethod,
         @Schema(description = "UPI_QR: the UPI reference (UTR) the customer's app shows. Optional.")
         @Size(max = 100) String paymentReference,
+        @Schema(description = "UPI_QR on a cash booking (V235): the company admin whose QR/UPI the customer paid into. "
+                + "The branch wallet is then not debited; the booking user owes it until that admin approves.")
+        java.util.UUID paymentReceivedBy,
         @Schema(description = "The final amount (GST included) the operator typed in place of the system's. Optional. "
                 + "Allowed between the company's Net Amount limits (Settings → Finance: max % lower / higher) and "
                 + "needs finalAmountReason. Freight is worked back from it at the company GST %; GST is the rest.")
@@ -162,7 +165,10 @@ public record CreateShipmentRequest(
         @Size(max = 50) String ucode,
         @Schema(description = "Reverse booking (return pickup): the business customer (businessCustomerId, required) is the "
                 + "receiver and is billed; the sender is whoever the parcel is collected from. Omit or false for a forward booking.")
-        Boolean returnPickup
+        Boolean returnPickup,
+        @Schema(description = "The booking screen this came from: SHIPMENT_BOOKING, BUSINESS_BOOKING, MSRTC, QUICK, CASH or "
+                + "CREDIT. Edit opens the same screen. Any other value is ignored.")
+        com.courier.modules.shipment.domain.BookedVia bookedVia
 ) {
     /** One ticked Charges Master charge. */
     public record AdditionalCharge(

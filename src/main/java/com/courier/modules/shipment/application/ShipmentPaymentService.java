@@ -57,6 +57,7 @@ public class ShipmentPaymentService {
     private final CompanyPaymentGatewayResolver gatewayResolver;
     private final WalletService walletService;
     private final AuditService auditService;
+    private final com.courier.modules.finance.application.CashHandoverService cashHandovers;
 
     /** Refuses a Razorpay booking before anything is created when the company has no Razorpay keys. */
     public void requireRazorpayReady(UUID companyId) {
@@ -70,6 +71,36 @@ public class ShipmentPaymentService {
     @Transactional(propagation = Propagation.MANDATORY)
     public ShipmentPayment recordAtBooking(Shipment shipment, ShipmentPayment.Method method, String reference,
                                            BigDecimal amount) {
+        return recordAtBooking(shipment, method, reference, amount, null);
+    }
+
+    /** Before anything is booked: a QR/UPI payment must name an active company admin (V235). */
+    public void requireUpiReceiver(UUID adminUserId) {
+        cashHandovers.requireUpiReceiver(adminUserId);
+    }
+
+    /**
+     * As above; {@code receivedBy} (UPI_QR only, V235): the company admin whose QR/UPI the customer paid into. A
+     * handover entry from the booking user to that admin is raised in the same transaction; the wallet is left alone.
+     * The payment stays PENDING until that admin approves the entry (V236).
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public ShipmentPayment recordAtBooking(Shipment shipment, ShipmentPayment.Method method, String reference,
+                                           BigDecimal amount, UUID receivedBy) {
+        ShipmentPayment saved = record(shipment, method, reference, amount,
+                method == ShipmentPayment.Method.UPI_QR ? receivedBy : null);
+        if (saved.getReceivedByUserId() != null) {
+            UUID bookedBy = com.courier.shared.security.SecurityUtils.getCurrentUserId()
+                    .orElseThrow(() -> new BusinessRuleException("A QR/UPI booking needs the user who booked it."));
+            cashHandovers.recordUpiBooking(new com.courier.modules.finance.application.CashHandoverService.UpiBookingCommand(
+                    shipment.getBookingBranchId(), bookedBy, saved.getReceivedByUserId(), saved.getAmount(),
+                    shipment.getShipmentNumber()));
+        }
+        return saved;
+    }
+
+    private ShipmentPayment record(Shipment shipment, ShipmentPayment.Method method, String reference,
+                                   BigDecimal amount, UUID receivedBy) {
         ShipmentPayment p = new ShipmentPayment();
         p.setShipmentId(shipment.getId());
         p.setShipmentNumber(shipment.getShipmentNumber());
@@ -78,20 +109,104 @@ public class ShipmentPaymentService {
         p.setAmount(amount.setScale(2, RoundingMode.HALF_UP));
         if (method == ShipmentPayment.Method.RAZORPAY) {
             p.setStatus(ShipmentPayment.Status.PENDING);
+        } else if (receivedBy != null) {
+            // QR/UPI into a company admin's account (V235): pending until that admin approves the handover (V236).
+            p.setStatus(ShipmentPayment.Status.PENDING);
+            String ref = reference == null ? null : reference.trim();
+            p.setReference(ref == null || ref.isEmpty() ? null : ref.length() > 100 ? ref.substring(0, 100) : ref);
         } else {
             p.setStatus(ShipmentPayment.Status.PAID);
             p.setPaidAmount(p.getAmount());
             p.setPaidAt(Instant.now());
-            String ref = reference == null ? null : reference.trim();
-            p.setReference(ref == null || ref.isEmpty() ? null : ref.length() > 100 ? ref.substring(0, 100) : ref);
+            p.setReference(cutReference(reference));
         }
+        p.setReceivedByUserId(receivedBy);
         return repository.save(p);
+    }
+
+    /** The booking never debited the branch wallet: paid by Razorpay, or by QR/UPI into a company admin's account (V235). */
+    @Transactional(readOnly = true)
+    public boolean walletUntouched(UUID shipmentId, UUID companyId) {
+        return repository.findByShipmentWithinCompany(shipmentId, companyId)
+                .map(p -> p.getMethod() == ShipmentPayment.Method.RAZORPAY || p.getReceivedByUserId() != null).orElse(false);
     }
 
     @Transactional(readOnly = true)
     public boolean paidByRazorpay(UUID shipmentId, UUID companyId) {
         return repository.findByShipmentWithinCompany(shipmentId, companyId)
                 .map(p -> p.getMethod() == ShipmentPayment.Method.RAZORPAY).orElse(false);
+    }
+
+    /** The payment as recorded, without asking Razorpay. */
+    @Transactional(readOnly = true)
+    public Optional<ShipmentPayment> find(UUID shipmentId, UUID companyId) {
+        return repository.findByShipmentWithinCompany(shipmentId, companyId);
+    }
+
+    /** The payment before an edit changes anything: a pending Razorpay one is checked first, so money that came in is seen. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Optional<ShipmentPayment> findForEdit(UUID shipmentId, UUID companyId) {
+        Optional<ShipmentPayment> found = repository.findByShipmentWithinCompany(shipmentId, companyId);
+        found.ifPresent(p -> refresh(p, companyId));
+        return found;
+    }
+
+    /**
+     * Brings the payment record in line with an edited shipment. {@code method} null: no longer paid at the counter, the
+     * record goes. Money Razorpay already received stays as received; only the shipment's number and branch follow.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void applyEdit(Shipment shipment, ShipmentPayment p, ShipmentPayment.Method method, String reference, BigDecimal amount) {
+        if (p.getMethod() == ShipmentPayment.Method.RAZORPAY && p.isPaid()) {
+            p.setShipmentNumber(shipment.getShipmentNumber());
+            p.setBookingBranchId(shipment.getBookingBranchId());
+            repository.save(p);
+            return;
+        }
+        BigDecimal due = amount.setScale(2, RoundingMode.HALF_UP);
+        boolean sameDue = p.getMethod() == method && p.getAmount() != null && p.getAmount().compareTo(due) == 0;
+        if (p.getMethod() == ShipmentPayment.Method.RAZORPAY && !sameDue) {
+            // The QR or order was opened for the old amount.
+            if (p.getGatewayQrId() != null) {
+                gatewayResolver.resolve(p.getCompanyId()).closeQr(p.getGatewayQrId());
+            }
+            p.setGatewayQrId(null);
+            p.setQrImageUrl(null);
+            p.setQrCloseBy(null);
+            p.setGatewayOrderId(null);
+        }
+        if (method == null) {
+            repository.delete(p);
+            return;
+        }
+        p.setShipmentNumber(shipment.getShipmentNumber());
+        p.setBookingBranchId(shipment.getBookingBranchId());
+        p.setAmount(due);
+        if (method == ShipmentPayment.Method.RAZORPAY) {
+            if (p.getMethod() != method) {
+                p.setPaidAt(null);
+            }
+            p.setStatus(ShipmentPayment.Status.PENDING);
+            p.setPaidAmount(null);
+            p.setReference(null);
+        } else if (method == ShipmentPayment.Method.UPI_QR && p.getReceivedByUserId() != null && !p.isPaid()) {
+            // QR/UPI into a company admin (V235): still pending until that admin approves its handover entry (V236).
+            p.setReference(cutReference(reference));
+        } else {
+            if (p.getPaidAt() == null) {
+                p.setPaidAt(Instant.now());
+            }
+            p.setStatus(ShipmentPayment.Status.PAID);
+            p.setPaidAmount(due);
+            p.setReference(cutReference(reference));
+        }
+        p.setMethod(method);
+        repository.save(p);
+    }
+
+    private static String cutReference(String reference) {
+        String ref = reference == null ? null : reference.trim();
+        return ref == null || ref.isEmpty() ? null : ref.length() > 100 ? ref.substring(0, 100) : ref;
     }
 
     /** The shipment's payment, refreshed from Razorpay while pending. Empty for a booking with no record. */

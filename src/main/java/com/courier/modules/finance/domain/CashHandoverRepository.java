@@ -11,6 +11,11 @@ import java.util.UUID;
 
 public interface CashHandoverRepository extends JpaRepository<CashHandover, UUID> {
 
+    /** V236: a handover naming this shipment is already waiting for a decision. */
+    @Query("select count(h) > 0 from CashHandover h where h.companyId = :companyId and h.shipmentNumber = :shipmentNumber "
+            + "and h.status = com.courier.modules.finance.domain.CashHandoverStatus.PENDING")
+    boolean existsPendingForShipment(@Param("companyId") UUID companyId, @Param("shipmentNumber") String shipmentNumber);
+
     @Query("select h from CashHandover h where h.id = :id and h.companyId = :companyId")
     Optional<CashHandover> findByIdWithinCompany(@Param("id") UUID id, @Param("companyId") UUID companyId);
 

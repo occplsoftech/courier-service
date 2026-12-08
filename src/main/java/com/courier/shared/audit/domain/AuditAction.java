@@ -178,6 +178,8 @@ public enum AuditAction {
     SHIPMENT_RETURNED,
     PORTAL_BOOKING_SUBMITTED,
     PORTAL_BOOKING_BOOKED,
+    // Staff issued the shipment of a portal booking that was made as a pickup request only (temporary backfill, 2026-12).
+    PORTAL_BOOKING_SHIPMENT_ISSUED,
     PORTAL_BOOKING_FAILED,
     /** A booking refused at the booking step: the courier is no longer allowed for the customer or no longer connected (13.1). */
     PORTAL_BOOKING_REFUSED,

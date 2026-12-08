@@ -16,6 +16,11 @@ public interface ShipmentPaymentRepository extends JpaRepository<ShipmentPayment
     Optional<ShipmentPayment> findByShipmentWithinCompany(@Param("shipmentId") UUID shipmentId,
                                                           @Param("companyId") UUID companyId);
 
+    /** Cash handover naming a shipment (V236). */
+    @Query("select p from ShipmentPayment p where p.shipmentNumber = :shipmentNumber and p.companyId = :companyId")
+    Optional<ShipmentPayment> findByShipmentNumberWithinCompany(@Param("shipmentNumber") String shipmentNumber,
+                                                                @Param("companyId") UUID companyId);
+
     /** Webhook lookup: no company context yet, the QR id is unique at Razorpay. */
     Optional<ShipmentPayment> findFirstByGatewayQrId(String gatewayQrId);
 

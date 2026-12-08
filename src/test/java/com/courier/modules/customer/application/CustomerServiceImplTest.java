@@ -78,6 +78,25 @@ class CustomerServiceImplTest {
     }
 
     @Test
+    @DisplayName("a business customer with no code gets the next OCCPL number after the last one")
+    void businessCodeContinuesTheSeries() {
+        when(repository.lockAndFindLastSeriesNumber(COMPANY)).thenReturn(0L, 190L, 9999L);
+
+        assertThat(service.create(command(null, CustomerType.BUSINESS, null, null)).getCustomerCode()).isEqualTo("OCCPL0001");
+        assertThat(service.create(command(" ", CustomerType.BUSINESS, null, null)).getCustomerCode()).isEqualTo("OCCPL0191");
+        assertThat(service.create(command(null, CustomerType.BUSINESS, null, null)).getCustomerCode()).isEqualTo("OCCPL10000");
+    }
+
+    @Test
+    @DisplayName("a typed business code is kept, and an individual does not use up an OCCPL number")
+    void seriesOnlyForBlankBusinessCodes() {
+        assertThat(service.create(command("viwa", CustomerType.BUSINESS, null, null)).getCustomerCode()).isEqualTo("VIWA");
+        service.create(command(null, CustomerType.INDIVIDUAL, "9876543210", null));
+
+        verify(repository, never()).lockAndFindLastSeriesNumber(any());
+    }
+
+    @Test
     @DisplayName("creating a customer publishes CustomerCreated, with the type the wallet rule reads")
     void publishesCustomerCreated() {
         service.create(command(null, CustomerType.BUSINESS, "9876543210", "27ABCDE1234F1Z5"));
@@ -88,7 +107,7 @@ class CustomerServiceImplTest {
                 com.courier.modules.customer.application.event.CustomerEvent.CustomerCreated.class, e -> {
                     assertThat(e.companyId()).isEqualTo(COMPANY);
                     assertThat(e.customerType()).isEqualTo(CustomerType.BUSINESS);
-                    assertThat(e.customerCode()).startsWith("CUST");
+                    assertThat(e.customerCode()).isEqualTo("OCCPL0001");
                 });
     }
 

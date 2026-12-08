@@ -70,12 +70,14 @@ public class CashHandoverController {
 
     @PostMapping
     @Operation(summary = "Hand over your cash",
-            description = "Any company user, for their own cash. Starts PENDING; a branch manager, the accounts desk or a "
-                    + "company admin approves or rejects it after viewing the proof.")
+            description = "Any company user, for their own cash. Starts PENDING. With toUserId it is handed to that user of "
+                    + "the branch, who approves or rejects it (no proof needed); without, a branch manager, the accounts "
+                    + "desk or a company admin decides after viewing the proof. Never touches the wallet.")
     public ResponseEntity<ApiResponse<CashHandoverResponse>> submit(@Valid @RequestBody SubmitCashHandoverRequest body) {
         CashHandover saved = service.submit(new CashHandoverService.SubmitCommand(body.branchId(), body.amount(),
                 body.mode(), body.reference(), body.remarks(), body.handoverDate(), body.proofImageUrl(),
-                body.kind() == null ? com.courier.modules.finance.domain.CashHandoverKind.HANDOVER : body.kind(), body.category()));
+                body.kind() == null ? com.courier.modules.finance.domain.CashHandoverKind.HANDOVER : body.kind(), body.category(),
+                body.toUserId(), body.shipmentNumber()));
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(ApiResponse.success(toResponse(saved, new HashMap<>()), "Sent for approval"));
     }
@@ -135,6 +137,41 @@ public class CashHandoverController {
                 h.getDecidedBy(), name.apply(h.getDecidedBy()), h.getDecidedAt(), h.getDecisionRemarks(),
                 h.getVoidedBy(), name.apply(h.getVoidedBy()), h.getVoidedAt(), h.getVoidReason(),
                 h.getKind().name(), h.getExpenseCategory() == null ? null : h.getExpenseCategory().name(),
-                h.getExpenseCategory() == null ? null : h.getExpenseCategory().label());
+                h.getExpenseCategory() == null ? null : h.getExpenseCategory().label(),
+                h.getToUserId(), name.apply(h.getToUserId()), h.getShipmentNumber());
+    }
+
+    /** Someone the caller can hand cash to. */
+    public record RecipientResponse(UUID userId, String name) {
+    }
+
+    @GetMapping("/upi-receivers")
+    @Operation(summary = "Company admins a QR/UPI cash booking can be paid into",
+            description = "V235: pick one as paymentReceivedBy on a cash booking paid by QR/UPI.")
+    public ApiResponse<List<RecipientResponse>> upiReceivers() {
+        return ApiResponse.success(service.upiReceivers().stream()
+                .map(u -> new RecipientResponse(u.userId(), u.displayName())).toList());
+    }
+
+    /** What is due on a shipment a handover can name (V236). */
+    public record ShipmentDueResponse(String shipmentNumber, java.math.BigDecimal amount) {
+    }
+
+    @GetMapping("/shipment-due")
+    @Operation(summary = "A shipment whose payment is pending, to settle with a handover",
+            description = "V236: the amount due on the branch's shipment. Refused when it is already paid, cancelled, of "
+                    + "another branch, or another handover for it is waiting.")
+    public ApiResponse<ShipmentDueResponse> shipmentDue(@RequestParam(required = false) UUID branchId,
+                                                        @RequestParam String shipmentNumber) {
+        var due = service.shipmentDue(branchId, shipmentNumber);
+        return ApiResponse.success(new ShipmentDueResponse(due.shipmentNumber(), due.amount()));
+    }
+
+    @GetMapping("/recipients")
+    @Operation(summary = "Who you can hand cash to",
+            description = "Active users of the branch (placed there or managing it), you left out. Pick one as toUserId.")
+    public ApiResponse<List<RecipientResponse>> recipients(@RequestParam(required = false) UUID branchId) {
+        return ApiResponse.success(service.recipients(branchId).stream()
+                .map(u -> new RecipientResponse(u.userId(), u.displayName())).toList());
     }
 }

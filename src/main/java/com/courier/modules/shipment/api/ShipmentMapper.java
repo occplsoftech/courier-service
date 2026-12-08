@@ -66,10 +66,24 @@ public class ShipmentMapper {
                 r.appointmentDeliveryCharge(), r.insuranceApplicable(),
                 r.deliveryType(), r.doorDeliveryCharge(), r.flowType(), r.deliveryBranchId(),
                 r.businessCustomerId(), r.codAmount(), r.finalAmount(), r.finalAmountReason(),
-                r.additionalCharges() == null ? null : r.additionalCharges().stream()
-                        .map(a -> new com.courier.modules.charge.application.BookingChargeService.Picked(a.code(), a.amount()))
-                        .toList(),
-                r.ucode(), Boolean.TRUE.equals(r.returnPickup()));
+                toPicked(r.additionalCharges()),
+                r.ucode(), Boolean.TRUE.equals(r.returnPickup()),
+                r.bookedVia() != null && r.bookedVia().isScreen() ? r.bookedVia() : null);
+    }
+
+    private static List<com.courier.modules.charge.application.BookingChargeService.Picked> toPicked(
+            List<CreateShipmentRequest.AdditionalCharge> charges) {
+        return charges == null ? null : charges.stream()
+                .map(a -> new com.courier.modules.charge.application.BookingChargeService.Picked(a.code(), a.amount()))
+                .toList();
+    }
+
+    private static com.courier.modules.shipment.application.command.ShipmentEditForm toForm(UpdateShipmentRequest.Form f) {
+        return f == null ? null : new com.courier.modules.shipment.application.command.ShipmentEditForm(
+                f.shipmentNumber(), f.bookingBranchId(), f.businessCustomerId(), f.codAmount(), f.ucode(),
+                Boolean.TRUE.equals(f.returnPickup()), toPicked(f.additionalCharges()), f.finalAmount(), f.finalAmountReason(),
+                f.paymentMethod(), f.paymentReference(), f.crossing(), f.crossingBranchIds(), f.crossingCharge(),
+                f.deliveryBranchId());
     }
 
     public UpdateShipmentCommand toCommand(UpdateShipmentRequest r) {
@@ -86,7 +100,7 @@ public class ShipmentMapper {
                 r.destinationAreaId(), r.ratePerKgOverride(),
                 r.appointmentDelivery(), r.appointmentDate(), r.appointmentTimeSlot(),
                 r.appointmentDeliveryCharge(), r.insuranceApplicable(),
-                r.deliveryType(), r.doorDeliveryCharge());
+                r.deliveryType(), r.doorDeliveryCharge(), toForm(r.form()));
     }
 
     /** The shipment's own invoiceValue rides along as the E-Way Bill's invoiceValue too —

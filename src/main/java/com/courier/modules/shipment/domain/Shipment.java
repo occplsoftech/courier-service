@@ -471,6 +471,17 @@ public class Shipment extends CompanyOwnedEntity {
     @Builder.Default
     private FlowType flowType = FlowType.STANDARD;
 
+    /** How it was booked (V233): Edit opens that screen. Null on an older booking whose screen was not recorded. */
+    @Enumerated(EnumType.STRING)
+    @org.hibernate.annotations.JdbcTypeCode(org.hibernate.type.SqlTypes.VARCHAR)
+    @Column(name = "booked_via", length = 20, updatable = false)
+    private BookedVia bookedVia;
+
+    /** Its price was agreed outside the rate card (portal quote, old software): an edit keeps it. */
+    public boolean keepsPrice() {
+        return legacyOrderId != null || bookedVia != null && bookedVia.keepsPrice();
+    }
+
     // ---------------------------------------------------------------- behaviour
 
     public boolean isEditable() {

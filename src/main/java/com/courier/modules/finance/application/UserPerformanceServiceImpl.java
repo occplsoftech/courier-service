@@ -50,7 +50,8 @@ import static com.courier.modules.finance.application.CashHandoverServiceImpl.IS
  * handovers from {@link CashHandoverRepository}.
  *
  * <p><b>Outstanding cash</b> counts from {@code trackingFrom} (V191): cash taken at the counter (Paid bookings paid in
- * cash, not cancelled) plus To-Pay / COD collected on delivery, minus approved handovers and approved expenses (V206:
+ * cash, not cancelled) plus To-Pay / COD collected on delivery, plus cash a colleague handed to them (V234, approved),
+ * minus approved handovers and approved expenses (V206:
  * cash spent for the branch) (pending ones are shown as
  * awaiting approval and still count as outstanding). Opening = up to the
  * day before the window, closing = up to its last day. UPI and Razorpay counter payments go to the bank and are never
@@ -321,8 +322,25 @@ public class UserPerformanceServiceImpl implements UserPerformanceService {
                 add.accept(d.deliveryUserId(), Map.entry(day(d.deliveredAt()), d.amountToCollect()));
             }
         }
+        // A QR/UPI cash booking paid into an admin's account (V235): the booking user owes it from the day it was booked
+        // (whatever the entry's status) until that admin approves it (below).
+        for (CashHandover h : facts.allHandovers) {
+            if (h.getKind() == com.courier.modules.finance.domain.CashHandoverKind.UPI_BOOKING) {
+                add.accept(h.getUserId(), Map.entry(h.getHandoverDate(), h.getAmount()));
+            }
+        }
         for (CashHandover h : facts.approvedHandovers) {
             add.accept(h.getUserId(), Map.entry(h.getHandoverDate(), h.getAmount().negate()));
+            // For a shipment whose payment was pending (V236): the cash was collected for that shipment and is counted
+            // nowhere else, so collecting and handing it over nets to zero for the giver.
+            if (h.getShipmentNumber() != null && h.getKind() == com.courier.modules.finance.domain.CashHandoverKind.HANDOVER) {
+                add.accept(h.getUserId(), Map.entry(h.getHandoverDate(), h.getAmount()));
+            }
+            // Handed to a colleague (V234): the cash is now theirs to hand over. Not for a QR/UPI booking: the money is
+            // already in the admin's account.
+            if (h.getToUserId() != null && h.getKind() != com.courier.modules.finance.domain.CashHandoverKind.UPI_BOOKING) {
+                add.accept(h.getToUserId(), Map.entry(h.getHandoverDate(), h.getAmount()));
+            }
         }
         Set<UUID> users = new java.util.HashSet<>(closing.keySet());
         users.addAll(opening.keySet());

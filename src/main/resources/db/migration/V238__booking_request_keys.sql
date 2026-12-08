@@ -1,5 +1,5 @@
 -- =============================================================================
--- V235: a booking sent twice is booked once
+-- V238: a booking sent twice is booked once
 --
 -- booking_request: the Idempotency-Key the app sends with a booking, and the shipment it made. On a weak signal the
 -- reply can get lost after the shipment was saved; sending the booking again with the same key returns that shipment.
