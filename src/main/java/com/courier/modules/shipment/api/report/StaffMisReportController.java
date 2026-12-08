@@ -1,6 +1,7 @@
 package com.courier.modules.shipment.api.report;
 
 import com.courier.modules.shipment.application.report.StaffMisReportService;
+import com.courier.modules.shipment.application.report.StaffMisReportService.ColumnFilter;
 import com.courier.modules.shipment.application.report.StaffMisReportService.Filter;
 import com.courier.modules.shipment.application.report.StaffMisReportService.Report;
 import com.courier.shared.api.ApiResponse;
@@ -14,12 +15,15 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.time.LocalDate;
 import java.util.Locale;
+import java.util.Map;
 import java.util.UUID;
 
 /** Staff MIS reports (MIS, Account MIS, Shipment report): a page on screen, the whole range as Excel. */
@@ -56,9 +60,43 @@ public class StaffMisReportController {
                                          @RequestParam(required = false) UUID branchId,
                                          @RequestParam(required = false) UUID businessCustomerId,
                                          @RequestParam(defaultValue = "false") boolean includeCancelled) {
-        Report r = report(report);
-        byte[] file = service.export(r, new Filter(from, to, branchId, businessCustomerId, includeCancelled));
-        String name = r.name().toLowerCase(Locale.ROOT) + "-mis-" + from + "-to-" + to + ".xlsx";
+        return file(report(report), new Filter(from, to, branchId, businessCustomerId, includeCancelled));
+    }
+
+    /** The GET parameters plus {@code columns}, the filters set on the headings: in a body, as a list of picked values can
+     *  be longer than a URL may be. */
+    public record Search(LocalDate from, LocalDate to, UUID branchId, UUID businessCustomerId, boolean includeCancelled,
+                         Map<String, ColumnFilter> columns, Integer page, Integer size) {
+        Filter filter() {
+            return new Filter(from, to, branchId, businessCustomerId, includeCancelled, columns);
+        }
+    }
+
+    @PostMapping("/{report}/search")
+    @Operation(summary = "One page of an MIS report, filtered by column", description = "Column filters: SHIPMENT only.")
+    public ApiResponse<StaffMisReportService.Table> search(@PathVariable String report, @RequestBody Search search) {
+        return ApiResponse.success(service.page(report(report), search.filter(),
+                search.page() == null ? 0 : search.page(), search.size() == null ? 50 : search.size()));
+    }
+
+    @PostMapping("/{report}/export")
+    @Operation(summary = "An MIS report filtered by column, as an Excel file (up to 50,000 rows)")
+    public ResponseEntity<byte[]> exportSearch(@PathVariable String report, @RequestBody Search search) {
+        return file(report(report), search.filter());
+    }
+
+    @PostMapping("/{report}/values/{column}")
+    @Operation(summary = "The different values of a column, for its heading's filter",
+            description = "Within the dates and every other column's filter. At most 500; q narrows them. SHIPMENT only.")
+    public ApiResponse<StaffMisReportService.ColumnValues> values(@PathVariable String report, @PathVariable String column,
+                                                                 @RequestParam(required = false) String q,
+                                                                 @RequestBody Search search) {
+        return ApiResponse.success(service.values(report(report), search.filter(), column, q));
+    }
+
+    private ResponseEntity<byte[]> file(Report r, Filter filter) {
+        byte[] file = service.export(r, filter);
+        String name = r.name().toLowerCase(Locale.ROOT) + "-mis-" + filter.from() + "-to-" + filter.to() + ".xlsx";
         return ResponseEntity.ok()
                 .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + name + "\"")
                 .contentType(MediaType.parseMediaType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))

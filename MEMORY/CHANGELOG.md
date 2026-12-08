@@ -44,6 +44,19 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-08 — MIS Shipment Report: column filters; Account MIS changes
+
+### Added
+- `POST /api/v1/mis-reports/shipment/search` and `/export`: as the GETs, with `columns`, an Excel-like filter per column
+  (contains, and one of / none of a list of values). Totals and the Excel file follow the filters.
+- `POST /api/v1/mis-reports/shipment/values/{column}`: the column's different values with counts, at most 500.
+
+### Changed
+- Shipment Report: Order ID is headed Shipment No; the raw Dimension column is gone (LxWxH stays).
+- Account MIS: no Network column; To Be Billed (TBB) reads Credit under Bill Type.
+
+---
+
 ## 2026-12-08 — Shipment list: box sizes
 
 - `GET /api/v1/shipments` rows carry `boxes` (quantity, length, width and height in cm per item), for the L × B × H column of the
