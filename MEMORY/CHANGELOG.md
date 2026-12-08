@@ -8,6 +8,15 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-08 — Business customer codes: OCCPL0001 series
+
+### Changed
+- A business customer created with no code gets the next `OCCPL0001` number after the company's highest one (typed, imported and
+  deleted customers included), instead of a random `CUST…` code. Past 9999 it grows to five digits.
+- Unchanged: a typed code, individual customers (`CUST…`), and the codes of existing customers.
+
+---
+
 ## 2026-12-08 — MIS Shipment Report: column filters; Account MIS changes
 
 ### Added
