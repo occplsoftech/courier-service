@@ -54,4 +54,9 @@ public interface BranchDirectoryPort {
     default List<UUID> usersWithAnyRole(UUID companyId, UUID branchId, java.util.Set<String> roleCodes) {
         return List.of();
     }
+
+    /** Active users placed at the branch or managing it: who cash can be handed to (V234). */
+    default List<UserRef> activeUsersOfBranch(UUID companyId, UUID branchId) {
+        return List.of();
+    }
 }

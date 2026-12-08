@@ -68,7 +68,9 @@ public class CashHandoverNotificationListener {
         }
         switch (e.status()) {
             case PENDING -> {
-                String message = "%s handed over %s (%s, %s). Check the proof and approve or reject it."
+                String message = (e.toUserId() != null
+                        ? "%s handed you %s (%s, %s). Approve once you have the cash, or reject it."
+                        : "%s handed over %s (%s, %s). Check the proof and approve or reject it.")
                         .formatted(actor, amount, modeLabel(e.mode()), day);
                 for (UUID recipient : approvers(e)) {
                     notifications.notify(recipient, NotificationType.CASH_HANDOVER_SUBMITTED,
@@ -118,6 +120,10 @@ public class CashHandoverNotificationListener {
      * the one who submitted it.
      */
     List<UUID> approvers(CashHandoverEvent e) {
+        // Handed to a colleague (V234): only they decide, so only they are told.
+        if (e.toUserId() != null) {
+            return List.of(e.toUserId());
+        }
         List<UUID> branch = directory.usersWithAnyRole(e.companyId(), e.branchId(),
                         e.expense() ? EXPENSE_BRANCH_APPROVERS : BRANCH_APPROVERS).stream()
                 .filter(u -> !u.equals(e.userId())).distinct().toList();
