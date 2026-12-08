@@ -706,6 +706,64 @@ class OccplNetworkAdapterTest {
         org.mockito.Mockito.verify(shipmentService).portalBookingSetupProblem("TOPAY", null);
     }
 
+    // ------------------------------------------------------------------ issuing an existing pickup's shipment (temporary backfill)
+
+    private PickupRequest openPickup(String no, String reserved, com.courier.modules.pickup.domain.PickupStatus status) {
+        PickupRequest p = PickupRequest.builder().pickupNo(no).shipmentNo(reserved).status(status).build();
+        p.setId(UUID.randomUUID());
+        when(pickups.findByNumberForCustomer(org.mockito.ArgumentMatchers.eq(no), any())).thenReturn(Optional.of(p));
+        return p;
+    }
+
+    @Test
+    @DisplayName("an open pickup gets its shipment with the number it reserved, at the home branch when the pincode has none")
+    void issueForPickupUsesReservedNumber() {
+        pickupPincodeMapped(Optional.empty());
+        var home = branch("BAR", "Baramati");
+        homeBranch(home);
+        PickupRequest p = openPickup("PU-8", "OCCPL00130007", com.courier.modules.pickup.domain.PickupStatus.REQUESTED);
+        var shipment = com.courier.modules.shipment.domain.Shipment.builder().shipmentNumber("OCCPL00130007").trackingNumber("263").build();
+        shipment.setId(UUID.randomUUID());
+        when(shipmentService.createFromPortalBooking(any())).thenReturn(shipment);
+
+        var outcome = adapter.issueForPickup(booking(), "PU-8");
+
+        assertThat(outcome.result()).isEqualTo(com.courier.modules.customerportal.rates.domain.BookingOutcome.Result.BOOKED);
+        assertThat(outcome.awbNumber()).isEqualTo("OCCPL00130007");
+        var cmd = org.mockito.ArgumentCaptor.forClass(com.courier.modules.shipment.application.command.PortalShipmentCommand.class);
+        org.mockito.Mockito.verify(shipmentService).createFromPortalBooking(cmd.capture());
+        assertThat(cmd.getValue().shipmentNumber()).isEqualTo("OCCPL00130007");
+        assertThat(cmd.getValue().bookingBranchId()).isEqualTo(home.getId());
+        org.mockito.Mockito.verify(pickups).attachPortalShipment(p.getId(), shipment.getId(), "OCCPL00130007", home.getId());
+        org.mockito.Mockito.verify(pickups, org.mockito.Mockito.never()).createFromCustomerPortal(any());
+    }
+
+    @Test
+    @DisplayName("a pickup that already has a shipment reports it; a closed one, a taken number or no branch is refused unchanged")
+    void issueForPickupRefusals() {
+        PickupRequest done = openPickup("PU-9", "PUN-000004", com.courier.modules.pickup.domain.PickupStatus.BOOKED);
+        done.setShipmentId(UUID.randomUUID());
+        var already = adapter.issueForPickup(booking(), "PU-9");
+        assertThat(already.awbNumber()).isEqualTo("PUN-000004");
+
+        openPickup("PU-10", null, com.courier.modules.pickup.domain.PickupStatus.CANCELLED);
+        assertThat(adapter.issueForPickup(booking(), "PU-10").message()).contains("cancelled");
+
+        openPickup("PU-11", "OCCPL00130002", com.courier.modules.pickup.domain.PickupStatus.REQUESTED);
+        when(shipmentService.isShipmentNumberInUse(any(), org.mockito.ArgumentMatchers.eq("OCCPL00130002"))).thenReturn(true);
+        assertThat(adapter.issueForPickup(booking(), "PU-11").message()).contains("already used");
+
+        pickupPincodeMapped(Optional.empty());
+        homeBranch(null);
+        openPickup("PU-12", null, com.courier.modules.pickup.domain.PickupStatus.ASSIGNED);
+        var none = adapter.issueForPickup(booking(), "PU-12");
+        assertThat(none.result()).isEqualTo(com.courier.modules.customerportal.rates.domain.BookingOutcome.Result.REJECTED);
+        assertThat(none.message()).contains("not mapped to a branch").contains("no home branch");
+
+        assertThat(adapter.issueForPickup(booking(), "PU-404").message()).contains("not found");
+        org.mockito.Mockito.verify(shipmentService, org.mockito.Mockito.never()).createFromPortalBooking(any());
+    }
+
     @Test
     @DisplayName("labels are never downloaded from OCCPL; the portal prints them")
     void noLabels() {

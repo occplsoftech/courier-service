@@ -58,7 +58,8 @@ import java.util.Optional;
 @Component
 @RequiredArgsConstructor
 public class OccplNetworkAdapter implements CourierProviderAdapter,
-        com.courier.modules.customerportal.rates.application.ShipmentNumberCheck {
+        com.courier.modules.customerportal.rates.application.ShipmentNumberCheck,
+        com.courier.modules.customerportal.rates.application.PortalShipmentIssuer {
 
     public static final String CODE = "OCCPL_NETWORK";
     /** Service code of the option priced from the customer's own rate card (the bulk upload prefers it). */
@@ -263,6 +264,40 @@ public class OccplNetworkAdapter implements CourierProviderAdapter,
                         + b.shipmentNumber() + " when it is collected."
                 : "Pickup " + p.getPickupNo() + " requested; no shipment number yet (" + why + "). The branch issues it when the "
                         + "parcel is collected and booked.");
+    }
+
+    @Override
+    public BookingOutcome issueForPickup(BookingRequest request, String pickupNo) {
+        PickupRequest p = pickupNo == null ? null : pickups.findByNumberForCustomer(pickupNo, request.customerId()).orElse(null);
+        if (p == null) {
+            return BookingOutcome.rejected("PICKUP_NOT_FOUND", "Pickup " + pickupNo + " was not found for this customer.");
+        }
+        if (p.getShipmentId() != null) {
+            return BookingOutcome.booked(p.getPickupNo(), p.getShipmentNo(), null, "Already has shipment " + p.getShipmentNo() + ".");
+        }
+        if (p.getStatus() == PickupStatus.CANCELLED || p.getStatus() == PickupStatus.FAILED || p.getStatus() == PickupStatus.BOOKED) {
+            return BookingOutcome.rejected("PICKUP_CLOSED", "Pickup " + p.getPickupNo() + " is " + p.getStatus().name().toLowerCase()
+                    + "; nothing to issue.");
+        }
+        // The number reserved on the pickup at booking (the sheet's own or the customer's series), else the branch numbers it.
+        String number = p.getShipmentNo() != null && !p.getShipmentNo().isBlank() ? p.getShipmentNo().trim() : request.shipmentNumber();
+        BookingRequest b = number == null ? request : request.withShipmentNumber(number);
+        if (number != null && shipmentService.isShipmentNumberInUse(b.companyId(), number)) {
+            return BookingOutcome.rejected("SHIPMENT_NUMBER_TAKEN", "Shipment number " + number + " is already used by another shipment.");
+        }
+        PincodeLocation pickupAt = pincodes.location(b.pickup().pincode()).orElse(null);
+        Issuing issuing = issuingBranch(b.customerId(), b.companyId(), b.pickup().pincode(), pickupAt);
+        if (issuing.branch() == null) {
+            return BookingOutcome.rejected("NO_BRANCH", "No shipment number: " + issuing.problem() + ".");
+        }
+        try {
+            com.courier.modules.shipment.domain.Shipment s = shipmentService.createFromPortalBooking(portalShipment(b, issuing.branch()));
+            pickups.attachPortalShipment(p.getId(), s.getId(), s.getShipmentNumber(), issuing.branch().getId());
+            return BookingOutcome.booked(p.getPickupNo(), s.getShipmentNumber(), null,
+                    "Shipment " + s.getShipmentNumber() + " issued at " + issuing.branch().getBranchName() + ".");
+        } catch (ApiException e) {
+            return BookingOutcome.rejected("SHIPMENT_REFUSED", e.getMessage());
+        }
     }
 
     /** The branch a portal shipment is issued at, or why there is none. */
