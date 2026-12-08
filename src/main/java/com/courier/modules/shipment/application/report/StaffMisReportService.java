@@ -1,0 +1,459 @@
+package com.courier.modules.shipment.application.report;
+
+import com.courier.shared.company.CompanyContext;
+import com.courier.shared.exception.BusinessRuleException;
+import com.courier.shared.security.AuthenticatedUser;
+import com.courier.shared.security.Roles;
+import com.courier.shared.security.SecurityUtils;
+import lombok.RequiredArgsConstructor;
+import org.apache.poi.ss.usermodel.CellStyle;
+import org.apache.poi.ss.usermodel.Font;
+import org.apache.poi.ss.usermodel.Row;
+import org.apache.poi.ss.usermodel.Sheet;
+import org.apache.poi.xssf.streaming.SXSSFWorkbook;
+import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.math.BigDecimal;
+import java.nio.ByteBuffer;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Timestamp;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.time.temporal.ChronoUnit;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+/**
+ * Staff MIS reports, laid out as the company's own MIS workbook (owner, 2026-12-08): one row per shipment booked in the
+ * date range, columns exactly as the sample sheet. Read-only SQL across the shipment, charge, item, e-way bill, invoice,
+ * user, branch and master tables.
+ *
+ * <p>Who sees what: the company admin, every shipment of the company; a branch user (placed in a branch), the shipments
+ * their branch booked, delivers, holds or is next in line for, as on the shipment list. Delivery people and customers
+ * have no access.
+ */
+@Service
+@RequiredArgsConstructor
+public class StaffMisReportService {
+
+    static final int MAX_PAGE = 200;
+    static final int MAX_EXPORT = 50_000;
+    static final int MAX_DAYS = 366;
+    private static final ZoneId IST = ZoneId.of("Asia/Kolkata");
+    private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("dd-MM-yyyy");
+
+    /** Signed-in company staff: not a delivery person, driver or customer. */
+    public static final String STAFF = "isAuthenticated() and !hasRole('" + Roles.DELIVERY_PERSON + "') and !hasRole('"
+            + Roles.DRIVER + "') and !hasRole('" + Roles.CUSTOMER + "')";
+
+    private final NamedParameterJdbcTemplate jdbc;
+
+    /** The reports, one per sheet of the sample workbook. */
+    public enum Report { MIS, ACCOUNT, SHIPMENT }
+
+    /** {@code type}: text, date, number or money, for alignment and Excel formatting. */
+    public record Column(String key, String header, String type) {
+    }
+
+    public record Filter(LocalDate from, LocalDate to, UUID branchId, UUID businessCustomerId, boolean includeCancelled) {
+    }
+
+    public record Table(String report, List<Column> columns, List<Map<String, Object>> rows, int page, int size,
+                        long totalElements, int totalPages) {
+    }
+
+    // ------------------------------------------------------------------ the three sheets
+
+    private static Column c(String key, String header, String type) {
+        return new Column(key, header, type);
+    }
+
+    /** Sheet "MIS": one line per shipment for operations. */
+    static final List<Column> MIS_COLUMNS = List.of(
+            c("awbNo", "AWB.No", "text"), c("customer", "Customer", "text"), c("consigner", "Consigner", "text"),
+            c("pincode", "Pincode", "text"), c("consignee", "Consignee", "text"), c("receiverCity", "Receiver City", "text"),
+            c("receiverPincode", "Receiver Pincode", "text"), c("bookingDate", "Booking date", "date"), c("mode", "Mode", "text"),
+            c("payMode", "Pay Mode", "text"), c("billGenerated", "Bill Generated", "text"), c("amount", "Amount", "money"),
+            c("weight", "Weight", "number"), c("nop", "NOP", "int"), c("branchName", "Branch Name", "text"),
+            c("user", "User", "text"), c("ewayNo", "Eway No", "text"), c("forwardingNo", "Forwarding No", "text"),
+            c("forwarderName", "Forwarder Name", "text"));
+
+    /** Sheet "account mis": every charge head, the GST split and the invoice, for accounts. */
+    static final List<Column> ACCOUNT_COLUMNS = List.of(
+            c("srNo", "SrNo", "int"), c("date", "Date", "date"), c("awb", "AWB", "text"), c("invoiceNo", "Invoice No", "text"),
+            c("network", "Network", "text"), c("mode", "Mode", "text"), c("type", "Type", "text"), c("fwdNo", "FWD No.", "text"),
+            c("origin", "Orgin", "text"), c("destination", "Destination", "text"), c("customer", "Customer", "text"),
+            c("consigner", "Consigner", "text"), c("consignee", "Consignee", "text"), c("senderAddress", "Sender Address", "text"),
+            c("receiverAddress", "Receiver Address", "text"), c("senderPincode", "Sender Pincode", "text"),
+            c("receiverPincode", "Receiver Pincode", "text"), c("weight", "Weight", "number"), c("billType", "Bill Type", "text"),
+            c("nop", "NOP", "int"), c("status", "Status", "text"), c("deliveryDate", "Delivery Date", "date"),
+            c("eddDate", "EDD Date", "date"), c("freight", "Freight", "money"), c("handlingCharge", "Handling Charge", "money"),
+            c("pickupCharge", "Pickup Charge", "money"), c("odaCharge", "ODA Charge", "money"),
+            c("deliveryCharge", "Delivery Charge", "money"), c("insurance", "Insurancee", "money"), c("cod", "COD", "money"),
+            c("awbCh", "AWB Ch", "money"), c("otherCh", "Other Ch", "money"), c("greenTax", "Green Tax", "money"),
+            c("apptCh", "Appt Ch", "money"), c("reversePickup", "Reverse Pickup", "money"), c("labourCh", "Labour Ch", "money"),
+            c("valueCargo", "Value Cargo", "money"), c("specialVehicle", "Special Vehicle", "money"),
+            c("fovCharges", "Fov Charges", "money"), c("total", "Total", "money"), c("fuelSurcharge", "Fuel Surcharge", "money"),
+            c("subTotal", "Sub Total", "money"), c("cgst", "CGST Tax", "money"), c("sgst", "SGST Tax", "money"),
+            c("igst", "IGST Tax", "money"), c("grandTotal", "Grand Total", "money"), c("branch", "Branch", "text"));
+
+    /** Sheet "shipment report": pickup, delivery, parcels and dimensions, as a customer would want them. */
+    static final List<Column> SHIPMENT_COLUMNS = List.of(
+            c("invoiceDate", "Invoice Date", "date"), c("orderId", "Order ID", "text"), c("referenceId", "Reference ID", "text"),
+            c("forwardingNumber", "Forwarding Number", "text"), c("customerName", "Customer Name", "text"),
+            c("pickupAddress", "Pickup Address", "text"), c("pickupCity", "Pickup City", "text"), c("fromPincode", "From Pincode", "text"),
+            c("pickupContact", "Pickup Contact", "text"), c("consigneeName", "Consignee Name", "text"),
+            c("deliveryAddress", "Delivery Address", "text"), c("deliveryCity", "Delivery City", "text"),
+            c("toPincode", "To Pincode", "text"), c("deliveryContact", "Delivery Contact", "text"),
+            c("paymentMethod", "Payment Method", "text"), c("parcelType", "Parcel Type", "text"),
+            c("packageDescription", "Package Description", "text"), c("modeOfDelivery", "Mode of Delivery", "text"),
+            c("noOfParcels", "No of Parcels", "int"), c("weight", "Weight", "number"), c("chargeableWeight", "Chargeable Weight", "number"),
+            c("dimension", "Dimension", "text"), c("lxwxh", "LxWxH", "text"), c("invoiceValue", "Invoice Value", "money"),
+            c("rate", "Rate", "money"), c("discount", "Discount", "money"), c("status", "Status", "text"),
+            c("timeToDeliver", "Time to Deliver", "text"), c("deliveryPerson", "Delivery Person", "text"), c("branch", "Branch", "text"),
+            c("outscanDate", "Outscan Date", "datetime"), c("updationDate", "Updation Date", "datetime"));
+
+    private static final String CUSTOMER = "COALESCE(NULLIF(TRIM(cu.company_name), ''), NULLIF(TRIM(CONCAT_WS(' ', cu.first_name, cu.last_name)), ''))";
+    private static final String NOP = "(SELECT COALESCE(SUM(i.quantity), 0) FROM shipment_items i WHERE i.shipment_id = s.id AND i.deleted = FALSE)";
+    private static final String FORWARDING_NO = "COALESCE(NULLIF(s.forwarder_number, ''), NULLIF(s.forward_awb, ''), NULLIF(m.forwarding_number, ''))";
+    private static final String INVOICE = """
+            (SELECT v.%s FROM customer_invoice_lines l JOIN customer_invoices v ON v.id = l.invoice_id AND v.deleted = FALSE
+              WHERE l.shipment_id = s.id AND l.deleted = FALSE ORDER BY v.invoice_date DESC LIMIT 1)""";
+    private static final String DELIVERED_AT = "(SELECT MAX(da.delivered_at) FROM delivery_assignment da WHERE da.shipment_id = s.id AND da.deleted = FALSE)";
+    /** CGST + SGST when the company and the customer are in one state (GSTIN state codes, else the booking branch's and the
+     *  customer's billing state), IGST otherwise; a walk-in booking (no business customer) is taxed within the state. */
+    private static final String SAME_STATE = """
+            (CASE WHEN COALESCE(cu.gst_number, '') <> '' AND COALESCE(co.gst_number, '') <> ''
+                       THEN LEFT(cu.gst_number, 2) = LEFT(co.gst_number, 2)
+                  WHEN COALESCE(cu.billing_state, '') <> '' AND COALESCE(NULLIF(b.state, ''), co.state, '') <> ''
+                       THEN LOWER(TRIM(cu.billing_state)) = LOWER(TRIM(COALESCE(NULLIF(b.state, ''), co.state)))
+                  ELSE TRUE END)""";
+
+    private static final String MIS_SELECT = """
+            SELECT s.shipment_number AS awbNo, %s AS customer, s.sender_name AS consigner, s.pickup_pincode AS pincode,
+                   s.receiver_name AS consignee, s.to_city AS receiverCity, s.delivery_pincode AS receiverPincode,
+                   s.booking_date AS bookingDate, st.name AS mode, pm.name AS payMode,
+                   CASE WHEN %s IS NULL THEN 'No' ELSE 'Yes' END AS billGenerated,
+                   c.net_amount AS amount, COALESCE(s.chargeable_weight, s.actual_weight) AS weight, %s AS nop,
+                   b.branch_name AS branchName,
+                   COALESCE(NULLIF(TRIM(u.display_name), ''), NULLIF(TRIM(CONCAT_WS(' ', u.first_name, u.last_name)), ''), u.username) AS user,
+                   (SELECT GROUP_CONCAT(e.eway_bill_number ORDER BY e.created_at SEPARATOR ', ') FROM eway_bill e
+                     WHERE e.shipment_id = s.id AND e.deleted = FALSE AND e.eway_bill_number IS NOT NULL) AS ewayNo,
+                   %s AS forwardingNo, COALESCE(NULLIF(s.forward_provider, ''), cl.name) AS forwarderName
+            """.formatted(CUSTOMER, INVOICE.formatted("id"), NOP, FORWARDING_NO);
+
+    private static final String ACCOUNT_SELECT = """
+            SELECT x.*, ROUND(x.gst * x.same_state / 2, 2) AS cgst, ROUND(x.gst * x.same_state / 2, 2) AS sgst,
+                   ROUND(x.gst * (1 - x.same_state), 2) AS igst FROM (
+            SELECT s.booking_date AS date, s.shipment_number AS awb, %s AS invoiceNo, st.network AS network, st.name AS mode,
+                   pt.name AS type, %s AS fwdNo, s.from_city AS origin, s.to_city AS destination, %s AS customer,
+                   s.sender_name AS consigner, s.receiver_name AS consignee, s.sender_address AS senderAddress,
+                   s.receiver_address AS receiverAddress, s.pickup_pincode AS senderPincode, s.delivery_pincode AS receiverPincode,
+                   COALESCE(s.chargeable_weight, s.actual_weight) AS weight, pm.name AS billType, %s AS nop, s.status AS status,
+                   %s AS deliveryDate, s.expected_delivery_date AS eddDate,
+                   c.freight AS freight, c.handling_charge AS handlingCharge, 0 AS pickupCharge, c.oda_charge AS odaCharge,
+                   c.door_delivery_charge AS deliveryCharge, c.insurance_charge AS insurance, c.cod_charge AS cod, 0 AS awbCh,
+                   COALESCE(c.other_charges, 0) + COALESCE(c.applicable_charges, 0) + COALESCE(c.to_pay_charge, 0) AS otherCh,
+                   0 AS greenTax, c.appointment_delivery_charge AS apptCh, 0 AS reversePickup, 0 AS labourCh, 0 AS valueCargo,
+                   0 AS specialVehicle, 0 AS fovCharges,
+                   c.freight + c.handling_charge + c.oda_charge + c.door_delivery_charge + c.insurance_charge + c.cod_charge
+                     + c.other_charges + c.applicable_charges + c.to_pay_charge + c.appointment_delivery_charge AS total,
+                   c.fuel_charge AS fuelSurcharge,
+                   c.freight + c.handling_charge + c.oda_charge + c.door_delivery_charge + c.insurance_charge + c.cod_charge
+                     + c.other_charges + c.applicable_charges + c.to_pay_charge + c.appointment_delivery_charge
+                     + c.fuel_charge - c.discount_amount AS subTotal,
+                   COALESCE(c.gst_amount, 0) AS gst, IF(%s, 1, 0) AS same_state,
+                   c.net_amount AS grandTotal, b.branch_name AS branch
+            """.formatted(INVOICE.formatted("invoice_number"), FORWARDING_NO, CUSTOMER, NOP, DELIVERED_AT, SAME_STATE);
+
+    private static final String SHIPMENT_SELECT = """
+            SELECT %s AS invoiceDate, s.shipment_number AS orderId,
+                   COALESCE(NULLIF(s.u_code, ''), NULLIF(s.legacy_order_id, ''), NULLIF(s.forward_order_ref, '')) AS referenceId,
+                   %s AS forwardingNumber, %s AS customerName, s.sender_address AS pickupAddress, s.from_city AS pickupCity,
+                   s.pickup_pincode AS fromPincode, s.sender_contact AS pickupContact, s.receiver_name AS consigneeName,
+                   s.receiver_address AS deliveryAddress, s.to_city AS deliveryCity, s.delivery_pincode AS toPincode,
+                   s.receiver_contact AS deliveryContact, pm.name AS paymentMethod, pt.name AS parcelType,
+                   (SELECT GROUP_CONCAT(DISTINCT i.item_name SEPARATOR ', ') FROM shipment_items i
+                     WHERE i.shipment_id = s.id AND i.deleted = FALSE AND COALESCE(i.item_name, '') <> '') AS packageDescription,
+                   st.name AS modeOfDelivery, %s AS noOfParcels, s.actual_weight AS weight, s.chargeable_weight AS chargeableWeight,
+                   (SELECT CAST(JSON_ARRAYAGG(JSON_OBJECT('length', i.length_cm, 'width', i.width_cm, 'height', i.height_cm,
+                                                          'quantity', i.quantity)) AS CHAR)
+                      FROM shipment_items i WHERE i.shipment_id = s.id AND i.deleted = FALSE
+                       AND (i.length_cm > 0 OR i.width_cm > 0 OR i.height_cm > 0)) AS dimension,
+                   (SELECT GROUP_CONCAT(CONCAT(TRIM(TRAILING '.' FROM TRIM(TRAILING '0' FROM i.length_cm)), 'x',
+                                               TRIM(TRAILING '.' FROM TRIM(TRAILING '0' FROM i.width_cm)), 'x',
+                                               TRIM(TRAILING '.' FROM TRIM(TRAILING '0' FROM i.height_cm))) SEPARATOR ', ')
+                      FROM shipment_items i WHERE i.shipment_id = s.id AND i.deleted = FALSE
+                       AND (i.length_cm > 0 OR i.width_cm > 0 OR i.height_cm > 0)) AS lxwxh,
+                   s.invoice_value AS invoiceValue, c.freight AS rate, c.discount_amount AS discount, s.status AS status,
+                   CASE WHEN st.delivery_days IS NULL THEN NULL ELSE CONCAT(st.delivery_days, ' Days') END AS timeToDeliver,
+                   (SELECT COALESCE(NULLIF(TRIM(du.display_name), ''), NULLIF(TRIM(CONCAT_WS(' ', du.first_name, du.last_name)), ''), du.username)
+                      FROM delivery_assignment da JOIN users du ON du.id = da.delivery_user_id
+                     WHERE da.shipment_id = s.id AND da.deleted = FALSE ORDER BY da.assigned_at DESC LIMIT 1) AS deliveryPerson,
+                   b.branch_name AS branch, m.dispatched_at AS outscanDate, s.updated_at AS updationDate
+            """.formatted(INVOICE.formatted("invoice_date"), FORWARDING_NO, CUSTOMER, NOP);
+
+    private static final String FROM = """
+            FROM shipments s
+            LEFT JOIN shipment_charges c ON c.shipment_id = s.id AND c.deleted = FALSE
+            LEFT JOIN customers cu ON cu.id = s.business_customer_id
+            LEFT JOIN companies co ON co.id = s.company_id
+            LEFT JOIN master_service_types st ON st.id = s.service_type_id
+            LEFT JOIN master_payment_modes pm ON pm.id = s.payment_mode_id
+            LEFT JOIN master_package_types pt ON pt.id = s.package_type_id
+            LEFT JOIN branches b ON b.id = s.booking_branch_id
+            LEFT JOIN users u ON u.id = s.created_by
+            LEFT JOIN manifests m ON m.id = s.manifest_id
+            LEFT JOIN co_loaders cl ON cl.id = m.co_loader_id
+            """;
+
+    private static final String COUNT_FROM = """
+            FROM shipments s
+            """;
+
+    static List<Column> columns(Report report) {
+        return switch (report) {
+            case MIS -> MIS_COLUMNS;
+            case ACCOUNT -> ACCOUNT_COLUMNS;
+            case SHIPMENT -> SHIPMENT_COLUMNS;
+        };
+    }
+
+    private static String select(Report report) {
+        return switch (report) {
+            case MIS -> MIS_SELECT;
+            case ACCOUNT -> ACCOUNT_SELECT;
+            case SHIPMENT -> SHIPMENT_SELECT;
+        };
+    }
+
+    private static String sql(Report report, String where, String tail) {
+        return report == Report.ACCOUNT
+                ? select(report) + FROM + where + ") x ORDER BY x.date, x.awb" + tail
+                : select(report) + FROM + where + ORDER + tail;
+    }
+
+    static String sheetName(Report report) {
+        return switch (report) {
+            case MIS -> "MIS";
+            case ACCOUNT -> "account mis";
+            case SHIPMENT -> "shipment report";
+        };
+    }
+
+    @Transactional(readOnly = true)
+    @PreAuthorize(STAFF)
+    public Table page(Report report, Filter filter, int page, int size) {
+        int s = Math.min(MAX_PAGE, Math.max(1, size));
+        int p = Math.max(0, page);
+        Query q = query(filter);
+        long total = count(q);
+        q.params.addValue("limit", s).addValue("offset", (long) p * s);
+        List<Column> cols = columns(report);
+        long first = (long) p * s;
+        List<Map<String, Object>> rows = jdbc.query(sql(report, q.where, " LIMIT :limit OFFSET :offset"), q.params,
+                (rs, i) -> row(rs, cols, first + i + 1));
+        return new Table(report.name(), cols, rows, p, s, total, (int) Math.ceil(total / (double) s));
+    }
+
+    /** The whole range as an .xlsx with the sample sheet's headers, at most {@value #MAX_EXPORT} rows. */
+    @Transactional(readOnly = true)
+    @PreAuthorize(STAFF)
+    public byte[] export(Report report, Filter filter) {
+        Query q = query(filter);
+        long total = count(q);
+        if (total > MAX_EXPORT) {
+            throw new BusinessRuleException("%,d shipments match. Export at most %,d at a time: choose a shorter date range or a branch."
+                    .formatted(total, MAX_EXPORT));
+        }
+        List<Column> cols = columns(report);
+        List<Map<String, Object>> rows = jdbc.query(sql(report, q.where, ""), q.params, (rs, i) -> row(rs, cols, i + 1));
+        return workbook(sheetName(report), cols, rows);
+    }
+
+    private long count(Query q) {
+        Long n = jdbc.queryForObject("SELECT COUNT(*) " + COUNT_FROM + q.where, q.params, Long.class);
+        return n == null ? 0 : n;
+    }
+
+    private static final String ORDER = " ORDER BY s.booking_date, s.shipment_number";
+
+    private record Query(String where, MapSqlParameterSource params) {
+    }
+
+    private Query query(Filter f) {
+        UUID companyId = CompanyContext.getCompanyId()
+                .orElseThrow(() -> new BusinessRuleException("No company is bound to this request."));
+        if (f == null || f.from() == null || f.to() == null) {
+            throw new BusinessRuleException("Choose a From and To date.");
+        }
+        if (f.to().isBefore(f.from())) {
+            throw new BusinessRuleException("The To date is before the From date.");
+        }
+        if (ChronoUnit.DAYS.between(f.from(), f.to()) >= MAX_DAYS) {
+            throw new BusinessRuleException("Choose at most %d days at a time.".formatted(MAX_DAYS));
+        }
+        MapSqlParameterSource params = new MapSqlParameterSource()
+                .addValue("companyId", bytes(companyId)).addValue("from", f.from()).addValue("to", f.to());
+        StringBuilder where = new StringBuilder(
+                " WHERE s.company_id = :companyId AND s.deleted = FALSE AND s.booking_date BETWEEN :from AND :to");
+        if (!f.includeCancelled()) {
+            where.append(" AND s.status <> 'CANCELLED'");
+        }
+        if (f.branchId() != null) {
+            where.append(" AND s.booking_branch_id = :branchId");
+            params.addValue("branchId", bytes(f.branchId()));
+        }
+        if (f.businessCustomerId() != null) {
+            where.append(" AND s.business_customer_id = :customerId");
+            params.addValue("customerId", bytes(f.businessCustomerId()));
+        }
+        UUID ownBranch = ownBranch(companyId);
+        if (ownBranch != null) {
+            where.append(" AND (s.booking_branch_id = :own OR s.delivery_branch_id = :own OR s.current_location_id = :own"
+                    + " OR s.next_location_id = :own)");
+            params.addValue("own", bytes(ownBranch));
+        }
+        return new Query(where.toString(), params);
+    }
+
+    /** The branch a branch-bound caller is limited to, as on the shipment list; null for the company admin or a user with no branch. */
+    private UUID ownBranch(UUID companyId) {
+        AuthenticatedUser caller = SecurityUtils.requireCurrentUser();
+        if (caller.isPlatformTier() || caller.hasRole(Roles.COMPANY_ADMIN)) {
+            return null;
+        }
+        List<UUID> ids = jdbc.query("SELECT branch_id FROM users WHERE id = :id AND company_id = :companyId AND branch_id IS NOT NULL",
+                new MapSqlParameterSource().addValue("id", bytes(caller.userId())).addValue("companyId", bytes(companyId)),
+                (rs, i) -> uuid(rs, "branch_id"));
+        return ids.isEmpty() ? null : ids.get(0);
+    }
+
+    /** One result row as the report's columns, in order; {@code srNo} is the row's place in the whole result. */
+    static Map<String, Object> row(ResultSet rs, List<Column> cols, long srNo) throws SQLException {
+        Map<String, Object> r = new LinkedHashMap<>();
+        for (Column col : cols) {
+            if ("srNo".equals(col.key())) {
+                r.put("srNo", srNo);
+                continue;
+            }
+            r.put(col.key(), switch (col.type()) {
+                case "date" -> {
+                    java.sql.Date d = rs.getDate(col.key());
+                    yield d == null ? null : d.toLocalDate().toString();
+                }
+                case "datetime" -> istDateTime(rs.getTimestamp(col.key()));
+                case "money" -> money(rs.getBigDecimal(col.key()));
+                case "number" -> {
+                    BigDecimal v = rs.getBigDecimal(col.key());
+                    yield v == null ? null : v.stripTrailingZeros().toPlainString();
+                }
+                case "int" -> {
+                    long v = rs.getLong(col.key());
+                    yield rs.wasNull() ? null : v;
+                }
+                default -> "status".equals(col.key()) ? label(rs.getString(col.key())) : rs.getString(col.key());
+            });
+        }
+        return r;
+    }
+
+    /** OUT_FOR_DELIVERY → Out For Delivery. */
+    static String label(String code) {
+        if (code == null || code.isBlank()) return code;
+        StringBuilder b = new StringBuilder();
+        for (String w : code.toLowerCase(java.util.Locale.ROOT).split("_")) {
+            if (w.isEmpty()) continue;
+            if (b.length() > 0) b.append(' ');
+            b.append(Character.toUpperCase(w.charAt(0))).append(w.substring(1));
+        }
+        return b.toString();
+    }
+
+    private static BigDecimal money(BigDecimal v) {
+        return v == null ? null : v.setScale(2, java.math.RoundingMode.HALF_UP);
+    }
+
+    // ------------------------------------------------------------------ Excel
+
+    static byte[] workbook(String sheetName, List<Column> columns, List<Map<String, Object>> rows) {
+        try (SXSSFWorkbook wb = new SXSSFWorkbook(200); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            Sheet sheet = wb.createSheet(sheetName);
+            CellStyle bold = wb.createCellStyle();
+            Font f = wb.createFont();
+            f.setBold(true);
+            bold.setFont(f);
+            CellStyle num = wb.createCellStyle();
+            num.setDataFormat(wb.createDataFormat().getFormat("0.00"));
+            Row head = sheet.createRow(0);
+            for (int c = 0; c < columns.size(); c++) {
+                var cell = head.createCell(c);
+                cell.setCellValue(columns.get(c).header());
+                cell.setCellStyle(bold);
+                sheet.setColumnWidth(c, Math.max(12, columns.get(c).header().length() + 4) * 256);
+            }
+            int r = 1;
+            for (Map<String, Object> row : rows) {
+                Row x = sheet.createRow(r++);
+                for (int c = 0; c < columns.size(); c++) {
+                    Column col = columns.get(c);
+                    Object v = row.get(col.key());
+                    if (v == null) continue;
+                    var cell = x.createCell(c);
+                    switch (col.type()) {
+                        case "money", "number", "int" -> {
+                            try {
+                                cell.setCellValue(new BigDecimal(v.toString()).doubleValue());
+                                if ("money".equals(col.type())) cell.setCellStyle(num);
+                            } catch (NumberFormatException e) {
+                                cell.setCellValue(v.toString());
+                            }
+                        }
+                        case "date" -> cell.setCellValue(formatDay(v.toString()));
+                        case "datetime" -> cell.setCellValue(v.toString());
+                        default -> cell.setCellValue(v.toString());
+                    }
+                }
+            }
+            sheet.createFreezePane(0, 1);
+            wb.write(out);
+            wb.dispose();
+            return out.toByteArray();
+        } catch (IOException e) {
+            throw new IllegalStateException("The report could not be written.", e);
+        }
+    }
+
+    private static String formatDay(String iso) {
+        try {
+            return LocalDate.parse(iso.length() > 10 ? iso.substring(0, 10) : iso).format(DAY);
+        } catch (RuntimeException e) {
+            return iso;
+        }
+    }
+
+    static String istDateTime(Timestamp t) {
+        return t == null ? null : t.toInstant().atZone(IST).toLocalDateTime().withNano(0).toString().replace('T', ' ');
+    }
+
+    static UUID uuid(ResultSet rs, String col) throws SQLException {
+        byte[] b = rs.getBytes(col);
+        if (b == null || b.length != 16) return null;
+        ByteBuffer buf = ByteBuffer.wrap(b);
+        return new UUID(buf.getLong(), buf.getLong());
+    }
+
+    static byte[] bytes(UUID id) {
+        return ByteBuffer.allocate(16).putLong(id.getMostSignificantBits()).putLong(id.getLeastSignificantBits()).array();
+    }
+}

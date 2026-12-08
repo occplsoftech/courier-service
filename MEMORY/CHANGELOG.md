@@ -8,6 +8,11 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-08 — Staff MIS reports (MIS, Account MIS, Shipment Report)
+- `GET /api/v1/mis-reports/{mis|account|shipment}` (paged) and `/export` (.xlsx, up to 50,000 rows), laid out as the company's MIS workbook: same sheet names and column headings.
+- Booking-date range (max 1 year), branch, business customer, cancelled excluded unless asked. Branch users are held to their own branch (booked / delivers / holds / next), as on the shipment list; delivery person, driver and customer get 403.
+- Account MIS splits stored GST into CGST+SGST (same state: GSTIN state codes, else booking-branch state vs customer billing state) or IGST. Pickup, AWB, Green Tax, Reverse Pickup, Labour, Value Cargo, Special Vehicle, FOV are not stored separately and show 0; Other Ch = other + applicable + to-pay charges.
+
 ## 2026-12-07 — Join with us: second Premium cut-off is optional
 
 ### Changed
