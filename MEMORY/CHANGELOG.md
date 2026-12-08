@@ -8,6 +8,24 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-08 — Staff attendance
+
+### Added
+- **Every company staff member marks In and Out** (app and website) and sees their own month: present, late, absent,
+  weekly off, hours. `POST /me/duty/start` and `/end` now serve all staff and take an optional body (place, address,
+  source; for Out also the session and the time it was pressed). A delivery person's Start/End duty is their In/Out.
+  Without a body they work as before, so the installed app keeps working.
+- `GET /me/attendance`, and for holders of the new permission **ATTENDANCE_READ** (Company Admin, Branch Manager, Hub
+  Manager): `GET /attendance` and its Excel file. Managers see only their own branch or hub.
+- Company shift start (09:00) and weekly off (Sunday), and one person's own shift start.
+- Distance and waiting time of delivery people are saved with the session, as location points are purged after 30 days.
+- V240: columns on `duty_sessions`, `users.shift_start`, `attendance_settings`, the permission and the menu item. Existing
+  companies count absence from the day after the release.
+
+See `modules/attendance.md`.
+
+---
+
 ## 2026-12-08 — Excel-style filters, Booking Date and State on MIS, Account MIS and Shipment Report
 
 ### Added

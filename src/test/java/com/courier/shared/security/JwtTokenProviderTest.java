@@ -56,6 +56,17 @@ class JwtTokenProviderTest {
         assertThat(user.email()).isEqualTo("ops@acme.test");
         assertThat(user.roles()).containsExactlyInAnyOrder(Roles.COMPANY_ADMIN, Roles.OPERATOR);
         assertThat(user.tokenId()).isNotBlank();
+        assertThat(user.impersonated()).isFalse();
+    }
+
+    @Test
+    @DisplayName("a session an admin opened as someone else is marked as such")
+    void impersonationTokenIsRecognised() {
+        String token = provider.generateImpersonationAccessToken(userId, companyId, "m@acme.test",
+                Set.of(Roles.BRANCH_MANAGER), Set.of(), null, null, null, null, UUID.randomUUID(), "admin@acme.test",
+                java.time.Duration.ofMinutes(15));
+
+        assertThat(provider.parseAccessToken(token).orElseThrow().impersonated()).isTrue();
     }
 
     @Test

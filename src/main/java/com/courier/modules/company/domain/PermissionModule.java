@@ -101,6 +101,9 @@ public enum PermissionModule {
      */
     DELIVERY_TRACKING("Delivery Tracking", 175),
 
+    /** Other people's In and Out, and the attendance report. Everyone sees their own without a permission. */
+    ATTENDANCE("Attendance", 176),
+
     DRIVER("Drivers", 180),
     VEHICLE("Vehicles", 190),
     VENDOR("Vendors", 200),

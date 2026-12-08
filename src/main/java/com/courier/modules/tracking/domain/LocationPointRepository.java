@@ -6,6 +6,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
@@ -37,4 +38,19 @@ public interface LocationPointRepository extends JpaRepository<LocationPoint, UU
     @Modifying
     @Query(value = "DELETE FROM location_points WHERE recorded_at < :cutoff LIMIT :limit", nativeQuery = true)
     int deleteExpiredBatch(@Param("cutoff") Instant cutoff, @Param("limit") int limit);
+
+    interface Fix {
+        Instant getRecordedAt();
+
+        BigDecimal getLat();
+
+        BigDecimal getLng();
+
+        Integer getAccuracyM();
+    }
+
+    /** One session's points, oldest first, across companies: for {@code TripTotalsJob}. */
+    @Query(value = "SELECT recorded_at AS recordedAt, lat, lng, accuracy_m AS accuracyM FROM location_points "
+            + "WHERE duty_session_id = :sessionId ORDER BY recorded_at", nativeQuery = true)
+    List<Fix> findFixes(@Param("sessionId") byte[] sessionId);
 }

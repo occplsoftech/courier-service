@@ -183,7 +183,7 @@ public final class DefaultRoleCatalog {
                             "DELIVERY_READ", "DELIVERY_SEARCH", "DELIVERY_CREATE", "DELIVERY_UPDATE",
                             "DELIVERY_ASSIGN", "DELIVERY_DISPATCH", "DELIVERY_DELIVER", "DELIVERY_UPLOAD",
                             // Live map and day routes of the branch's delivery people.
-                            "DELIVERY_TRACKING_READ",
+                            "DELIVERY_TRACKING_READ", "ATTENDANCE_READ",
                             "PICKUP_READ", "PICKUP_CREATE", "PICKUP_ASSIGN",
                             "TRACKING_CREATE", "TRACKING_READ", "TRACKING_SEARCH",
                             // 11. Reports.
@@ -205,6 +205,7 @@ public final class DefaultRoleCatalog {
                             "SHIPMENT_READ","SHIPMENT_SEARCH", "SHIPMENT_UPDATE", "SHIPMENT_ASSIGN",
                             "TRACKING_CREATE","TRACKING_READ",
                             "MANIFEST_CREATE","MANIFEST_READ","MANIFEST_UPDATE","MANIFEST_DISPATCH",
+                            "ATTENDANCE_READ",
                             "REPORT_READ","DASHBOARD_READ")),
 
             // The counter desk, and the whole of the booking flow: search a customer by

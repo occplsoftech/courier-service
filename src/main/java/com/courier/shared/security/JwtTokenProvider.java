@@ -304,7 +304,8 @@ public class JwtTokenProvider {
                 claims.get(CLAIM_EMAIL, String.class),
                 extractStringSet(claims, CLAIM_ROLES),
                 extractStringSet(claims, CLAIM_PERMISSIONS),
-                claims.getId());
+                claims.getId(),
+                Boolean.TRUE.equals(claims.get(CLAIM_IMPERSONATION, Boolean.class)));
     }
 
     /**

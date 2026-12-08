@@ -67,6 +67,24 @@ public class NominatimGeocodingService implements GeocodingPort {
         return Optional.empty();
     }
 
+    @Override
+    public Optional<String> addressAt(BigDecimal latitude, BigDecimal longitude) {
+        try {
+            Map<?, ?> found = restClient.get()
+                    .uri(b -> b.path("/reverse").queryParam("format", "json")
+                            .queryParam("lat", latitude.toPlainString()).queryParam("lon", longitude.toPlainString())
+                            .queryParam("zoom", 18).queryParam("accept-language", "en").build())
+                    .retrieve()
+                    .body(Map.class);
+            return found == null || !(found.get("display_name") instanceof String name) || name.isBlank()
+                    ? Optional.empty() : Optional.of(name);
+        } catch (Exception e) {
+            // The position is someone's whereabouts: it stays out of the log, and so does the request in the exception.
+            log.warn("Address lookup failed: {}", e.getClass().getSimpleName());
+            return Optional.empty();
+        }
+    }
+
     private Optional<Coordinates> search(Query query, boolean includeDistrict) {
         List<Map<String, Object>> results;
         try {
