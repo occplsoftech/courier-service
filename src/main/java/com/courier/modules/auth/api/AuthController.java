@@ -210,7 +210,7 @@ public class AuthController {
     public ApiResponse<CurrentUserResponse> me() {
         var user = authService.currentUser();
         var company = companyDirectory.findById(user.getCompanyId()).orElse(null);
-        return ApiResponse.success(CurrentUserResponse.from(user, company));
+        return ApiResponse.success(CurrentUserResponse.from(user, authService.rolesOf(user), company));
     }
 
     /**
