@@ -30,6 +30,45 @@ import java.util.UUID;
 public class ShipmentPaymentController {
 
     private final ShipmentPaymentService service;
+    private final com.courier.modules.shipment.application.RazorpayBookingPayments razorpayBookings;
+
+    /** The Razorpay list with its heading filters (POST: the filters do not fit a query string). */
+    public record RazorpayListRequest(ShipmentPayment.Status status, java.time.LocalDate from, java.time.LocalDate to, UUID branchId,
+                                      String q, java.util.Map<String, com.courier.modules.shipment.application.RazorpayBookingPayments.ColumnFilter> columns,
+                                      Integer page, Integer size) {
+        com.courier.modules.shipment.application.RazorpayBookingPayments.Filter filter() {
+            return new com.courier.modules.shipment.application.RazorpayBookingPayments.Filter(status == null ? null : status.name(),
+                    from, to, branchId, q, columns == null ? java.util.Map.of() : columns);
+        }
+    }
+
+    @PostMapping("/shipment-payments/razorpay/search")
+    @Operation(summary = "The Razorpay list, filtered by its headings as in Excel")
+    public ResponseEntity<ApiResponse<com.courier.modules.shipment.application.RazorpayBookingPayments.Result>> razorpaySearch(
+            @org.springframework.web.bind.annotation.RequestBody RazorpayListRequest body) {
+        return ResponseEntity.ok(ApiResponse.success(razorpayBookings.search(body.filter(),
+                body.page() == null ? 0 : body.page(), body.size() == null ? 20 : body.size())));
+    }
+
+    @PostMapping("/shipment-payments/razorpay/values/{column}")
+    @Operation(summary = "A Razorpay list column's values (with counts) for its heading filter; the column's own filter is ignored")
+    public ResponseEntity<ApiResponse<com.courier.modules.shipment.application.RazorpayBookingPayments.ColumnValues>> razorpayValues(
+            @PathVariable String column, @RequestParam(required = false) String contains,
+            @org.springframework.web.bind.annotation.RequestBody RazorpayListRequest body) {
+        return ResponseEntity.ok(ApiResponse.success(razorpayBookings.values(body.filter(), column, contains)));
+    }
+
+    @GetMapping("/shipment-payments/razorpay")
+    @Operation(summary = "Bookings paid or pending on Razorpay, newest first, with where each Razorpay payment stands")
+    public ResponseEntity<ApiResponse<com.courier.modules.shipment.application.RazorpayBookingPayments.Result>> razorpay(
+            @RequestParam(required = false) ShipmentPayment.Status status,
+            @RequestParam(required = false) @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE) java.time.LocalDate from,
+            @RequestParam(required = false) @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE) java.time.LocalDate to,
+            @RequestParam(required = false) UUID branchId, @RequestParam(required = false) String q,
+            @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "20") int size) {
+        return ResponseEntity.ok(ApiResponse.success(razorpayBookings.search(
+                new com.courier.modules.shipment.application.RazorpayBookingPayments.Filter(status == null ? null : status.name(), from, to, branchId, q), page, size)));
+    }
 
     @GetMapping("/shipments/{id}/payment")
     @Operation(summary = "The shipment's payment; a pending Razorpay payment is checked with Razorpay first")

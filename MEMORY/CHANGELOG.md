@@ -16,6 +16,18 @@ All notable changes to this project. Format based on
   so search, paging and the Excel export use the same rows.
 - **Booking Date is the first column of all three sheets** (before SrNo in Account MIS), and a **State** column
   (the delivery pincode's state from the pincode master) follows the receiver/to pincode.
+## 2026-12-08 — Razorpay Payments list (MIS > Razorpay Payments)
+
+### Added
+- **Bookings paid or pending on Razorpay, in one list** with their Razorpay status: `GET /api/v1/shipment-payments/razorpay`
+  (status PENDING/PAID, booking-date range, branch, search on shipment no / sender / receiver / Razorpay ids, paged) with
+  pending and paid totals. Razorpay status: Paid, QR open, QR expired, Checkout opened, Not started. A branch user sees
+  their own branch; a company admin any or all.
+- V239: menu item MIS > Razorpay Payments (`/mis/razorpay`). The page offers Check (asks Razorpay again) and Collect
+  (opens the Razorpay popup) on pending rows, and a CSV export.
+- **Every heading of the Razorpay list filters like Excel** (tick values, search; Razorpay status searchable as worded,
+  e.g. "QR open"): `POST /shipment-payments/razorpay/search` and `POST /shipment-payments/razorpay/values/{column}`.
+  Totals, paging and the export follow the filters.
 
 ---
 

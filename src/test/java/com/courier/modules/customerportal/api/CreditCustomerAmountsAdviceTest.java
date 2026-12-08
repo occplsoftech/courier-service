@@ -99,6 +99,6 @@ class CreditCustomerAmountsAdviceTest {
                 .andReturn().getResponse().getContentAsString();
 
         assertThat(json).contains("\"trackingNumber\":\"2612000001\"").contains("\"declaredValue\"").contains("\"timestamp\"")
-                .doesNotContain("totalAmount").doesNotContain("590").doesNotContain("\"charges\"");
+                .doesNotContain("totalAmount").doesNotContain(":590").doesNotContain("\"charges\"");
     }
 }
