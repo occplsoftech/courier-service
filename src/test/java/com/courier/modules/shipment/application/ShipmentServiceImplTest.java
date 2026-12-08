@@ -1540,7 +1540,7 @@ class ShipmentServiceImplTest {
         verify(chargeRepository, never()).save(any());
         verify(itemRepository, never()).save(any());
         verify(customerService, never()).findOrCreateForBooking(any(), any());
-        verify(branchShipmentSequenceRepository, never()).nextValue();
+        verify(monthlyShipmentNumberRepository, never()).next(any());
         verify(companyShipmentSequenceRepository, never()).nextValue();
         verify(eventPublisher, never()).publishEvent(any());
         verify(walletService, never()).getForBranch(any());
