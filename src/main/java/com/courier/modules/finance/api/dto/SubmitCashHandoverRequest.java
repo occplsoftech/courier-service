@@ -37,6 +37,10 @@ public record SubmitCashHandoverRequest(
         ExpenseCategory category,
         @Schema(description = "HANDOVER only (V234): the user of the branch you hand the cash to; they approve or reject "
                 + "it. Omit to hand it to the branch desk (manager / accounts approve).")
-        UUID toUserId
+        UUID toUserId,
+        @Size(max = 40)
+        @Schema(description = "HANDOVER only (V236): a shipment whose payment is pending; approving the handover marks "
+                + "it paid. The amount must cover what is due.")
+        String shipmentNumber
 ) {
 }

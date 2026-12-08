@@ -179,6 +179,23 @@ class UserPerformanceServiceImplTest {
     }
 
     @Test
+    @DisplayName("cash handed over for a shipment whose payment was pending (V236): collected and handed over, net zero for the giver")
+    void handedForShipment() {
+        CashHandover forShipment = CashHandover.builder().branchId(BRANCH).userId(RAVI).toUserId(SURESH)
+                .amount(new BigDecimal("250")).mode(com.courier.modules.finance.domain.CashHandoverMode.CASH)
+                .shipmentNumber("TEST_BR-000033").handoverDate(D28).submittedAt(Instant.now(CLOCK)).build();
+        forShipment.setCompanyId(COMPANY);
+        forShipment.approve(SURESH, ist(D28, 20), null);
+        when(handovers.findForBranchBetween(COMPANY, BRANCH, LocalDate.of(2026, 11, 20), D28)).thenReturn(List.of(
+                approved(RAVI, D26, "600"), approved(RAVI, D28, "500"), forShipment));
+        signedInAs(MANAGER, Roles.BRANCH_MANAGER);
+        Report r = service.report(null, D27, D28, null);
+
+        assertThat(row(r, RAVI).closingOutstanding()).as("unchanged: the shipment's cash came and went").isEqualByComparingTo("400");
+        assertThat(row(r, SURESH).closingOutstanding()).as("1150 collected, plus the 250 now with him").isEqualByComparingTo("1400");
+    }
+
+    @Test
     @DisplayName("QR/UPI booking paid to an admin (V235): outstanding on the booking user until the admin approves; never the admin's")
     void upiBookingOutstanding() {
         java.util.function.Function<Boolean, CashHandover> upi = (ok) -> {

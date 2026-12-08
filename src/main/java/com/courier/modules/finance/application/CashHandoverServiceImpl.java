@@ -53,22 +53,26 @@ public class CashHandoverServiceImpl implements CashHandoverService {
     private final FileStoragePort fileStorage;
     private final ApplicationEventPublisher events;
     private final WalletService wallets;
+    private final com.courier.modules.finance.domain.ShipmentPaymentPort shipmentPayments;
     private final Clock clock;
 
     @Autowired
     public CashHandoverServiceImpl(CashHandoverRepository repository, FinanceBranchScope scope, AuditService auditService,
-                                   FileStoragePort fileStorage, ApplicationEventPublisher events, WalletService wallets) {
-        this(repository, scope, auditService, fileStorage, events, wallets, Clock.systemUTC());
+                                   FileStoragePort fileStorage, ApplicationEventPublisher events, WalletService wallets,
+                                   com.courier.modules.finance.domain.ShipmentPaymentPort shipmentPayments) {
+        this(repository, scope, auditService, fileStorage, events, wallets, shipmentPayments, Clock.systemUTC());
     }
 
     CashHandoverServiceImpl(CashHandoverRepository repository, FinanceBranchScope scope, AuditService auditService,
-                            FileStoragePort fileStorage, ApplicationEventPublisher events, WalletService wallets, Clock clock) {
+                            FileStoragePort fileStorage, ApplicationEventPublisher events, WalletService wallets,
+                            com.courier.modules.finance.domain.ShipmentPaymentPort shipmentPayments, Clock clock) {
         this.repository = repository;
         this.scope = scope;
         this.auditService = auditService;
         this.fileStorage = fileStorage;
         this.events = events;
         this.wallets = wallets;
+        this.shipmentPayments = shipmentPayments;
         this.clock = clock;
     }
 
@@ -133,6 +137,18 @@ public class CashHandoverServiceImpl implements CashHandoverService {
                 throw new BusinessRuleException("Hand the cash to an active user of this branch.");
             }
         }
+        String shipmentNumber = normalizeShipment(command.shipmentNumber());
+        if (shipmentNumber != null) {
+            if (expense) {
+                throw new BusinessRuleException("An expense is not for a shipment; leave the shipment number out.");
+            }
+            com.courier.modules.finance.domain.ShipmentPaymentPort.Due due = requireDue(companyId, branchId, shipmentNumber);
+            shipmentNumber = due.shipmentNumber();
+            if (amount.compareTo(due.amount()) < 0) {
+                throw new BusinessRuleException("Shipment %s needs ₹%s; the amount is less than that."
+                        .formatted(shipmentNumber, due.amount().setScale(2, java.math.RoundingMode.HALF_UP).toPlainString()));
+            }
+        }
         String proof = trimToNull(command.proofImageUrl(), 500);
         if (proof != null && !(proof.startsWith("https://") || proof.startsWith("http://"))) {
             throw new BusinessRuleException("Upload the image again.");
@@ -156,6 +172,7 @@ public class CashHandoverServiceImpl implements CashHandoverService {
                 .expenseCategory(expense ? command.category() : null)
                 .mode(mode)
                 .reference(trimToNull(command.reference(), 100))
+                .shipmentNumber(shipmentNumber)
                 .remarks(trimToNull(command.remarks(), 500))
                 .handoverDate(day)
                 .proofImageUrl(proof)
@@ -171,6 +188,7 @@ public class CashHandoverServiceImpl implements CashHandoverService {
         details.put("kind", expense ? "EXPENSE" : "HANDOVER");
         if (expense) details.put("category", command.category().name());
         if (toUserId != null) details.put("toUserId", toUserId.toString());
+        if (shipmentNumber != null) details.put("shipmentNumber", shipmentNumber);
         details.put("handoverDate", day.toString());
         auditService.record(AuditAction.CASH_HANDOVER_SUBMITTED, ENTITY, saved.getId(), details);
         publish(saved, caller.userId(), null);
@@ -188,6 +206,10 @@ public class CashHandoverServiceImpl implements CashHandoverService {
         handover.approve(caller.userId(), now(), trimToNull(note, 500));
         CashHandover saved = repository.save(handover);
         // No wallet effect (owner, 2026-12-08): an approved handover or expense only settles outstanding cash.
+        // V236: a handover for a shipment turns that shipment's pending payment PAID.
+        if (saved.getShipmentNumber() != null) {
+            shipmentPayments.settle(scope.requireCompany(), saved.getShipmentNumber(), saved.getId(), saved.getAmount());
+        }
         audit(AuditAction.CASH_HANDOVER_APPROVED, saved, saved.getDecisionRemarks());
         publish(saved, caller.userId(), saved.getDecisionRemarks());
         return saved;
@@ -224,6 +246,9 @@ public class CashHandoverServiceImpl implements CashHandoverService {
         CashHandover saved = repository.save(handover);
         // Undo a wallet credit an approval posted between 2026-12-04 and 2026-12-08 (a no-op for any other).
         wallets.reverseCashHandoverCredit(saved.getId(), walletRemarks(saved, "voided", saved.getVoidReason()));
+        if (saved.getShipmentNumber() != null) {
+            shipmentPayments.unsettle(companyId, saved.getShipmentNumber(), saved.getId());
+        }
         audit(AuditAction.CASH_HANDOVER_VOIDED, saved, saved.getVoidReason());
         publish(saved, caller.userId(), saved.getVoidReason());
         return saved;
@@ -274,6 +299,7 @@ public class CashHandoverServiceImpl implements CashHandoverService {
                 .mode(CashHandoverMode.UPI)
                 .amount(command.amount().setScale(Wallet.MONEY_SCALE, java.math.RoundingMode.HALF_UP))
                 .reference(trimToNull(command.shipmentNumber(), 100))
+                .shipmentNumber(trimToNull(command.shipmentNumber(), 40))
                 .remarks(trimToNull("QR/UPI payment for shipment " + command.shipmentNumber() + " received by "
                         + scope.displayName(command.adminUserId(), companyId), 500))
                 .handoverDate(LocalDate.now(clock.withZone(IST)))
@@ -319,7 +345,48 @@ public class CashHandoverServiceImpl implements CashHandoverService {
                 .toList();
     }
 
+    @Override
+    @Transactional(readOnly = true)
+    @PreAuthorize(FinanceBranchScope.COMPANY_USERS_ONLY)
+    public com.courier.modules.finance.domain.ShipmentPaymentPort.Due shipmentDue(UUID branchId, String shipmentNumber) {
+        UUID companyId = scope.requireCompany();
+        UUID branch = scope.resolveBranch(branchId, companyId, scope.caller());
+        String number = normalizeShipment(shipmentNumber);
+        if (number == null) {
+            throw new BusinessRuleException("Enter the shipment number.");
+        }
+        return requireDue(companyId, branch, number);
+    }
+
     // ------------------------------------------------------------------------------------------------ internals
+
+    /** The branch's shipment with a pending payment that no other waiting handover already names. */
+    private com.courier.modules.finance.domain.ShipmentPaymentPort.Due requireDue(UUID companyId, UUID branchId, String number) {
+        com.courier.modules.finance.domain.ShipmentPaymentPort.Due due = shipmentPayments.find(companyId, number)
+                .orElseThrow(() -> new BusinessRuleException(
+                        "Shipment %s has no counter payment to settle (only a Paid booking whose payment is pending).".formatted(number)));
+        if (!branchId.equals(due.branchId())) {
+            throw new BusinessRuleException("Shipment %s was booked at another branch.".formatted(number));
+        }
+        if (due.cancelled()) {
+            throw new BusinessRuleException("Shipment %s is cancelled.".formatted(number));
+        }
+        if (!due.pending()) {
+            throw new BusinessRuleException("Shipment %s is already paid.".formatted(number));
+        }
+        if (repository.existsPendingForShipment(companyId, due.shipmentNumber())) {
+            throw new BusinessRuleException("A handover for shipment %s is already waiting for approval.".formatted(number));
+        }
+        return due;
+    }
+
+    private static String normalizeShipment(String raw) {
+        if (raw == null || raw.isBlank()) return null;
+        String s = raw.trim().toUpperCase(java.util.Locale.ROOT);
+        if (s.length() > 40) throw new BusinessRuleException("Enter a valid shipment number.");
+        return s;
+    }
+
 
     /** A pending handover the caller may approve or reject: a receiver role, in their branch, and not their own. */
     private CashHandover decidable(UUID handoverId, AuthenticatedUser caller) {

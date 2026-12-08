@@ -72,13 +72,14 @@ class CashHandoverServiceImplTest {
     @Mock private FileStoragePort fileStorage;
     @Mock private ApplicationEventPublisher events;
     @Mock private WalletService wallets;
+    @Mock private com.courier.modules.finance.domain.ShipmentPaymentPort shipmentPayments;
 
     private CashHandoverServiceImpl service;
 
     @BeforeEach
     void setUp() {
         service = new CashHandoverServiceImpl(repository, new FinanceBranchScope(branchDirectory), auditService,
-                fileStorage, events, wallets, CLOCK);
+                fileStorage, events, wallets, shipmentPayments, CLOCK);
         CompanyContext.setCompanyId(COMPANY);
         for (UUID u : List.of(MANAGER, ACCOUNTS, RAVI)) {
             when(branchDirectory.branchOfUser(u, COMPANY)).thenReturn(Optional.of(BRANCH));
@@ -197,6 +198,68 @@ class CashHandoverServiceImplTest {
         signedInAs(admin, Roles.COMPANY_ADMIN);
         assertThat(service.approve(h.getId(), null).isApproved()).isTrue();
         org.mockito.Mockito.verifyNoInteractions(wallets);
+        // V236: approving it turns the booking's pending payment PAID.
+        verify(shipmentPayments).settle(COMPANY, "TEST_BR-000021", h.getId(), h.getAmount());
+    }
+
+    // ------------------------------------------------------------------------------------------------ for a shipment (V236)
+
+    private static final String AWB = "TEST_BR-000033";
+
+    private void due(String number, UUID branch, String amount, boolean pending, boolean cancelled) {
+        when(shipmentPayments.find(COMPANY, number)).thenReturn(Optional.of(
+                new com.courier.modules.finance.domain.ShipmentPaymentPort.Due(number, branch, new BigDecimal(amount), pending, cancelled)));
+    }
+
+    private static CashHandoverService.SubmitCommand forShipment(String amount, String shipment) {
+        return new CashHandoverService.SubmitCommand(null, new BigDecimal(amount), CashHandoverMode.CASH, null, null, null,
+                PROOF, CashHandoverKind.HANDOVER, null, null, shipment);
+    }
+
+    @Test
+    @DisplayName("a handover may name a shipment whose payment is pending; approving it marks that payment paid, voiding reopens it")
+    void forShipmentSettlesOnApproval() {
+        due(AWB, BRANCH, "250", true, false);
+        signedInAs(RAVI);
+        assertThat(service.shipmentDue(null, " test_br-000033 ").amount()).isEqualByComparingTo("250");
+
+        CashHandover h = service.submit(forShipment("250", " test_br-000033 "));
+        assertThat(h.getShipmentNumber()).isEqualTo(AWB);
+        verify(shipmentPayments, never()).settle(any(), any(), any(), any());
+
+        h.setCompanyId(COMPANY);
+        when(repository.findByIdWithinCompany(h.getId(), COMPANY)).thenReturn(Optional.of(h));
+        signedInAs(MANAGER, Roles.BRANCH_MANAGER);
+        service.approve(h.getId(), null);
+        verify(shipmentPayments).settle(COMPANY, AWB, h.getId(), h.getAmount());
+        org.mockito.Mockito.verifyNoInteractions(wallets);
+
+        service.voidHandover(h.getId(), "wrong shipment");
+        verify(shipmentPayments).unsettle(COMPANY, AWB, h.getId());
+    }
+
+    @Test
+    @DisplayName("the shipment must be this branch's, pending, not cancelled, not already waiting, and the amount must cover it")
+    void forShipmentRefusals() {
+        signedInAs(RAVI);
+        when(shipmentPayments.find(COMPANY, "NOPE")).thenReturn(Optional.empty());
+        assertThatThrownBy(() -> service.submit(forShipment("10", "nope"))).isInstanceOf(BusinessRuleException.class)
+                .hasMessageContaining("no counter payment");
+        due("PAID1", BRANCH, "100", false, false);
+        assertThatThrownBy(() -> service.submit(forShipment("100", "PAID1"))).hasMessageContaining("already paid");
+        due("ELSE1", OTHER_BRANCH, "100", true, false);
+        assertThatThrownBy(() -> service.submit(forShipment("100", "ELSE1"))).hasMessageContaining("another branch");
+        due("CAN1", BRANCH, "100", true, true);
+        assertThatThrownBy(() -> service.submit(forShipment("100", "CAN1"))).hasMessageContaining("cancelled");
+        due(AWB, BRANCH, "250", true, false);
+        assertThatThrownBy(() -> service.submit(forShipment("200", AWB))).hasMessageContaining("needs ₹250.00");
+        when(repository.existsPendingForShipment(COMPANY, AWB)).thenReturn(true);
+        assertThatThrownBy(() -> service.submit(forShipment("250", AWB))).hasMessageContaining("already waiting");
+        assertThatThrownBy(() -> service.submit(new CashHandoverService.SubmitCommand(null, new BigDecimal("50"),
+                null, null, "tea", null, null, CashHandoverKind.EXPENSE,
+                com.courier.modules.finance.domain.ExpenseCategory.REFRESHMENTS, null, AWB)))
+                .hasMessageContaining("not for a shipment");
+        verify(repository, never()).save(any());
     }
 
     @Test

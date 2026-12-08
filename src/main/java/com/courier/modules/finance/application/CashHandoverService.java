@@ -34,17 +34,26 @@ public interface CashHandoverService {
     record SubmitCommand(UUID branchId, BigDecimal amount, CashHandoverMode mode, String reference, String remarks,
                          LocalDate handoverDate, String proofImageUrl, CashHandoverKind kind, ExpenseCategory category,
                          /** V234: the user of the branch the cash is handed to (they approve it); null = the branch desk. */
-                         UUID toUserId) {
+                         UUID toUserId,
+                         /** V236: a shipment whose payment is pending; approving the handover turns it PAID. */
+                         String shipmentNumber) {
+        /** V234: a handover to a colleague or the branch desk. */
+        public SubmitCommand(UUID branchId, BigDecimal amount, CashHandoverMode mode, String reference, String remarks,
+                             LocalDate handoverDate, String proofImageUrl, CashHandoverKind kind, ExpenseCategory category,
+                             UUID toUserId) {
+            this(branchId, amount, mode, reference, remarks, handoverDate, proofImageUrl, kind, category, toUserId, null);
+        }
+
         /** A handover or expense to the branch desk (V206). */
         public SubmitCommand(UUID branchId, BigDecimal amount, CashHandoverMode mode, String reference, String remarks,
                              LocalDate handoverDate, String proofImageUrl, CashHandoverKind kind, ExpenseCategory category) {
-            this(branchId, amount, mode, reference, remarks, handoverDate, proofImageUrl, kind, category, null);
+            this(branchId, amount, mode, reference, remarks, handoverDate, proofImageUrl, kind, category, null, null);
         }
 
         /** A handover (V191). */
         public SubmitCommand(UUID branchId, BigDecimal amount, CashHandoverMode mode, String reference, String remarks,
                              LocalDate handoverDate, String proofImageUrl) {
-            this(branchId, amount, mode, reference, remarks, handoverDate, proofImageUrl, CashHandoverKind.HANDOVER, null, null);
+            this(branchId, amount, mode, reference, remarks, handoverDate, proofImageUrl, CashHandoverKind.HANDOVER, null, null, null);
         }
     }
 
@@ -89,4 +98,10 @@ public interface CashHandoverService {
 
     /** Who the caller can hand cash to (V234): the branch's active users, the caller left out. */
     List<com.courier.modules.finance.domain.BranchDirectoryPort.UserRef> recipients(UUID branchId);
+
+    /**
+     * V236: the shipment a handover may name, with what is due on it. Refused when it is not the branch's shipment,
+     * has no pending payment, is cancelled, or another handover for it is waiting.
+     */
+    com.courier.modules.finance.domain.ShipmentPaymentPort.Due shipmentDue(UUID branchId, String shipmentNumber);
 }

@@ -54,6 +54,10 @@ public class ShipmentPayment extends CompanyOwnedEntity {
     @org.hibernate.annotations.JdbcTypeCode(org.hibernate.type.SqlTypes.BINARY)
     @Column(name = "received_by_user_id", columnDefinition = "BINARY(16)") private UUID receivedByUserId;
 
+    /** The approved cash handover that turned this payment PAID (V236); null otherwise. */
+    @JdbcTypeCode(SqlTypes.BINARY)
+    @Column(name = "settled_by_handover_id", columnDefinition = "BINARY(16)") private UUID settledByHandoverId;
+
     /** Razorpay Checkout: the order opened for the amount (V200). */
     @Column(name = "gateway_order_id", length = 64) private String gatewayOrderId;
     @Column(name = "gateway_qr_id", length = 64) private String gatewayQrId;

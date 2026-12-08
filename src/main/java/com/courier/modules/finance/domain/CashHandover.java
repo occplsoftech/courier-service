@@ -83,6 +83,10 @@ public class CashHandover extends CompanyOwnedEntity {
     @Column(name = "reference", updatable = false, length = 100)
     private String reference;
 
+    /** V236: the shipment whose pending payment this cash is for; approving it turns that payment PAID. */
+    @Column(name = "shipment_number", updatable = false, length = 40)
+    private String shipmentNumber;
+
     @Column(name = "remarks", updatable = false, length = 500)
     private String remarks;
 

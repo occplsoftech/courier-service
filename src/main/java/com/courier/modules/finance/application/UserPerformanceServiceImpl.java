@@ -331,6 +331,11 @@ public class UserPerformanceServiceImpl implements UserPerformanceService {
         }
         for (CashHandover h : facts.approvedHandovers) {
             add.accept(h.getUserId(), Map.entry(h.getHandoverDate(), h.getAmount().negate()));
+            // For a shipment whose payment was pending (V236): the cash was collected for that shipment and is counted
+            // nowhere else, so collecting and handing it over nets to zero for the giver.
+            if (h.getShipmentNumber() != null && h.getKind() == com.courier.modules.finance.domain.CashHandoverKind.HANDOVER) {
+                add.accept(h.getUserId(), Map.entry(h.getHandoverDate(), h.getAmount()));
+            }
             // Handed to a colleague (V234): the cash is now theirs to hand over. Not for a QR/UPI booking: the money is
             // already in the admin's account.
             if (h.getToUserId() != null && h.getKind() != com.courier.modules.finance.domain.CashHandoverKind.UPI_BOOKING) {
