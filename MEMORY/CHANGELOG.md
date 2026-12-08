@@ -8,6 +8,15 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-08 — CI and Release: the image job no longer downloads its Maven plugins
+
+- The shared Maven cache was saved by the job that only ran `mvn test`, so the clean, jar and Spring Boot plugins were downloaded on
+  every run; Maven Central's rate limit (HTTP 429) then failed the image job. The test job now runs `mvn package` (same tests) and is
+  the only one to save the cache; the image job reads it and no longer runs `clean`.
+- A changed `pom.xml` starts from the previous cache instead of an empty one.
+
+---
+
 ## 2026-12-08 — MIS Shipment Report: column filters; Account MIS changes
 
 ### Added
