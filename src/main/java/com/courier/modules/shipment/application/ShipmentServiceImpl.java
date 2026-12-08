@@ -1539,6 +1539,15 @@ public class ShipmentServiceImpl implements ShipmentService {
     @Override
     @Transactional(readOnly = true)
     @PreAuthorize(READERS)
+    public Map<UUID, List<ShipmentItem>> itemsFor(Collection<UUID> shipmentIds) {
+        if (shipmentIds.isEmpty()) return Map.of();
+        return itemRepository.findByShipmentIdIn(shipmentIds).stream()
+                .collect(Collectors.groupingBy(ShipmentItem::getShipmentId));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    @PreAuthorize(READERS)
     public Map<UUID, ShipmentCharge> chargesFor(Collection<UUID> shipmentIds) {
         if (shipmentIds.isEmpty()) return Map.of();
         return chargeRepository.findByShipmentIdIn(shipmentIds).stream()

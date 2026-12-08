@@ -8,6 +8,13 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-08 — Shipment list: box sizes
+
+- `GET /api/v1/shipments` rows carry `boxes` (quantity, length, width and height in cm per item), for the L × B × H column of the
+  Shipment Booking Report. Left out when no size was entered.
+
+---
+
 ## 2026-12-07 — Join with us: second Premium cut-off is optional
 
 ### Changed

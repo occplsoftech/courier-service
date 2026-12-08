@@ -275,9 +275,11 @@ public class ShipmentController {
         Map<UUID, String> invoiceNumbers = shipmentService.invoiceNumbersFor(ids);
         Map<UUID, java.time.Instant> receivedAt = shipmentService.receivedAtFor(ids);
         Map<UUID, String> ewayBillNumbers = shipmentService.ewayBillNumbersFor(ids);
+        Map<UUID, List<com.courier.modules.shipment.domain.ShipmentItem>> items = shipmentService.itemsFor(ids);
         return ApiResponse.success(PageResponse.from(page,
                 s -> mapper.toSummary(s, netAmounts.get(s.getId()), charges.get(s.getId()), deliveredAt.get(s.getId()),
-                        invoiceNumbers.get(s.getId()), receivedAt.get(s.getId()), ewayBillNumbers.get(s.getId()))));
+                        invoiceNumbers.get(s.getId()), receivedAt.get(s.getId()), ewayBillNumbers.get(s.getId()),
+                        items.getOrDefault(s.getId(), List.of()))));
     }
 
     @GetMapping("/summary")
