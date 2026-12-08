@@ -331,6 +331,95 @@ class CustomerServiceImplTest {
 
     // ---------------------------------------------------------------- helpers
 
+    // ---------------------------------------------------------------- branch visibility (V229)
+
+    private final UUID branch = UUID.randomUUID();
+    private final com.courier.modules.customer.domain.HomeBranchLookupPort homeBranches =
+            org.mockito.Mockito.mock(com.courier.modules.customer.domain.HomeBranchLookupPort.class);
+    private final com.courier.modules.customer.domain.BranchBusinessCustomerRepository branchCustomers =
+            org.mockito.Mockito.mock(com.courier.modules.customer.domain.BranchBusinessCustomerRepository.class);
+
+    private Customer business(UUID id) {
+        Customer c = existing("BC1", "9876500001");
+        c.setId(id);
+        c.setCustomerType(CustomerType.BUSINESS);
+        return c;
+    }
+
+    private void branchUser() {
+        service.setHomeBranches(homeBranches, null);
+        service.setBranchCustomers(branchCustomers);
+        signedIn(Roles.BRANCH_MANAGER);
+        when(homeBranches.branchOfUser(COMPANY, CALLER)).thenReturn(Optional.of(branch));
+    }
+
+    @Test
+    @DisplayName("a branch user opening a business customer not assigned to their branch gets not found")
+    void branchUserCannotOpenUnassignedBusinessCustomer() {
+        branchUser();
+        UUID id = UUID.randomUUID();
+        when(repository.findByIdWithinCompany(id, COMPANY)).thenReturn(Optional.of(business(id)));
+        when(branchCustomers.existsByCompanyIdAndBranchIdAndCustomerId(COMPANY, branch, id)).thenReturn(false);
+
+        assertThatThrownBy(() -> service.getById(id)).isInstanceOf(ResourceNotFoundException.class);
+
+        when(branchCustomers.existsByCompanyIdAndBranchIdAndCustomerId(COMPANY, branch, id)).thenReturn(true);
+        assertThat(service.getById(id).getId()).isEqualTo(id);
+    }
+
+    @Test
+    @DisplayName("the company admin sees every business customer, assigned or not")
+    void adminSeesUnassigned() {
+        service.setHomeBranches(homeBranches, null);
+        service.setBranchCustomers(branchCustomers);
+        UUID id = UUID.randomUUID();
+        when(repository.findByIdWithinCompany(id, COMPANY)).thenReturn(Optional.of(business(id)));
+
+        assertThat(service.getById(id).getId()).isEqualTo(id);
+        org.mockito.Mockito.verifyNoInteractions(branchCustomers);
+    }
+
+    @Test
+    @DisplayName("a company-level user with no branch is not limited")
+    void userWithoutBranchNotLimited() {
+        service.setHomeBranches(homeBranches, null);
+        service.setBranchCustomers(branchCustomers);
+        signedIn(Roles.BRANCH_MANAGER);
+        when(homeBranches.branchOfUser(COMPANY, CALLER)).thenReturn(Optional.empty());
+        UUID id = UUID.randomUUID();
+        when(repository.findByIdWithinCompany(id, COMPANY)).thenReturn(Optional.of(business(id)));
+
+        assertThat(service.getById(id).getId()).isEqualTo(id);
+    }
+
+    @Test
+    @DisplayName("an individual customer is not affected by branch assignment")
+    void individualNotLimited() {
+        branchUser();
+        UUID id = UUID.randomUUID();
+        Customer c = existing("C1", "9876500002");
+        c.setId(id);
+        when(repository.findByIdWithinCompany(id, COMPANY)).thenReturn(Optional.of(c));
+
+        assertThat(service.getById(id).getId()).isEqualTo(id);
+    }
+
+    @Test
+    @DisplayName("a branch user's customer list is narrowed; the admin's is not")
+    @SuppressWarnings("unchecked")
+    void listNarrowedForBranchUser() {
+        when(repository.findAll(any(org.springframework.data.jpa.domain.Specification.class), any(org.springframework.data.domain.Pageable.class)))
+                .thenReturn(org.springframework.data.domain.Page.empty());
+        service.setHomeBranches(homeBranches, null);
+        service.setBranchCustomers(branchCustomers);
+        service.search(null, org.springframework.data.domain.PageRequest.of(0, 20));
+        verify(homeBranches, never()).branchOfUser(any(), any());
+
+        branchUser();
+        service.search(null, org.springframework.data.domain.PageRequest.of(0, 20));
+        verify(homeBranches).branchOfUser(COMPANY, CALLER);
+    }
+
     private void signedIn(String role) {
         AuthenticatedUser principal = new AuthenticatedUser(
                 CALLER, COMPANY, "admin@legacy.test", Set.of(role), "jti");
