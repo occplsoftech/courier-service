@@ -72,7 +72,7 @@ public class StaffMisReportService {
     public record Column(String key, String header, String type) {
     }
 
-    /** {@code columns}: column key to the filter set on its heading (Shipment report only). */
+    /** {@code columns}: column key to the filter set on its heading (any of the three sheets). */
     public record Filter(LocalDate from, LocalDate to, UUID branchId, UUID businessCustomerId, boolean includeCancelled,
                          Map<String, ColumnFilter> columns) {
         public Filter(LocalDate from, LocalDate to, UUID branchId, UUID businessCustomerId, boolean includeCancelled) {
@@ -110,9 +110,10 @@ public class StaffMisReportService {
 
     /** Sheet "MIS": one line per shipment for operations. */
     static final List<Column> MIS_COLUMNS = List.of(
+            c("bookingDate", "Booking Date", "date"),
             c("awbNo", "AWB.No", "text"), c("customer", "Customer", "text"), c("consigner", "Consigner", "text"),
             c("pincode", "Pincode", "text"), c("consignee", "Consignee", "text"), c("receiverCity", "Receiver City", "text"),
-            c("receiverPincode", "Receiver Pincode", "text"), c("bookingDate", "Booking date", "date"), c("mode", "Mode", "text"),
+            c("receiverPincode", "Receiver Pincode", "text"), c("state", "State", "text"), c("mode", "Mode", "text"),
             c("payMode", "Pay Mode", "text"), c("billGenerated", "Bill Generated", "text"), c("amount", "Amount", "money"),
             c("weight", "Weight", "number"), c("nop", "NOP", "int"), c("branchName", "Branch Name", "text"),
             c("user", "User", "text"), c("ewayNo", "Eway No", "text"), c("forwardingNo", "Forwarding No", "text"),
@@ -121,12 +122,13 @@ public class StaffMisReportService {
     /** Sheet "account mis": every charge head, the GST split and the invoice, for accounts. Differs from the sample by request
      *  (2026-12-08): no Network column, and To Be Billed reads Credit in Bill Type. */
     static final List<Column> ACCOUNT_COLUMNS = List.of(
-            c("srNo", "SrNo", "int"), c("date", "Date", "date"), c("awb", "AWB", "text"), c("invoiceNo", "Invoice No", "text"),
+            c("date", "Booking Date", "date"), c("srNo", "SrNo", "int"), c("awb", "AWB", "text"), c("invoiceNo", "Invoice No", "text"),
             c("mode", "Mode", "text"), c("type", "Type", "text"), c("fwdNo", "FWD No.", "text"),
             c("origin", "Orgin", "text"), c("destination", "Destination", "text"), c("customer", "Customer", "text"),
             c("consigner", "Consigner", "text"), c("consignee", "Consignee", "text"), c("senderAddress", "Sender Address", "text"),
             c("receiverAddress", "Receiver Address", "text"), c("senderPincode", "Sender Pincode", "text"),
-            c("receiverPincode", "Receiver Pincode", "text"), c("weight", "Weight", "number"), c("billType", "Bill Type", "text"),
+            c("receiverPincode", "Receiver Pincode", "text"), c("state", "State", "text"), c("weight", "Weight", "number"),
+            c("billType", "Bill Type", "text"),
             c("nop", "NOP", "int"), c("status", "Status", "text"), c("deliveryDate", "Delivery Date", "date"),
             c("eddDate", "EDD Date", "date"), c("freight", "Freight", "money"), c("handlingCharge", "Handling Charge", "money"),
             c("pickupCharge", "Pickup Charge", "money"), c("odaCharge", "ODA Charge", "money"),
@@ -141,12 +143,13 @@ public class StaffMisReportService {
     /** Sheet "shipment report": pickup, delivery, parcels and sizes, as a customer would want them. Differs from the sample
      *  by request (2026-12-08): Order ID is headed Shipment No, and the raw Dimension column is left out. */
     static final List<Column> SHIPMENT_COLUMNS = List.of(
+            c("bookingDate", "Booking Date", "date"),
             c("invoiceDate", "Invoice Date", "date"), c("orderId", "Shipment No", "text"), c("referenceId", "Reference ID", "text"),
             c("forwardingNumber", "Forwarding Number", "text"), c("customerName", "Customer Name", "text"),
             c("pickupAddress", "Pickup Address", "text"), c("pickupCity", "Pickup City", "text"), c("fromPincode", "From Pincode", "text"),
             c("pickupContact", "Pickup Contact", "text"), c("consigneeName", "Consignee Name", "text"),
             c("deliveryAddress", "Delivery Address", "text"), c("deliveryCity", "Delivery City", "text"),
-            c("toPincode", "To Pincode", "text"), c("deliveryContact", "Delivery Contact", "text"),
+            c("toPincode", "To Pincode", "text"), c("state", "State", "text"), c("deliveryContact", "Delivery Contact", "text"),
             c("paymentMethod", "Payment Method", "text"), c("parcelType", "Parcel Type", "text"),
             c("packageDescription", "Package Description", "text"), c("modeOfDelivery", "Mode of Delivery", "text"),
             c("noOfParcels", "No of Parcels", "int"), c("weight", "Weight", "number"), c("chargeableWeight", "Chargeable Weight", "number"),
@@ -171,46 +174,92 @@ public class StaffMisReportService {
                        THEN LOWER(TRIM(cu.billing_state)) = LOWER(TRIM(COALESCE(NULLIF(b.state, ''), co.state)))
                   ELSE TRUE END)""";
 
-    private static final String MIS_SELECT = """
-            SELECT s.shipment_number AS awbNo, %s AS customer, s.sender_name AS consigner, s.pickup_pincode AS pincode,
-                   s.receiver_name AS consignee, s.to_city AS receiverCity, s.delivery_pincode AS receiverPincode,
-                   s.booking_date AS bookingDate, st.name AS mode, pm.name AS payMode,
-                   CASE WHEN %s IS NULL THEN 'No' ELSE 'Yes' END AS billGenerated,
-                   c.net_amount AS amount, COALESCE(s.chargeable_weight, s.actual_weight) AS weight, %s AS nop,
-                   b.branch_name AS branchName,
-                   COALESCE(NULLIF(TRIM(u.display_name), ''), NULLIF(TRIM(CONCAT_WS(' ', u.first_name, u.last_name)), ''), u.username) AS user,
-                   (SELECT GROUP_CONCAT(e.eway_bill_number ORDER BY e.created_at SEPARATOR ', ') FROM eway_bill e
-                     WHERE e.shipment_id = s.id AND e.deleted = FALSE AND e.eway_bill_number IS NOT NULL) AS ewayNo,
-                   %s AS forwardingNo, COALESCE(NULLIF(s.forward_provider, ''), cl.name) AS forwarderName
-            """.formatted(CUSTOMER, INVOICE.formatted("id"), NOP, FORWARDING_NO);
+    /** The delivery pincode's state, from the pincode master sheet. */
+    private static final String STATE = "(SELECT ps.state FROM pincode_master_sheet ps WHERE ps.pincode = s.delivery_pincode ORDER BY ps.row_no LIMIT 1)";
+    private static final String USER = "COALESCE(NULLIF(TRIM(u.display_name), ''), NULLIF(TRIM(CONCAT_WS(' ', u.first_name, u.last_name)), ''), u.username)";
+    private static final String GST = "COALESCE(c.gst_amount, 0)";
+    private static final String CHARGES_TOTAL = "c.freight + c.handling_charge + c.oda_charge + c.door_delivery_charge + c.insurance_charge"
+            + " + c.cod_charge + c.other_charges + c.applicable_charges + c.to_pay_charge + c.appointment_delivery_charge";
 
-    private static final String ACCOUNT_SELECT = """
-            SELECT x.*, ROUND(x.gst * x.same_state / 2, 2) AS cgst, ROUND(x.gst * x.same_state / 2, 2) AS sgst,
-                   ROUND(x.gst * (1 - x.same_state), 2) AS igst FROM (
-            SELECT s.booking_date AS date, s.shipment_number AS awb, %s AS invoiceNo, st.name AS mode,
-                   pt.name AS type, %s AS fwdNo, s.from_city AS origin, s.to_city AS destination, %s AS customer,
-                   s.sender_name AS consigner, s.receiver_name AS consignee, s.sender_address AS senderAddress,
-                   s.receiver_address AS receiverAddress, s.pickup_pincode AS senderPincode, s.delivery_pincode AS receiverPincode,
-                   COALESCE(s.chargeable_weight, s.actual_weight) AS weight,
-                   CASE WHEN pm.code = 'TBB' OR pm.name = 'To Be Billed' THEN 'Credit' ELSE pm.name END AS billType, %s AS nop, s.status AS status,
-                   %s AS deliveryDate, s.expected_delivery_date AS eddDate,
-                   c.freight AS freight, c.handling_charge AS handlingCharge, 0 AS pickupCharge, c.oda_charge AS odaCharge,
-                   c.door_delivery_charge AS deliveryCharge, c.insurance_charge AS insurance, c.cod_charge AS cod, 0 AS awbCh,
-                   COALESCE(c.other_charges, 0) + COALESCE(c.applicable_charges, 0) + COALESCE(c.to_pay_charge, 0) AS otherCh,
-                   0 AS greenTax, c.appointment_delivery_charge AS apptCh, 0 AS reversePickup, 0 AS labourCh, 0 AS valueCargo,
-                   0 AS specialVehicle, 0 AS fovCharges,
-                   c.freight + c.handling_charge + c.oda_charge + c.door_delivery_charge + c.insurance_charge + c.cod_charge
-                     + c.other_charges + c.applicable_charges + c.to_pay_charge + c.appointment_delivery_charge AS total,
-                   c.fuel_charge AS fuelSurcharge,
-                   c.freight + c.handling_charge + c.oda_charge + c.door_delivery_charge + c.insurance_charge + c.cod_charge
-                     + c.other_charges + c.applicable_charges + c.to_pay_charge + c.appointment_delivery_charge
-                     + c.fuel_charge - c.discount_amount AS subTotal,
-                   COALESCE(c.gst_amount, 0) AS gst, IF(%s, 1, 0) AS same_state,
-                   c.net_amount AS grandTotal, b.branch_name AS branch
-            """.formatted(INVOICE.formatted("invoice_number"), FORWARDING_NO, CUSTOMER, NOP, DELIVERED_AT, SAME_STATE);
+    /** What each MIS column shows; its heading's filter works on the same expression. */
+    private static final Map<String, String> MIS_CELLS = Map.ofEntries(
+            Map.entry("bookingDate", "s.booking_date"),
+            Map.entry("awbNo", "s.shipment_number"),
+            Map.entry("customer", CUSTOMER),
+            Map.entry("consigner", "s.sender_name"),
+            Map.entry("pincode", "s.pickup_pincode"),
+            Map.entry("consignee", "s.receiver_name"),
+            Map.entry("receiverCity", "s.to_city"),
+            Map.entry("receiverPincode", "s.delivery_pincode"),
+            Map.entry("state", STATE),
+            Map.entry("mode", "st.name"),
+            Map.entry("payMode", "pm.name"),
+            Map.entry("billGenerated", "CASE WHEN " + INVOICE.formatted("id") + " IS NULL THEN 'No' ELSE 'Yes' END"),
+            Map.entry("amount", "c.net_amount"),
+            Map.entry("weight", "COALESCE(s.chargeable_weight, s.actual_weight)"),
+            Map.entry("nop", NOP),
+            Map.entry("branchName", "b.branch_name"),
+            Map.entry("user", USER),
+            Map.entry("ewayNo", """
+                    (SELECT GROUP_CONCAT(e.eway_bill_number ORDER BY e.created_at SEPARATOR ', ') FROM eway_bill e
+                      WHERE e.shipment_id = s.id AND e.deleted = FALSE AND e.eway_bill_number IS NOT NULL)"""),
+            Map.entry("forwardingNo", FORWARDING_NO),
+            Map.entry("forwarderName", "COALESCE(NULLIF(s.forward_provider, ''), cl.name)"));
+
+    /** What each Account MIS column shows (SrNo is the row's place, not a cell); its heading's filter works on the same
+     *  expression. CGST + SGST when in one state, IGST otherwise. */
+    private static final Map<String, String> ACCOUNT_CELLS = Map.ofEntries(
+            Map.entry("date", "s.booking_date"),
+            Map.entry("awb", "s.shipment_number"),
+            Map.entry("invoiceNo", INVOICE.formatted("invoice_number")),
+            Map.entry("mode", "st.name"),
+            Map.entry("type", "pt.name"),
+            Map.entry("fwdNo", FORWARDING_NO),
+            Map.entry("origin", "s.from_city"),
+            Map.entry("destination", "s.to_city"),
+            Map.entry("customer", CUSTOMER),
+            Map.entry("consigner", "s.sender_name"),
+            Map.entry("consignee", "s.receiver_name"),
+            Map.entry("senderAddress", "s.sender_address"),
+            Map.entry("receiverAddress", "s.receiver_address"),
+            Map.entry("senderPincode", "s.pickup_pincode"),
+            Map.entry("receiverPincode", "s.delivery_pincode"),
+            Map.entry("state", STATE),
+            Map.entry("weight", "COALESCE(s.chargeable_weight, s.actual_weight)"),
+            Map.entry("billType", "CASE WHEN pm.code = 'TBB' OR pm.name = 'To Be Billed' THEN 'Credit' ELSE pm.name END"),
+            Map.entry("nop", NOP),
+            Map.entry("status", "s.status"),
+            Map.entry("deliveryDate", DELIVERED_AT),
+            Map.entry("eddDate", "s.expected_delivery_date"),
+            Map.entry("freight", "c.freight"),
+            Map.entry("handlingCharge", "c.handling_charge"),
+            Map.entry("pickupCharge", "0"),
+            Map.entry("odaCharge", "c.oda_charge"),
+            Map.entry("deliveryCharge", "c.door_delivery_charge"),
+            Map.entry("insurance", "c.insurance_charge"),
+            Map.entry("cod", "c.cod_charge"),
+            Map.entry("awbCh", "0"),
+            Map.entry("otherCh", "COALESCE(c.other_charges, 0) + COALESCE(c.applicable_charges, 0) + COALESCE(c.to_pay_charge, 0)"),
+            Map.entry("greenTax", "0"),
+            Map.entry("apptCh", "c.appointment_delivery_charge"),
+            Map.entry("reversePickup", "0"),
+            Map.entry("labourCh", "0"),
+            Map.entry("valueCargo", "0"),
+            Map.entry("specialVehicle", "0"),
+            Map.entry("fovCharges", "0"),
+            Map.entry("total", CHARGES_TOTAL),
+            Map.entry("fuelSurcharge", "c.fuel_charge"),
+            Map.entry("subTotal", CHARGES_TOTAL + " + c.fuel_charge - c.discount_amount"),
+            Map.entry("cgst", "ROUND(" + GST + " * IF(" + SAME_STATE + ", 1, 0) / 2, 2)"),
+            Map.entry("sgst", "ROUND(" + GST + " * IF(" + SAME_STATE + ", 1, 0) / 2, 2)"),
+            Map.entry("igst", "ROUND(" + GST + " * IF(" + SAME_STATE + ", 0, 1), 2)"),
+            Map.entry("grandTotal", "c.net_amount"),
+            Map.entry("branch", "b.branch_name"));
 
     /** What each Shipment report column shows; its heading's filter works on the same expression. */
     private static final Map<String, String> SHIPMENT_CELLS = Map.ofEntries(
+            Map.entry("bookingDate", "s.booking_date"),
+            Map.entry("state", STATE),
             Map.entry("invoiceDate", INVOICE.formatted("invoice_date")),
             Map.entry("orderId", "s.shipment_number"),
             Map.entry("referenceId", "COALESCE(NULLIF(s.u_code, ''), NULLIF(s.legacy_order_id, ''), NULLIF(s.forward_order_ref, ''))"),
@@ -254,9 +303,24 @@ public class StaffMisReportService {
             Map.entry("outscanDate", "m.dispatched_at"),
             Map.entry("updationDate", "s.updated_at"));
 
-    private static final String SHIPMENT_SELECT = SHIPMENT_COLUMNS.stream()
-            .map(col -> SHIPMENT_CELLS.get(col.key()) + " AS " + col.key())
-            .collect(Collectors.joining(",\n", "SELECT ", "\n"));
+    /** SELECT of every column but SrNo (numbered as the rows are read). */
+    private static String selectOf(List<Column> cols, Map<String, String> cells) {
+        return cols.stream().filter(col -> cells.containsKey(col.key()))
+                .map(col -> cells.get(col.key()) + " AS `" + col.key() + "`")
+                .collect(Collectors.joining(",\n", "SELECT ", "\n"));
+    }
+
+    private static final String MIS_SELECT = selectOf(MIS_COLUMNS, MIS_CELLS);
+    private static final String ACCOUNT_SELECT = selectOf(ACCOUNT_COLUMNS, ACCOUNT_CELLS);
+    private static final String SHIPMENT_SELECT = selectOf(SHIPMENT_COLUMNS, SHIPMENT_CELLS);
+
+    static Map<String, String> cells(Report report) {
+        return switch (report) {
+            case MIS -> MIS_CELLS;
+            case ACCOUNT -> ACCOUNT_CELLS;
+            case SHIPMENT -> SHIPMENT_CELLS;
+        };
+    }
 
     private static final String FROM = """
             FROM shipments s
@@ -289,9 +353,7 @@ public class StaffMisReportService {
     }
 
     private static String sql(Report report, String where, String tail) {
-        return report == Report.ACCOUNT
-                ? select(report) + FROM + where + ") x ORDER BY x.date, x.awb" + tail
-                : select(report) + FROM + where + ORDER + tail;
+        return select(report) + FROM + where + ORDER + tail;
     }
 
     static String sheetName(Report report) {
@@ -398,7 +460,7 @@ public class StaffMisReportService {
         int n = 0;
         for (Map.Entry<String, ColumnFilter> e : byColumn.entrySet()) {
             if (e.getValue() != null) {
-                where.append(condition(column(report, e.getKey()), e.getValue(), "col" + n++, params));
+                where.append(condition(report, column(report, e.getKey()), e.getValue(), "col" + n++, params));
             }
         }
         return new Query(where.toString(), params, !byColumn.isEmpty());
@@ -419,7 +481,7 @@ public class StaffMisReportService {
             case "money", "number", "int" -> "cell + 0";
             default -> "cell";
         };
-        List<ColumnValue> found = jdbc.query("SELECT cell, COUNT(*) AS n FROM (SELECT " + text(col) + " AS cell " + FROM + q.where
+        List<ColumnValue> found = jdbc.query("SELECT cell, COUNT(*) AS n FROM (SELECT " + text(report, col) + " AS cell " + FROM + q.where
                         + ") x GROUP BY cell ORDER BY cell = '', " + order + " LIMIT :limit", q.params,
                 (rs, i) -> new ColumnValue(rs.getString("cell"), rs.getLong("n")));
         boolean more = found.size() > MAX_VALUES;
@@ -427,20 +489,17 @@ public class StaffMisReportService {
     }
 
     private static Column column(Report report, String key) {
-        if (report != Report.SHIPMENT) {
-            throw new BusinessRuleException("Only the Shipment report can be filtered by column.");
-        }
-        return SHIPMENT_COLUMNS.stream().filter(col -> col.key().equals(key)).findFirst()
-                .orElseThrow(() -> new BusinessRuleException("The Shipment report has no column '%s'.".formatted(key)));
+        return columns(report).stream().filter(col -> col.key().equals(key) && cells(report).containsKey(key)).findFirst()
+                .orElseThrow(() -> new BusinessRuleException("The %s has no column '%s' to filter.".formatted(sheetName(report), key)));
     }
 
     /** A cell as the text filters compare: '' when blank, a date (and the day, in IST, of a date and time) as yyyy-MM-dd. */
-    private static String text(Column col) {
-        return text(col, "%Y-%m-%d");
+    private static String text(Report report, Column col) {
+        return text(report, col, "%Y-%m-%d");
     }
 
-    private static String text(Column col, String day) {
-        String cell = SHIPMENT_CELLS.get(col.key());
+    private static String text(Report report, Column col, String day) {
+        String cell = cells(report).get(col.key());
         return "COALESCE(" + switch (col.type()) {
             case "date" -> "DATE_FORMAT(" + cell + ", '" + day + "')";
             case "datetime" -> "DATE_FORMAT(" + cell + " + INTERVAL 330 MINUTE, '" + day + "')";
@@ -450,7 +509,7 @@ public class StaffMisReportService {
         } + ", '')";
     }
 
-    private static String condition(Column col, ColumnFilter f, String param, MapSqlParameterSource params) {
+    private static String condition(Report report, Column col, ColumnFilter f, String param, MapSqlParameterSource params) {
         StringBuilder sql = new StringBuilder();
         String typed = f.contains() == null ? "" : f.contains().trim();
         if (!typed.isEmpty() && "status".equals(col.key())) {
@@ -461,7 +520,7 @@ public class StaffMisReportService {
             params.addValue(param + "Like", codes);
         } else if (!typed.isEmpty()) {
             // A date is typed as it is shown, dd-MM-yyyy.
-            sql.append(" AND ").append(text(col, "%d-%m-%Y")).append(" LIKE :").append(param).append("Like ESCAPE '!'");
+            sql.append(" AND ").append(text(report, col, "%d-%m-%Y")).append(" LIKE :").append(param).append("Like ESCAPE '!'");
             params.addValue(param + "Like", "%" + typed.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%");
         }
         List<String> values = f.values() == null ? List.of() : f.values();
@@ -472,7 +531,7 @@ public class StaffMisReportService {
             return f.exclude() ? sql.toString() : sql + " AND FALSE";
         }
         params.addValue(param, values);
-        return sql + " AND " + text(col) + (f.exclude() ? " NOT IN (:" : " IN (:") + param + ")";
+        return sql + " AND " + text(report, col) + (f.exclude() ? " NOT IN (:" : " IN (:") + param + ")";
     }
 
     /** The branch a branch-bound caller is limited to, as on the shipment list; null for the company admin, a finance user
