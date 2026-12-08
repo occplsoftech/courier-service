@@ -30,6 +30,19 @@ import java.util.UUID;
 public class ShipmentPaymentController {
 
     private final ShipmentPaymentService service;
+    private final com.courier.modules.shipment.application.RazorpayBookingPayments razorpayBookings;
+
+    @GetMapping("/shipment-payments/razorpay")
+    @Operation(summary = "Bookings paid or pending on Razorpay, newest first, with where each Razorpay payment stands")
+    public ResponseEntity<ApiResponse<com.courier.modules.shipment.application.RazorpayBookingPayments.Result>> razorpay(
+            @RequestParam(required = false) ShipmentPayment.Status status,
+            @RequestParam(required = false) @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE) java.time.LocalDate from,
+            @RequestParam(required = false) @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE) java.time.LocalDate to,
+            @RequestParam(required = false) UUID branchId, @RequestParam(required = false) String q,
+            @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "20") int size) {
+        return ResponseEntity.ok(ApiResponse.success(razorpayBookings.search(
+                new com.courier.modules.shipment.application.RazorpayBookingPayments.Filter(status == null ? null : status.name(), from, to, branchId, q), page, size)));
+    }
 
     @GetMapping("/shipments/{id}/payment")
     @Operation(summary = "The shipment's payment; a pending Razorpay payment is checked with Razorpay first")

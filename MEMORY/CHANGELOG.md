@@ -8,6 +8,18 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-08 — Razorpay Payments list (MIS > Razorpay Payments)
+
+### Added
+- **Bookings paid or pending on Razorpay, in one list** with their Razorpay status: `GET /api/v1/shipment-payments/razorpay`
+  (status PENDING/PAID, booking-date range, branch, search on shipment no / sender / receiver / Razorpay ids, paged) with
+  pending and paid totals. Razorpay status: Paid, QR open, QR expired, Checkout opened, Not started. A branch user sees
+  their own branch; a company admin any or all.
+- V239: menu item MIS > Razorpay Payments (`/mis/razorpay`). The page offers Check (asks Razorpay again) and Collect
+  (opens the Razorpay popup) on pending rows, and a CSV export.
+
+---
+
 ## 2026-12-08 — Sign-in under load, lost replies, reset by company code
 
 ### Fixed
