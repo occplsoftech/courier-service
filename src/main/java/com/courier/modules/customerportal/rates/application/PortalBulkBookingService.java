@@ -92,6 +92,17 @@ public class PortalBulkBookingService {
         this.shipments = shipments;
     }
 
+    /** Tells, before booking, whether an OCCPL Network row will get its shipment number at once; optional like the above. */
+    private ShipmentNumberCheck numberCheck;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setNumberCheck(ShipmentNumberCheck numberCheck) {
+        this.numberCheck = numberCheck;
+    }
+
+    /** OccplNetworkAdapter.CODE: the only courier whose bookings are numbered by our own branches. */
+    static final String OCCPL_NETWORK = "OCCPL_NETWORK";
+
     /** Where and by whom the parcels are handed over: the customer's own profile, so the sheet does not repeat it on every row. */
     /**
      * The customer's default pickup address: where every row of the sheet is collected. {@code credit}: the customer is on the
@@ -134,7 +145,9 @@ public class PortalBulkBookingService {
     public record PreviewRow(int row, String deliveryName, String deliveryPincode, BigDecimal weightKg, String paymentMode,
                              boolean ok, String error, UUID quoteId, UUID optionId, String providerCode, String providerName,
                              String serviceName, String basis, BigDecimal total,
-                             Map<String, String> fields) {
+                             Map<String, String> fields,
+                             // set on a bookable row that will not get its shipment number at booking (see ShipmentNumberCheck)
+                             String warning) {
     }
 
     public record Preview(List<PreviewRow> rows, int okCount, int errorCount, BigDecimal okTotal) {
@@ -287,7 +300,10 @@ public class PortalBulkBookingService {
                 // The key is derived from the quote, so confirming the same sheet twice cannot book a row twice.
                 BookingView v = booking.book(item.quoteId(), item.optionId(), "bulk-" + item.quoteId());
                 boolean booked = "BOOKED".equals(v.status());
-                results.add(new BookResult(item.row(), booked, v.status(), v.trackingNumber(), v.bookingReference(), booked ? "Booked" : message(v), v.bookingId()));
+                // Booked without a shipment number (a pickup request the branch numbers later): keep the reason the booking gave.
+                String note = !booked ? message(v)
+                        : (v.trackingNumber() == null || v.trackingNumber().isBlank()) && v.message() != null ? v.message() : "Booked";
+                results.add(new BookResult(item.row(), booked, v.status(), v.trackingNumber(), v.bookingReference(), note, v.bookingId()));
             } catch (ApiException e) {
                 results.add(new BookResult(item.row(), false, "FAILED", null, null, e.getMessage(), null));
             } catch (RuntimeException e) {
@@ -357,12 +373,33 @@ public class PortalBulkBookingService {
             }
             OptionView o = q.view().options().stream().filter(x -> x.optionId().equals(q.optionId())).findFirst().orElseThrow();
             return new PreviewRow(rowNo, dName, dPin, weight, mode, true, null, q.view().quoteId(), o.optionId(), o.providerCode(),
-                    o.providerName(), o.serviceName(), q.basis(), o.totalAmount(), v);
+                    o.providerName(), o.serviceName(), q.basis(), o.totalAmount(), v, numberWarning(o.providerCode(), mode, contact));
         } catch (ApiException e) {
             return failed(rowNo, dName, dPin, weight, mode, e.getMessage(), v);
         } catch (RuntimeException e) {
             log.warn("Bulk preview row {} failed", rowNo, e);
             return failed(rowNo, dName, dPin, weight, mode, "This row could not be priced.", v);
+        }
+    }
+
+    /**
+     * Why this OCCPL Network row would be booked without a shipment number (no branch takes bookings at the pickup pincode or the
+     * customer's home branch, or the company's set-up refuses it); null when it gets one, or for any other courier. The row stays
+     * bookable — it becomes a pickup request the branch numbers on collection — but the customer sees why before confirming.
+     */
+    String numberWarning(String providerCode, String mode, Contact contact) {
+        if (numberCheck == null || !OCCPL_NETWORK.equals(providerCode)) {
+            return null;
+        }
+        try {
+            com.courier.modules.customerportal.application.ActingCustomer acting = resolver.require();
+            return numberCheck.whyNoShipmentNumber(acting.companyId(), acting.customerId(), contact.pincode(), mode, null)
+                    .map(why -> "No shipment number at booking: " + why + ". It will be a pickup request; the branch issues the "
+                            + "number when it collects the parcel.")
+                    .orElse(null);
+        } catch (RuntimeException e) {
+            log.warn("Could not check whether bulk row would get a shipment number", e);
+            return null;
         }
     }
 
@@ -385,7 +422,7 @@ public class PortalBulkBookingService {
 
     private static PreviewRow failed(int row, String name, String pin, BigDecimal weight, String mode, String error,
                                      Map<String, String> fields) {
-        return new PreviewRow(row, name, pin, weight, mode, false, error, null, null, null, null, null, null, null, fields);
+        return new PreviewRow(row, name, pin, weight, mode, false, error, null, null, null, null, null, null, null, fields, null);
     }
 
     private static void require(Map<String, String> v, String key, String label) {
