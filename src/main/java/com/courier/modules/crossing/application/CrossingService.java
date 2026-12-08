@@ -25,6 +25,12 @@ public interface CrossingService {
      *  on hop 0 only — there is no per-hop billing today. */
     List<CrossingDetail> createLegs(UUID shipmentId, List<UUID> branchIds, BigDecimal charge);
 
+    /** A shipment's crossing route, hop 0 first; empty when it has none. */
+    List<CrossingDetail> routeOf(UUID shipmentId);
+
+    /** Puts a new route in place of the shipment's own while nothing has moved yet; no branches removes it. */
+    void replaceLegs(UUID shipmentId, List<UUID> branchIds, BigDecimal charge);
+
     /**
      * A shipment physically arrives at {@code branchId} (an in-scan). Marks that hop
      * COMPLETED and returns the branch of the next hop, if any — empty means this was the

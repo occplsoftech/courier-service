@@ -166,4 +166,23 @@ class CrossingServiceImplTest {
         route.forEach(hop -> hop.setId(UUID.randomUUID()));
         return route;
     }
+
+    @Test
+    void replaceLegsPutsTheNewRouteInPlaceAndRefusesOneAlreadyMoving() {
+        CrossingDetail hop = CrossingDetail.builder().shipmentId(SHIPMENT).sequenceOrder(0).branchId(HUB_1).build();
+        when(repository.findByShipmentWithinCompany(SHIPMENT, COMPANY)).thenReturn(List.of(hop));
+        when(branchDirectory.findBranch(HUB_2, COMPANY)).thenReturn(Optional.of(
+                new CrossingBranchDirectoryPort.BranchRef(HUB_2, COMPANY, "H2", "Hub 2", true)));
+        when(repository.save(any())).thenAnswer(i -> i.getArgument(0));
+
+        service.replaceLegs(SHIPMENT, List.of(HUB_2), BigDecimal.TEN);
+        org.mockito.InOrder order = org.mockito.Mockito.inOrder(repository);
+        order.verify(repository).deleteAll(List.of(hop));
+        order.verify(repository).flush();
+        order.verify(repository).save(any());
+
+        hop.setStatus(CrossingStatus.COMPLETED);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.replaceLegs(SHIPMENT, List.of(), null))
+                .isInstanceOf(com.courier.shared.exception.BusinessRuleException.class);
+    }
 }
