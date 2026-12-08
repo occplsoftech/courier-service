@@ -33,4 +33,18 @@ class ShipmentSummaryForwardTest {
         assertThat(plain.forwardProvider()).isNull();
         assertThat(plain.forwardAwb()).isNull();
     }
+
+    @Test
+    void listRowCarriesTheEnteredBoxSizesOnly() {
+        var sized = new com.courier.modules.shipment.domain.ShipmentItem();
+        sized.setQuantity(2);
+        sized.setLengthCm(new java.math.BigDecimal("30"));
+        var unsized = new com.courier.modules.shipment.domain.ShipmentItem();
+
+        var boxes = mapper.toSummary(new Shipment(), null, null, null, null, null, null, java.util.List.of(sized, unsized)).boxes();
+        assertThat(boxes).hasSize(1);
+        assertThat(boxes.get(0).quantity()).isEqualTo(2);
+        assertThat(boxes.get(0).lengthCm()).isEqualByComparingTo("30");
+        assertThat(mapper.toSummary(new Shipment(), null, null, null, null, null, null, java.util.List.of(unsized)).boxes()).isNull();
+    }
 }
