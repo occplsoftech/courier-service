@@ -1,6 +1,7 @@
 package com.courier.modules.shipment.application.report;
 
 import com.courier.modules.shipment.application.report.StaffMisReportService.Column;
+import com.courier.modules.shipment.application.report.StaffMisReportService.ColumnFilter;
 import com.courier.modules.shipment.application.report.StaffMisReportService.Filter;
 import com.courier.modules.shipment.application.report.StaffMisReportService.Report;
 import com.courier.shared.company.CompanyContext;
@@ -69,11 +70,11 @@ class StaffMisReportServiceTest {
                 "AWB.No", "Customer", "Consigner", "Pincode", "Consignee", "Receiver City", "Receiver Pincode", "Booking date",
                 "Mode", "Pay Mode", "Bill Generated", "Amount", "Weight", "NOP", "Branch Name", "User", "Eway No",
                 "Forwarding No", "Forwarder Name");
-        assertThat(StaffMisReportService.ACCOUNT_COLUMNS).hasSize(47);
+        assertThat(StaffMisReportService.ACCOUNT_COLUMNS).hasSize(46).extracting(Column::header).doesNotContain("Network");
         assertThat(StaffMisReportService.ACCOUNT_COLUMNS.get(0).header()).isEqualTo("SrNo");
-        assertThat(StaffMisReportService.ACCOUNT_COLUMNS.get(46).header()).isEqualTo("Branch");
-        assertThat(StaffMisReportService.SHIPMENT_COLUMNS).hasSize(32);
-        assertThat(StaffMisReportService.SHIPMENT_COLUMNS.get(31).header()).isEqualTo("Updation Date");
+        assertThat(StaffMisReportService.ACCOUNT_COLUMNS.get(45).header()).isEqualTo("Branch");
+        assertThat(StaffMisReportService.SHIPMENT_COLUMNS).hasSize(31).extracting(Column::header)
+                .contains("Shipment No", "LxWxH").doesNotContain("Order ID", "Dimension").endsWith("Updation Date");
     }
 
     @Test
@@ -101,7 +102,7 @@ class StaffMisReportServiceTest {
         assertThat(t.totalElements()).isEqualTo(3);
         assertThat(t.summary().amount()).isEqualByComparingTo("500");
         assertThat(sql.getValue()).contains("s.status <> 'CANCELLED'").doesNotContain(":own");
-        assertThat(t.columns()).hasSize(47);
+        assertThat(t.columns()).hasSize(46);
         verify(jdbc, never()).query(contains("FROM users WHERE id"), any(SqlParameterSource.class), any(RowMapper.class));
     }
 
@@ -136,6 +137,62 @@ class StaffMisReportServiceTest {
         verify(jdbc).queryForObject(sql.capture(), any(SqlParameterSource.class), any(RowMapper.class));
         assertThat(sql.getValue()).doesNotContain(":own");
         verify(jdbc, never()).query(contains("FROM users WHERE id"), any(SqlParameterSource.class), any(RowMapper.class));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void headingFiltersNarrowTheTotalsAndTheRows() {
+        signIn(Roles.COMPANY_ADMIN);
+        when(jdbc.queryForObject(anyString(), any(SqlParameterSource.class), any(RowMapper.class))).thenReturn(summary(1));
+        Map<String, ColumnFilter> columns = new LinkedHashMap<>();
+        columns.put("pickupCity", new ColumnFilter(null, false, List.of("Pune", "")));
+        columns.put("branch", new ColumnFilter("50%_!", true, List.of("Baner")));
+        columns.put("status", new ColumnFilter("drs", true, List.of()));
+        columns.put("updationDate", new ColumnFilter("06-12", true, List.of()));
+
+        service.page(Report.SHIPMENT, new Filter(day, day, null, null, false, columns), 0, 50);
+
+        ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<SqlParameterSource> params = ArgumentCaptor.forClass(SqlParameterSource.class);
+        verify(jdbc).queryForObject(sql.capture(), params.capture(), any(RowMapper.class));
+        verify(jdbc).query(sql.capture(), any(SqlParameterSource.class), any(RowMapper.class));
+        assertThat(sql.getAllValues()).hasSize(2).allSatisfy(q -> assertThat(q)
+                .contains("LEFT JOIN branches b", "AND COALESCE(s.from_city, '') IN (:col0)",
+                        "AND COALESCE(b.branch_name, '') LIKE :col1Like ESCAPE '!' AND COALESCE(b.branch_name, '') NOT IN (:col1)",
+                        "AND s.status IN (:col2Like)",
+                        "AND COALESCE(DATE_FORMAT(s.updated_at + INTERVAL 330 MINUTE, '%d-%m-%Y'), '') LIKE :col3Like"));
+        assertThat(params.getValue().getValue("col0")).isEqualTo(List.of("Pune", ""));
+        assertThat(params.getValue().getValue("col1Like")).isEqualTo("%50!%!_!!%");
+        assertThat(params.getValue().getValue("col2Like")).isEqualTo(List.of("OUT_FOR_DELIVERY"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void aHeadingListsItsValuesWithinTheOtherFilters() {
+        signIn(Roles.COMPANY_ADMIN);
+        when(jdbc.query(anyString(), any(SqlParameterSource.class), any(RowMapper.class))).thenReturn(
+                java.util.Collections.nCopies(StaffMisReportService.MAX_VALUES + 1, new StaffMisReportService.ColumnValue("x", 1)));
+        Map<String, ColumnFilter> columns = Map.of("branch", new ColumnFilter(null, false, List.of("Baner")),
+                "pickupCity", new ColumnFilter(null, false, List.of("Pune")));
+
+        var v = service.values(Report.SHIPMENT, new Filter(day, day, null, null, false, columns), "pickupCity", "mum");
+
+        ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
+        verify(jdbc).query(sql.capture(), any(SqlParameterSource.class), any(RowMapper.class));
+        assertThat(sql.getValue()).contains("COALESCE(b.branch_name, '') IN (", "COALESCE(s.from_city, '') LIKE ")
+                .doesNotContain("COALESCE(s.from_city, '') IN (");
+        assertThat(v.more()).isTrue();
+        assertThat(v.values()).hasSize(StaffMisReportService.MAX_VALUES);
+    }
+
+    @Test
+    void onlyShipmentReportColumnsCanBeFiltered() {
+        signIn(Roles.COMPANY_ADMIN);
+        Map<String, ColumnFilter> bad = Map.of("1=1) OR (1", new ColumnFilter(null, false, List.of("x")));
+        assertThatThrownBy(() -> service.page(Report.SHIPMENT, new Filter(day, day, null, null, false, bad), 0, 50))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("no column");
+        assertThatThrownBy(() -> service.values(Report.MIS, new Filter(day, day, null, null, false), "awbNo", null))
+                .isInstanceOf(BusinessRuleException.class);
     }
 
     @Test
