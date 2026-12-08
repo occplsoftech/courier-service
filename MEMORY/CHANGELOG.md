@@ -8,6 +8,17 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-08 — Excel-style filters, Booking Date and State on MIS, Account MIS and Shipment Report
+
+### Added
+- **Every heading of MIS, Account MIS and Shipment Report filters like Excel** (values list, text, date and number
+  conditions), not only the Shipment Report; SrNo stays unfiltered. The filters run in SQL on all three sheets,
+  so search, paging and the Excel export use the same rows.
+- **Booking Date is the first column of all three sheets** (before SrNo in Account MIS), and a **State** column
+  (the delivery pincode's state from the pincode master) follows the receiver/to pincode.
+
+---
+
 ## 2026-12-08 — Sign-in under load, lost replies, reset by company code
 
 ### Fixed

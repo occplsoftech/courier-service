@@ -67,14 +67,20 @@ class StaffMisReportServiceTest {
     @Test
     void sheetsCarryTheSampleWorkbookHeaders() {
         assertThat(StaffMisReportService.MIS_COLUMNS).extracting(Column::header).containsExactly(
-                "AWB.No", "Customer", "Consigner", "Pincode", "Consignee", "Receiver City", "Receiver Pincode", "Booking date",
-                "Mode", "Pay Mode", "Bill Generated", "Amount", "Weight", "NOP", "Branch Name", "User", "Eway No",
+                "Booking Date", "AWB.No", "Customer", "Consigner", "Pincode", "Consignee", "Receiver City", "Receiver Pincode",
+                "State", "Mode", "Pay Mode", "Bill Generated", "Amount", "Weight", "NOP", "Branch Name", "User", "Eway No",
                 "Forwarding No", "Forwarder Name");
-        assertThat(StaffMisReportService.ACCOUNT_COLUMNS).hasSize(46).extracting(Column::header).doesNotContain("Network");
-        assertThat(StaffMisReportService.ACCOUNT_COLUMNS.get(0).header()).isEqualTo("SrNo");
-        assertThat(StaffMisReportService.ACCOUNT_COLUMNS.get(45).header()).isEqualTo("Branch");
-        assertThat(StaffMisReportService.SHIPMENT_COLUMNS).hasSize(31).extracting(Column::header)
-                .contains("Shipment No", "LxWxH").doesNotContain("Order ID", "Dimension").endsWith("Updation Date");
+        assertThat(StaffMisReportService.ACCOUNT_COLUMNS).hasSize(47).extracting(Column::header).doesNotContain("Network")
+                .startsWith("Booking Date", "SrNo").contains("State");
+        assertThat(StaffMisReportService.ACCOUNT_COLUMNS.get(46).header()).isEqualTo("Branch");
+        assertThat(StaffMisReportService.SHIPMENT_COLUMNS).hasSize(33).extracting(Column::header)
+                .startsWith("Booking Date").contains("Shipment No", "LxWxH", "State").doesNotContain("Order ID", "Dimension")
+                .endsWith("Updation Date");
+        // Every column but SrNo can be filtered on its heading, in all three sheets.
+        for (Report r : Report.values()) {
+            assertThat(StaffMisReportService.columns(r)).allSatisfy(col ->
+                    assertThat(col.key().equals("srNo") || StaffMisReportService.cells(r).containsKey(col.key())).as(r + " " + col.key()).isTrue());
+        }
     }
 
     @Test
@@ -102,7 +108,7 @@ class StaffMisReportServiceTest {
         assertThat(t.totalElements()).isEqualTo(3);
         assertThat(t.summary().amount()).isEqualByComparingTo("500");
         assertThat(sql.getValue()).contains("s.status <> 'CANCELLED'").doesNotContain(":own");
-        assertThat(t.columns()).hasSize(46);
+        assertThat(t.columns()).hasSize(47);
         verify(jdbc, never()).query(contains("FROM users WHERE id"), any(SqlParameterSource.class), any(RowMapper.class));
     }
 
@@ -186,13 +192,35 @@ class StaffMisReportServiceTest {
     }
 
     @Test
-    void onlyShipmentReportColumnsCanBeFiltered() {
+    void onlyKnownColumnsCanBeFiltered() {
         signIn(Roles.COMPANY_ADMIN);
         Map<String, ColumnFilter> bad = Map.of("1=1) OR (1", new ColumnFilter(null, false, List.of("x")));
-        assertThatThrownBy(() -> service.page(Report.SHIPMENT, new Filter(day, day, null, null, false, bad), 0, 50))
+        for (Report r : Report.values()) {
+            assertThatThrownBy(() -> service.page(r, new Filter(day, day, null, null, false, bad), 0, 50))
+                    .isInstanceOf(BusinessRuleException.class).hasMessageContaining("no column");
+        }
+        assertThatThrownBy(() -> service.values(Report.ACCOUNT, new Filter(day, day, null, null, false), "srNo", null))
                 .isInstanceOf(BusinessRuleException.class).hasMessageContaining("no column");
-        assertThatThrownBy(() -> service.values(Report.MIS, new Filter(day, day, null, null, false), "awbNo", null))
-                .isInstanceOf(BusinessRuleException.class);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void misAndAccountHeadingsFilterToo() {
+        signIn(Roles.COMPANY_ADMIN);
+        when(jdbc.queryForObject(anyString(), any(SqlParameterSource.class), any(RowMapper.class))).thenReturn(summary(1));
+        service.page(Report.MIS, new Filter(day, day, null, null, false, Map.of(
+                "state", new ColumnFilter(null, false, List.of("MAHARASHTRA")),
+                "bookingDate", new ColumnFilter(null, false, List.of("2026-12-01")))), 0, 50);
+        service.page(Report.ACCOUNT, new Filter(day, day, null, null, false, Map.of(
+                "billType", new ColumnFilter(null, false, List.of("Credit")))), 0, 50);
+
+        ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
+        verify(jdbc, org.mockito.Mockito.times(2)).query(sql.capture(), any(SqlParameterSource.class), any(RowMapper.class));
+        assertThat(sql.getAllValues().get(0)).startsWith("SELECT s.booking_date AS `bookingDate`")
+                .contains("pincode_master_sheet ps WHERE ps.pincode = s.delivery_pincode", "COALESCE(DATE_FORMAT(s.booking_date, '%Y-%m-%d'), '') IN (")
+                .endsWith("ORDER BY s.booking_date, s.shipment_number LIMIT :limit OFFSET :offset");
+        assertThat(sql.getAllValues().get(1)).startsWith("SELECT s.booking_date AS `date`")
+                .contains("COALESCE(CASE WHEN pm.code = 'TBB'", "AS `cgst`", "AS `igst`").doesNotContain("AS `srNo`");
     }
 
     @Test
@@ -213,10 +241,11 @@ class StaffMisReportServiceTest {
         byte[] x = StaffMisReportService.workbook("MIS", StaffMisReportService.MIS_COLUMNS, List.of(row));
         try (XSSFWorkbook wb = new XSSFWorkbook(new ByteArrayInputStream(x))) {
             Sheet s = wb.getSheet("MIS");
-            assertThat(s.getRow(0).getCell(0).getStringCellValue()).isEqualTo("AWB.No");
-            assertThat(s.getRow(1).getCell(0).getStringCellValue()).isEqualTo("BC0001-000001");
-            assertThat(s.getRow(1).getCell(7).getStringCellValue()).isEqualTo("04-12-2026");
-            assertThat(s.getRow(1).getCell(11).getNumericCellValue()).isEqualTo(185.0);
+            assertThat(s.getRow(0).getCell(0).getStringCellValue()).isEqualTo("Booking Date");
+            assertThat(s.getRow(0).getCell(1).getStringCellValue()).isEqualTo("AWB.No");
+            assertThat(s.getRow(1).getCell(0).getStringCellValue()).isEqualTo("04-12-2026");
+            assertThat(s.getRow(1).getCell(1).getStringCellValue()).isEqualTo("BC0001-000001");
+            assertThat(s.getRow(1).getCell(12).getNumericCellValue()).isEqualTo(185.0);
         }
     }
 
