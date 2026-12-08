@@ -23,8 +23,7 @@ import com.courier.modules.shipment.application.command.UpdateShipmentCommand;
 import com.courier.modules.company.domain.Branch;
 import com.courier.modules.shipment.application.event.ShipmentEvent;
 import com.courier.modules.shipment.application.storage.FileStoragePort;
-import com.courier.modules.shipment.domain.BranchShipmentSequenceRepository;
-import com.courier.modules.shipment.domain.ReleasedShipmentNumberRepository;
+import com.courier.modules.shipment.domain.MonthlyShipmentNumberRepository;
 import com.courier.modules.shipment.domain.CompanyShipmentSequenceRepository;
 import com.courier.modules.shipment.domain.DeliveryAssignmentRepository;
 import com.courier.modules.shipment.domain.Shipment;
@@ -101,8 +100,7 @@ class ShipmentServiceImplTest {
     @Mock private ShipmentStatusHistoryRepository historyRepository;
     @Mock private ShipmentDocumentRepository documentRepository;
     @Mock private DeliveryAssignmentRepository deliveryAssignmentRepository;
-    @Mock private BranchShipmentSequenceRepository branchShipmentSequenceRepository;
-    @Mock private ReleasedShipmentNumberRepository releasedShipmentNumberRepository;
+    @Mock private MonthlyShipmentNumberRepository monthlyShipmentNumberRepository;
     @Mock private CompanyShipmentSequenceRepository companyShipmentSequenceRepository;
     @Mock private com.courier.modules.shipment.domain.CompanyDrsSequenceRepository companyDrsSequenceRepository;
     @Mock private com.courier.modules.company.application.UserService userService;
@@ -155,7 +153,7 @@ class ShipmentServiceImplTest {
     void setUp() {
         service = new ShipmentServiceImpl(shipmentRepository, itemRepository, chargeRepository,
                 historyRepository, documentRepository, deliveryAssignmentRepository,
-                branchShipmentSequenceRepository, releasedShipmentNumberRepository, companyShipmentSequenceRepository, companyDrsSequenceRepository,
+                monthlyShipmentNumberRepository, companyShipmentSequenceRepository, companyDrsSequenceRepository,
                 serviceTypeService, packageTypeService, paymentModeService,
                 rateService, routeService, pricingEngine, new PricingProperties(), walletService,
                 userService, branchService, branchLookup, paymentModeRepository, serviceTypeRepository, packageTypeRepository, customerService, crossingService, ticketService, ticketCategoryService,
@@ -173,7 +171,7 @@ class ShipmentServiceImplTest {
         signedIn(Roles.COMPANY_ADMIN);
 
         when(shipmentRepository.save(any(Shipment.class))).thenAnswer(i -> i.getArgument(0));
-        when(branchShipmentSequenceRepository.nextValue()).thenReturn(1L);
+        when(monthlyShipmentNumberRepository.next(any())).thenReturn(1L);
         when(companyShipmentSequenceRepository.nextValue()).thenReturn(1L);
         when(branchService.getById(any())).thenReturn(Branch.builder().branchCode("PUNE").build());
         when(itemRepository.save(any())).thenAnswer(i -> i.getArgument(0));
@@ -1037,7 +1035,7 @@ class ShipmentServiceImplTest {
 
         Shipment created = service.create(command());
 
-        assertThat(created.getShipmentNumber()).isEqualTo("PUNE-000001");
+        assertThat(created.getShipmentNumber()).isEqualTo(thisMonth() + "0001");
         assertThat(created.getTrackingNumber()).matches("\\d{11}");
         assertThat(created.getStatus()).isEqualTo(ShipmentStatus.BOOKED);
         assertThat(created.getActualWeight()).isEqualByComparingTo("5.000");
@@ -1843,7 +1841,7 @@ class ShipmentServiceImplTest {
         Shipment created = service.create(commandWithManualNumber("MANUAL-001"));
 
         assertThat(created.getShipmentNumber()).isEqualTo("MANUAL-001");
-        verify(branchShipmentSequenceRepository, never()).advance(any());
+        verify(monthlyShipmentNumberRepository, never()).next(any());
     }
 
     @Test
@@ -1887,6 +1885,54 @@ class ShipmentServiceImplTest {
         com.courier.shared.activity.application.ActivityContext.clear();
     }
 
+    /** The YYMM an auto-generated shipment number starts with today, India time. */
+    private static String thisMonth() {
+        return java.time.format.DateTimeFormatter.ofPattern("yyMM").format(java.time.LocalDate.now(java.time.ZoneId.of("Asia/Kolkata")));
+    }
+
+    @Test
+    @DisplayName("an auto-generated shipment number skips one already typed by hand")
+    void autoNumberSkipsTaken() {
+        when(monthlyShipmentNumberRepository.next(thisMonth())).thenReturn(7L, 8L);
+        when(monthlyShipmentNumberRepository.isTaken(thisMonth() + "0007")).thenReturn(true);
+
+        assertThat(service.create(command()).getShipmentNumber()).isEqualTo(thisMonth() + "0008");
+    }
+
+    @Test
+    @DisplayName("a cancelled booking's number is issued again before the counter moves")
+    void autoNumberReusesReleased() {
+        when(monthlyShipmentNumberRepository.takeReleased(any(), any())).thenReturn(Optional.of(3L));
+
+        assertThat(service.create(command()).getShipmentNumber()).isEqualTo(thisMonth() + "0003");
+        verify(monthlyShipmentNumberRepository, never()).next(any());
+    }
+
+    @Test
+    @DisplayName("past 9999 in a month the shipment number grows a digit")
+    void autoNumberPast9999() {
+        when(monthlyShipmentNumberRepository.next(any())).thenReturn(10000L);
+
+        assertThat(service.create(command()).getShipmentNumber()).isEqualTo(thisMonth() + "10000");
+    }
+
+    @Test
+    @DisplayName("cancelling a shipment of the old branch series or another month keeps its number")
+    void cancelKeepsOtherNumbers() {
+        for (String number : List.of("PUNE-000001", "20010001", "MANUAL-1")) {
+            Shipment existing = existingShipment(ShipmentStatus.BOOKED);
+            existing.setCompanyId(COMPANY);
+            existing.setShipmentNumber(number);
+            when(shipmentRepository.findByIdWithinCompany(existing.getId(), COMPANY)).thenReturn(Optional.of(existing));
+
+            service.cancel(existing.getId(), "test cleanup");
+        }
+
+        verify(shipmentRepository, never()).renameShipmentNumber(any(), any());
+        verify(monthlyShipmentNumberRepository, never()).release(any(), any(), org.mockito.ArgumentMatchers.anyLong());
+        com.courier.shared.activity.application.ActivityContext.clear();
+    }
+
     @Test
     @DisplayName("cancelling a re-issued number picks a free -CXL name instead of colliding with the earlier cancelled one")
     void cancelRenamesToAFreeName() {
@@ -1894,17 +1940,14 @@ class ShipmentServiceImplTest {
         existing.setBookingBranchId(UUID.randomUUID());
         existing.setCompanyId(COMPANY);
         when(shipmentRepository.findByIdWithinCompany(existing.getId(), COMPANY)).thenReturn(Optional.of(existing));
-        // number "PUNE-000001" of branch "PUNE": found through the lookup port, which a customer caller may use (BranchService hides branches)
-        when(branchLookup.findBranch(any(), org.mockito.ArgumentMatchers.eq(COMPANY))).thenReturn(java.util.Optional.of(
-                new com.courier.modules.shipment.domain.BranchLookupPort.BranchRef(existing.getBookingBranchId(), "PUNE", "Pune", true)));
-        when(branchService.getById(any())).thenThrow(new com.courier.shared.exception.ResourceNotFoundException("Branch", existing.getBookingBranchId()));
-        existing.setShipmentNumber("PUNE-000001");
-        when(shipmentRepository.existsByCompanyIdAndShipmentNumber(COMPANY, "PUNE-000001-CXL")).thenReturn(true);
-        when(shipmentRepository.existsByCompanyIdAndShipmentNumber(COMPANY, "PUNE-000001-CXL2")).thenReturn(false);
+        String number = thisMonth() + "0001";
+        existing.setShipmentNumber(number);
+        when(shipmentRepository.existsByCompanyIdAndShipmentNumber(COMPANY, number + "-CXL")).thenReturn(true);
+        when(shipmentRepository.existsByCompanyIdAndShipmentNumber(COMPANY, number + "-CXL2")).thenReturn(false);
 
         service.cancel(existing.getId(), "test cleanup");
 
-        verify(shipmentRepository).renameShipmentNumber(any(), org.mockito.ArgumentMatchers.eq("PUNE-000001-CXL2"));
+        verify(shipmentRepository).renameShipmentNumber(any(), org.mockito.ArgumentMatchers.eq(number + "-CXL2"));
         com.courier.shared.activity.application.ActivityContext.clear();
     }
 
@@ -3391,7 +3434,7 @@ class ShipmentServiceImplTest {
 
         assertThat(saved.getTrackingNumber()).isNotBlank();
         assertThat(saved.getUcode()).isEqualTo("DLC-778899"); // the U Code from the customer's bulk sheet
-        assertThat(saved.getShipmentNumber()).startsWith("PUN-");
+        assertThat(saved.getShipmentNumber()).isEqualTo(thisMonth() + "0001");
         assertThat(saved.getStatus()).isEqualTo(ShipmentStatus.BOOKED);
         org.mockito.ArgumentCaptor<com.courier.modules.shipment.domain.ShipmentCharge> cap =
                 org.mockito.ArgumentCaptor.forClass(com.courier.modules.shipment.domain.ShipmentCharge.class);

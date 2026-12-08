@@ -86,8 +86,14 @@ class TrustedSignInServiceTest {
         User existing = user(UserStatus.ACTIVE, Role.OPERATOR);
         when(userRepository.findByEmailWithinCompany("asha@acme.test", companyId)).thenReturn(Optional.of(existing));
 
+        when(tokenIssuer.effectiveRoles(existing)).thenReturn(Set.of("OPERATOR", "DELIVERY_PERSON"));
+        when(tokens.accessTokenTtl()).thenReturn(Duration.ofMinutes(15));
+        when(tokens.refreshTokenTtl()).thenReturn(Duration.ofDays(7));
+
         AuthService.AuthResult result = service.signIn(command());
 
+        assertThat(com.courier.modules.auth.api.dto.LoginResponse.from(result).roles())
+                .containsExactlyInAnyOrder("OPERATOR", "DELIVERY_PERSON");
         assertThat(result.user()).isSameAs(existing);
         assertThat(result.permissions()).containsExactly("X");
         verify(provisioning, never()).provisionPlatformUser(any());

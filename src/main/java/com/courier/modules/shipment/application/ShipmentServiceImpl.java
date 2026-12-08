@@ -39,8 +39,7 @@ import com.courier.modules.shipment.application.command.ShipmentEditForm;
 import com.courier.modules.shipment.application.command.UpdateShipmentCommand;
 import com.courier.modules.shipment.application.event.ShipmentEvent;
 import com.courier.modules.shipment.application.storage.FileStoragePort;
-import com.courier.modules.shipment.domain.BranchShipmentSequenceRepository;
-import com.courier.modules.shipment.domain.ReleasedShipmentNumberRepository;
+import com.courier.modules.shipment.domain.MonthlyShipmentNumberRepository;
 import com.courier.modules.shipment.domain.CompanyDrsSequenceRepository;
 import com.courier.modules.shipment.domain.CompanyShipmentSequenceRepository;
 import com.courier.modules.shipment.domain.DeliveryAssignment;
@@ -175,14 +174,20 @@ public class ShipmentServiceImpl implements ShipmentService {
     private static final DateTimeFormatter YEAR_MONTH =
             DateTimeFormatter.ofPattern("yyMM").withZone(ZoneOffset.UTC);
 
+    /** The YYMM prefix of an auto-generated shipment number: the month in India when it is booked. */
+    private static final DateTimeFormatter SHIPMENT_NUMBER_PERIOD =
+            DateTimeFormatter.ofPattern("yyMM").withZone(java.time.ZoneId.of("Asia/Kolkata"));
+    /** {@code <YYMM><serial>}: four digits, or more once a month passes 9999. */
+    private static final java.util.regex.Pattern MONTHLY_SHIPMENT_NUMBER =
+            java.util.regex.Pattern.compile("^(\\d{2}(?:0[1-9]|1[0-2]))(\\d{4}|[1-9]\\d{4,5})$");
+
     private final ShipmentRepository shipmentRepository;
     private final ShipmentItemRepository itemRepository;
     private final ShipmentChargeRepository chargeRepository;
     private final ShipmentStatusHistoryRepository historyRepository;
     private final ShipmentDocumentRepository documentRepository;
     private final DeliveryAssignmentRepository deliveryAssignmentRepository;
-    private final BranchShipmentSequenceRepository branchShipmentSequenceRepository;
-    private final ReleasedShipmentNumberRepository releasedShipmentNumberRepository;
+    private final MonthlyShipmentNumberRepository monthlyShipmentNumberRepository;
     private final CompanyShipmentSequenceRepository companyShipmentSequenceRepository;
     private final CompanyDrsSequenceRepository companyDrsSequenceRepository;
 
@@ -375,7 +380,7 @@ public class ShipmentServiceImpl implements ShipmentService {
         Shipment shipment = Shipment.builder()
                 .shipmentNumber(manualShipmentNumber != null && !manualShipmentNumber.isEmpty()
                         ? manualShipmentNumber
-                        : nextShipmentNumber(command.bookingBranchId(), bookingBranch.getBranchCode()))
+                        : nextShipmentNumber(companyId))
                 .trackingNumber(nextTrackingNumber(companyId))
                 .bookingDate(bookingDate)
                 .bookingBranchId(command.bookingBranchId())
@@ -607,7 +612,7 @@ public class ShipmentServiceImpl implements ShipmentService {
         }
         String code = customerCode.trim().toUpperCase(java.util.Locale.ROOT);
         if (code.length() + "0000".length() > SHIPMENT_NUMBER_MAX) {
-            log.warn("Customer code {} is too long for its own shipment-number series; the branch number is used", code);
+            log.warn("Customer code {} is too long for its own shipment-number series; the monthly number is used", code);
             return null;
         }
         byte[] id = TimeOrderedUuid.toBytes(customerId);
@@ -663,7 +668,7 @@ public class ShipmentServiceImpl implements ShipmentService {
             throw new BusinessRuleException("Shipment number '%s' is already in use.".formatted(ownNumber));
         }
         Shipment shipment = Shipment.builder()
-                .shipmentNumber(ownNumber != null ? ownNumber : nextShipmentNumber(c.bookingBranchId(), branch.branchCode()))
+                .shipmentNumber(ownNumber != null ? ownNumber : nextShipmentNumber(companyId))
                 .trackingNumber(nextTrackingNumber(companyId))
                 .bookingDate(bookingDate)
                 .bookingBranchId(c.bookingBranchId())
@@ -729,6 +734,21 @@ public class ShipmentServiceImpl implements ShipmentService {
         // Booked only: the branch wallet is not debited (the customer paid the quote), so no PrepaidBookingConfirmed.
         eventPublisher.publishEvent(new ShipmentEvent.Booked(saved.getId(), companyId, Instant.now()));
         return saved;
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public java.util.Optional<String> portalBookingSetupProblem(String paymentKind, String serviceCode) {
+        UUID companyId = requireCompany();
+        try {
+            portalPaymentMode(companyId, paymentKind);
+            portalServiceType(companyId, serviceCode);
+            boolean packageType = packageTypeRepository.findAll().stream()
+                    .anyMatch(p -> companyId.equals(p.getCompanyId()) && p.isActive());
+            return packageType ? java.util.Optional.empty() : java.util.Optional.of("No active package type is set up.");
+        } catch (BusinessRuleException e) {
+            return java.util.Optional.of(e.getMessage());
+        }
     }
 
     private static BigDecimal nz(BigDecimal v) {
@@ -5346,28 +5366,17 @@ public class ShipmentServiceImpl implements ShipmentService {
                 .orElseThrow(() -> new ResourceNotFoundException(ENTITY, id));
     }
 
-    /** Frees an auto-generated number ({@code "<BRANCH_CODE>-<6 digits>"} of the booking
-     *  branch) for the branch's next booking and renames the cancelled row to
-     *  {@code "<number>-CXL"}. Manually typed numbers are left alone. */
+    /** Frees a number of this month's series ({@code <YYMM><serial>}) for the company's next booking and renames the
+     *  cancelled row to {@code "<number>-CXL"}. Any other number (typed, an earlier month, the old branch series) stays. */
     private void releaseShipmentNumber(Shipment shipment) {
         String number = shipment.getShipmentNumber();
-        if (shipment.getBookingBranchId() == null || number.length() + 4 > 30) {
-            return;
-        }
-        // Not BranchService.getById: it hides branches from a caller who is not staff, and this also runs when a customer cancels from the portal.
-        String branchCode = branchLookup.findBranch(shipment.getBookingBranchId(), shipment.getCompanyId())
-                .map(com.courier.modules.shipment.domain.BranchLookupPort.BranchRef::branchCode).orElse(null);
-        if (branchCode == null) {
-            return;
-        }
-        java.util.regex.Matcher m = java.util.regex.Pattern
-                .compile("^" + java.util.regex.Pattern.quote(branchCode) + "-(\\d{6})$").matcher(number);
-        if (!m.matches()) {
+        java.util.regex.Matcher m = MONTHLY_SHIPMENT_NUMBER.matcher(number);
+        if (!m.matches() || !m.group(1).equals(SHIPMENT_NUMBER_PERIOD.format(Instant.now())) || Long.parseLong(m.group(2)) == 0) {
             return;
         }
         shipmentRepository.renameShipmentNumber(TimeOrderedUuid.toBytes(shipment.getId()), cancelledNumber(shipment.getCompanyId(), number));
-        releasedShipmentNumberRepository.release(
-                TimeOrderedUuid.toBytes(shipment.getBookingBranchId()), Long.parseLong(m.group(1)));
+        monthlyShipmentNumberRepository.release(
+                TimeOrderedUuid.toBytes(shipment.getCompanyId()), m.group(1), Long.parseLong(m.group(2)));
     }
 
     /**
@@ -5387,21 +5396,23 @@ public class ShipmentServiceImpl implements ShipmentService {
     }
 
     /**
-     * {@code "<BRANCH_CODE>-<6-digit serial>"} — a per-branch counter, not a random
-     * candidate: {@link BranchShipmentSequenceRepository#advance} takes the row's own
-     * lock, so no existence-check-and-retry is needed, the same as {@link
-     * #nextTrackingNumber}.
+     * {@code "<YYMM><4-digit serial>"}, e.g. {@code 26120001}; the serial starts again every month and grows to five
+     * digits past 9999. One series for all companies, so public tracking, which is not told the company, finds one
+     * shipment. A cancelled booking's number is handed out again before the counter moves, and a number someone
+     * already typed by hand is skipped.
      */
-    private String nextShipmentNumber(UUID bookingBranchId, String branchCode) {
-        byte[] branchIdBytes = TimeOrderedUuid.toBytes(bookingBranchId);
-        // A cancelled shipment's number is handed out again before the counter moves.
-        java.util.Optional<Long> released = releasedShipmentNumberRepository.take(branchIdBytes);
-        if (released.isPresent()) {
-            return "%s-%06d".formatted(branchCode, released.get());
+    private String nextShipmentNumber(UUID companyId) {
+        String period = SHIPMENT_NUMBER_PERIOD.format(Instant.now());
+        byte[] companyIdBytes = TimeOrderedUuid.toBytes(companyId);
+        for (int i = 0; i < 1000; i++) {
+            long serial = monthlyShipmentNumberRepository.takeReleased(companyIdBytes, period)
+                    .orElseGet(() -> monthlyShipmentNumberRepository.next(period));
+            String candidate = "%s%04d".formatted(period, serial);
+            if (!monthlyShipmentNumberRepository.isTaken(candidate)) {
+                return candidate;
+            }
         }
-        branchShipmentSequenceRepository.advance(branchIdBytes);
-        long serial = branchShipmentSequenceRepository.nextValue();
-        return "%s-%06d".formatted(branchCode, serial);
+        throw new BusinessRuleException("Could not find a free shipment number. Type one, or try again.");
     }
 
     /**

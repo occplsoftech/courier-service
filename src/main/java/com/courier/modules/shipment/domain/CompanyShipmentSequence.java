@@ -15,8 +15,7 @@ import java.util.UUID;
 
 /**
  * One row per company — the counter behind its tracking numbers ({@code
- * "<YYMM><7-digit serial>"}). Same shape and same reason as {@link BranchShipmentSequence},
- * just keyed by company instead of branch: never read or written through JPA directly,
+ * "<YYMM><7-digit serial>"}). Never read or written through JPA directly,
  * only through {@link CompanyShipmentSequenceRepository}'s native upsert.
  */
 @Entity

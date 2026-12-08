@@ -8,6 +8,43 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-08 — CI and Release: the image job no longer downloads its Maven plugins
+
+- The shared Maven cache was saved by the job that only ran `mvn test`, so the clean, jar and Spring Boot plugins were downloaded on
+  every run; Maven Central's rate limit (HTTP 429) then failed the image job. The test job now runs `mvn package` (same tests) and is
+  the only one to save the cache; the image job reads it and no longer runs `clean`.
+- A changed `pom.xml` starts from the previous cache instead of an empty one.
+## 2026-12-08 — Business customer codes: OCCPL0001 series
+
+### Changed
+- A business customer created with no code gets the next `OCCPL0001` number after the company's highest one (typed, imported and
+  deleted customers included), instead of a random `CUST…` code. Past 9999 it grows to five digits.
+- Unchanged: a typed code, individual customers (`CUST…`), and the codes of existing customers.
+
+---
+## 2026-12-08 — Portal bulk booking: shipment number at booking (customer OCCPL0013)
+
+Reported: bulk-uploaded portal shipments got no shipment number. Cause: an OCCPL Network booking issues its shipment only at the
+branch its pickup pincode is mapped to (active, bookings allowed, not a pickup-and-delivery partner); without one, or when the
+shipment was refused, the booking silently became a pickup request with no number, and the portal showed a bare "Booked".
+
+- `OccplNetworkAdapter`: when the pickup pincode has no branch taking bookings, the shipment is issued at the customer's **home
+  branch** (same conditions). Neither: still a pickup request, but the booking message says why ("pickup pincode … is not mapped to
+  a branch, and no home branch is set"; a refused shipment's own reason, e.g. "No CREDIT payment mode is set up").
+- Bulk preview rows gain `warning` for an OCCPL Network row that would not get its number (no branch, or the company's set-up:
+  payment mode for the row's kind, service type, package type — `ShipmentService.portalBookingSetupProblem`), via the new
+  `ShipmentNumberCheck`. The row stays bookable.
+- Bulk `book` results keep that reason on a booked row without a number (also in the results Excel) instead of "Booked".
+- `BranchPincodeMappingService.findBranchInCompany`: a customer may load their home branch (`BranchService.getById` hides branches
+  from users not placed at them).
+## 2026-12-08 — Shipment numbers by month: YYMM0001 (V232)
+
+### Changed
+- A booking with no Shipment No typed is numbered `<YYMM><4-digit serial>` (`26120001`, `27010001`) instead of
+  `<BRANCH_CODE>-<6 digits>`. The serial starts again each month (India time, the day it is entered) and grows to five digits past 9999.
+- One series for all companies: public tracking is not told the company and refuses a number two companies share.
+- A number already typed by hand is skipped. A booking cancelled in the same month gives its number back to the company.
+- Unchanged: existing shipments, typed numbers, a business customer's own bulk series, partner API series, tracking numbers.
 ## 2026-12-08 — Edit a shipment on the screen it was booked on
 
 ### Added
@@ -41,6 +78,12 @@ All notable changes to this project. Format based on
 ### Changed
 - Shipment Report: Order ID is headed Shipment No; the raw Dimension column is gone (LxWxH stays).
 - Account MIS: no Network column; To Be Billed (TBB) reads Credit under Bill Type.
+## 2026-12-08 — Sign-in reply lists every role
+
+### Fixed
+- `roles` in the replies of login, refresh, platform sign-in, impersonation and `GET /auth/me` now match the access
+  token: roles granted through Role Management are included. `DELIVERY_PERSON` was missing, so the mobile app opened the
+  staff home for delivery people. `permissions` in the sign-in replies is resolved from the same roles.
 
 ---
 

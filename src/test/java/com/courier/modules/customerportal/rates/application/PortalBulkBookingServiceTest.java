@@ -73,6 +73,85 @@ class PortalBulkBookingServiceTest {
         assertThat(RateComparisonService.chooseForBulk(List.of())).isNull();
     }
 
+    private static BulkQuote quote(String provider) {
+        UUID quote = UUID.randomUUID(), opt = UUID.randomUUID();
+        OptionView o = new OptionView(opt, provider, "Courier", "Standard", "SURFACE", null, null,
+                new BigDecimal("2.5"), BigDecimal.TEN, BigDecimal.ONE, null, null, BigDecimal.ONE, new BigDecimal("295"), "INR", List.of(), Instant.now());
+        QuoteView view = new QuoteView(quote, "OPEN", Instant.now(), "411001", "400001", new BigDecimal("2.5"), BigDecimal.ONE, 1,
+                BigDecimal.TEN, "PREPAID", List.of(o), List.of());
+        return new BulkQuote(view, opt, "BUSINESS_RATE");
+    }
+
+    private static java.util.Map<String, String> row(String mode) {
+        java.util.Map<String, String> f = new java.util.HashMap<>();
+        f.put("Delivery Name", "Ravi"); f.put("Delivery Phone", "9800000002"); f.put("Delivery Address", "5 Park Street");
+        f.put("Delivery Pincode", "400001"); f.put("Weight (kg)", "2"); f.put("Payment Mode (PREPAID/COD/TOPAY)", mode);
+        return f;
+    }
+
+    @Test
+    void anOccplRowThatWillNotGetANumberIsWarnedButStaysBookable() {
+        RateComparisonService comparison = mock(RateComparisonService.class);
+        PortalBulkBookingService service = svc(comparison, mock(PortalBookingService.class));
+        ShipmentNumberCheck check = mock(ShipmentNumberCheck.class);
+        service.setNumberCheck(check);
+        when(comparison.compareForBulk(any())).thenReturn(quote("OCCPL_NETWORK"));
+        when(check.whyNoShipmentNumber(any(), any(), org.mockito.ArgumentMatchers.eq("411001"), org.mockito.ArgumentMatchers.eq("COD"), any()))
+                .thenReturn(java.util.Optional.of("pickup pincode 411001 is not mapped to a branch, and no home branch is set for this customer"));
+
+        var warned = service.checkRow(2, row("COD"));
+        assertThat(warned.ok()).isTrue();
+        assertThat(warned.warning()).startsWith("No shipment number at booking: pickup pincode 411001 is not mapped")
+                .contains("pickup request");
+
+        when(check.whyNoShipmentNumber(any(), any(), any(), org.mockito.ArgumentMatchers.eq("PREPAID"), any()))
+                .thenReturn(java.util.Optional.empty());
+        assertThat(service.checkRow(3, row("PREPAID")).warning()).isNull();
+    }
+
+    @Test
+    void aRowBookedWithoutAShipmentNumberKeepsTheReason() {
+        PortalBookingService booking = mock(PortalBookingService.class);
+        PortalBulkBookingService service = svc(mock(RateComparisonService.class), booking);
+        UUID q1 = UUID.randomUUID(), q2 = UUID.randomUUID(), o = UUID.randomUUID();
+        String why = "Pickup PU-6 requested; no shipment number yet (pickup pincode 411001 is not mapped to a branch, and no home "
+                + "branch is set for this customer). The branch issues it when the parcel is collected and booked.";
+        when(booking.book(org.mockito.ArgumentMatchers.eq(q1), any(), any())).thenReturn(new PortalBookingService.BookingView(
+                UUID.randomUUID(), q1, o, "BOOKED", "OCCPL_NETWORK", "OCCPL", BigDecimal.TEN, "INR", "PU-5", "OCCPL00130001",
+                false, "Shipment OCCPL00130001 booked.", Instant.now(), Instant.now()));
+        when(booking.book(org.mockito.ArgumentMatchers.eq(q2), any(), any())).thenReturn(new PortalBookingService.BookingView(
+                UUID.randomUUID(), q2, o, "BOOKED", "OCCPL_NETWORK", "OCCPL", BigDecimal.TEN, "INR", "PU-6", null,
+                false, why, Instant.now(), Instant.now()));
+
+        var results = service.book(List.of(new PortalBulkBookingService.BookItem(2, q1, o), new PortalBulkBookingService.BookItem(3, q2, o)));
+
+        assertThat(results.get(0).booked()).isTrue();
+        assertThat(results.get(0).awb()).isEqualTo("OCCPL00130001");
+        assertThat(results.get(0).message()).isEqualTo("Booked");
+        assertThat(results.get(1).booked()).isTrue();
+        assertThat(results.get(1).awb()).isNull();
+        assertThat(results.get(1).reference()).isEqualTo("PU-6");
+        assertThat(results.get(1).message()).isEqualTo(why);
+    }
+
+    @Test
+    void otherCouriersAndFailingChecksGetNoWarning() {
+        RateComparisonService comparison = mock(RateComparisonService.class);
+        PortalBulkBookingService service = svc(comparison, mock(PortalBookingService.class));
+        ShipmentNumberCheck check = mock(ShipmentNumberCheck.class);
+        service.setNumberCheck(check);
+
+        when(comparison.compareForBulk(any())).thenReturn(quote("DELHIVERY"));
+        assertThat(service.checkRow(2, row("PREPAID")).warning()).isNull();
+        org.mockito.Mockito.verifyNoInteractions(check);
+
+        when(comparison.compareForBulk(any())).thenReturn(quote("OCCPL_NETWORK"));
+        when(check.whyNoShipmentNumber(any(), any(), any(), any(), any())).thenThrow(new IllegalStateException("db"));
+        var row = service.checkRow(3, row("PREPAID"));
+        assertThat(row.ok()).isTrue();
+        assertThat(row.warning()).isNull();
+    }
+
     @Test
     void templateRoundTripsAndBadRowsAreReportedNotThrown() throws Exception {
         RateComparisonService comparison = mock(RateComparisonService.class);

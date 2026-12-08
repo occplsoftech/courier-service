@@ -63,6 +63,13 @@ public interface ShipmentService {
      * The shipment a customer's portal booking turns into, issued at booking so the AWB and shipment number exist straight
      * away. No {@code @PreAuthorize}: the portal has resolved the customer and is the only caller. Never priced again.
      */
+    /**
+     * Why a customer portal booking could not be issued as a shipment right now, from the company's own set-up (payment mode for
+     * the payment kind, an active service type, an active package type); empty when it could. Asks what
+     * {@link #createFromPortalBooking} would refuse, without booking anything.
+     */
+    java.util.Optional<String> portalBookingSetupProblem(String paymentKind, String serviceCode);
+
     Shipment createFromPortalBooking(com.courier.modules.shipment.application.command.PortalShipmentCommand command);
 
     /** Whether a shipment of the company already has this shipment number. No {@code @PreAuthorize}: the portal checks a customer's own. */
@@ -70,7 +77,7 @@ public interface ShipmentService {
 
     /**
      * The next number of a business customer's own series, {@code <CUSTOMER_CODE><4-digit serial>} (e.g. VIWA0001, V224), skipping one already
-     * used. Null when the customer has no code or it is too long for a shipment number (the branch's number is used then).
+     * used. Null when the customer has no code or it is too long for a shipment number (the monthly number is used then).
      * No {@code @PreAuthorize}: the portal's bulk booking is the caller.
      */
     String nextCustomerShipmentNumber(UUID companyId, UUID customerId, String customerCode);
