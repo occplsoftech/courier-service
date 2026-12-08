@@ -22,6 +22,14 @@ All notable changes to this project. Format based on
 - Unchanged: a typed code, individual customers (`CUST…`), and the codes of existing customers.
 
 ---
+## 2026-12-08 — TEMPORARY: issue shipment numbers for existing pickup-only portal bookings
+
+- `POST /api/v1/customers/{customerId}/portal-bookings/issue-shipments` (COMPANY_ADMIN; web: customer page → "Portal shipment
+  numbers (temporary)"): every booked OCCPL Network portal booking of the customer without a shipment number is issued from its own
+  quote (same parcel and price), with the number its pickup reserved, at the pickup pincode's branch or the customer's home branch
+  (`PortalShipmentBackfillService`, `PortalShipmentIssuer` = `OccplNetworkAdapter.issueForPickup`). One line per booking; safe to
+  repeat. Audited `PORTAL_BOOKING_SHIPMENT_ISSUED`. **Remove** the endpoint, service and web card once no such bookings are left.
+
 ## 2026-12-08 — Portal bulk booking: shipment number at booking (customer OCCPL0013)
 
 Reported: bulk-uploaded portal shipments got no shipment number. Cause: an OCCPL Network booking issues its shipment only at the
