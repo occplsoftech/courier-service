@@ -8,6 +8,20 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-08 — Old Software Status Check
+
+### Added
+- Company admins upload the old software's export (columns Order ID and Status are enough) and see every row as status changed,
+  same status, needs review, not found or error. `POST /api/v1/legacy-shipments/status-check/preview` saves nothing;
+  `POST /api/v1/legacy-shipments/status-check` moves on the shipments the old software is ahead of. No shipment is added.
+- The number is matched to our shipment number, tracking number or old Order ID. Statuses only move forward, with a history line.
+- Left for review, never changed: final here, on a load sheet or in transit, with a courier, being returned, further ahead here,
+  no branch to place it at; and, booked here, COD / To Pay or cancelled in the sheet (their money needs the normal screens).
+- No wallet, commission or customer message. The POD of a shipment booked here stays unapproved, so approving it later still
+  credits its delivery commission.
+
+---
+
 ## 2026-12-07 — Join with us: second Premium cut-off is optional
 
 ### Changed

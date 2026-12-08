@@ -210,7 +210,7 @@ public class LegacyShipmentImportService {
                 .collect(Collectors.toSet());
         Map<String, Shipment> imported = importedShipments(ctx.companyId, ids);
         Set<String> taken = numbersTakenHere(ctx.companyId, ids);
-        Map<String, UUID> users = usersByEmail(ctx.companyId, rows.stream().map(OldRow::deliveryPerson)
+        Map<String, UUID> users = usersByEmail(em, ctx.companyId, rows.stream().map(OldRow::deliveryPerson)
                 .filter(java.util.Objects::nonNull).map(e -> e.trim().toLowerCase(Locale.ROOT)).collect(Collectors.toSet()));
 
         Set<String> seen = new HashSet<>();
@@ -356,7 +356,7 @@ public class LegacyShipmentImportService {
         chargeRepository.save(charge);
 
         if (p.status == ShipmentStatus.OUT_FOR_DELIVERY || p.status == ShipmentStatus.DELIVERED) {
-            assign(ctx, saved, p, null);
+            assignmentRepository.save(assignment(ctx.companyId, saved, p.r, p.status, p.branch.getId(), p.deliveryUserId, null));
         }
         history(ctx, saved, null, p.status, booked ? null : branchId,
                 "Imported from the old software (Order ID " + id + ", status \"" + trim(r.status()) + "\")");
@@ -372,29 +372,31 @@ public class LegacyShipmentImportService {
         if (p.status == ShipmentStatus.DELIVERED) s.setPodApproved(true);
         shipmentRepository.save(s);
         if (p.status == ShipmentStatus.OUT_FOR_DELIVERY || p.status == ShipmentStatus.DELIVERED) {
-            assign(ctx, s, p, assignmentRepository.findByShipmentIdWithinCompany(s.getId(), ctx.companyId).orElse(null));
+            assignmentRepository.save(assignment(ctx.companyId, s, p.r, p.status, branchId, p.deliveryUserId,
+                    assignmentRepository.findByShipmentIdWithinCompany(s.getId(), ctx.companyId).orElse(null)));
         }
         history(ctx, s, previous, p.status, branchId,
                 "Updated from the old software (status \"" + trim(p.r.status()) + "\")");
     }
 
-    private void assign(Context ctx, Shipment s, Plan p, DeliveryAssignment existing) {
-        OldRow r = p.r;
+    /** The delivery assignment of a shipment the sheet says is out for delivery or delivered; the caller saves it. */
+    static DeliveryAssignment assignment(UUID companyId, Shipment s, OldRow r, ShipmentStatus status, UUID branchId,
+                                         UUID deliveryUserId, DeliveryAssignment existing) {
         DeliveryAssignment a = existing;
         if (a == null) {
             a = DeliveryAssignment.builder().build();
-            a.setCompanyId(ctx.companyId);
+            a.setCompanyId(companyId);
             a.setShipmentId(s.getId());
-            a.setDeliveryBranchId(p.branch.getId());
-            a.setDeliveryUserId(p.deliveryUserId);
+            a.setDeliveryBranchId(branchId);
+            a.setDeliveryUserId(deliveryUserId);
             LocalDateTime out = LegacySheet.dateTime(r.outscanDate());
             a.setAssignedAt(out == null ? Instant.now() : out.atZone(INDIA).toInstant());
-            if (p.deliveryUserId == null && r.deliveryPerson() != null) {
+            if (deliveryUserId == null && r.deliveryPerson() != null) {
                 a.setDeliveryRemarks(cut("Old delivery person: " + r.deliveryPerson().trim(), 500));
             }
             a.setStatus(DeliveryAssignmentStatus.ASSIGNED);
         }
-        if (p.status == ShipmentStatus.DELIVERED && a.getStatus() != DeliveryAssignmentStatus.DELIVERED) {
+        if (status == ShipmentStatus.DELIVERED && a.getStatus() != DeliveryAssignmentStatus.DELIVERED) {
             LocalDate on = LegacySheet.date(r.updationDate());
             Instant at = on == null ? Instant.now() : on.atTime(12, 0).atZone(INDIA).toInstant();
             if (a.getAssignedAt() != null && at.isBefore(a.getAssignedAt())) at = a.getAssignedAt();
@@ -403,10 +405,15 @@ public class LegacyShipmentImportService {
             a.setDeliveredAt(at);
             a.setProofType(proof(r.proof()));
         }
-        assignmentRepository.save(a);
+        return a;
     }
 
     private void history(Context ctx, Shipment s, ShipmentStatus previous, ShipmentStatus status, UUID branchId, String remarks) {
+        historyRepository.save(historyRow(ctx.companyId, s, previous, status, branchId, remarks));
+    }
+
+    static ShipmentStatusHistory historyRow(UUID companyId, Shipment s, ShipmentStatus previous, ShipmentStatus status,
+                                            UUID branchId, String remarks) {
         ShipmentStatusHistory h = ShipmentStatusHistory.builder()
                 .shipmentId(s.getId())
                 .branchId(branchId)
@@ -416,8 +423,8 @@ public class LegacyShipmentImportService {
                 .changedBy(SecurityUtils.getCurrentUserId().orElse(null))
                 .changedAt(Instant.now())
                 .build();
-        h.setCompanyId(ctx.companyId);
-        historyRepository.save(h);
+        h.setCompanyId(companyId);
+        return h;
     }
 
     // ------------------------------------------------------------------ lookups
@@ -434,7 +441,7 @@ public class LegacyShipmentImportService {
         return out;
     }
 
-    private Map<String, UUID> usersByEmail(UUID companyId, Set<String> emails) {
+    static Map<String, UUID> usersByEmail(EntityManager em, UUID companyId, Set<String> emails) {
         Map<String, UUID> out = new HashMap<>();
         for (List<String> chunk : chunks(emails)) {
             List<Object[]> rows = em.createQuery("select lower(u.email), u.id from User u where u.companyId = :c "
@@ -470,9 +477,9 @@ public class LegacyShipmentImportService {
         return out;
     }
 
-    private static List<List<String>> chunks(Collection<String> all) {
-        List<String> list = new ArrayList<>(all);
-        List<List<String>> out = new ArrayList<>();
+    static <T> List<List<T>> chunks(Collection<T> all) {
+        List<T> list = new ArrayList<>(all);
+        List<List<T>> out = new ArrayList<>();
         for (int i = 0; i < list.size(); i += 500) out.add(list.subList(i, Math.min(list.size(), i + 500)));
         return out;
     }
@@ -636,7 +643,7 @@ public class LegacyShipmentImportService {
         return s == null || s.length() <= max ? s : s.substring(0, max);
     }
 
-    private static String label(ShipmentStatus s) {
+    static String label(ShipmentStatus s) {
         return switch (s) {
             case BOOKED -> "Booked";
             case IN_SCAN -> "In-scanned";

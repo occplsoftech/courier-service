@@ -48,6 +48,11 @@ public final class LegacySheet {
     }
 
     public static List<OldRow> read(InputStream in) throws IOException {
+        return read(in, REQUIRED);
+    }
+
+    /** As {@link #read(InputStream)}, for a use that needs only the {@code required} columns. */
+    static List<OldRow> read(InputStream in, List<String> required) throws IOException {
         try (Workbook wb = WorkbookFactory.create(in)) {
             if (wb.getNumberOfSheets() == 0) {
                 throw new BusinessRuleException("The file has no sheet.");
@@ -63,7 +68,7 @@ public final class LegacySheet {
                 String h = text(c, fmt);
                 if (h != null) col.putIfAbsent(key(h), c.getColumnIndex());
             }
-            List<String> missing = REQUIRED.stream().filter(h -> !col.containsKey(key(h))).toList();
+            List<String> missing = required.stream().filter(h -> !col.containsKey(key(h))).toList();
             if (!missing.isEmpty()) {
                 throw new BusinessRuleException("This is not the old software's shipment sheet: column(s) "
                         + String.join(", ", missing) + " missing.");
