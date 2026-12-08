@@ -18,11 +18,8 @@ import java.util.UUID;
  *
  * <p>Single-row loads go through {@link #findByIdWithinCompany} — a primary-key load
  * bypasses the Hibernate filter, the same reasoning every other module's repository
- * documents. Neither {@code shipmentNumber} nor {@code trackingNumber} needs an
- * existence check before insert any more — both are counters
- * ({@code BranchShipmentSequenceRepository} / {@code CompanyShipmentSequenceRepository})
- * that can't collide, unlike {@code finance.domain.WalletRepository}'s own generated,
- * dated-random numbers.
+ * documents. An auto-generated {@code shipmentNumber} comes from {@link MonthlyShipmentNumberRepository},
+ * {@code trackingNumber} from {@link CompanyShipmentSequenceRepository}.
  */
 public interface ShipmentRepository extends JpaRepository<Shipment, UUID>,
         JpaSpecificationExecutor<Shipment> {

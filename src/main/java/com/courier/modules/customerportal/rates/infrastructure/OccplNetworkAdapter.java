@@ -258,7 +258,7 @@ public class OccplNetworkAdapter implements CourierProviderAdapter {
                 : "Pickup " + p.getPickupNo() + " requested. The tracking number is issued when the parcel is collected and booked.");
     }
 
-    /** The next number of the customer's own series; null (the branch's number) when the customer has no usable code. */
+    /** The next number of the customer's own series; null (the monthly number) when the customer has no usable code. */
     private String customerSeriesNumber(BookingRequest b) {
         String code = customers.findActiveBusinessCustomer(b.companyId(), b.customerId())
                 .map(com.courier.modules.customer.domain.Customer::getCustomerCode).orElse(null);
