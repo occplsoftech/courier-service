@@ -162,7 +162,10 @@ public record CreateShipmentRequest(
         @Size(max = 50) String ucode,
         @Schema(description = "Reverse booking (return pickup): the business customer (businessCustomerId, required) is the "
                 + "receiver and is billed; the sender is whoever the parcel is collected from. Omit or false for a forward booking.")
-        Boolean returnPickup
+        Boolean returnPickup,
+        @Schema(description = "The booking screen this came from: SHIPMENT_BOOKING, BUSINESS_BOOKING, MSRTC, QUICK, CASH or "
+                + "CREDIT. Edit opens the same screen. Any other value is ignored.")
+        com.courier.modules.shipment.domain.BookedVia bookedVia
 ) {
     /** One ticked Charges Master charge. */
     public record AdditionalCharge(

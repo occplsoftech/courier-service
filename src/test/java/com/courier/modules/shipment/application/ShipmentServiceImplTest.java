@@ -2385,6 +2385,271 @@ class ShipmentServiceImplTest {
         assertThat(updated.getReceiverName()).isEqualTo("Rahul Verma (updated)");
     }
 
+    // ------------------------------------------------ edit on the booking screen (V233)
+
+    private static com.courier.modules.shipment.application.command.ShipmentEditForm editForm(String number, UUID branch, UUID client,
+            String finalAmount, String reason, com.courier.modules.shipment.domain.ShipmentPayment.Method method) {
+        return new com.courier.modules.shipment.application.command.ShipmentEditForm(number, branch, client, null, "U-7", false, null,
+                finalAmount == null ? null : new BigDecimal(finalAmount), reason, method, null, null, null, null, null);
+    }
+
+    private static UpdateShipmentCommand withForm(com.courier.modules.shipment.application.command.ShipmentEditForm form) {
+        return withForm(form, null);
+    }
+
+    private static UpdateShipmentCommand withForm(com.courier.modules.shipment.application.command.ShipmentEditForm form, BigDecimal other) {
+        UpdateShipmentCommand c = updateCommand(0L);
+        return new UpdateShipmentCommand(c.expectedVersion(), c.pickupPincode(), c.deliveryPincode(), c.senderName(), c.senderAddress(),
+                c.senderContact(), c.receiverName(), c.receiverAddress(), c.receiverContact(), c.serviceTypeId(), c.packageTypeId(),
+                c.paymentModeId(), c.shipmentType(), c.bookingDate(), c.declaredValue(), c.numberOfPackages(), c.remarks(), other,
+                null, null, c.items(), null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, form);
+    }
+
+    /** A shipment whose charge row is priced by a first edit, so a second edit starts from a consistent saved state. */
+    private com.courier.modules.shipment.domain.ShipmentCharge editable(Shipment s, boolean paid) {
+        s.setPaymentModeId(PAYMENT_MODE);
+        when(shipmentRepository.findByIdWithinCompany(s.getId(), COMPANY)).thenReturn(Optional.of(s));
+        var stored = com.courier.modules.shipment.domain.ShipmentCharge.builder().build();
+        when(chargeRepository.findByShipmentIdWithinCompany(s.getId(), COMPANY)).thenReturn(Optional.of(stored));
+        when(paymentModeService.getById(PAYMENT_MODE)).thenReturn(paymentMode(paid));
+        Wallet wallet = mock(Wallet.class);
+        when(wallet.getAvailableBalance()).thenReturn(new BigDecimal("100000.00"));
+        when(walletService.getForBranch(any())).thenReturn(wallet);
+        service.update(s.getId(), updateCommand(0L));
+        org.mockito.Mockito.clearInvocations(walletService, chargeRepository, shipmentRepository, auditService);
+        return stored;
+    }
+
+    private com.courier.modules.finance.domain.WalletTransaction standingDebit(BigDecimal amount) {
+        var refund = mock(com.courier.modules.finance.domain.WalletTransaction.class);
+        when(refund.getAmount()).thenReturn(amount);
+        when(walletService.refundBookingDebit(any())).thenReturn(List.of(refund));
+        return refund;
+    }
+
+    @Test
+    @DisplayName("edit form: a branch user may change the final amount of a BOOKED shipment within the booking limits; the wallet follows")
+    void branchUserChangesFinalAmount() {
+        Shipment s = existingShipment(ShipmentStatus.BOOKED);
+        var stored = editable(s, true);
+        netAmountLimits("10", "50", "18");
+        service.update(s.getId(), updateCommand(0L));
+        signedIn(Roles.OPERATOR);
+        BigDecimal system = stored.getNetAmount();
+        standingDebit(system);
+        BigDecimal typed = system.add(BigDecimal.TEN);
+
+        service.update(s.getId(), withForm(editForm(null, null, null, typed.toPlainString(), "agreed", null)));
+
+        assertThat(stored.getNetAmount()).isEqualByComparingTo(typed);
+        assertThat(stored.getSystemNetAmount()).isEqualByComparingTo(system);
+        assertThat(stored.getFinalAmountReason()).isEqualTo("agreed");
+        assertThat(s.getUcode()).isEqualTo("U-7");
+        verify(walletService).debitForBooking(org.mockito.ArgumentMatchers.argThat(d -> d.amount().compareTo(typed) == 0));
+
+        assertThatThrownBy(() -> service.update(s.getId(), withForm(editForm(null, null, null,
+                system.multiply(BigDecimal.TEN).toPlainString(), "too much", null))))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("at most 50% above");
+    }
+
+    @Test
+    @DisplayName("edit: an agreed final amount stays while the calculated amount is the same, and goes when the price changes")
+    void agreedFinalAmountStaysOrGoes() {
+        Shipment s = existingShipment(ShipmentStatus.BOOKED);
+        var stored = editable(s, false);
+        BigDecimal system = stored.getNetAmount();
+        stored.setSystemNetAmount(system);
+        stored.setNetAmount(new BigDecimal("999"));   // outside today's limits: agreed earlier
+        stored.setFinalAmountReason("old deal");
+
+        service.update(s.getId(), updateCommand(0L));
+        assertThat(stored.getNetAmount()).isEqualByComparingTo("999");
+        service.update(s.getId(), withForm(editForm(null, null, null, "999", null, null)));
+        assertThat(stored.getNetAmount()).isEqualByComparingTo("999");
+        assertThat(stored.getFinalAmountReason()).isEqualTo("old deal");
+
+        PricingResult dearer = pricingResult(new BigDecimal("300.00"));
+        when(pricingEngine.calculate(any())).thenReturn(dearer);
+        service.update(s.getId(), updateCommand(0L));
+        assertThat(stored.getNetAmount()).isNotEqualByComparingTo("999");
+        assertThat(stored.getSystemNetAmount()).isNull();
+        assertThat(stored.getFinalAmountReason()).isNull();
+    }
+
+    @Test
+    @DisplayName("edit form: a shipment cannot be moved to a branch it crosses through")
+    void newBookingBranchIsNotACrossingBranch() {
+        Shipment s = existingShipment(ShipmentStatus.BOOKED);
+        editable(s, false);
+        UUID newBranch = UUID.randomUUID();
+        when(crossingService.routeOf(s.getId())).thenReturn(List.of(
+                com.courier.modules.crossing.domain.CrossingDetail.builder().branchId(newBranch).build()));
+
+        assertThatThrownBy(() -> service.update(s.getId(), withForm(editForm(null, newBranch, null, null, null, null))))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("its own booking branch");
+    }
+
+    @Test
+    @DisplayName("edit form: the admin corrects number and branch while BOOKED; the debit is returned under the old and made under the new")
+    void adminCorrectsNumberAndBranch() {
+        Shipment s = existingShipment(ShipmentStatus.BOOKED);
+        var stored = editable(s, true);
+        standingDebit(stored.getNetAmount());
+        UUID newBranch = UUID.randomUUID();
+        when(branchService.getById(newBranch)).thenReturn(Branch.builder().branchCode("NSK").city("Nashik").build());
+
+        service.update(s.getId(), withForm(editForm(" NSK-000009 ", newBranch, null, null, null, null)));
+
+        assertThat(s.getShipmentNumber()).isEqualTo("NSK-000009");
+        assertThat(s.getBookingBranchId()).isEqualTo(newBranch);
+        assertThat(s.getFromCity()).isEqualTo("Nashik");
+        assertThat(s.getCurrentLocationId()).isEqualTo(newBranch);
+        verify(shipmentRepository).correctNumberAndBranch(any(), org.mockito.ArgumentMatchers.eq("NSK-000009"), any());
+        verify(walletService).refundBookingDebit(org.mockito.ArgumentMatchers.argThat(r -> r.shipmentNumber().equals("SHP2607300000001")));
+        verify(walletService).debitForBooking(org.mockito.ArgumentMatchers.argThat(d -> d.shipmentNumber().equals("NSK-000009")
+                && d.branchId().equals(newBranch) && d.amount().compareTo(stored.getNetAmount()) == 0));
+    }
+
+    @Test
+    @DisplayName("edit form: number and branch are refused for branch staff, after BOOKED, and when the number is taken")
+    void numberAndBranchRefusals() {
+        Shipment s = existingShipment(ShipmentStatus.BOOKED);
+        editable(s, false);
+        when(shipmentRepository.existsByCompanyIdAndShipmentNumber(COMPANY, "TAKEN")).thenReturn(true);
+        assertThatThrownBy(() -> service.update(s.getId(), withForm(editForm("TAKEN", null, null, null, null, null))))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("already in use");
+
+        s.setStatus(ShipmentStatus.IN_SCAN);
+        assertThatThrownBy(() -> service.update(s.getId(), withForm(editForm("NEW-1", null, null, null, null, null))))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("only while the shipment is BOOKED");
+
+        s.setStatus(ShipmentStatus.BOOKED);
+        signedIn(Roles.BRANCH_MANAGER);
+        assertThatThrownBy(() -> service.update(s.getId(), withForm(editForm(null, UUID.randomUUID(), null, null, null, null))))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("Only the company admin");
+        verify(shipmentRepository, never()).correctNumberAndBranch(any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("a portal shipment keeps its price on any edit; only the admin, with a reason, types another amount; no wallet moves")
+    void portalShipmentKeepsItsPrice() {
+        Shipment s = existingShipment(ShipmentStatus.BOOKED);
+        s.setPaymentModeId(PAYMENT_MODE);
+        s.setBookedVia(com.courier.modules.shipment.domain.BookedVia.PORTAL);
+        when(shipmentRepository.findByIdWithinCompany(s.getId(), COMPANY)).thenReturn(Optional.of(s));
+        var stored = com.courier.modules.shipment.domain.ShipmentCharge.builder().freight(new BigDecimal("160"))
+                .gstAmount(new BigDecimal("28.80")).netAmount(new BigDecimal("189")).build();
+        when(chargeRepository.findByShipmentIdWithinCompany(s.getId(), COMPANY)).thenReturn(Optional.of(stored));
+        when(paymentModeService.getById(PAYMENT_MODE)).thenReturn(paymentMode(true));
+
+        service.update(s.getId(), updateCommand(0L));
+        assertThat(s.getReceiverName()).isEqualTo("Rahul Verma (updated)");
+        assertThat(stored.getNetAmount()).isEqualByComparingTo("189");
+        org.mockito.Mockito.verifyNoInteractions(freightCalculationService);
+
+        assertThatThrownBy(() -> service.update(s.getId(), withForm(editForm(null, null, null, "250", " ", null))))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("reason");
+        service.update(s.getId(), withForm(editForm(null, null, null, "250", "extra weight", null)));
+        assertThat(stored.getNetAmount()).isEqualByComparingTo("250");
+        assertThat(stored.getSystemNetAmount()).isEqualByComparingTo("189");
+
+        signedIn(Roles.OPERATOR);
+        assertThatThrownBy(() -> service.update(s.getId(), withForm(editForm(null, null, null, "300", "x", null))))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("Only the company admin");
+        verify(walletService, never()).refundBookingDebit(any());
+        verify(walletService, never()).debitForBooking(any());
+    }
+
+    @Test
+    @DisplayName("an invoiced shipment: branch staff cannot change its amount, the admin can; the edit form warns")
+    void invoicedShipmentAmount() {
+        Shipment s = existingShipment(ShipmentStatus.BOOKED);
+        editable(s, false);
+        var lookup = mock(ShipmentEditLookup.class);
+        when(lookup.invoiceNumber(COMPANY, s.getId())).thenReturn("INV-12");
+        when(lookup.walletEntryTypes(any(), any())).thenReturn(Set.of());
+        service.setEditLookup(lookup);
+        var form = service.editForm(s.getId());
+        assertThat(form.warnings()).singleElement().asString().contains("INV-12");
+        assertThat(form.locks()).doesNotContainKeys("charges", "amount", "shipmentNumber");
+        PricingResult dearer = pricingResult(new BigDecimal("300.00"));
+        when(pricingEngine.calculate(any())).thenReturn(dearer);
+
+        signedIn(Roles.OPERATOR);
+        assertThat(service.editForm(s.getId()).locks()).containsKeys("charges", "amount", "finalAmount", "businessCustomerId");
+        assertThatThrownBy(() -> service.update(s.getId(), withForm(editForm(null, null, null, null, null, null))))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("INV-12");
+        signedIn(Roles.COMPANY_ADMIN);
+        service.update(s.getId(), withForm(editForm(null, null, null, null, null, null)));
+    }
+
+    @Test
+    @DisplayName("edit form: switching Cash to Razorpay returns the wallet debit; a payment Razorpay received locks mode and method")
+    void paymentMethodOnEdit() {
+        Shipment s = existingShipment(ShipmentStatus.BOOKED);
+        var stored = editable(s, true);
+        standingDebit(stored.getNetAmount());
+        var payment = new com.courier.modules.shipment.domain.ShipmentPayment();
+        payment.setMethod(com.courier.modules.shipment.domain.ShipmentPayment.Method.CASH);
+        payment.setStatus(com.courier.modules.shipment.domain.ShipmentPayment.Status.PAID);
+        when(shipmentPaymentService.findForEdit(s.getId(), COMPANY)).thenReturn(Optional.of(payment));
+
+        service.update(s.getId(), withForm(editForm(null, null, null, null, null, com.courier.modules.shipment.domain.ShipmentPayment.Method.RAZORPAY)));
+        verify(walletService).refundBookingDebit(any());
+        verify(walletService, never()).debitForBooking(any());
+        verify(shipmentPaymentService).applyEdit(org.mockito.ArgumentMatchers.eq(s), org.mockito.ArgumentMatchers.eq(payment),
+                org.mockito.ArgumentMatchers.eq(com.courier.modules.shipment.domain.ShipmentPayment.Method.RAZORPAY), any(), any());
+
+        payment.setMethod(com.courier.modules.shipment.domain.ShipmentPayment.Method.RAZORPAY);
+        assertThatThrownBy(() -> service.update(s.getId(), withForm(editForm(null, null, null, null, null,
+                com.courier.modules.shipment.domain.ShipmentPayment.Method.CASH))))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("Already paid by Razorpay");
+    }
+
+    @Test
+    @DisplayName("edit form: Other Charges are sent without the Charges Master lines; not sending the lines keeps them")
+    void chargeLinesStayOnEdit() {
+        Shipment s = existingShipment(ShipmentStatus.BOOKED);
+        var stored = editable(s, false);
+        when(bookingChargeLines.findForShipment(COMPANY, s.getId())).thenReturn(List.of(
+                com.courier.modules.charge.domain.ShipmentBookingCharge.of(s.getId(),
+                        com.courier.modules.charge.domain.BookingChargeCode.HANDLING, new BigDecimal("40.00"))));
+        stored.setOtherCharges(new BigDecimal("65.00"));
+
+        assertThat(service.editForm(s.getId()).typedOtherCharges()).isEqualByComparingTo("25");
+        service.update(s.getId(), withForm(editForm(null, null, null, null, null, null), new BigDecimal("25")));
+
+        assertThat(stored.getOtherCharges()).isEqualByComparingTo("65");
+        verify(bookingChargeLines, never()).delete(any());
+    }
+
+    @Test
+    @DisplayName("Edit opens the screen it was booked on; an older booking is worked out from what was booked")
+    void editScreen() {
+        Shipment s = existingShipment(ShipmentStatus.BOOKED);
+        java.util.function.IntFunction<String> screen = rows ->
+                com.courier.modules.shipment.domain.BookedVia.editScreen(s, rows, false, null).name();
+        assertThat(screen.apply(1)).isEqualTo("CASH");
+        s.setBusinessCustomerId(UUID.randomUUID());
+        assertThat(screen.apply(1)).isEqualTo("CREDIT");
+        s.setInvoiceValue(new BigDecimal("1000"));
+        assertThat(screen.apply(1)).isEqualTo("BUSINESS_BOOKING");
+        s.setBookedVia(com.courier.modules.shipment.domain.BookedVia.QUICK);
+        assertThat(screen.apply(1)).isEqualTo("QUICK");
+        assertThat(screen.apply(2)).isEqualTo("CREDIT");
+        s.setBookedVia(com.courier.modules.shipment.domain.BookedVia.PORTAL);
+        assertThat(screen.apply(1)).isEqualTo("CREDIT");
+        // A customer added in an edit does not move the shipment to another screen.
+        s.setBookedVia(com.courier.modules.shipment.domain.BookedVia.CASH);
+        assertThat(screen.apply(1)).isEqualTo("CASH");
+        s.setBookedVia(com.courier.modules.shipment.domain.BookedVia.SHIPMENT_BOOKING);
+        assertThat(screen.apply(1)).isEqualTo("SHIPMENT_BOOKING");
+        s.setBusinessCustomerId(null);
+        assertThat(screen.apply(1)).isEqualTo("SHIPMENT_BOOKING");
+        assertThat(service.create(command().bookedVia(com.courier.modules.shipment.domain.BookedVia.CASH)).getBookedVia())
+                .isEqualTo(com.courier.modules.shipment.domain.BookedVia.CASH);
+    }
+
     // ------------------------------------------------------------- admin POD
 
     @Test

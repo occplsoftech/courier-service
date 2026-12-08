@@ -45,6 +45,26 @@ shipment was refused, the booking silently became a pickup request with no numbe
 - One series for all companies: public tracking is not told the company and refuses a number two companies share.
 - A number already typed by hand is skipped. A booking cancelled in the same month gives its number back to the company.
 - Unchanged: existing shipments, typed numbers, a business customer's own bulk series, partner API series, tracking numbers.
+## 2026-12-08 — Edit a shipment on the screen it was booked on
+
+### Added
+- `shipments.booked_via` (V233, filled in for existing shipments): Shipment, Business Customer, MSRTC, Quick, Cash or Credit booking,
+  bulk, customer portal, partner API or old software. `POST /api/v1/shipments` accepts `bookedVia`.
+- `GET /api/v1/shipments/{id}/edit-form`: the screen to open, the saved values the shipment itself does not carry, the locked fields
+  with the reason, and what must be corrected by hand when the amount changes.
+- `PUT /api/v1/shipments/{id}` takes an optional `form` with the rest of the booking screen: shipment number, booking branch, customer,
+  COD amount, U Code, reverse pickup, added charges, final amount with reason, how it was paid, crossing and delivery branch.
+
+### Changed
+- While BOOKED, branch staff can also change the customer, charges and final amount, within the booking limits. After BOOKED only the
+  company admin edits.
+- The branch wallet follows the amount: the old booking charge is returned and the new one made, also when the number, branch or payment
+  mode changes. The counter payment follows too.
+- Shipment number and booking branch: company admin, while BOOKED. A shipment cannot cross through its own booking branch.
+- On an invoice, or with money already collected: only the company admin changes the amount, after a warning. The invoice and the
+  collected money are not changed.
+- Portal and old-software shipments keep their price; the company admin can type another final amount with a reason.
+- The edit history also shows the customer, branch, receiver area, charges, payment, crossing branches, E-Way Bill details and parcels.
 
 ---
 

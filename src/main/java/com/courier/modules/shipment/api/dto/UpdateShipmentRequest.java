@@ -16,10 +16,10 @@ import java.util.List;
 import java.util.UUID;
 
 /**
- * Body of {@code PUT /api/v1/shipments/{id}}. Full replacement, only while the shipment is
- * still {@code BOOKED}. {@code bookingBranchId} is absent — immutable once booked.
+ * Body of {@code PUT /api/v1/shipments/{id}}. Full replacement: anyone with edit rights while the shipment is
+ * {@code BOOKED}, the company admin at any status but cancelled. {@link Form} carries what only a booking screen edits.
  */
-@Schema(name = "UpdateShipmentRequest", description = "Full replacement of a still-BOOKED shipment")
+@Schema(name = "UpdateShipmentRequest", description = "Full replacement of a shipment")
 public record UpdateShipmentRequest(
         @NotNull Long version,
         @NotBlank @Size(max = 10) String pickupPincode,
@@ -31,7 +31,7 @@ public record UpdateShipmentRequest(
         @NotBlank @Size(max = 500) String receiverAddress,
         @NotBlank @Size(max = 20) String receiverContact,
         @NotNull UUID serviceTypeId,
-        @NotNull UUID packageTypeId,
+        UUID packageTypeId,
         @NotNull UUID paymentModeId,
         ShipmentType shipmentType,
         LocalDate bookingDate,
@@ -81,6 +81,34 @@ public record UpdateShipmentRequest(
         DeliveryType deliveryType,
         @Schema(description = "Optional, defaults to zero, meaningful only when deliveryType "
                 + "is DOOR. Deliberately never taxed with GST, unlike otherCharges.")
-        @DecimalMin(value = "0") BigDecimal doorDeliveryCharge
+        @DecimalMin(value = "0") BigDecimal doorDeliveryCharge,
+        @Valid
+        @Schema(description = "Sent by a booking screen opened for editing. With it, charges are worked out as at booking and "
+                + "otherCharges is only the typed amount (no Charges Master lines, no fuel). Without it those fields stay as they are.")
+        Form form
 ) {
+    @Schema(name = "ShipmentEditForm")
+    public record Form(
+            @Schema(description = "A new shipment number; blank keeps it. Company admin, while BOOKED.")
+            @Size(max = 30) String shipmentNumber,
+            @Schema(description = "A new booking branch; null keeps it. Company admin, while BOOKED.")
+            UUID bookingBranchId,
+            @Schema(description = "The credit client; null means none") UUID businessCustomerId,
+            @DecimalMin(value = "0") BigDecimal codAmount,
+            @Size(max = 50) String ucode,
+            Boolean returnPickup,
+            @Schema(description = "The ticked Charges Master charges; null keeps the ones already on the shipment")
+            @Valid List<CreateShipmentRequest.AdditionalCharge> additionalCharges,
+            @Schema(description = "The typed final amount; null charges the calculated amount") BigDecimal finalAmount,
+            @Size(max = 255) String finalAmountReason,
+            @Schema(description = "How a Paid booking was paid; null keeps it")
+            com.courier.modules.shipment.domain.ShipmentPayment.Method paymentMethod,
+            @Size(max = 100) String paymentReference,
+            @Schema(description = "null keeps the crossing route, false removes it, true sets it to crossingBranchIds")
+            Boolean crossing,
+            List<UUID> crossingBranchIds,
+            @DecimalMin(value = "0") BigDecimal crossingCharge,
+            @Schema(description = "MSRTC only: the delivery branch; null keeps it") UUID deliveryBranchId
+    ) {
+    }
 }

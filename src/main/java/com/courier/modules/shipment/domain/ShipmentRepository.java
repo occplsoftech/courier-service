@@ -30,6 +30,16 @@ public interface ShipmentRepository extends JpaRepository<Shipment, UUID>,
     @Query(value = "UPDATE shipments SET shipment_number = :newNumber WHERE id = :id", nativeQuery = true)
     void renameShipmentNumber(@Param("id") byte[] id, @Param("newNumber") String newNumber);
 
+    /** An admin's correction of a BOOKED shipment's number or booking branch; both columns are {@code updatable = false}. */
+    @org.springframework.data.jpa.repository.Modifying
+    @Query(value = "UPDATE shipments SET shipment_number = :number, booking_branch_id = :branchId WHERE id = :id", nativeQuery = true)
+    void correctNumberAndBranch(@Param("id") byte[] id, @Param("number") String number, @Param("branchId") byte[] branchId);
+
+    /** The pickup request a shipment was booked from shows its number too. */
+    @org.springframework.data.jpa.repository.Modifying
+    @Query(value = "UPDATE pickup_requests SET shipment_no = :number WHERE shipment_id = :id", nativeQuery = true)
+    void renameOnPickupRequests(@Param("id") byte[] id, @Param("number") String number);
+
 
     /**
      * Open failed-delivery cases (Phase 10.2), oldest attempt first: only shipments actually back at the branch (IN_SCAN). A shipment
