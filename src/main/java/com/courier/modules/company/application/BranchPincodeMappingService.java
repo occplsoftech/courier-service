@@ -147,6 +147,17 @@ public class BranchPincodeMappingService {
                 .map(mapping -> loadBranch(mapping.getBranchId(), companyId));
     }
 
+    /** A branch of the caller's company by id, whoever asks (a customer portal booking needs the customer's home branch, which
+     *  {@code BranchService.getById} hides from anyone not placed at it). Empty when there is no such branch. */
+    @Transactional(readOnly = true)
+    @PreAuthorize(READ)
+    public Optional<Branch> findBranchInCompany(UUID branchId) {
+        if (branchId == null) {
+            return Optional.empty();
+        }
+        return branches.findByIdWithinCompany(branchId, requireCompany());
+    }
+
     // -------------------------------------------------------------------- helpers
 
     private BranchPincodeResponse toResponse(BranchPincodeMapping link, Pincode pincode) {
