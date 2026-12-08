@@ -113,6 +113,70 @@ class CashHandoverServiceImplTest {
         return h;
     }
 
+    // ------------------------------------------------------------------------------------------------ to a colleague (V234)
+
+    private static final UUID SHAM = UUID.randomUUID();
+
+    private void branchUsers(UUID... users) {
+        when(branchDirectory.activeUsersOfBranch(COMPANY, BRANCH)).thenReturn(java.util.Arrays.stream(users)
+                .map(u -> new BranchDirectoryPort.UserRef(u, COMPANY, u.equals(SHAM) ? "Sham" : "User")).toList());
+    }
+
+    @Test
+    @DisplayName("cash handed to a colleague of the branch: no proof needed; never yourself, an outsider or an expense")
+    void submitsToColleague() {
+        when(branchDirectory.branchOfUser(SHAM, COMPANY)).thenReturn(Optional.of(BRANCH));
+        branchUsers(RAVI, SHAM, MANAGER);
+        signedInAs(RAVI);
+        CashHandover h = service.submit(new CashHandoverService.SubmitCommand(null, new BigDecimal("700"),
+                CashHandoverMode.CASH, null, null, null, null, CashHandoverKind.HANDOVER, null, SHAM));
+        assertThat(h.getToUserId()).isEqualTo(SHAM);
+        assertThat(h.getUserId()).isEqualTo(RAVI);
+        assertThat(h.getProofImageUrl()).isNull();
+        ArgumentCaptor<CashHandoverEvent> sent = ArgumentCaptor.forClass(CashHandoverEvent.class);
+        verify(events).publishEvent(sent.capture());
+        assertThat(sent.getValue().toUserId()).isEqualTo(SHAM);
+
+        assertThatThrownBy(() -> service.submit(new CashHandoverService.SubmitCommand(null, new BigDecimal("1"),
+                CashHandoverMode.CASH, null, null, null, null, CashHandoverKind.HANDOVER, null, RAVI)))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("someone else");
+        assertThatThrownBy(() -> service.submit(new CashHandoverService.SubmitCommand(null, new BigDecimal("1"),
+                CashHandoverMode.CASH, null, null, null, null, CashHandoverKind.HANDOVER, null, UUID.randomUUID())))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("active user of this branch");
+        assertThatThrownBy(() -> service.submit(new CashHandoverService.SubmitCommand(null, new BigDecimal("1"),
+                null, null, null, null, null, CashHandoverKind.EXPENSE, ExpenseCategory.PETROL, SHAM)))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("expense");
+    }
+
+    @Test
+    @DisplayName("only the colleague it was handed to approves it (not the manager); no wallet effect; they see it pending")
+    void colleagueDecides() {
+        when(branchDirectory.branchOfUser(SHAM, COMPANY)).thenReturn(Optional.of(BRANCH));
+        CashHandover h = CashHandover.builder().branchId(BRANCH).userId(RAVI).toUserId(SHAM).amount(new BigDecimal("700"))
+                .mode(CashHandoverMode.CASH).handoverDate(TODAY).submittedAt(Instant.now(CLOCK)).build();
+        h.setCompanyId(COMPANY);
+        when(repository.findByIdWithinCompany(h.getId(), COMPANY)).thenReturn(Optional.of(h));
+        when(repository.findPendingForBranch(COMPANY, BRANCH)).thenReturn(List.of(h));
+
+        signedInAs(MANAGER, Roles.BRANCH_MANAGER);
+        assertThatThrownBy(() -> service.approve(h.getId(), null)).isInstanceOf(AccessDeniedException.class);
+
+        signedInAs(SHAM);
+        assertThat(service.pending(null)).containsExactly(h);
+        CashHandover approved = service.approve(h.getId(), null);
+        assertThat(approved.getStatus()).isEqualTo(CashHandoverStatus.APPROVED);
+        assertThat(approved.getDecidedBy()).isEqualTo(SHAM);
+        org.mockito.Mockito.verifyNoInteractions(wallets);
+    }
+
+    @Test
+    @DisplayName("who you can hand cash to: the branch's active users, you left out")
+    void recipients() {
+        branchUsers(RAVI, SHAM, MANAGER);
+        signedInAs(RAVI);
+        assertThat(service.recipients(null)).extracting(BranchDirectoryPort.UserRef::userId).containsExactly(SHAM, MANAGER);
+    }
+
     // ------------------------------------------------------------------------------------------------ submit
 
     private static CashHandoverService.SubmitCommand expense(String amount, ExpenseCategory category, String remarks, String proof) {
@@ -251,13 +315,8 @@ class CashHandoverServiceImplTest {
         assertThat(sent.getValue().userId()).as("the approval goes back to whoever handed over").isEqualTo(RAVI);
         assertThat(sent.getValue().actor()).isEqualTo(MANAGER);
         assertThat(sent.getValue().note()).isEqualTo("counted");
-        ArgumentCaptor<com.courier.modules.finance.application.command.CashHandoverCreditCommand> credit =
-                ArgumentCaptor.forClass(com.courier.modules.finance.application.command.CashHandoverCreditCommand.class);
-        verify(wallets).creditForCashHandover(credit.capture());
-        assertThat(credit.getValue().branchId()).isEqualTo(BRANCH);
-        assertThat(credit.getValue().amount()).isEqualByComparingTo("500");
-        assertThat(credit.getValue().handoverId()).isEqualTo(h.getId());
-        assertThat(credit.getValue().remarks()).startsWith("Cash handover (cash) from");
+        // No wallet effect (owner, 2026-12-08): an approval only settles outstanding cash.
+        org.mockito.Mockito.verifyNoInteractions(wallets);
         assertThatThrownBy(() -> service.reject(h.getId(), "late")).isInstanceOf(BusinessRuleException.class)
                 .hasMessageContaining("already been approved");
     }

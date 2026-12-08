@@ -54,6 +54,11 @@ public class CashHandover extends CompanyOwnedEntity {
     @Column(name = "user_id", columnDefinition = "BINARY(16)", nullable = false, updatable = false)
     private UUID userId;
 
+    /** The user the cash is handed to (V234); they approve or reject it. Null: handed to the branch desk. */
+    @JdbcTypeCode(SqlTypes.BINARY)
+    @Column(name = "to_user_id", columnDefinition = "BINARY(16)", updatable = false)
+    private UUID toUserId;
+
     /** HANDOVER (cash given over) or EXPENSE (cash spent for the branch), V206. */
     @Builder.Default
     @Enumerated(EnumType.STRING)

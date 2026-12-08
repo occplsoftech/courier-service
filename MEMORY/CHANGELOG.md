@@ -8,6 +8,16 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-08 — Hand cash over to a colleague (V234); handovers and expenses never touch the wallet
+
+- `cash_handovers.to_user_id` (V234). `POST .../cash-handovers` takes optional `toUserId`: an active user of the branch
+  (not yourself; not for an expense). No proof needed. Only that user approves / rejects it (pending list and
+  notification go to them); on approval the amount leaves the giver's outstanding cash and joins the receiver's (User
+  Performance). `GET .../cash-handovers/recipients`: who you can hand cash to. Without `toUserId`: the branch desk, as
+  before.
+- Owner: approving a handover or an expense no longer credits the branch wallet (it did from 2026-12-04). Credits already
+  posted stay; voiding one of those still reverses its credit.
+
 ## 2026-12-08 — CI and Release: the image job no longer downloads its Maven plugins
 
 - The shared Maven cache was saved by the job that only ran `mvn test`, so the clean, jar and Spring Boot plugins were downloaded on

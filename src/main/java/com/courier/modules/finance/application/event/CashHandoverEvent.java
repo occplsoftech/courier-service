@@ -18,13 +18,22 @@ import java.util.UUID;
  */
 public record CashHandoverEvent(UUID companyId, UUID handoverId, UUID branchId, UUID userId, UUID actor,
                                 CashHandoverStatus status, BigDecimal amount, CashHandoverMode mode,
-                                LocalDate handoverDate, String note, String expenseCategory) {
+                                LocalDate handoverDate, String note, String expenseCategory,
+                                /** V234: the colleague it was handed to (they decide); null = the branch desk. */
+                                UUID toUserId) {
+
+    /** A handover or expense to the branch desk. */
+    public CashHandoverEvent(UUID companyId, UUID handoverId, UUID branchId, UUID userId, UUID actor,
+                             CashHandoverStatus status, BigDecimal amount, CashHandoverMode mode,
+                             LocalDate handoverDate, String note, String expenseCategory) {
+        this(companyId, handoverId, branchId, userId, actor, status, amount, mode, handoverDate, note, expenseCategory, null);
+    }
 
     /** A handover (no expense category). */
     public CashHandoverEvent(UUID companyId, UUID handoverId, UUID branchId, UUID userId, UUID actor,
                              CashHandoverStatus status, BigDecimal amount, CashHandoverMode mode,
                              LocalDate handoverDate, String note) {
-        this(companyId, handoverId, branchId, userId, actor, status, amount, mode, handoverDate, note, null);
+        this(companyId, handoverId, branchId, userId, actor, status, amount, mode, handoverDate, note, null, null);
     }
 
     /** An expense paid from cash in hand (V206); {@link #expenseCategory} is its label. */

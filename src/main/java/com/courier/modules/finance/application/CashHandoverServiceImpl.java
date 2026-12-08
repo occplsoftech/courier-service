@@ -121,11 +121,24 @@ public class CashHandoverServiceImpl implements CashHandoverService {
         if (expense && command.category() == ExpenseCategory.OTHER && trimToNull(command.remarks(), 500) == null) {
             throw new BusinessRuleException("Write what the money was spent on.");
         }
+        UUID toUserId = command.toUserId();
+        if (toUserId != null) {
+            if (expense) {
+                throw new BusinessRuleException("An expense is not handed to anyone; leave the receiver out.");
+            }
+            if (toUserId.equals(caller.userId())) {
+                throw new BusinessRuleException("Choose someone else to hand the cash to.");
+            }
+            if (scope.activeUsersOfBranch(companyId, branchId).stream().noneMatch(u -> u.userId().equals(toUserId))) {
+                throw new BusinessRuleException("Hand the cash to an active user of this branch.");
+            }
+        }
         String proof = trimToNull(command.proofImageUrl(), 500);
         if (proof != null && !(proof.startsWith("https://") || proof.startsWith("http://"))) {
             throw new BusinessRuleException("Upload the image again.");
         }
-        if (proof == null && !expense) {
+        // Cash handed to a colleague needs no proof image: they confirm it themselves.
+        if (proof == null && !expense && toUserId == null) {
             throw new BusinessRuleException("Upload a proof image (deposit slip, UPI screenshot or photo of the cash).");
         }
         LocalDate today = LocalDate.now(clock.withZone(IST));
@@ -137,6 +150,7 @@ public class CashHandoverServiceImpl implements CashHandoverService {
         CashHandover saved = repository.save(CashHandover.builder()
                 .branchId(branchId)
                 .userId(caller.userId())
+                .toUserId(toUserId)
                 .amount(amount.setScale(Wallet.MONEY_SCALE))
                 .kind(expense ? CashHandoverKind.EXPENSE : CashHandoverKind.HANDOVER)
                 .expenseCategory(expense ? command.category() : null)
@@ -156,6 +170,7 @@ public class CashHandoverServiceImpl implements CashHandoverService {
         details.put("mode", mode.name());
         details.put("kind", expense ? "EXPENSE" : "HANDOVER");
         if (expense) details.put("category", command.category().name());
+        if (toUserId != null) details.put("toUserId", toUserId.toString());
         details.put("handoverDate", day.toString());
         auditService.record(AuditAction.CASH_HANDOVER_SUBMITTED, ENTITY, saved.getId(), details);
         publish(saved, caller.userId(), null);
@@ -172,9 +187,7 @@ public class CashHandoverServiceImpl implements CashHandoverService {
         CashHandover handover = decidable(handoverId, caller);
         handover.approve(caller.userId(), now(), trimToNull(note, 500));
         CashHandover saved = repository.save(handover);
-        // The approved cash (or cash spent for the branch) settles what the branch owes: credit its wallet (owner, 2026-12-04).
-        wallets.creditForCashHandover(new com.courier.modules.finance.application.command.CashHandoverCreditCommand(
-                saved.getBranchId(), saved.getAmount(), saved.getId(), walletRemarks(saved, "approved", null)));
+        // No wallet effect (owner, 2026-12-08): an approved handover or expense only settles outstanding cash.
         audit(AuditAction.CASH_HANDOVER_APPROVED, saved, saved.getDecisionRemarks());
         publish(saved, caller.userId(), saved.getDecisionRemarks());
         return saved;
@@ -209,7 +222,7 @@ public class CashHandoverServiceImpl implements CashHandoverService {
         }
         handover.voidWith(caller.userId(), now(), trimToNull(reason, 500));
         CashHandover saved = repository.save(handover);
-        // Undo the wallet credit the approval posted (none for a handover approved before credits existed).
+        // Undo a wallet credit an approval posted between 2026-12-04 and 2026-12-08 (a no-op for any other).
         wallets.reverseCashHandoverCredit(saved.getId(), walletRemarks(saved, "voided", saved.getVoidReason()));
         audit(AuditAction.CASH_HANDOVER_VOIDED, saved, saved.getVoidReason());
         publish(saved, caller.userId(), saved.getVoidReason());
@@ -228,7 +241,7 @@ public class CashHandoverServiceImpl implements CashHandoverService {
         LocalDate[] range = range(from, to, clock);
         UUID onlyUser = scope.seesTeam(caller) ? userId : caller.userId();
         return repository.findForBranchBetween(companyId, branch, range[0], range[1]).stream()
-                .filter(h -> onlyUser == null || onlyUser.equals(h.getUserId()))
+                .filter(h -> onlyUser == null || onlyUser.equals(h.getUserId()) || onlyUser.equals(h.getToUserId()))
                 .toList();
     }
 
@@ -241,7 +254,19 @@ public class CashHandoverServiceImpl implements CashHandoverService {
         UUID branch = scope.resolveBranch(branchId, companyId, caller);
         boolean team = scope.seesTeam(caller);
         return repository.findPendingForBranch(companyId, branch).stream()
-                .filter(h -> team || caller.userId().equals(h.getUserId()))
+                .filter(h -> team || caller.userId().equals(h.getUserId()) || caller.userId().equals(h.getToUserId()))
+                .toList();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    @PreAuthorize(FinanceBranchScope.COMPANY_USERS_ONLY)
+    public List<com.courier.modules.finance.domain.BranchDirectoryPort.UserRef> recipients(UUID branchId) {
+        UUID companyId = scope.requireCompany();
+        AuthenticatedUser caller = scope.caller();
+        UUID branch = scope.resolveBranch(branchId, companyId, caller);
+        return scope.activeUsersOfBranch(companyId, branch).stream()
+                .filter(u -> !u.userId().equals(caller.userId()))
                 .toList();
     }
 
@@ -250,6 +275,15 @@ public class CashHandoverServiceImpl implements CashHandoverService {
     /** A pending handover the caller may approve or reject: a receiver role, in their branch, and not their own. */
     private CashHandover decidable(UUID handoverId, AuthenticatedUser caller) {
         UUID companyId = scope.requireCompany();
+        // Handed to a colleague (V234): only that colleague approves or rejects it.
+        CashHandover toColleague = repository.findByIdWithinCompany(handoverId, companyId)
+                .filter(h -> h.getToUserId() != null).orElse(null);
+        if (toColleague != null) {
+            if (!caller.userId().equals(toColleague.getToUserId())) {
+                throw new AccessDeniedException("Only the user this cash was handed to can approve or reject it.");
+            }
+            return toColleague;
+        }
         if (!scope.canApproveHandover(caller)) {
             throw new AccessDeniedException("Only a branch manager, the accounts desk or a company admin approves cash handovers.");
         }
@@ -276,7 +310,7 @@ public class CashHandoverServiceImpl implements CashHandoverService {
     private void publish(CashHandover h, UUID actor, String note) {
         events.publishEvent(new CashHandoverEvent(scope.requireCompany(), h.getId(), h.getBranchId(), h.getUserId(), actor,
                 h.getStatus(), h.getAmount(), h.getMode(), h.getHandoverDate(), note,
-                h.isExpense() && h.getExpenseCategory() != null ? h.getExpenseCategory().label() : null));
+                h.isExpense() && h.getExpenseCategory() != null ? h.getExpenseCategory().label() : null, h.getToUserId()));
     }
 
     /** "Cash handover (bank deposit) from Ravi approved" / "Expense (Petrol) by Ravi voided: wrong amount". */

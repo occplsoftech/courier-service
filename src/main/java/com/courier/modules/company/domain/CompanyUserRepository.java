@@ -136,6 +136,15 @@ public interface CompanyUserRepository extends JpaRepository<User, UUID>, JpaSpe
     long countByUsernameIncludingDeleted(@Param("username") String username,
                                          @Param("excludeId") byte[] excludeId);
 
+    /** Active users placed at the branch ({@code users.branch_id}) or managing it ({@code branches.manager_id}). */
+    @Query(value = """
+            SELECT DISTINCT u.id FROM users u
+            WHERE u.company_id = :companyId AND u.deleted = FALSE AND u.status = 'ACTIVE'
+              AND (u.branch_id = :branchId
+                   OR u.id IN (SELECT b.manager_id FROM branches b WHERE b.id = :branchId AND b.deleted = FALSE))
+            """, nativeQuery = true)
+    java.util.List<byte[]> findActiveIdsAtBranch(@Param("companyId") byte[] companyId, @Param("branchId") byte[] branchId);
+
     /**
      * Active users of a company holding any of the role codes, through either the company-role grants
      * ({@code user_company_roles.role_code}) or the legacy JWT role ({@code user_roles.role}). With a branch, only

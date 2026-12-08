@@ -97,6 +97,11 @@ public class FinanceBranchScope {
                 .orElse("Unknown user");
     }
 
+    /** Active users of the branch (placed there or managing it), by name. */
+    public java.util.List<com.courier.modules.finance.domain.BranchDirectoryPort.UserRef> activeUsersOfBranch(UUID companyId, UUID branchId) {
+        return branchDirectory.activeUsersOfBranch(companyId, branchId);
+    }
+
     public boolean userExists(UUID userId, UUID companyId) {
         return branchDirectory.findUser(userId, companyId).isPresent();
     }

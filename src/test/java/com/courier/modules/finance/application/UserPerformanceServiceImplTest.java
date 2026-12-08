@@ -161,6 +161,24 @@ class UserPerformanceServiceImplTest {
     }
 
     @Test
+    @DisplayName("cash handed to a colleague (approved) leaves the giver's outstanding and joins the receiver's")
+    void handedToColleague() {
+        CashHandover toSuresh = approved(RAVI, D28, "300");
+        CashHandover moved = CashHandover.builder().branchId(toSuresh.getBranchId()).userId(RAVI).toUserId(SURESH)
+                .amount(new BigDecimal("300")).mode(toSuresh.getMode()).handoverDate(D28).submittedAt(toSuresh.getSubmittedAt()).build();
+        moved.setCompanyId(COMPANY);
+        moved.approve(SURESH, ist(D28, 20), null);
+        when(handovers.findForBranchBetween(COMPANY, BRANCH, LocalDate.of(2026, 11, 20), D28)).thenReturn(List.of(
+                approved(RAVI, D26, "600"), approved(RAVI, D28, "500"), moved));
+        signedInAs(MANAGER, Roles.BRANCH_MANAGER);
+        Report r = service.report(null, D27, D28, null);
+
+        assertThat(row(r, RAVI).closingOutstanding()).as("400 before, less 300 handed to Suresh").isEqualByComparingTo("100");
+        assertThat(row(r, SURESH).closingOutstanding()).as("1150 collected, plus 300 from Ravi").isEqualByComparingTo("1450");
+        assertThat(r.total().closingOutstanding()).as("cash only moved between them").isEqualByComparingTo("1550");
+    }
+
+    @Test
     @DisplayName("a manager gets a row per user with bookings, cash, deliveries, wallet debits and outstanding cash")
     void managerView() {
         signedInAs(MANAGER, Roles.BRANCH_MANAGER);

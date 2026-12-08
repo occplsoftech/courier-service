@@ -50,7 +50,8 @@ import static com.courier.modules.finance.application.CashHandoverServiceImpl.IS
  * handovers from {@link CashHandoverRepository}.
  *
  * <p><b>Outstanding cash</b> counts from {@code trackingFrom} (V191): cash taken at the counter (Paid bookings paid in
- * cash, not cancelled) plus To-Pay / COD collected on delivery, minus approved handovers and approved expenses (V206:
+ * cash, not cancelled) plus To-Pay / COD collected on delivery, plus cash a colleague handed to them (V234, approved),
+ * minus approved handovers and approved expenses (V206:
  * cash spent for the branch) (pending ones are shown as
  * awaiting approval and still count as outstanding). Opening = up to the
  * day before the window, closing = up to its last day. UPI and Razorpay counter payments go to the bank and are never
@@ -323,6 +324,10 @@ public class UserPerformanceServiceImpl implements UserPerformanceService {
         }
         for (CashHandover h : facts.approvedHandovers) {
             add.accept(h.getUserId(), Map.entry(h.getHandoverDate(), h.getAmount().negate()));
+            // Handed to a colleague (V234): the cash is now theirs to hand over.
+            if (h.getToUserId() != null) {
+                add.accept(h.getToUserId(), Map.entry(h.getHandoverDate(), h.getAmount()));
+            }
         }
         Set<UUID> users = new java.util.HashSet<>(closing.keySet());
         users.addAll(opening.keySet());

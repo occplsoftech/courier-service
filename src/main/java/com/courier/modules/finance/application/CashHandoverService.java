@@ -11,7 +11,11 @@ import java.util.List;
 import java.util.UUID;
 
 /**
- * Cash a branch user hands over. The user who holds the cash {@linkplain #submit submits} it with a proof image; a
+ * Cash a branch user hands over. V234: it can be handed to another user of the branch, who approves or rejects it; the
+ * amount then moves from the giver's outstanding cash to the receiver's. Handovers and expenses never touch the wallet
+ * (owner, 2026-12-08).
+ *
+ * <p>Cash a branch user hands over. The user who holds the cash {@linkplain #submit submits} it with a proof image; a
  * branch manager, the branch's ACCOUNTS desk or a company admin views the proof and {@linkplain #approve approves} or
  * {@linkplain #reject rejects} it. Only approved handovers settle the user's outstanding cash on the User Performance
  * Report; the branch wallet is never touched. See {@link FinanceBranchScope} for who may do what.
@@ -28,11 +32,19 @@ public interface CashHandoverService {
      * @param proofImageUrl from {@link #uploadProof}; required
      */
     record SubmitCommand(UUID branchId, BigDecimal amount, CashHandoverMode mode, String reference, String remarks,
-                         LocalDate handoverDate, String proofImageUrl, CashHandoverKind kind, ExpenseCategory category) {
+                         LocalDate handoverDate, String proofImageUrl, CashHandoverKind kind, ExpenseCategory category,
+                         /** V234: the user of the branch the cash is handed to (they approve it); null = the branch desk. */
+                         UUID toUserId) {
+        /** A handover or expense to the branch desk (V206). */
+        public SubmitCommand(UUID branchId, BigDecimal amount, CashHandoverMode mode, String reference, String remarks,
+                             LocalDate handoverDate, String proofImageUrl, CashHandoverKind kind, ExpenseCategory category) {
+            this(branchId, amount, mode, reference, remarks, handoverDate, proofImageUrl, kind, category, null);
+        }
+
         /** A handover (V191). */
         public SubmitCommand(UUID branchId, BigDecimal amount, CashHandoverMode mode, String reference, String remarks,
                              LocalDate handoverDate, String proofImageUrl) {
-            this(branchId, amount, mode, reference, remarks, handoverDate, proofImageUrl, CashHandoverKind.HANDOVER, null);
+            this(branchId, amount, mode, reference, remarks, handoverDate, proofImageUrl, CashHandoverKind.HANDOVER, null, null);
         }
     }
 
@@ -58,4 +70,7 @@ public interface CashHandoverService {
     /** Every handover of the branch waiting for approval, whatever its date, oldest first (own only without team
      *  access). */
     List<CashHandover> pending(UUID branchId);
+
+    /** Who the caller can hand cash to (V234): the branch's active users, the caller left out. */
+    List<com.courier.modules.finance.domain.BranchDirectoryPort.UserRef> recipients(UUID branchId);
 }
