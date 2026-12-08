@@ -18,6 +18,7 @@ public class CompanyHomeBranchLookup implements HomeBranchLookupPort {
 
     private final BranchPincodeMappingRepository mappings;
     private final BranchRepository branches;
+    private final com.courier.modules.company.domain.CompanyUserRepository users;
 
     @Override
     @Transactional(readOnly = true)
@@ -34,5 +35,20 @@ public class CompanyHomeBranchLookup implements HomeBranchLookupPort {
     @Transactional(readOnly = true)
     public boolean isActiveBranch(UUID companyId, UUID branchId) {
         return branchId != null && branches.findByIdWithinCompany(branchId, companyId).filter(Branch::isActive).isPresent();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Optional<UUID> branchOfUser(UUID companyId, UUID userId) {
+        if (companyId == null || userId == null) {
+            return Optional.empty();
+        }
+        Optional<UUID> placed = users.findByIdWithinCompany(userId, companyId)
+                .map(com.courier.modules.company.domain.User::getBranchId);
+        if (placed.isPresent()) {
+            return placed;
+        }
+        return branches.findFirstByCompanyIdAndManagerId(companyId, userId,
+                org.springframework.data.domain.PageRequest.of(0, 1)).stream().findFirst().map(Branch::getId);
     }
 }

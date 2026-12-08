@@ -218,7 +218,15 @@ public class CustomerServiceImpl implements CustomerService {
     @PreAuthorize(READERS)
     public Customer getById(UUID id) {
         denyDeliveryPerson();
-        return loadOrThrow(id, requireCompany());
+        UUID companyId = requireCompany();
+        Customer customer = loadOrThrow(id, companyId);
+        // A branch user sees only the business customers assigned to their branch (V229); any other reads as not found.
+        java.util.Optional<UUID> branch = restrictedToBranch(companyId);
+        if (branch.isPresent() && customer.getCustomerType() == CustomerType.BUSINESS
+                && !branchCustomers.existsByCompanyIdAndBranchIdAndCustomerId(companyId, branch.get(), customer.getId())) {
+            throw new ResourceNotFoundException(ENTITY, id);
+        }
+        return customer;
     }
 
     @Override
@@ -227,7 +235,48 @@ public class CustomerServiceImpl implements CustomerService {
     public Page<Customer> search(CustomerCriteria criteria, Pageable pageable) {
         denyDeliveryPerson();
         CustomerCriteria safe = criteria == null ? CustomerCriteria.none() : criteria;
-        return repository.findAll(CustomerSpecifications.matching(safe), pageable);
+        org.springframework.data.jpa.domain.Specification<Customer> spec = CustomerSpecifications.matching(safe);
+        UUID companyId = requireCompany();
+        java.util.Optional<UUID> branch = restrictedToBranch(companyId);
+        if (branch.isPresent()) {
+            spec = spec.and(visibleToBranch(companyId, branch.get()));
+        }
+        return repository.findAll(spec, pageable);
+    }
+
+    // ---------------------------------------------------------------- branch visibility (V229)
+
+    /** Branch ↔ business customer assignments; absent in tests that build the service by hand. */
+    private com.courier.modules.customer.domain.BranchBusinessCustomerRepository branchCustomers;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setBranchCustomers(com.courier.modules.customer.domain.BranchBusinessCustomerRepository branchCustomers) {
+        this.branchCustomers = branchCustomers;
+    }
+
+    /**
+     * The branch whose business customers the caller is limited to: their own branch, for anyone placed in or managing
+     * one. Empty (sees every customer) for the company admin, a platform operator, and a company-level user with no branch.
+     */
+    java.util.Optional<UUID> restrictedToBranch(UUID companyId) {
+        if (branchCustomers == null || homeBranches == null) {
+            return java.util.Optional.empty();
+        }
+        var caller = SecurityUtils.requireCurrentUser();
+        if (caller.hasRole(Roles.COMPANY_ADMIN) || caller.hasRole(Roles.SUPER_ADMIN) || caller.hasRole(Roles.PLATFORM_ADMIN)) {
+            return java.util.Optional.empty();
+        }
+        return homeBranches.branchOfUser(companyId, caller.userId());
+    }
+
+    /** Every individual customer, and the business customers assigned to the branch. */
+    private static org.springframework.data.jpa.domain.Specification<Customer> visibleToBranch(UUID companyId, UUID branchId) {
+        return (root, query, cb) -> {
+            var sub = query.subquery(UUID.class);
+            var a = sub.from(com.courier.modules.customer.domain.BranchBusinessCustomer.class);
+            sub.select(a.get("customerId")).where(cb.equal(a.get("companyId"), companyId), cb.equal(a.get("branchId"), branchId));
+            return cb.or(cb.notEqual(root.get("customerType"), CustomerType.BUSINESS), root.get("id").in(sub));
+        };
     }
 
     // ---------------------------------------------------------------- lifecycle

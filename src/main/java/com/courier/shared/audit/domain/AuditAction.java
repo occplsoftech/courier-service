@@ -115,6 +115,8 @@ public enum AuditAction {
     // Reusable master data, independent of Shipment Order.
     CUSTOMER_CREATED,
     CUSTOMER_UPDATED,
+    /** The company admin changed which business customers a branch may see (V229). */
+    BRANCH_CUSTOMERS_ASSIGNED,
     KYC_UPDATED,
     CUSTOMER_ACTIVATED,
     CUSTOMER_DEACTIVATED,

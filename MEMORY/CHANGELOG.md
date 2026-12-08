@@ -15,6 +15,42 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-08 — Old Software Status Check
+
+### Added
+- Company admins upload the old software's export (columns Order ID and Status are enough) and see every row as status changed,
+  same status, needs review, not found or error. `POST /api/v1/legacy-shipments/status-check/preview` saves nothing;
+  `POST /api/v1/legacy-shipments/status-check` moves on the shipments the old software is ahead of. No shipment is added.
+- The number is matched to our shipment number, tracking number or old Order ID. Statuses only move forward, with a history line.
+- Left for review, never changed: final here, on a load sheet or in transit, with a courier, being returned, further ahead here,
+  no branch to place it at; and, booked here, COD / To Pay or cancelled in the sheet (their money needs the normal screens).
+- No wallet, commission or customer message. The POD of a shipment booked here stays unapproved, so approving it later still
+  credits its delivery commission.
+
+---
+
+## 2026-12-08 — Staff MIS reports (MIS, Account MIS, Shipment Report)
+- `GET /api/v1/mis-reports/{mis|account|shipment}` (paged) and `/export` (.xlsx, up to 50,000 rows), laid out as the company's MIS workbook: same sheet names and column headings.
+- Booking-date range (max 1 year), branch, business customer, cancelled excluded unless asked. Company admin and finance see the whole company (as on User Performance); other staff, accounts included, are held to their own branch (booked / delivers / holds / next), as on the shipment list; delivery person, driver and customer get 403.
+- Account MIS splits stored GST into CGST+SGST (same state: GSTIN state codes, else booking-branch state vs customer billing state) or IGST. Pickup, AWB, Green Tax, Reverse Pickup, Labour, Value Cargo, Special Vehicle, FOV are not stored separately and show 0; Other Ch = other + applicable + to-pay charges.
+
+---
+
+## 2026-12-07 — Branch Customers: each branch sees only its assigned business customers
+
+### Added
+- `branch_business_customers` (V229): which business customers each branch may see. A customer can be in several branches.
+  Seeded from each business customer's home branch.
+- `GET /api/v1/branch-customers` (all assignments) and `PUT /api/v1/branch-customers/{branchId}` `{customerIds}` (the list
+  becomes exactly that branch's customers). COMPANY_ADMIN only; audited as `BRANCH_CUSTOMERS_ASSIGNED`.
+
+### Changed
+- `GET /api/v1/customers` and `GET /api/v1/customers/{id}`: a user placed in or managing a branch (anyone but the company
+  admin / platform operators) sees only the business customers assigned to that branch; others read as not found. A business
+  customer in no branch is company-admin only. Individual customers and company-level users with no branch are unchanged.
+
+---
+
 ## 2026-12-07 — Join with us: second Premium cut-off is optional
 
 ### Changed
@@ -116,8 +152,6 @@ All notable changes to this project. Format based on
 - `POST /api/v1/customers/{customerId}/portal-access/enable` (COMPANY_ADMIN, active business customers): turns a
   disabled portal account back on. Same password; the login takes the customer's current email. Already active: no
   change. Audit `USER_ACTIVATED`. Before this, access disabled by mistake could not be given back (grant answered 409).
-
----
 
 ---
 
