@@ -10,6 +10,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.authentication.InternalAuthenticationServiceException;
 import org.springframework.security.core.AuthenticationException;
 import org.springframework.validation.FieldError;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
@@ -128,6 +129,12 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(AuthenticationException.class)
     public ResponseEntity<ApiResponse<Void>> handleAuthentication(AuthenticationException ex,
                                                                   HttpServletRequest request) {
+        if (ex instanceof InternalAuthenticationServiceException) {
+            // The credentials were never checked (no database connection, say): not a 401, which reads as a wrong password.
+            log.error("Authentication could not be checked at {} {}", request.getMethod(), request.getRequestURI(), ex);
+            return build(ErrorCode.SERVICE_UNAVAILABLE, "Sign-in is not available right now. Try again in a minute.",
+                    request, null);
+        }
         log.warn("Authentication failed at {} {}: {}",
                 request.getMethod(), request.getRequestURI(), ex.getMessage());
         // Generic message: never disclose whether the account exists.

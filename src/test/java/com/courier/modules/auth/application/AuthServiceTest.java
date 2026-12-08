@@ -628,7 +628,7 @@ class AuthServiceTest {
         when(jwtTokenProvider.parseRefreshToken("raw")).thenReturn(Optional.of(claims));
         when(jwtTokenProvider.companyClaim(claims)).thenReturn(companyId.toString());
         RefreshToken stored = RefreshToken.builder().userId(userId).sessionId(session.getId()).build();
-        when(tokenIssuer.rotate(eq("raw"), any(), any())).thenReturn(new TokenIssuer.RotationResult(stored, userId));
+        when(tokenIssuer.rotate(eq("raw"), any(), any())).thenReturn(new TokenIssuer.RotationResult(stored, userId, null));
         when(userRepository.findByIdWithinCompany(userId, companyId)).thenReturn(Optional.of(user));
         when(sessionService.findActive(session.getId(), userId)).thenReturn(Optional.of(session));
         when(tokenIssuer.completeRotation(any(), any(), any(), any(), any(), any()))

@@ -572,7 +572,7 @@ public class AuthService {
                 : jwtTokenProvider.refreshTokenTtl();
 
         TokenIssuer.TokenPair tokens = tokenIssuer.completeRotation(
-                user, session, presented, refreshTtl, ipAddress, userAgent);
+                user, session, rotation, refreshTtl, ipAddress, userAgent);
 
         Set<String> roles = tokenIssuer.effectiveRoles(user);
         return new AuthResult(user, tokens, session, companyBrand(companyId), roles,

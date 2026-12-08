@@ -220,13 +220,17 @@ public class JwtTokenProvider {
      * exposure.
      */
     public String generateRefreshToken(UUID userId, UUID companyId) {
-        Instant now = Instant.now();
+        return generateRefreshToken(userId, companyId, UUID.randomUUID().toString(), Instant.now());
+    }
+
+    /** The same arguments always give the same token, so one whose reply was lost can be rebuilt (TokenIssuer). */
+    public String generateRefreshToken(UUID userId, UUID companyId, String jti, Instant issuedAt) {
         return Jwts.builder()
-                .id(UUID.randomUUID().toString())
+                .id(jti)
                 .subject(userId.toString())
                 .issuer(properties.getIssuer())
-                .issuedAt(Date.from(now))
-                .expiration(Date.from(now.plus(properties.getRefreshTokenTtl())))
+                .issuedAt(Date.from(issuedAt))
+                .expiration(Date.from(issuedAt.plus(properties.getRefreshTokenTtl())))
                 .claim(CLAIM_COMPANY_ID, companyId != null ? companyId.toString() : "")
                 .claim(CLAIM_TYPE, TYPE_REFRESH)
                 .signWith(signingKey, Jwts.SIG.HS256)
