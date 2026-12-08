@@ -88,6 +88,29 @@ public class CrossingServiceImpl implements CrossingService {
     }
 
     @Override
+    @Transactional(readOnly = true)
+    @PreAuthorize(WRITERS)
+    public List<CrossingDetail> routeOf(UUID shipmentId) {
+        return repository.findByShipmentWithinCompany(shipmentId, requireCompany());
+    }
+
+    @Override
+    @Transactional
+    @PreAuthorize(WRITERS)
+    public void replaceLegs(UUID shipmentId, List<UUID> branchIds, BigDecimal charge) {
+        List<CrossingDetail> old = repository.findByShipmentWithinCompany(shipmentId, requireCompany());
+        if (old.stream().anyMatch(hop -> hop.getStatus() != CrossingStatus.PENDING)) {
+            throw new BusinessRuleException("The shipment is already moving on its crossing route, so it cannot be changed.");
+        }
+        // Deleted, not soft-deleted: a hop's place in the route is unique per shipment.
+        repository.deleteAll(old);
+        repository.flush();
+        if (branchIds != null && !branchIds.isEmpty()) {
+            createLegs(shipmentId, branchIds, charge);
+        }
+    }
+
+    @Override
     @Transactional
     @PreAuthorize(WRITERS)
     public Optional<UUID> arriveAt(UUID shipmentId, UUID branchId) {

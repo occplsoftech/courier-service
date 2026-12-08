@@ -13,10 +13,12 @@ import org.springframework.stereotype.Component;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 /**
  * Stores every field a shipment edit changed, old → new, with who and when (V220), and reads them back for the
@@ -32,10 +34,13 @@ public class ShipmentChangeLog {
                          String field, String oldValue, String newValue) {
     }
 
-    /** Snapshot keys holding a master id, and the table their name lives in. */
+    /** Snapshot keys holding an id, and where its name is read from. */
     private static final Map<String, String> NAMED = Map.of(
-            "Service type", "master_service_types", "Package type", "master_package_types",
-            "Payment mode", "master_payment_modes");
+            "Service type", "name FROM master_service_types", "Package type", "name FROM master_package_types",
+            "Payment mode", "name FROM master_payment_modes", "Booking branch", "branch_name FROM branches",
+            "Delivery branch", "branch_name FROM branches", "Receiver area", "name FROM master_areas",
+            "Crossing branches", "branch_name FROM branches",
+            "Credit client", "COALESCE(NULLIF(TRIM(company_name), ''), CONCAT_WS(' ', first_name, last_name)) FROM customers");
 
     private final ShipmentFieldChangeRepository repository;
 
@@ -85,11 +90,14 @@ public class ShipmentChangeLog {
         return out;
     }
 
-    /** The master row's name for an id held as text; the id itself when it is not found. */
+    /** The name for an id (or several, comma separated) held as text; the id itself when it is not found. */
     private String nameOf(String table, String id) {
         if (id == null) return null;
+        if (id.contains(", ")) {
+            return Arrays.stream(id.split(", ")).map(one -> nameOf(table, one)).collect(Collectors.joining(", "));
+        }
         try {
-            List<?> found = em.createNativeQuery("SELECT name FROM " + table + " WHERE id = :id")
+            List<?> found = em.createNativeQuery("SELECT " + table + " WHERE id = :id")
                     .setParameter("id", TimeOrderedUuid.toBytes(UUID.fromString(id))).getResultList();
             return found.isEmpty() || found.get(0) == null ? id : found.get(0).toString();
         } catch (RuntimeException e) {

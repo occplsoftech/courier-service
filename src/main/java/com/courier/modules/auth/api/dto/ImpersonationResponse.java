@@ -52,7 +52,7 @@ public record ImpersonationResponse(
                 user.getCompanyId(),
                 user.getEmail(),
                 user.displayName(),
-                user.roleNames(),
+                result.roles(),
                 company != null ? company.name() : null,
                 company != null ? company.logo() : null,
                 result.impersonator().getId(),

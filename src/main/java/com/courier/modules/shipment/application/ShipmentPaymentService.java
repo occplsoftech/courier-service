@@ -82,8 +82,7 @@ public class ShipmentPaymentService {
             p.setStatus(ShipmentPayment.Status.PAID);
             p.setPaidAmount(p.getAmount());
             p.setPaidAt(Instant.now());
-            String ref = reference == null ? null : reference.trim();
-            p.setReference(ref == null || ref.isEmpty() ? null : ref.length() > 100 ? ref.substring(0, 100) : ref);
+            p.setReference(cutReference(reference));
         }
         return repository.save(p);
     }
@@ -92,6 +91,75 @@ public class ShipmentPaymentService {
     public boolean paidByRazorpay(UUID shipmentId, UUID companyId) {
         return repository.findByShipmentWithinCompany(shipmentId, companyId)
                 .map(p -> p.getMethod() == ShipmentPayment.Method.RAZORPAY).orElse(false);
+    }
+
+    /** The payment as recorded, without asking Razorpay. */
+    @Transactional(readOnly = true)
+    public Optional<ShipmentPayment> find(UUID shipmentId, UUID companyId) {
+        return repository.findByShipmentWithinCompany(shipmentId, companyId);
+    }
+
+    /** The payment before an edit changes anything: a pending Razorpay one is checked first, so money that came in is seen. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Optional<ShipmentPayment> findForEdit(UUID shipmentId, UUID companyId) {
+        Optional<ShipmentPayment> found = repository.findByShipmentWithinCompany(shipmentId, companyId);
+        found.ifPresent(p -> refresh(p, companyId));
+        return found;
+    }
+
+    /**
+     * Brings the payment record in line with an edited shipment. {@code method} null: no longer paid at the counter, the
+     * record goes. Money Razorpay already received stays as received; only the shipment's number and branch follow.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void applyEdit(Shipment shipment, ShipmentPayment p, ShipmentPayment.Method method, String reference, BigDecimal amount) {
+        if (p.getMethod() == ShipmentPayment.Method.RAZORPAY && p.isPaid()) {
+            p.setShipmentNumber(shipment.getShipmentNumber());
+            p.setBookingBranchId(shipment.getBookingBranchId());
+            repository.save(p);
+            return;
+        }
+        BigDecimal due = amount.setScale(2, RoundingMode.HALF_UP);
+        boolean sameDue = p.getMethod() == method && p.getAmount() != null && p.getAmount().compareTo(due) == 0;
+        if (p.getMethod() == ShipmentPayment.Method.RAZORPAY && !sameDue) {
+            // The QR or order was opened for the old amount.
+            if (p.getGatewayQrId() != null) {
+                gatewayResolver.resolve(p.getCompanyId()).closeQr(p.getGatewayQrId());
+            }
+            p.setGatewayQrId(null);
+            p.setQrImageUrl(null);
+            p.setQrCloseBy(null);
+            p.setGatewayOrderId(null);
+        }
+        if (method == null) {
+            repository.delete(p);
+            return;
+        }
+        p.setShipmentNumber(shipment.getShipmentNumber());
+        p.setBookingBranchId(shipment.getBookingBranchId());
+        p.setAmount(due);
+        if (method == ShipmentPayment.Method.RAZORPAY) {
+            if (p.getMethod() != method) {
+                p.setPaidAt(null);
+            }
+            p.setStatus(ShipmentPayment.Status.PENDING);
+            p.setPaidAmount(null);
+            p.setReference(null);
+        } else {
+            if (p.getPaidAt() == null) {
+                p.setPaidAt(Instant.now());
+            }
+            p.setStatus(ShipmentPayment.Status.PAID);
+            p.setPaidAmount(due);
+            p.setReference(cutReference(reference));
+        }
+        p.setMethod(method);
+        repository.save(p);
+    }
+
+    private static String cutReference(String reference) {
+        String ref = reference == null ? null : reference.trim();
+        return ref == null || ref.isEmpty() ? null : ref.length() > 100 ? ref.substring(0, 100) : ref;
     }
 
     /** The shipment's payment, refreshed from Razorpay while pending. Empty for a booking with no record. */

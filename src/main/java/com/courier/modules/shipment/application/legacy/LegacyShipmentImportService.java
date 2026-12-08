@@ -313,6 +313,7 @@ public class LegacyShipmentImportService {
                 .shipmentNumber(id)
                 .trackingNumber(id)
                 .legacyOrderId(id)
+                .bookedVia(com.courier.modules.shipment.domain.BookedVia.OLD_SOFTWARE)
                 .bookingDate(LegacySheet.date(r.invoiceDate()))
                 .bookingBranchId(branchId)
                 .deliveryBranchId(booked ? null : branchId)

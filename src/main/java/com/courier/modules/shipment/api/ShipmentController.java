@@ -114,15 +114,23 @@ public class ShipmentController {
 
     @PutMapping("/{id}")
     @Operation(summary = "Update a shipment",
-            description = "Full replacement, only while the shipment is still `BOOKED`. "
-                    + "`version` required; a stale value returns 409. Re-prices the "
-                    + "booking; does not touch a wallet already debited at booking time.")
+            description = "Full replacement: anyone with edit rights while the shipment is `BOOKED`, the company admin at any "
+                    + "status but cancelled. `version` required; a stale value returns 409. Re-prices the booking and moves the "
+                    + "branch wallet by the difference. `form` carries what a booking screen edits besides (client, charges, "
+                    + "final amount, number, branch); a locked field that changed returns 422 with the reason.")
     public ApiResponse<ShipmentResponse> update(@PathVariable UUID id,
                                                 @Valid @RequestBody UpdateShipmentRequest request) {
         Shipment updated = shipmentService.update(id, mapper.toCommand(request));
         return ApiResponse.success(
                 mapper.toResponse(updated, shipmentService.getItems(id),
                         shipmentService.getEwayBill(id).orElse(null)), "Shipment updated");
+    }
+
+    @GetMapping("/{id}/edit-form")
+    @Operation(summary = "What the edit screen needs",
+            description = "The booking screen that edits this shipment, its typed charges, and the fields that are locked with the reason.")
+    public ApiResponse<com.courier.modules.shipment.api.dto.ShipmentEditFormResponse> editForm(@PathVariable UUID id) {
+        return ApiResponse.success(shipmentService.editForm(id));
     }
 
     @GetMapping("/{id}/rate-per-kg/preview")

@@ -318,7 +318,8 @@ public class BulkBookingService {
                 null, declared, pieces, remarks, null, null, null, items, weight, null, null, null,
                 false, null, null, invoice, null, null, null, false, null, null, null, fov,
                 com.courier.modules.shipment.domain.DeliveryType.DOOR, null, null, null,
-                credit ? customer.getId() : null, codAmount, null, null, charges);
+                credit ? customer.getId() : null, codAmount, null, null, charges)
+                .bookedVia(com.courier.modules.shipment.domain.BookedVia.BULK);
         return new Built(cmd, credit, credit ? customer.displayName() : null, service.getName(), payment.getName());
     }
 

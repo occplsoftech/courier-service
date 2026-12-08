@@ -256,4 +256,35 @@ class ShipmentPaymentServiceTest {
         service.on(new com.courier.modules.finance.application.payment.RazorpayOrderPaid("order_2"));
         assertThat(q.getStatus()).isEqualTo(ShipmentPayment.Status.PAID);
     }
+
+    @Test
+    void editOfAPendingRazorpayPaymentDropsTheOldQrAndFollowsTheNewAmount() {
+        ShipmentPayment p = pending("qr_1", Instant.now().plusSeconds(600));
+        p.setGatewayOrderId("order_1");
+        Shipment s = Shipment.builder().shipmentNumber("NEW-1").bookingBranchId(BRANCH).build();
+
+        service.applyEdit(s, p, ShipmentPayment.Method.RAZORPAY, null, new BigDecimal("900"));
+        verify(gateway).closeQr("qr_1");
+        assertThat(p.getAmount()).isEqualByComparingTo("900");
+        assertThat(p.getGatewayOrderId()).isNull();
+        assertThat(p.getShipmentNumber()).isEqualTo("NEW-1");
+        assertThat(p.getStatus()).isEqualTo(ShipmentPayment.Status.PENDING);
+
+        service.applyEdit(s, p, ShipmentPayment.Method.UPI_QR, " UTR9 ", new BigDecimal("900"));
+        assertThat(p.isPaid()).isTrue();
+        assertThat(p.getReference()).isEqualTo("UTR9");
+
+        service.applyEdit(s, p, null, null, new BigDecimal("900"));
+        verify(repository).delete(p);
+    }
+
+    @Test
+    void editLeavesMoneyRazorpayReceivedAsItIs() {
+        ShipmentPayment p = pending(null, null);
+        p.setStatus(ShipmentPayment.Status.PAID);
+        service.applyEdit(Shipment.builder().shipmentNumber("N").bookingBranchId(BRANCH).build(), p,
+                ShipmentPayment.Method.RAZORPAY, null, new BigDecimal("1"));
+        assertThat(p.getAmount()).isEqualByComparingTo("780");
+        assertThat(p.isPaid()).isTrue();
+    }
 }

@@ -398,7 +398,8 @@ public class PartnerApiService {
                 service.getId(), pkg.getId(), credit.getId(), pkg.isDocumentType() ? ShipmentType.DOCUMENT : ShipmentType.NON_DOCUMENT,
                 null, declared, pieces, remarks.length() > 500 ? remarks.substring(0, 500) : remarks, null, null, null, items, weight,
                 null, null, null, false, null, null, invoiceValue, eway, null, null, false, null, null, null, false,
-                DeliveryType.DOOR, null, null, null, customer.getId(), null, null, null, List.of());
+                DeliveryType.DOOR, null, null, null, customer.getId(), null, null, null, List.of())
+                .bookedVia(com.courier.modules.shipment.domain.BookedVia.PARTNER_API);
         return new Prepared(cmd);
     }
 

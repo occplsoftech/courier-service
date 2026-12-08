@@ -35,7 +35,7 @@ public record CurrentUserResponse(
         String companyLogo
 ) {
 
-    public static CurrentUserResponse from(User user, CompanyDirectoryPort.CompanyRef company) {
+    public static CurrentUserResponse from(User user, Set<String> roles, CompanyDirectoryPort.CompanyRef company) {
         return new CurrentUserResponse(
                 user.getId(),
                 user.getCompanyId(),
@@ -45,7 +45,7 @@ public record CurrentUserResponse(
                 user.displayName(),
                 user.getPhone(),
                 user.getStatus().name(),
-                user.roleNames(),
+                roles,
                 user.isEmailVerified(),
                 user.getLastLoginAt(),
                 company != null ? company.name() : null,

@@ -12,6 +12,7 @@ import com.courier.modules.customer.application.CustomerService;
 import com.courier.modules.districtfreight.application.FreightCalculationResult;
 import com.courier.modules.districtfreight.application.FreightCalculationService;
 import com.courier.modules.ewaybill.application.EwayBillService;
+import com.courier.modules.ewaybill.application.command.EwayBillDataCommand;
 import com.courier.modules.finance.application.WalletService;
 import com.courier.modules.finance.domain.Wallet;
 import com.courier.modules.master.application.PackageTypeService;
@@ -34,11 +35,11 @@ import com.courier.modules.rate.application.RateService;
 import com.courier.modules.rate.domain.Rate;
 import com.courier.modules.shipment.application.command.CreateShipmentCommand;
 import com.courier.modules.shipment.application.command.ShipmentItemCommand;
+import com.courier.modules.shipment.application.command.ShipmentEditForm;
 import com.courier.modules.shipment.application.command.UpdateShipmentCommand;
 import com.courier.modules.shipment.application.event.ShipmentEvent;
 import com.courier.modules.shipment.application.storage.FileStoragePort;
-import com.courier.modules.shipment.domain.BranchShipmentSequenceRepository;
-import com.courier.modules.shipment.domain.ReleasedShipmentNumberRepository;
+import com.courier.modules.shipment.domain.MonthlyShipmentNumberRepository;
 import com.courier.modules.shipment.domain.CompanyDrsSequenceRepository;
 import com.courier.modules.shipment.domain.CompanyShipmentSequenceRepository;
 import com.courier.modules.shipment.domain.DeliveryAssignment;
@@ -173,14 +174,20 @@ public class ShipmentServiceImpl implements ShipmentService {
     private static final DateTimeFormatter YEAR_MONTH =
             DateTimeFormatter.ofPattern("yyMM").withZone(ZoneOffset.UTC);
 
+    /** The YYMM prefix of an auto-generated shipment number: the month in India when it is booked. */
+    private static final DateTimeFormatter SHIPMENT_NUMBER_PERIOD =
+            DateTimeFormatter.ofPattern("yyMM").withZone(java.time.ZoneId.of("Asia/Kolkata"));
+    /** {@code <YYMM><serial>}: four digits, or more once a month passes 9999. */
+    private static final java.util.regex.Pattern MONTHLY_SHIPMENT_NUMBER =
+            java.util.regex.Pattern.compile("^(\\d{2}(?:0[1-9]|1[0-2]))(\\d{4}|[1-9]\\d{4,5})$");
+
     private final ShipmentRepository shipmentRepository;
     private final ShipmentItemRepository itemRepository;
     private final ShipmentChargeRepository chargeRepository;
     private final ShipmentStatusHistoryRepository historyRepository;
     private final ShipmentDocumentRepository documentRepository;
     private final DeliveryAssignmentRepository deliveryAssignmentRepository;
-    private final BranchShipmentSequenceRepository branchShipmentSequenceRepository;
-    private final ReleasedShipmentNumberRepository releasedShipmentNumberRepository;
+    private final MonthlyShipmentNumberRepository monthlyShipmentNumberRepository;
     private final CompanyShipmentSequenceRepository companyShipmentSequenceRepository;
     private final CompanyDrsSequenceRepository companyDrsSequenceRepository;
 
@@ -322,12 +329,6 @@ public class ShipmentServiceImpl implements ShipmentService {
 
         // Charges Master (V192): the charges the clerk ticked (COD from the master), the rest riding as Other Charges.
         BigDecimal codAmount = codAmountFor(paymentMode, command.codAmount());
-        com.courier.modules.charge.application.BookingChargeService.Resolved masterCharges = bookingChargeService.resolve(
-                command.businessCustomerId(), command.serviceTypeId(), command.additionalCharges(),
-                effectiveFreight(freightCalc, command.ratePerKgOverride()), weight.chargeableWeight(),
-                totalQuantity(items), codAmount);
-        BigDecimal otherCharges = (command.otherCharges() == null ? BigDecimal.ZERO : command.otherCharges())
-                .add(masterCharges.othersTotal());
         BigDecimal appointmentDeliveryCharge = command.appointmentDeliveryCharge() == null
                 ? BigDecimal.ZERO : command.appointmentDeliveryCharge();
         boolean insuranceApplicable = Boolean.TRUE.equals(command.insuranceApplicable());
@@ -335,24 +336,14 @@ public class ShipmentServiceImpl implements ShipmentService {
         BigDecimal doorDeliveryCharge = deliveryType == DeliveryType.DOOR && command.doorDeliveryCharge() != null
                 ? command.doorDeliveryCharge() : BigDecimal.ZERO;
         BigDecimal toPayCharge = toPayChargeFor(paymentMode);
-        BigDecimal codCharge = masterCharges.codCharge();
-        // V195: the customer's FOV rule (else 0.2%, min 100), then their fuel surcharge last — % of freight, or of the
-        // total (freight, ODA, FOV, every other charge and COD, before GST) — riding as Other Charges, kept as a line.
-        BigDecimal fovAmount = fovFor(command.businessCustomerId(), command.serviceTypeId(),
+        Extras extras = extras(command.businessCustomerId(), command.serviceTypeId(), command.otherCharges(),
+                command.additionalCharges(), List.of(), freightCalc, command.ratePerKgOverride(), command.odaCharge(),
+                weight.chargeableWeight(), totalQuantity(items), codAmount, insuranceApplicable,
                 fovValue(command.invoiceValue(), command.declaredValue()));
-        BigDecimal fuelFreight = effectiveFreight(freightCalc, command.ratePerKgOverride());
-        BigDecimal fuelOda = command.odaCharge() != null ? command.odaCharge()
-                : freightCalc.odaCharge() == null ? BigDecimal.ZERO : freightCalc.odaCharge();
-        BigDecimal fuel = bookingChargeService.fuel(command.businessCustomerId(), command.serviceTypeId(), fuelFreight,
-                fuelFreight.add(fuelOda).add(insuranceApplicable ? fovAmount : BigDecimal.ZERO).add(otherCharges).add(codCharge));
-        List<com.courier.modules.charge.application.BookingChargeService.Line> chargeLines =
-                new java.util.ArrayList<>(masterCharges.lines());
-        if (fuel.signum() > 0) {
-            otherCharges = otherCharges.add(fuel);
-            chargeLines.add(new com.courier.modules.charge.application.BookingChargeService.Line(
-                    com.courier.modules.charge.domain.BookingChargeCode.FUEL,
-                    com.courier.modules.charge.domain.BookingChargeCode.FUEL.label(), fuel));
-        }
+        BigDecimal otherCharges = extras.otherCharges();
+        BigDecimal codCharge = extras.codCharge();
+        BigDecimal fovAmount = extras.fovAmount();
+        List<com.courier.modules.charge.application.BookingChargeService.Line> chargeLines = extras.lines();
         BigDecimal netAmount = netAmountWithOtherCharges(priced, otherCharges, command.odaCharge(), bookingBranch,
                 freightCalc, command.ratePerKgOverride(), appointmentDeliveryCharge, insuranceApplicable,
                 doorDeliveryCharge, toPayCharge, codCharge, fovAmount);
@@ -389,7 +380,7 @@ public class ShipmentServiceImpl implements ShipmentService {
         Shipment shipment = Shipment.builder()
                 .shipmentNumber(manualShipmentNumber != null && !manualShipmentNumber.isEmpty()
                         ? manualShipmentNumber
-                        : nextShipmentNumber(command.bookingBranchId(), bookingBranch.getBranchCode()))
+                        : nextShipmentNumber(companyId))
                 .trackingNumber(nextTrackingNumber(companyId))
                 .bookingDate(bookingDate)
                 .bookingBranchId(command.bookingBranchId())
@@ -431,6 +422,7 @@ public class ShipmentServiceImpl implements ShipmentService {
                 .appointmentTimeSlot(command.appointmentTimeSlot())
                 .insuranceApplicable(insuranceApplicable)
                 .deliveryType(deliveryType)
+                .bookedVia(command.bookedVia())
                 .build();
         shipment.setUcode(command.ucode() == null || command.ucode().isBlank() ? null : command.ucode().trim());
         shipment.setReturnPickup(command.returnPickup());
@@ -620,7 +612,7 @@ public class ShipmentServiceImpl implements ShipmentService {
         }
         String code = customerCode.trim().toUpperCase(java.util.Locale.ROOT);
         if (code.length() + "0000".length() > SHIPMENT_NUMBER_MAX) {
-            log.warn("Customer code {} is too long for its own shipment-number series; the branch number is used", code);
+            log.warn("Customer code {} is too long for its own shipment-number series; the monthly number is used", code);
             return null;
         }
         byte[] id = TimeOrderedUuid.toBytes(customerId);
@@ -676,7 +668,7 @@ public class ShipmentServiceImpl implements ShipmentService {
             throw new BusinessRuleException("Shipment number '%s' is already in use.".formatted(ownNumber));
         }
         Shipment shipment = Shipment.builder()
-                .shipmentNumber(ownNumber != null ? ownNumber : nextShipmentNumber(c.bookingBranchId(), branch.branchCode()))
+                .shipmentNumber(ownNumber != null ? ownNumber : nextShipmentNumber(companyId))
                 .trackingNumber(nextTrackingNumber(companyId))
                 .bookingDate(bookingDate)
                 .bookingBranchId(c.bookingBranchId())
@@ -707,6 +699,7 @@ public class ShipmentServiceImpl implements ShipmentService {
                 .status(ShipmentStatus.BOOKED)
                 .remarks(("Customer portal booking " + c.reference() + (c.contents() == null ? "" : ". Contents: " + c.contents())))
                 .deliveryType(DeliveryType.DOOR)
+                .bookedVia(com.courier.modules.shipment.domain.BookedVia.PORTAL)
                 .build();
         shipment.applyInvariants();
         Shipment saved = shipmentRepository.save(shipment);
@@ -815,46 +808,145 @@ public class ShipmentServiceImpl implements ShipmentService {
                     .formatted(shipment.getShipmentNumber()));
         }
 
+        // Sent by a booking screen opened for editing; null from the edit table and older clients.
+        ShipmentEditForm form = command.form();
+        ShipmentPayment payment = shipmentPaymentService.findForEdit(id, companyId).orElse(null);
+        EwayBillService.EwayBillDetails bill = ewayBillService.detailsForShipment(id).orElse(null);
+        ShipmentEditRules.Facts facts = editFacts(shipment, companyId, admin, payment, bill);
+        Map<String, String> locks = ShipmentEditRules.locks(shipment, facts);
+
+        String previousNumber = shipment.getShipmentNumber();
+        UUID previousBranchId = shipment.getBookingBranchId();
+        String number = form == null || blankToNull(form.shipmentNumber()) == null ? previousNumber : form.shipmentNumber().trim();
+        UUID branchId = form == null || form.bookingBranchId() == null ? previousBranchId : form.bookingBranchId();
+        UUID customerId = form == null ? shipment.getBusinessCustomerId() : form.businessCustomerId();
+        boolean numberChanged = !number.equals(previousNumber);
+        boolean branchChanged = !branchId.equals(previousBranchId);
+        boolean customerChanged = !Objects.equals(customerId, shipment.getBusinessCustomerId());
+        requireUnlocked(locks, ShipmentEditRules.NUMBER, "shipment number", numberChanged);
+        requireUnlocked(locks, ShipmentEditRules.BRANCH, "booking branch", branchChanged);
+        requireUnlocked(locks, ShipmentEditRules.CLIENT, "credit client", customerChanged);
+        requireUnlocked(locks, ShipmentEditRules.PAYMENT_MODE, "payment mode",
+                !Objects.equals(command.paymentModeId(), shipment.getPaymentModeId()));
+        if (numberChanged && shipmentRepository.existsByCompanyIdAndShipmentNumber(companyId, number)) {
+            throw new BusinessRuleException("Shipment number '%s' is already in use.".formatted(number));
+        }
+        if (customerChanged && customerId != null) {
+            customerService.getById(customerId);   // of this company, and one this user may book for
+        }
+        if (form != null && form.returnPickup() && customerId == null) {
+            throw new BusinessRuleException("A reverse booking needs the business customer it goes back to.");
+        }
+
         ShipmentCharge storedCharge = chargeRepository.findByShipmentIdWithinCompany(id, companyId).orElse(null);
         BigDecimal previousNet = storedCharge == null ? null : storedCharge.getNetAmount();
-        UUID previousPaymentModeId = shipment.getPaymentModeId();
-        // Charges are an admin-only edit after booking: anyone else's edit keeps every charge
-        // input exactly as booked (and the admin's Rate/KG, if any) and only re-derives from
+        boolean priceKept = shipment.keepsPrice() && storedCharge != null;
+        // Outside a booking screen, charges are an admin-only edit after booking: anyone else's edit keeps every
+        // charge input exactly as booked (and the admin's Rate/KG, if any) and only re-derives from
         // the changed weight/route. The admin changes Rate/KG through updateRatePerKg.
-        boolean chargesPinned = !admin;
+        boolean chargesPinned = form == null && !admin;
         if (chargesPinned && storedCharge != null) {
             command = pinCharges(command, storedCharge);
         }
 
+        List<ShipmentItem> previousItems = itemRepository.findAllByShipmentIdWithinCompany(id, companyId);
         List<ShipmentItem> items = buildItems(command.items(), command.actualWeight(),
                 command.length(), command.width(), command.height());
-        WeightSummary weight = summariseWeight(items, command.serviceTypeId(), companyId, shipment.getBusinessCustomerId());
+        WeightSummary weight = summariseWeight(items, command.serviceTypeId(), companyId, customerId);
+        if (priceKept && sameParcels(previousItems, items, shipment.getActualWeight(), weight.actualWeight())) {
+            weight = new WeightSummary(shipment.getActualWeight(), shipment.getVolumetricWeight(), shipment.getChargeableWeight());
+        }
         requireWithinPackageTypeCeiling(command.packageTypeId(), weight.actualWeight());
 
         LocalDate bookingDate = command.bookingDate() == null ? shipment.getBookingDate() : command.bookingDate();
 
         // Same gate as create() — an edit that raises invoiceValue past the threshold
-        // must not leave the shipment BOOKED without at least the data to attempt one.
-        boolean ewayBillRequired = ewayBillService.isRequired(command.invoiceValue());
-        ewayBillService.requireBookingData(command.invoiceValue(), command.ewayBill());
-
-        FreightCalculationResult freightCalc = freightCalculationService.calculate(
-                shipment.getBookingBranchId(), command.deliveryPincode(), command.destinationAreaId(),
-                weight.chargeableWeight(), shipment.getBusinessCustomerId(), command.declaredValue(),
-                new FreightCalculationService.TariffInput(command.serviceTypeId(), command.packageTypeId(),
-                        totalQuantity(items), bookingDate, command.pickupPincode()));
-        if (!chargesPinned) {
-            requireRateNotDecreased(command.ratePerKgOverride(), freightCalc);
-            requireCustomerExtraCharges(command.otherCharges(), freightCalc);
+        // must not leave the shipment BOOKED without at least the data to attempt one. An
+        // unchanged value keeps what was decided at booking, and a bill on file is enough.
+        EwayBillDataCommand ewayBillData = form != null && facts.ewayBillIssued() ? null : command.ewayBill();
+        boolean invoiceChanged = !sameAmount(command.invoiceValue(), shipment.getInvoiceValue());
+        boolean ewayBillRequired = invoiceChanged ? ewayBillService.isRequired(command.invoiceValue()) : shipment.isEwayBillRequired();
+        if (ewayBillData != null || invoiceChanged && bill == null) {
+            ewayBillService.requireBookingData(command.invoiceValue(), ewayBillData);
         }
 
-        // No delivery branch to resolve any more — pricing runs with none, same as
-        // create(). The shipment's deliveryBranchId stays whatever it already was.
-        PricingResult priced = priceIt(shipment.getBookingBranchId(), null,
-                command.pickupPincode(), command.deliveryPincode(), command.serviceTypeId(),
-                command.packageTypeId(), command.paymentModeId(), weight.chargeableWeight(),
-                command.declaredValue(), bookingDate, command.freightFactorOverride(),
-                weight.actualWeight(), totalQuantity(items));
+        PaymentMode updatedMode = paymentModeService.getById(command.paymentModeId());
+        boolean modeChanged = !Objects.equals(command.paymentModeId(), shipment.getPaymentModeId());
+        PaymentMode previousMode = modeChanged ? paymentModeService.getById(shipment.getPaymentModeId()) : updatedMode;
+        BigDecimal codAmount = codAmountFor(updatedMode, form == null ? shipment.getCodAmount() : form.codAmount());
+        requireUnlocked(locks, ShipmentEditRules.COD_AMOUNT, "COD amount",
+                form != null && !sameAmount(codAmount, codAmountFor(previousMode, shipment.getCodAmount())));
+        if (form != null && !priceKept && updatedMode.isCashOnDelivery() && codAmount == null) {
+            throw new BusinessRuleException("Enter the COD collection amount: what the rider collects from the consignee.");
+        }
+        boolean insuranceApplicable = Boolean.TRUE.equals(command.insuranceApplicable());
+        DeliveryType deliveryType = command.deliveryType() == null ? DeliveryType.DOOR : command.deliveryType();
+        com.courier.modules.company.domain.Branch bookingBranch = branchService.getById(branchId);
+
+        List<com.courier.modules.crossing.domain.CrossingDetail> previousRoute = form == null ? List.of() : crossingService.routeOf(id);
+        List<UUID> crossingBranchIds = form == null || form.crossing() == null ? null
+                : !form.crossing() ? List.of() : form.crossingBranchIds() == null ? List.of() : form.crossingBranchIds();
+        if (form != null && Boolean.TRUE.equals(form.crossing()) && crossingBranchIds.isEmpty()) {
+            throw new BusinessRuleException(
+                    "Pick at least one branch this shipment is crossing through, or turn Crossing off.");
+        }
+        boolean routeChanged = crossingBranchIds != null && !(crossingBranchIds.equals(previousRoute.stream()
+                .map(com.courier.modules.crossing.domain.CrossingDetail::getBranchId).toList())
+                && (crossingBranchIds.isEmpty() || sameAmount(form.crossingCharge(), previousRoute.get(0).getCharge())));
+        requireUnlocked(locks, ShipmentEditRules.CROSSING, "crossing route", routeChanged);
+        List<UUID> routeAfter = crossingBranchIds != null ? crossingBranchIds
+                : previousRoute.stream().map(com.courier.modules.crossing.domain.CrossingDetail::getBranchId).toList();
+        if ((routeChanged || branchChanged) && routeAfter.contains(branchId)) {
+            throw new BusinessRuleException("A shipment cannot cross through its own booking branch. Pick another crossing branch.");
+        }
+
+        boolean msrtc = shipment.getFlowType() == FlowType.MSRTC;
+        UUID deliveryBranchId = msrtc && form != null && form.deliveryBranchId() != null
+                ? form.deliveryBranchId() : shipment.getDeliveryBranchId();
+        boolean deliveryBranchChanged = !Objects.equals(deliveryBranchId, shipment.getDeliveryBranchId());
+        requireUnlocked(locks, ShipmentEditRules.DELIVERY_BRANCH, "delivery branch", deliveryBranchChanged);
+        if (msrtc && (deliveryBranchChanged || branchChanged || routeChanged)) {
+            requireMsrtcDeliveryBranch(companyId, branchId, deliveryBranchId, crossingBranchIds != null && !crossingBranchIds.isEmpty());
+        }
+
+        // ---- the price, as at booking; none when the shipment keeps the price it was booked at
+        List<com.courier.modules.charge.application.BookingChargeService.Line> previousLines = bookingChargeService.linesFor(id);
+        Map<String, String> beforeMoney = moneySnapshot(storedCharge, previousLines, payment, previousRoute, previousItems);
+        beforeMoney.put("E-Way Bill details", ewayBillText(bill == null ? null : bill.data()));
+        FreightCalculationResult freightCalc = null;
+        PricingResult priced = null;
+        Extras extras = null;
+        if (!priceKept) {
+            freightCalc = freightCalculationService.calculate(
+                    branchId, command.deliveryPincode(), command.destinationAreaId(),
+                    weight.chargeableWeight(), customerId, command.declaredValue(),
+                    new FreightCalculationService.TariffInput(command.serviceTypeId(), command.packageTypeId(),
+                            totalQuantity(items), bookingDate, command.pickupPincode()));
+            if (!chargesPinned) {
+                // A rate already agreed on this shipment may stay although the rate card has gone up since.
+                if (storedCharge == null || !sameAmount(command.ratePerKgOverride(), storedCharge.getRatePerKgOverride())) {
+                    requireRateNotDecreased(command.ratePerKgOverride(), freightCalc);
+                }
+                requireCustomerExtraCharges(command.otherCharges(), freightCalc);
+            }
+
+            // No delivery branch to resolve any more — pricing runs with none, same as
+            // create(). The shipment's deliveryBranchId stays whatever it already was.
+            priced = priceIt(branchId, null,
+                    command.pickupPincode(), command.deliveryPincode(), command.serviceTypeId(),
+                    command.packageTypeId(), command.paymentModeId(), weight.chargeableWeight(),
+                    command.declaredValue(), bookingDate, command.freightFactorOverride(),
+                    weight.actualWeight(), totalQuantity(items));
+
+            BigDecimal value = fovValue(command.invoiceValue(), command.declaredValue());
+            extras = form != null
+                    ? extras(customerId, command.serviceTypeId(), command.otherCharges(), pickedOnEdit(form, previousLines, codAmount),
+                            previousLines, freightCalc, command.ratePerKgOverride(), command.odaCharge(), weight.chargeableWeight(),
+                            totalQuantity(items), codAmount, insuranceApplicable, value)
+                    // Without the form, the Charges Master lines and the fuel ride unchanged inside Other Charges.
+                    : new Extras(nz(command.otherCharges()), codChargeOnEdit(id, customerId, codAmount),
+                            fovFor(customerId, command.serviceTypeId(), value), null);
+        }
 
         ServiceType serviceType = serviceTypeService.getById(command.serviceTypeId());
         // Before any setter below: the delivery-time lookup reads the platform's pincode master under the
@@ -862,13 +954,17 @@ public class ShipmentServiceImpl implements ShipmentService {
         // company — which the company-isolation listener refuses ("Cross-company update blocked for Shipment").
         LocalDate expectedDelivery = expectedDeliveryDate(bookingDate, serviceType, command.deliveryPincode(),
                 command.packageTypeId());
+        String toCity = priceKept ? cityOnKeptPrice(shipment, command) : freightCalc.destinationCityName();
+        boolean wasPaid = previousMode.isCollectAtBooking() || counterCod(shipment, storedCharge);
         Map<String, String> before = editSnapshot(shipment);
         Map<String, String> beforeAll = changeSnapshot(shipment, previousNet);
+        beforeAll.putAll(beforeMoney);
 
-        shipment.setToCity(freightCalc.destinationCityName());
+        shipment.setToCity(toCity);
         shipment.setPickupPincode(command.pickupPincode());
         shipment.setDeliveryPincode(command.deliveryPincode());
         shipment.setDestinationAreaId(command.destinationAreaId());
+        shipment.setBusinessCustomerId(customerId);
         shipment.setSenderName(command.senderName());
         shipment.setSenderAddress(command.senderAddress());
         shipment.setSenderContact(command.senderContact());
@@ -892,53 +988,127 @@ public class ShipmentServiceImpl implements ShipmentService {
         shipment.setAppointmentDelivery(Boolean.TRUE.equals(command.appointmentDelivery()));
         shipment.setAppointmentDate(command.appointmentDate());
         shipment.setAppointmentTimeSlot(command.appointmentTimeSlot());
-        boolean insuranceApplicable = Boolean.TRUE.equals(command.insuranceApplicable());
         shipment.setInsuranceApplicable(insuranceApplicable);
-        DeliveryType deliveryType = command.deliveryType() == null ? DeliveryType.DOOR : command.deliveryType();
         shipment.setDeliveryType(deliveryType);
+        if (form != null) {
+            shipment.setUcode(blankToNull(form.ucode()));
+            shipment.setReturnPickup(form.returnPickup());
+        }
+        if (form != null || modeChanged) {
+            shipment.setCodAmount(codAmount);
+        }
+        if (modeChanged) {
+            shipment.setPaymentModeChangedFromId(previousMode.getId());
+            shipment.setPaymentModeChangedAt(Instant.now());
+            shipment.setPaymentModeChangedBy(SecurityUtils.getCurrentUserId().orElse(null));
+        }
+        if (branchChanged) {
+            shipment.setFromCity(bookingBranch.getCity());
+            shipment.setCurrentLocationId(branchId);
+        }
+        if (deliveryBranchChanged) {
+            shipment.setDeliveryBranchId(deliveryBranchId);
+            shipment.setNextLocationId(deliveryBranchId);
+        }
+        if (routeChanged && !msrtc) {
+            shipment.setNextLocationId(crossingBranchIds.isEmpty() ? null : crossingBranchIds.get(0));
+        }
+        // Always a new version, also when only its charges, parcels or number change: those are in other rows (or
+        // columns Hibernate does not update), and a second editor must still be told their copy is old.
+        shipment.setUpdatedAt(Instant.now());
         shipment.applyInvariants();
         Shipment saved = shipmentRepository.save(shipment);
-
-        if (ewayBillRequired) {
-            ewayBillService.generatePartAForShipment(saved.getId(), command.ewayBill(),
-                    ewayBillContext(command.senderName(), command.senderAddress(), command.pickupPincode(),
-                            command.receiverName(), command.receiverAddress(), command.deliveryPincode(), items));
-        } else if (command.ewayBill() != null) {
-            ewayBillService.upsertForShipment(saved.getId(), command.ewayBill());
+        if (numberChanged || branchChanged) {
+            byte[] key = TimeOrderedUuid.toBytes(saved.getId());
+            shipmentRepository.correctNumberAndBranch(key, number, TimeOrderedUuid.toBytes(branchId));
+            if (numberChanged) {
+                shipmentRepository.renameOnPickupRequests(key, number);
+            }
+            saved.setShipmentNumber(number);
+            saved.setBookingBranchId(branchId);
+        }
+        if (routeChanged) {
+            crossingService.replaceLegs(saved.getId(), crossingBranchIds, form.crossingCharge());
         }
 
-        BigDecimal otherCharges = command.otherCharges() == null ? BigDecimal.ZERO : command.otherCharges();
-        BigDecimal appointmentDeliveryCharge = command.appointmentDeliveryCharge() == null
-                ? BigDecimal.ZERO : command.appointmentDeliveryCharge();
-        BigDecimal doorDeliveryCharge = deliveryType == DeliveryType.DOOR && command.doorDeliveryCharge() != null
-                ? command.doorDeliveryCharge() : BigDecimal.ZERO;
-        PaymentMode updatedMode = paymentModeService.getById(command.paymentModeId());
-        BigDecimal toPayCharge = toPayChargeFor(updatedMode);
-        // The COD amount is set at booking; an edit keeps it while the shipment stays on COD.
-        BigDecimal codCharge = codChargeOnEdit(saved.getId(), shipment.getBusinessCustomerId(),
-                codAmountFor(updatedMode, shipment.getCodAmount()));
-        com.courier.modules.company.domain.Branch bookingBranch =
-                branchService.getById(shipment.getBookingBranchId());
+        if (ewayBillRequired) {
+            ewayBillService.generatePartAForShipment(saved.getId(), ewayBillData,
+                    ewayBillContext(command.senderName(), command.senderAddress(), command.pickupPincode(),
+                            command.receiverName(), command.receiverAddress(), command.deliveryPincode(), items));
+        } else if (ewayBillData != null) {
+            ewayBillService.upsertForShipment(saved.getId(), ewayBillData);
+        }
 
         itemRepository.deleteAllByShipmentIdAndCompanyId(saved.getId(), companyId);
         persistItems(saved, companyId, items);
-        ShipmentCharge newCharge = replaceCharges(saved, companyId, priced, otherCharges, command.odaCharge(), bookingBranch, freightCalc,
-                command.ratePerKgOverride(), appointmentDeliveryCharge, insuranceApplicable, doorDeliveryCharge, toPayCharge, codCharge,
-                fovFor(shipment.getBusinessCustomerId(), command.serviceTypeId(), fovValue(command.invoiceValue(), command.declaredValue())));
 
-        String wallet = settleEditOnWallet(saved, companyId, previousPaymentModeId, updatedMode, previousNet,
-                newCharge.getNetAmount());
+        ShipmentCharge newCharge;
+        List<com.courier.modules.charge.application.BookingChargeService.Line> newLines = previousLines;
+        if (priceKept) {
+            newCharge = storedCharge;
+            changeKeptPrice(storedCharge, form, locks);
+        } else {
+            TypedAmount typed = TypedAmount.of(storedCharge);
+            BigDecimal appointmentDeliveryCharge = command.appointmentDeliveryCharge() == null
+                    ? BigDecimal.ZERO : command.appointmentDeliveryCharge();
+            BigDecimal doorDeliveryCharge = deliveryType == DeliveryType.DOOR && command.doorDeliveryCharge() != null
+                    ? command.doorDeliveryCharge() : BigDecimal.ZERO;
+            newCharge = replaceCharges(saved, companyId, priced, extras.otherCharges(), command.odaCharge(), bookingBranch,
+                    freightCalc, command.ratePerKgOverride(), appointmentDeliveryCharge, insuranceApplicable, doorDeliveryCharge,
+                    toPayChargeFor(updatedMode), extras.codCharge(), extras.fovAmount());
+            applyTypedAmount(newCharge, typed, form, bookingBranch);   // on the managed row: written with the transaction
+            if (extras.lines() != null) {
+                newLines = extras.lines();
+                bookingChargeService.replace(saved.getId(), newLines);
+            }
+        }
+        BigDecimal newNet = newCharge.getNetAmount();
+        requireUnlocked(locks, ShipmentEditRules.AMOUNT, "amount", !sameAmount(previousNet, newNet));
+
+        // ---- the money that moved at booking. A kept price was never settled here (portal, old software).
+        String wallet = null;
+        ShipmentPayment.Method method = payment == null ? null : payment.getMethod();
+        if (!priceKept) {
+            boolean paid = updatedMode.isCollectAtBooking() || counterCod(saved, newCharge);
+            ShipmentPayment.Method previousMethod = !wasPaid ? null : payment == null ? ShipmentPayment.Method.CASH : payment.getMethod();
+            method = !paid ? null : form != null && form.paymentMethod() != null ? form.paymentMethod()
+                    : previousMethod == null ? ShipmentPayment.Method.CASH : previousMethod;
+            requireUnlocked(locks, ShipmentEditRules.PAYMENT_METHOD, "way it was paid", payment != null && paid && method != previousMethod);
+            if (!paid && facts.razorpayPaid()) {
+                throw new BusinessRuleException("Shipment %s is already paid by Razorpay, so it cannot be billed another way."
+                        .formatted(number));
+            }
+            if (method == ShipmentPayment.Method.RAZORPAY && previousMethod != method) {
+                shipmentPaymentService.requireRazorpayReady(companyId);
+            }
+            wallet = settleEditOnWallet(number,
+                    new WalletCharge(wasPaid && previousMethod != ShipmentPayment.Method.RAZORPAY, previousNet, previousNumber, previousBranchId),
+                    new WalletCharge(paid && method != ShipmentPayment.Method.RAZORPAY, newNet, number, branchId));
+            String reference = form != null ? form.paymentReference() : payment == null ? null : payment.getReference();
+            if (payment != null) {
+                shipmentPaymentService.applyEdit(saved, payment, method, reference, newNet);
+            } else if (paid && (!wasPaid || method != previousMethod)) {
+                shipmentPaymentService.recordAtBooking(saved, method, reference, newNet);
+            }
+        }
 
         log.info("Shipment {} ({}) updated in company {} by {}", saved.getShipmentNumber(),
                 saved.getId(), companyId, currentActor());
         String changes = editChanges(before, editSnapshot(saved));
-        logChanges(companyId, saved.getId(), beforeAll, changeSnapshot(saved, newCharge.getNetAmount()), ShipmentFieldChange.EDIT);
+        Map<String, String> afterAll = changeSnapshot(saved, newNet);
+        afterAll.putAll(moneySnapshot(newCharge, newLines, method,
+                routeAfter, routeChanged ? form.crossingCharge() : previousRoute.isEmpty() ? null : previousRoute.get(0).getCharge(), items));
+        afterAll.put("E-Way Bill details", ewayBillText(ewayBillData != null ? ewayBillData : bill == null ? null : bill.data()));
+        logChanges(companyId, saved.getId(), beforeAll, afterAll, ShipmentFieldChange.EDIT);
         Map<String, Object> details = new java.util.LinkedHashMap<>();
         details.put("shipmentNumber", saved.getShipmentNumber());
         details.put("changes", changes);
-        details.put("netAmount", newCharge.getNetAmount().toPlainString());
-        if (previousNet != null && previousNet.compareTo(newCharge.getNetAmount()) != 0) {
+        details.put("netAmount", String.valueOf(newNet == null ? null : newNet.toPlainString()));
+        if (previousNet != null && !sameAmount(previousNet, newNet)) {
             details.put("previousNetAmount", previousNet.toPlainString());
+        }
+        if (newCharge.getFinalAmountReason() != null) {
+            details.put("finalAmountReason", newCharge.getFinalAmountReason());
         }
         if (wallet != null) {
             details.put("wallet", wallet);
@@ -946,6 +1116,266 @@ public class ShipmentServiceImpl implements ShipmentService {
         auditService.record(AuditAction.SHIPMENT_UPDATED, ENTITY, saved.getId(), details);
 
         return saved;
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    @PreAuthorize(WRITERS)
+    public com.courier.modules.shipment.api.dto.ShipmentEditFormResponse editForm(UUID id) {
+        UUID companyId = requireCompany();
+        Shipment shipment = loadOrThrow(id, companyId);
+        boolean admin = SecurityUtils.requireCurrentUser().hasRole(Roles.COMPANY_ADMIN);
+        ShipmentCharge charge = chargeRepository.findByShipmentIdWithinCompany(id, companyId).orElse(null);
+        ShipmentPayment payment = shipmentPaymentService.find(id, companyId).orElse(null);
+        EwayBillService.EwayBillDetails bill = ewayBillService.detailsForShipment(id).orElse(null);
+        List<com.courier.modules.crossing.domain.CrossingDetail> route = crossingService.routeOf(id);
+        List<com.courier.modules.charge.application.BookingChargeService.Line> lines = bookingChargeService.linesFor(id);
+        ShipmentEditRules.Facts facts = editFacts(shipment, companyId, admin, payment, bill);
+        int itemRows = itemRepository.findAllByShipmentIdWithinCompany(id, companyId).size();
+        UUID customerId = shipment.getBusinessCustomerId();
+        // The client may not be one of this user's own branch: the form still opens, only without the name.
+        String customerName = customerId == null ? null
+                : tryResolve(() -> customerService.getById(customerId).displayName());
+        return new com.courier.modules.shipment.api.dto.ShipmentEditFormResponse(
+                com.courier.modules.shipment.domain.BookedVia.editScreen(shipment, itemRows, !route.isEmpty(), charge),
+                shipment.getBookedVia(), shipment.keepsPrice() && charge != null,
+                ShipmentEditRules.locks(shipment, facts), ShipmentEditRules.warnings(shipment, facts),
+                customerId, customerName,
+                lines.stream().filter(l -> l.code().clerk())
+                        .map(l -> new com.courier.modules.shipment.api.dto.ShipmentEditFormResponse.ChargeLine(l.code(), l.amount())).toList(),
+                typedOtherCharges(charge, lines),
+                charge == null ? null : charge.getNetAmount(), charge == null ? null : charge.getSystemNetAmount(),
+                charge == null ? null : charge.getFinalAmountReason(), charge == null ? null : charge.getOdaCharge(),
+                charge == null ? null : charge.getDoorDeliveryCharge(), charge == null ? null : charge.getAppointmentDeliveryCharge(),
+                charge == null ? null : charge.getRatePerKgOverride(), charge == null ? null : charge.getAppliedFreightFactor(),
+                payment == null ? null : payment.getMethod(), payment == null ? null : payment.getStatus(),
+                payment == null ? null : payment.getReference(),
+                route.stream().map(com.courier.modules.crossing.domain.CrossingDetail::getBranchId).toList(),
+                route.isEmpty() ? null : route.get(0).getCharge(),
+                bill == null ? null : bill.status(), bill == null ? null : bill.data());
+    }
+
+    private ShipmentEditRules.Facts editFacts(Shipment shipment, UUID companyId, boolean admin, ShipmentPayment payment,
+                                              EwayBillService.EwayBillDetails bill) {
+        return new ShipmentEditRules.Facts(admin, payment,
+                editLookup == null ? null : editLookup.invoiceNumber(companyId, shipment.getId()), bill != null && bill.issued(),
+                editLookup == null ? Set.of() : editLookup.walletEntryTypes(companyId, shipment.getShipmentNumber()));
+    }
+
+    private static void requireUnlocked(Map<String, String> locks, String field, String label, boolean changed) {
+        if (changed && locks.containsKey(field)) {
+            throw new BusinessRuleException("The %s cannot be changed. %s".formatted(label, locks.get(field)));
+        }
+    }
+
+    /** Equal amounts; nothing and zero are the same. */
+    private static boolean sameAmount(BigDecimal a, BigDecimal b) {
+        return nz(a).compareTo(nz(b)) == 0;
+    }
+
+    /** Other Charges as the clerk typed them: the stored figure also holds the Charges Master lines (COD apart) and the fuel. */
+    private static BigDecimal typedOtherCharges(ShipmentCharge charge,
+                                                List<com.courier.modules.charge.application.BookingChargeService.Line> lines) {
+        if (charge == null) {
+            return BigDecimal.ZERO;
+        }
+        BigDecimal typed = nz(charge.getOtherCharges());
+        for (com.courier.modules.charge.application.BookingChargeService.Line l : lines) {
+            if (l.code() != com.courier.modules.charge.domain.BookingChargeCode.COD) {
+                typed = typed.subtract(nz(l.amount()));
+            }
+        }
+        return typed.max(BigDecimal.ZERO);
+    }
+
+    /** The edit's Charges Master picks; not sent means the ones on the shipment stay (COD only while it is still COD). */
+    private static List<com.courier.modules.charge.application.BookingChargeService.Picked> pickedOnEdit(ShipmentEditForm form,
+            List<com.courier.modules.charge.application.BookingChargeService.Line> booked, BigDecimal codAmount) {
+        if (form.additionalCharges() != null) {
+            return form.additionalCharges();
+        }
+        if (booked.isEmpty()) {
+            return null;
+        }
+        return booked.stream().filter(l -> l.code().clerk())
+                .filter(l -> codAmount != null || l.code() != com.courier.modules.charge.domain.BookingChargeCode.COD)
+                .map(l -> new com.courier.modules.charge.application.BookingChargeService.Picked(l.code(), l.amount())).toList();
+    }
+
+    /** The same parcels as before. A shipment without parcel rows (old software) is compared by its weight. */
+    private static boolean sameParcels(List<ShipmentItem> before, List<ShipmentItem> after, BigDecimal weightBefore, BigDecimal weightAfter) {
+        if (before.isEmpty()) {
+            return sameAmount(weightBefore, weightAfter) && after.stream().allMatch(i -> i.getLengthCm() == null);
+        }
+        if (before.size() != after.size()) {
+            return false;
+        }
+        for (int i = 0; i < before.size(); i++) {
+            ShipmentItem a = before.get(i), b = after.get(i);
+            if (!Objects.equals(a.getQuantity(), b.getQuantity()) || !sameAmount(a.getWeight(), b.getWeight())
+                    || !sameAmount(a.getLengthCm(), b.getLengthCm()) || !sameAmount(a.getWidthCm(), b.getWidthCm())
+                    || !sameAmount(a.getHeightCm(), b.getHeightCm())) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private String cityOnKeptPrice(Shipment shipment, UpdateShipmentCommand command) {
+        boolean same = Objects.equals(shipment.getDeliveryPincode(), command.deliveryPincode())
+                && Objects.equals(shipment.getDestinationAreaId(), command.destinationAreaId());
+        if (same || pincodeCoverage == null) {
+            return shipment.getToCity();
+        }
+        return (command.destinationAreaId() == null ? pincodeCoverage.findByPincode(command.deliveryPincode())
+                : pincodeCoverage.findByPincodeAndArea(command.deliveryPincode(), command.destinationAreaId()))
+                .map(com.courier.modules.districtfreight.domain.PincodeCoverageLookupPort.CoverageRef::cityName)
+                .orElse(shipment.getToCity());
+    }
+
+    /**
+     * A shipment that keeps its price: only a different final amount changes it (company admin, with a reason). The
+     * difference goes to freight, with GST split off only when the price had GST. Its commission stays.
+     */
+    private void changeKeptPrice(ShipmentCharge charge, ShipmentEditForm form, Map<String, String> locks) {
+        if (form == null || form.finalAmount() == null || sameAmount(form.finalAmount(), charge.getNetAmount())) {
+            return;
+        }
+        requireUnlocked(locks, ShipmentEditRules.FINAL_AMOUNT, "amount", true);
+        BigDecimal amount = form.finalAmount().setScale(MONEY_SCALE, java.math.RoundingMode.HALF_UP);
+        if (amount.signum() <= 0) {
+            throw new BusinessRuleException("The final amount must be above 0.");
+        }
+        if (blankToNull(form.finalAmountReason()) == null) {
+            throw new BusinessRuleException("Enter the reason for changing the final amount.");
+        }
+        BigDecimal difference = amount.subtract(nz(charge.getNetAmount()));
+        BigDecimal gst = nz(charge.getGstAmount()).signum() == 0 ? BigDecimal.ZERO : bookingGstPercentage();
+        BigDecimal freightDifference = difference.multiply(BigDecimal.valueOf(100))
+                .divide(BigDecimal.valueOf(100).add(gst), MONEY_SCALE, java.math.RoundingMode.HALF_UP);
+        BigDecimal freight = nz(charge.getFreight()).add(freightDifference);
+        if (freight.signum() < 0) {
+            throw new BusinessRuleException("The final amount is too low: freight would go below 0.");
+        }
+        if (charge.getSystemNetAmount() == null) {
+            charge.setSystemNetAmount(charge.getNetAmount());
+        }
+        charge.setFreight(freight);
+        charge.setGstAmount(nz(charge.getGstAmount()).add(difference.subtract(freightDifference)));
+        charge.setNetAmount(amount);
+        charge.setFinalAmountReason(form.finalAmountReason().trim());
+        charge.setFinalAmountChangedBy(SecurityUtils.getCurrentUserId().orElse(null));
+        chargeRepository.save(charge);
+    }
+
+    /** A final amount typed on the shipment before this edit; {@code system} null when there was none. */
+    private record TypedAmount(BigDecimal system, BigDecimal amount, String reason, UUID by) {
+        static TypedAmount of(ShipmentCharge c) {
+            return c == null ? new TypedAmount(null, null, null, null)
+                    : new TypedAmount(c.getSystemNetAmount(), c.getNetAmount(), c.getFinalAmountReason(), c.getFinalAmountChangedBy());
+        }
+    }
+
+    /**
+     * The final amount on a freshly calculated charge: the booking screen's, within the booking limits. One agreed earlier
+     * stays without a new check while the calculated amount is the same; outside a booking screen that is the only case.
+     */
+    private void applyTypedAmount(ShipmentCharge charge, TypedAmount typed, ShipmentEditForm form,
+                                  com.courier.modules.company.domain.Branch bookingBranch) {
+        boolean sameSystem = typed.system() != null && typed.reason() != null && sameAmount(typed.system(), charge.getNetAmount());
+        if (sameSystem && (form == null || form.finalAmount() != null && sameAmount(form.finalAmount(), typed.amount()))) {
+            String reason = form == null || blankToNull(form.finalAmountReason()) == null ? typed.reason() : form.finalAmountReason();
+            applyFinalAmount(charge, typed.amount(), reason, bookingBranch);
+            charge.setFinalAmountChangedBy(typed.by());
+            return;
+        }
+        if (form == null) {
+            return;
+        }
+        BigDecimal amount = requireFinalAmountAllowed(form.finalAmount(), form.finalAmountReason(), charge.getNetAmount());
+        if (amount != null) {
+            applyFinalAmount(charge, amount, form.finalAmountReason(), bookingBranch);
+        }
+    }
+
+    private static Map<String, String> moneySnapshot(ShipmentCharge charge,
+            List<com.courier.modules.charge.application.BookingChargeService.Line> lines, ShipmentPayment payment,
+            List<com.courier.modules.crossing.domain.CrossingDetail> route, List<ShipmentItem> items) {
+        return moneySnapshot(charge, lines, payment == null ? null : payment.getMethod(),
+                route.stream().map(com.courier.modules.crossing.domain.CrossingDetail::getBranchId).toList(),
+                route.isEmpty() ? null : route.get(0).getCharge(), items);
+    }
+
+    /** The edit history's lines that are not on the shipment itself: charges, how it was paid, crossing and parcels. */
+    private static Map<String, String> moneySnapshot(ShipmentCharge c,
+            List<com.courier.modules.charge.application.BookingChargeService.Line> lines, ShipmentPayment.Method method,
+            List<UUID> route, BigDecimal crossingCharge, List<ShipmentItem> items) {
+        Map<String, String> m = new java.util.LinkedHashMap<>();
+        if (c != null) {
+            m.put("Rate per KG (typed)", plain(c.getRatePerKgOverride()));
+            m.put("Other charges", plain(nz(c.getOtherCharges())));
+            m.put("ODA charge", plain(nz(c.getOdaCharge())));
+            m.put("Door delivery charge", plain(nz(c.getDoorDeliveryCharge())));
+            m.put("Appointment charge", plain(nz(c.getAppointmentDeliveryCharge())));
+            m.put("COD charge", plain(nz(c.getCodCharge())));
+            m.put("Final amount reason", c.getFinalAmountReason());
+        }
+        m.put("Added charges", lines.stream().sorted(Comparator.comparing(com.courier.modules.charge.application.BookingChargeService.Line::code))
+                .map(l -> l.name() + " " + plain(l.amount())).collect(Collectors.joining(", ")));
+        m.put("Paid by", method == null ? null : method.name());
+        m.put("Crossing branches", route.stream().map(UUID::toString).collect(Collectors.joining(", ")));
+        m.put("Crossing charge", plain(nz(crossingCharge)));
+        m.put("Parcels", items.stream().map(i -> "%s × %s, %s kg%s".formatted(i.getItemName(), i.getQuantity(), plain(i.getWeight()),
+                i.getLengthCm() == null ? "" : ", %s × %s × %s cm".formatted(plain(i.getLengthCm()), plain(i.getWidthCm()), plain(i.getHeightCm()))))
+                .collect(Collectors.joining("; ")));
+        return m;
+    }
+
+    /** The E-Way Bill details a booking screen can change, as one line of the edit history. */
+    private static String ewayBillText(EwayBillDataCommand d) {
+        if (d == null) {
+            return null;
+        }
+        return java.util.stream.Stream.of(
+                        blankToNull(d.invoiceNumber()) == null ? null : "Invoice " + d.invoiceNumber().trim(),
+                        d.invoiceDate() == null ? null : d.invoiceDate().toString(),
+                        blankToNull(d.consignorGstin()) == null ? null : "sender GSTIN " + d.consignorGstin().trim(),
+                        blankToNull(d.consigneeGstin()) == null ? null : "receiver GSTIN " + d.consigneeGstin().trim(),
+                        blankToNull(d.remarks()))
+                .filter(Objects::nonNull).collect(Collectors.joining(", "));
+    }
+
+    // ------------------------------------------------------------- extras, shared by booking and editing
+
+    /** What rides on top of freight: Other Charges with the Charges Master lines and fuel in it, COD, FOV and each line. */
+    private record Extras(BigDecimal otherCharges, BigDecimal codCharge, BigDecimal fovAmount,
+                          List<com.courier.modules.charge.application.BookingChargeService.Line> lines) {
+    }
+
+    private Extras extras(UUID customerId, UUID serviceTypeId, BigDecimal typedOther,
+                          List<com.courier.modules.charge.application.BookingChargeService.Picked> picked,
+                          List<com.courier.modules.charge.application.BookingChargeService.Line> booked,
+                          FreightCalculationResult freightCalc, BigDecimal ratePerKgOverride, BigDecimal odaCharge,
+                          BigDecimal chargeableWeight, int pieces, BigDecimal codAmount, boolean insuranceApplicable, BigDecimal fovValue) {
+        BigDecimal freight = effectiveFreight(freightCalc, ratePerKgOverride);
+        com.courier.modules.charge.application.BookingChargeService.Resolved masterCharges = bookingChargeService.resolveOnEdit(
+                customerId, serviceTypeId, picked, freight, chargeableWeight, pieces, codAmount, booked);
+        BigDecimal otherCharges = nz(typedOther).add(masterCharges.othersTotal());
+        BigDecimal codCharge = masterCharges.codCharge();
+        // V195: the customer's FOV rule (else 0.2%, min 100), then their fuel surcharge last — % of freight, or of the
+        // total (freight, ODA, FOV, every other charge and COD, before GST) — riding as Other Charges, kept as a line.
+        BigDecimal fovAmount = fovFor(customerId, serviceTypeId, fovValue);
+        BigDecimal oda = odaCharge != null ? odaCharge : nz(freightCalc.odaCharge());
+        BigDecimal fuel = bookingChargeService.fuel(customerId, serviceTypeId, freight,
+                freight.add(oda).add(insuranceApplicable ? fovAmount : BigDecimal.ZERO).add(otherCharges).add(codCharge));
+        List<com.courier.modules.charge.application.BookingChargeService.Line> lines = new java.util.ArrayList<>(masterCharges.lines());
+        if (fuel.signum() > 0) {
+            otherCharges = otherCharges.add(fuel);
+            lines.add(new com.courier.modules.charge.application.BookingChargeService.Line(
+                    com.courier.modules.charge.domain.BookingChargeCode.FUEL,
+                    com.courier.modules.charge.domain.BookingChargeCode.FUEL.label(), fuel));
+        }
+        return new Extras(otherCharges, codCharge, fovAmount, lines);
     }
 
     @Override
@@ -4105,6 +4535,12 @@ public class ShipmentServiceImpl implements ShipmentService {
         m.put("Appointment slot", s.getAppointmentTimeSlot());
         m.put("Insurance", s.isInsuranceApplicable() ? "Yes" : "No");
         m.put("Shipment type", s.getShipmentType() == null ? null : s.getShipmentType().name());
+        m.put("Booking branch", s.getBookingBranchId() == null ? null : s.getBookingBranchId().toString());
+        m.put("Receiver area", s.getDestinationAreaId() == null ? null : s.getDestinationAreaId().toString());
+        m.put("Credit client", s.getBusinessCustomerId() == null ? null : s.getBusinessCustomerId().toString());
+        m.put("COD amount", plain(s.getCodAmount()));
+        m.put("U Code", s.getUcode());
+        m.put("Reverse pickup", s.isReturnPickup() ? "Yes" : "No");
         m.put("Total amount", plain(netAmount));
         return m;
     }
@@ -4113,6 +4549,22 @@ public class ShipmentServiceImpl implements ShipmentService {
         if (changeLog != null) {
             changeLog.record(companyId, shipmentId, before, after, source);
         }
+    }
+
+    /** What other modules did with the shipment's money. Optional so hand-built instances (tests) still work. */
+    private ShipmentEditLookup editLookup;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setEditLookup(ShipmentEditLookup editLookup) {
+        this.editLookup = editLookup;
+    }
+
+    /** The destination's city when an edit keeps the price (no freight calculation). Optional, as above. */
+    private com.courier.modules.districtfreight.domain.PincodeCoverageLookupPort pincodeCoverage;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setPincodeCoverage(com.courier.modules.districtfreight.domain.PincodeCoverageLookupPort pincodeCoverage) {
+        this.pincodeCoverage = pincodeCoverage;
     }
 
     /** Optional so hand-built instances (tests) still work; always present in the application. */
@@ -4394,43 +4846,49 @@ public class ShipmentServiceImpl implements ShipmentService {
         return chargeRepository.save(existing);
     }
 
+    /** What the branch wallet holds (or should hold) for a booking: {@code paid} false when it pays nothing. */
+    private record WalletCharge(boolean paid, BigDecimal net, String number, UUID branchId) {
+        boolean sameAs(WalletCharge o) {
+            return paid == o.paid && (!paid || net != null && o.net != null && net.compareTo(o.net) == 0
+                    && number.equals(o.number) && branchId.equals(o.branchId));
+        }
+    }
+
     /**
-     * Keeps the booking branch's wallet in step with an edit that re-priced the shipment or moved it between a
-     * paid and an unpaid mode: the booking debit still standing is refunded and the new net is debited, so the
-     * wallet moves by exactly the difference and a later cancellation refunds the right amount. A Razorpay-paid
-     * booking never touched the wallet, so it is left alone. Returns what happened, for the audit trail, or null.
+     * Keeps the booking branch's wallet in step with an edit that re-priced the shipment, moved it between a paid and an
+     * unpaid mode, or corrected its number or branch: the booking debit still standing is refunded and the new net is
+     * debited, so the wallet moves by exactly the difference and a later cancellation refunds the right amount. A booking
+     * paid by Razorpay never touched the wallet, so it counts as not paid here. Returns what happened, for the audit trail,
+     * or null.
      */
-    private String settleEditOnWallet(Shipment shipment, UUID companyId, UUID previousModeId, PaymentMode newMode,
-                                      BigDecimal previousNet, BigDecimal newNet) {
-        boolean modeChanged = !Objects.equals(previousModeId, shipment.getPaymentModeId());
-        boolean netChanged = previousNet == null || previousNet.compareTo(newNet) != 0;
-        if ((!modeChanged && !netChanged) || shipmentPaymentService.paidByRazorpay(shipment.getId(), companyId)) {
+    private String settleEditOnWallet(String number, WalletCharge before, WalletCharge after) {
+        if (before.sameAs(after)) {
             return null;
         }
-        PaymentMode previousMode = modeChanged ? paymentModeService.getById(previousModeId) : newMode;
-        String number = shipment.getShipmentNumber();
         BigDecimal refunded = BigDecimal.ZERO;
         boolean wasDebited = false;
-        if (previousMode.isCollectAtBooking()) {
-            List<com.courier.modules.finance.domain.WalletTransaction> refunds = walletService.refundBookingDebit(new ShipmentReversalCommand(number,
-                    "Shipment " + number + " edited — replacing its booking charge"));
+        if (before.paid()) {
+            List<com.courier.modules.finance.domain.WalletTransaction> refunds = walletService.refundBookingDebit(new ShipmentReversalCommand(
+                    before.number(), "Shipment " + number + " edited — replacing its booking charge"));
             wasDebited = !refunds.isEmpty();
             for (com.courier.modules.finance.domain.WalletTransaction r : refunds) {
                 refunded = refunded.add(r.getAmount());
             }
         }
         // A paid booking with no debit on the ledger was settled some other way; don't start debiting it now.
-        boolean debitNow = newMode.isCollectAtBooking() && (wasDebited || !previousMode.isCollectAtBooking())
-                && newNet.signum() > 0;
+        boolean debitNow = after.paid() && (wasDebited || !before.paid()) && after.net().signum() > 0;
         if (debitNow) {
-            requireSufficientBalance(shipment.getBookingBranchId(), newNet);
-            walletService.debitForBooking(new BookingDebitCommand(shipment.getBookingBranchId(), newNet, number,
-                    "Freight for shipment " + number + " (edited)"));
+            requireSufficientBalance(after.branchId(), after.net());
+            walletService.debitForBooking(new BookingDebitCommand(after.branchId(), after.net(), after.number(),
+                    "Freight for shipment " + after.number() + " (edited)"));
         }
         if (!wasDebited && !debitNow) {
             return null;
         }
-        BigDecimal difference = (debitNow ? newNet : BigDecimal.ZERO).subtract(refunded);
+        if (wasDebited && debitNow && !before.branchId().equals(after.branchId())) {
+            return "credited %s to the old branch, debited %s from the new one".formatted(refunded.toPlainString(), after.net().toPlainString());
+        }
+        BigDecimal difference = (debitNow ? after.net() : BigDecimal.ZERO).subtract(refunded);
         return difference.signum() > 0 ? "debited " + difference.toPlainString()
                 : difference.signum() < 0 ? "credited " + difference.negate().toPlainString() : "unchanged";
     }
@@ -4672,6 +5130,10 @@ public class ShipmentServiceImpl implements ShipmentService {
         charge.setMatchedRateId(priced.matchedRate() == null ? null : priced.matchedRate().getId());
         charge.setAppliedFreightFactor(priced.appliedFreightFactor());
         charge.setRatePerKgOverride(ratePerKgOverride);
+        // Freshly calculated: a final amount typed before no longer applies (the caller puts one on again).
+        charge.setSystemNetAmount(null);
+        charge.setFinalAmountReason(null);
+        charge.setFinalAmountChangedBy(null);
     }
 
     /**
@@ -4787,6 +5249,7 @@ public class ShipmentServiceImpl implements ShipmentService {
     /** The fields an edit can change, as people read them, for the edit's audit entry (Activity on the shipment page). */
     static Map<String, String> editSnapshot(Shipment s) {
         Map<String, String> m = new java.util.LinkedHashMap<>();
+        m.put("Shipment number", s.getShipmentNumber());
         m.put("Sender", s.getSenderName());
         m.put("Sender mobile", s.getSenderContact());
         m.put("Sender address", s.getSenderAddress());
@@ -4903,28 +5366,17 @@ public class ShipmentServiceImpl implements ShipmentService {
                 .orElseThrow(() -> new ResourceNotFoundException(ENTITY, id));
     }
 
-    /** Frees an auto-generated number ({@code "<BRANCH_CODE>-<6 digits>"} of the booking
-     *  branch) for the branch's next booking and renames the cancelled row to
-     *  {@code "<number>-CXL"}. Manually typed numbers are left alone. */
+    /** Frees a number of this month's series ({@code <YYMM><serial>}) for the company's next booking and renames the
+     *  cancelled row to {@code "<number>-CXL"}. Any other number (typed, an earlier month, the old branch series) stays. */
     private void releaseShipmentNumber(Shipment shipment) {
         String number = shipment.getShipmentNumber();
-        if (shipment.getBookingBranchId() == null || number.length() + 4 > 30) {
-            return;
-        }
-        // Not BranchService.getById: it hides branches from a caller who is not staff, and this also runs when a customer cancels from the portal.
-        String branchCode = branchLookup.findBranch(shipment.getBookingBranchId(), shipment.getCompanyId())
-                .map(com.courier.modules.shipment.domain.BranchLookupPort.BranchRef::branchCode).orElse(null);
-        if (branchCode == null) {
-            return;
-        }
-        java.util.regex.Matcher m = java.util.regex.Pattern
-                .compile("^" + java.util.regex.Pattern.quote(branchCode) + "-(\\d{6})$").matcher(number);
-        if (!m.matches()) {
+        java.util.regex.Matcher m = MONTHLY_SHIPMENT_NUMBER.matcher(number);
+        if (!m.matches() || !m.group(1).equals(SHIPMENT_NUMBER_PERIOD.format(Instant.now())) || Long.parseLong(m.group(2)) == 0) {
             return;
         }
         shipmentRepository.renameShipmentNumber(TimeOrderedUuid.toBytes(shipment.getId()), cancelledNumber(shipment.getCompanyId(), number));
-        releasedShipmentNumberRepository.release(
-                TimeOrderedUuid.toBytes(shipment.getBookingBranchId()), Long.parseLong(m.group(1)));
+        monthlyShipmentNumberRepository.release(
+                TimeOrderedUuid.toBytes(shipment.getCompanyId()), m.group(1), Long.parseLong(m.group(2)));
     }
 
     /**
@@ -4944,21 +5396,23 @@ public class ShipmentServiceImpl implements ShipmentService {
     }
 
     /**
-     * {@code "<BRANCH_CODE>-<6-digit serial>"} — a per-branch counter, not a random
-     * candidate: {@link BranchShipmentSequenceRepository#advance} takes the row's own
-     * lock, so no existence-check-and-retry is needed, the same as {@link
-     * #nextTrackingNumber}.
+     * {@code "<YYMM><4-digit serial>"}, e.g. {@code 26120001}; the serial starts again every month and grows to five
+     * digits past 9999. One series for all companies, so public tracking, which is not told the company, finds one
+     * shipment. A cancelled booking's number is handed out again before the counter moves, and a number someone
+     * already typed by hand is skipped.
      */
-    private String nextShipmentNumber(UUID bookingBranchId, String branchCode) {
-        byte[] branchIdBytes = TimeOrderedUuid.toBytes(bookingBranchId);
-        // A cancelled shipment's number is handed out again before the counter moves.
-        java.util.Optional<Long> released = releasedShipmentNumberRepository.take(branchIdBytes);
-        if (released.isPresent()) {
-            return "%s-%06d".formatted(branchCode, released.get());
+    private String nextShipmentNumber(UUID companyId) {
+        String period = SHIPMENT_NUMBER_PERIOD.format(Instant.now());
+        byte[] companyIdBytes = TimeOrderedUuid.toBytes(companyId);
+        for (int i = 0; i < 1000; i++) {
+            long serial = monthlyShipmentNumberRepository.takeReleased(companyIdBytes, period)
+                    .orElseGet(() -> monthlyShipmentNumberRepository.next(period));
+            String candidate = "%s%04d".formatted(period, serial);
+            if (!monthlyShipmentNumberRepository.isTaken(candidate)) {
+                return candidate;
+            }
         }
-        branchShipmentSequenceRepository.advance(branchIdBytes);
-        long serial = branchShipmentSequenceRepository.nextValue();
-        return "%s-%06d".formatted(branchCode, serial);
+        throw new BusinessRuleException("Could not find a free shipment number. Type one, or try again.");
     }
 
     /**

@@ -76,7 +76,7 @@ class PlatformSignInServiceTest {
     @Test
     void signsInAnAllowedPersonWithTheirPlatformNameAndRole() {
         when(decoder.decode("raw")).thenReturn(token(Map.of()));
-        AuthService.AuthResult expected = new AuthService.AuthResult(null, null, null, null, Set.of());
+        AuthService.AuthResult expected = new AuthService.AuthResult(null, null, null, null, Set.of(), Set.of());
         when(trusted.signIn(any())).thenReturn(expected);
 
         assertThat(service.signIn(request())).isSameAs(expected);

@@ -8,6 +8,20 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-08 — CI and Release: the image job no longer downloads its Maven plugins
+
+- The shared Maven cache was saved by the job that only ran `mvn test`, so the clean, jar and Spring Boot plugins were downloaded on
+  every run; Maven Central's rate limit (HTTP 429) then failed the image job. The test job now runs `mvn package` (same tests) and is
+  the only one to save the cache; the image job reads it and no longer runs `clean`.
+- A changed `pom.xml` starts from the previous cache instead of an empty one.
+## 2026-12-08 — Business customer codes: OCCPL0001 series
+
+### Changed
+- A business customer created with no code gets the next `OCCPL0001` number after the company's highest one (typed, imported and
+  deleted customers included), instead of a random `CUST…` code. Past 9999 it grows to five digits.
+- Unchanged: a typed code, individual customers (`CUST…`), and the codes of existing customers.
+
+---
 ## 2026-12-08 — TEMPORARY: issue shipment numbers for existing pickup-only portal bookings
 
 - `POST /api/v1/customers/{customerId}/portal-bookings/issue-shipments` (COMPANY_ADMIN; web: customer page → "Portal shipment
@@ -31,6 +45,36 @@ shipment was refused, the booking silently became a pickup request with no numbe
 - Bulk `book` results keep that reason on a booked row without a number (also in the results Excel) instead of "Booked".
 - `BranchPincodeMappingService.findBranchInCompany`: a customer may load their home branch (`BranchService.getById` hides branches
   from users not placed at them).
+## 2026-12-08 — Shipment numbers by month: YYMM0001 (V232)
+
+### Changed
+- A booking with no Shipment No typed is numbered `<YYMM><4-digit serial>` (`26120001`, `27010001`) instead of
+  `<BRANCH_CODE>-<6 digits>`. The serial starts again each month (India time, the day it is entered) and grows to five digits past 9999.
+- One series for all companies: public tracking is not told the company and refuses a number two companies share.
+- A number already typed by hand is skipped. A booking cancelled in the same month gives its number back to the company.
+- Unchanged: existing shipments, typed numbers, a business customer's own bulk series, partner API series, tracking numbers.
+## 2026-12-08 — Edit a shipment on the screen it was booked on
+
+### Added
+- `shipments.booked_via` (V233, filled in for existing shipments): Shipment, Business Customer, MSRTC, Quick, Cash or Credit booking,
+  bulk, customer portal, partner API or old software. `POST /api/v1/shipments` accepts `bookedVia`.
+- `GET /api/v1/shipments/{id}/edit-form`: the screen to open, the saved values the shipment itself does not carry, the locked fields
+  with the reason, and what must be corrected by hand when the amount changes.
+- `PUT /api/v1/shipments/{id}` takes an optional `form` with the rest of the booking screen: shipment number, booking branch, customer,
+  COD amount, U Code, reverse pickup, added charges, final amount with reason, how it was paid, crossing and delivery branch.
+
+### Changed
+- While BOOKED, branch staff can also change the customer, charges and final amount, within the booking limits. After BOOKED only the
+  company admin edits.
+- The branch wallet follows the amount: the old booking charge is returned and the new one made, also when the number, branch or payment
+  mode changes. The counter payment follows too.
+- Shipment number and booking branch: company admin, while BOOKED. A shipment cannot cross through its own booking branch.
+- On an invoice, or with money already collected: only the company admin changes the amount, after a warning. The invoice and the
+  collected money are not changed.
+- Portal and old-software shipments keep their price; the company admin can type another final amount with a reason.
+- The edit history also shows the customer, branch, receiver area, charges, payment, crossing branches, E-Way Bill details and parcels.
+
+---
 
 ## 2026-12-08 — MIS Shipment Report: column filters; Account MIS changes
 
@@ -42,6 +86,12 @@ shipment was refused, the booking silently became a pickup request with no numbe
 ### Changed
 - Shipment Report: Order ID is headed Shipment No; the raw Dimension column is gone (LxWxH stays).
 - Account MIS: no Network column; To Be Billed (TBB) reads Credit under Bill Type.
+## 2026-12-08 — Sign-in reply lists every role
+
+### Fixed
+- `roles` in the replies of login, refresh, platform sign-in, impersonation and `GET /auth/me` now match the access
+  token: roles granted through Role Management are included. `DELIVERY_PERSON` was missing, so the mobile app opened the
+  staff home for delivery people. `permissions` in the sign-in replies is resolved from the same roles.
 
 ---
 

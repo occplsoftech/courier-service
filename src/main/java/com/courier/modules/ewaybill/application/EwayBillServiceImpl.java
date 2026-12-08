@@ -289,6 +289,19 @@ public class EwayBillServiceImpl implements EwayBillService {
     @Override
     @Transactional(readOnly = true)
     @PreAuthorize(READERS)
+    public Optional<EwayBillDetails> detailsForShipment(UUID shipmentId) {
+        return repository.findAllByShipmentIdWithinCompany(shipmentId, requireCompany()).stream()
+                .filter(b -> b.getStatus() != EwayBillStatus.CANCELLED).findFirst()
+                .map(b -> new EwayBillDetails(b.getStatus().name(), !isBlank(b.getEwayBillNumber()),
+                        new EwayBillDataCommand(b.getEwayBillNumber(), b.getInvoiceNumber(), b.getInvoiceDate(), b.getInvoiceValue(),
+                                b.getDocumentType() == null ? null : b.getDocumentType().name(), b.getDocumentNumber(),
+                                b.getDocumentDate(), b.getTransporterId(), b.getVehicleNumber(), b.getDistance(), b.getValidFrom(),
+                                b.getValidUntil(), null, b.getRemarks(), b.getConsignorGstin(), b.getConsigneeGstin())));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    @PreAuthorize(READERS)
     public Map<UUID, EwayBillSnapshot> findLatestForShipments(Collection<UUID> shipmentIds) {
         if (shipmentIds.isEmpty()) return Map.of();
         UUID companyId = requireCompany();

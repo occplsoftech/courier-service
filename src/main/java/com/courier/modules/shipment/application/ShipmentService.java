@@ -77,7 +77,7 @@ public interface ShipmentService {
 
     /**
      * The next number of a business customer's own series, {@code <CUSTOMER_CODE><4-digit serial>} (e.g. VIWA0001, V224), skipping one already
-     * used. Null when the customer has no code or it is too long for a shipment number (the branch's number is used then).
+     * used. Null when the customer has no code or it is too long for a shipment number (the monthly number is used then).
      * No {@code @PreAuthorize}: the portal's bulk booking is the caller.
      */
     String nextCustomerShipmentNumber(UUID companyId, UUID customerId, String customerCode);
@@ -145,12 +145,14 @@ public interface ShipmentService {
     Shipment create(CreateShipmentCommand command, com.courier.modules.shipment.application.command.CounterPayment counterPayment);
 
     /**
-     * Full replacement of the editable fields, re-pricing the shipment. Only while the
-     * shipment is still {@code BOOKED} — once it has moved past that, the record is no
-     * longer a draft. Does not touch the wallet: see the module doc's honesty note on
-     * re-pricing an already-debited PREPAID booking.
+     * Full replacement of the editable fields, re-pricing the shipment (one booked in the customer portal or imported from
+     * the old software keeps its price). Anyone with edit rights while it is {@code BOOKED}, the company admin at any status
+     * but cancelled. The branch wallet and the counter payment follow the new amount.
      */
     Shipment update(UUID id, UpdateShipmentCommand command);
+
+    /** What a booking screen needs to open the shipment for editing: which screen, its charges, what is locked and why. */
+    com.courier.modules.shipment.api.dto.ShipmentEditFormResponse editForm(UUID id);
 
     /** One shipment's outcome of {@link #changeBookingDate}: changed, unchanged (already that date) or refused, and why. */
     record BookingDateChange(UUID shipmentId, String shipmentNumber, String outcome, String message) {

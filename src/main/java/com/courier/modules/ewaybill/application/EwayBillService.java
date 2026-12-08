@@ -163,6 +163,13 @@ public interface EwayBillService {
             String productDescription) {
     }
 
+    /** The shipment's current (not cancelled) bill with everything typed on it, for an edit. */
+    Optional<EwayBillDetails> detailsForShipment(UUID shipmentId);
+
+    /** {@code issued}: its number exists, so the typed data can no longer be changed with the shipment. */
+    record EwayBillDetails(String status, boolean issued, EwayBillDataCommand data) {
+    }
+
     /** Read-only projection Shipment Booking's own response embeds — deliberately not the
      *  {@link EwayBill} entity itself, so {@code shipment.api} never depends on this
      *  module's domain package (only its application interface). */
