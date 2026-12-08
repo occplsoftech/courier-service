@@ -125,6 +125,20 @@ class StaffMisReportServiceTest {
     }
 
     @Test
+    @SuppressWarnings("unchecked")
+    void financeSeesTheWholeCompany() {
+        signIn(com.courier.modules.company.domain.DefaultRoleCatalog.FINANCE_USER);
+        when(jdbc.queryForObject(anyString(), any(SqlParameterSource.class), any(RowMapper.class))).thenReturn(summary(0));
+
+        service.page(Report.MIS, new Filter(day, day, null, null, false), 0, 50);
+
+        ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
+        verify(jdbc).queryForObject(sql.capture(), any(SqlParameterSource.class), any(RowMapper.class));
+        assertThat(sql.getValue()).doesNotContain(":own");
+        verify(jdbc, never()).query(contains("FROM users WHERE id"), any(SqlParameterSource.class), any(RowMapper.class));
+    }
+
+    @Test
     void exportRefusesTooManyRows() {
         signIn(Roles.COMPANY_ADMIN);
         when(jdbc.queryForObject(anyString(), any(SqlParameterSource.class), eq(Long.class)))

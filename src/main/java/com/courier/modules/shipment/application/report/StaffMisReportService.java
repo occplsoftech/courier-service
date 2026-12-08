@@ -1,5 +1,6 @@
 package com.courier.modules.shipment.application.report;
 
+import com.courier.modules.company.domain.DefaultRoleCatalog;
 import com.courier.shared.company.CompanyContext;
 import com.courier.shared.exception.BusinessRuleException;
 import com.courier.shared.security.AuthenticatedUser;
@@ -38,7 +39,7 @@ import java.util.UUID;
  * date range, columns exactly as the sample sheet. Read-only SQL across the shipment, charge, item, e-way bill, invoice,
  * user, branch and master tables.
  *
- * <p>Who sees what: the company admin, every shipment of the company; a branch user (placed in a branch), the shipments
+ * <p>Who sees what: the company admin and finance, every shipment of the company; a branch user (placed in a branch), the shipments
  * their branch booked, delivers, holds or is next in line for, as on the shipment list. Delivery people and customers
  * have no access.
  */
@@ -346,10 +347,11 @@ public class StaffMisReportService {
         return new Query(where.toString(), params);
     }
 
-    /** The branch a branch-bound caller is limited to, as on the shipment list; null for the company admin or a user with no branch. */
+    /** The branch a branch-bound caller is limited to, as on the shipment list; null for the company admin, a finance user
+     *  (company-wide, as on User Performance) or a user with no branch. */
     private UUID ownBranch(UUID companyId) {
         AuthenticatedUser caller = SecurityUtils.requireCurrentUser();
-        if (caller.isPlatformTier() || caller.hasRole(Roles.COMPANY_ADMIN)) {
+        if (caller.isPlatformTier() || caller.hasRole(Roles.COMPANY_ADMIN) || caller.hasRole(DefaultRoleCatalog.FINANCE_USER)) {
             return null;
         }
         List<UUID> ids = jdbc.query("SELECT branch_id FROM users WHERE id = :id AND company_id = :companyId AND branch_id IS NOT NULL",
