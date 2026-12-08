@@ -66,6 +66,30 @@ public interface CustomerRepository extends JpaRepository<Customer, UUID>,
                 excludeId == null ? null : TimeOrderedUuid.toBytes(excludeId)) > 0;
     }
 
+    /**
+     * The highest number in the company's {@code OCCPL0001} series, deleted customers and codes typed or imported
+     * included; 0 when there is none. Call inside the transaction that saves the customer: the company row stays
+     * locked until it ends, so two customers created together never get the same number.
+     */
+    default long lockAndFindLastSeriesNumber(UUID companyId) {
+        byte[] id = TimeOrderedUuid.toBytes(companyId);
+        lockCompanyForCode(id);
+        return lastSeriesNumber(id);
+    }
+
+    @Query(value = "SELECT 1 FROM companies WHERE company_id = :companyId FOR UPDATE", nativeQuery = true)
+    java.util.List<Integer> lockCompanyForCode(@Param("companyId") byte[] companyId);
+
+    /** FOR SHARE reads the latest committed rows, not the snapshot taken before the lock was granted. At most six
+     *  digits, so a phone number typed after the prefix does not become the last number. */
+    @Query(value = """
+            SELECT COALESCE(MAX(CAST(SUBSTRING(customer_code, 6) AS UNSIGNED)), 0) FROM customers
+            WHERE company_id = :companyId AND customer_code LIKE 'OCCPL%'
+              AND customer_code REGEXP '^OCCPL[0-9]{1,6}$'
+            FOR SHARE
+            """, nativeQuery = true)
+    long lastSeriesNumber(@Param("companyId") byte[] companyId);
+
     @Query(value = """
             SELECT COUNT(*) FROM customers
             WHERE company_id = :companyId AND customer_code = :customerCode
