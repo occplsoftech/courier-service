@@ -91,13 +91,15 @@ class StaffMisReportServiceTest {
     @SuppressWarnings("unchecked")
     void companyAdminSeesTheWholeCompanyWithoutCancelled() {
         signIn(Roles.COMPANY_ADMIN);
-        when(jdbc.queryForObject(anyString(), any(SqlParameterSource.class), eq(Long.class))).thenReturn(0L);
+        when(jdbc.queryForObject(anyString(), any(SqlParameterSource.class), any(RowMapper.class))).thenReturn(summary(3));
         when(jdbc.query(anyString(), any(SqlParameterSource.class), any(RowMapper.class))).thenReturn(List.of());
 
         var t = service.page(Report.ACCOUNT, new Filter(day, day, null, null, false), 0, 50);
 
         ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
-        verify(jdbc).queryForObject(sql.capture(), any(SqlParameterSource.class), eq(Long.class));
+        verify(jdbc).queryForObject(sql.capture(), any(SqlParameterSource.class), any(RowMapper.class));
+        assertThat(t.totalElements()).isEqualTo(3);
+        assertThat(t.summary().amount()).isEqualByComparingTo("500");
         assertThat(sql.getValue()).contains("s.status <> 'CANCELLED'").doesNotContain(":own");
         assertThat(t.columns()).hasSize(47);
         verify(jdbc, never()).query(contains("FROM users WHERE id"), any(SqlParameterSource.class), any(RowMapper.class));
@@ -110,13 +112,13 @@ class StaffMisReportServiceTest {
         UUID branch = UUID.randomUUID();
         when(jdbc.query(contains("FROM users WHERE id"), any(SqlParameterSource.class), any(RowMapper.class)))
                 .thenReturn(List.of(branch));
-        when(jdbc.queryForObject(anyString(), any(SqlParameterSource.class), eq(Long.class))).thenReturn(0L);
+        when(jdbc.queryForObject(anyString(), any(SqlParameterSource.class), any(RowMapper.class))).thenReturn(summary(0));
 
         service.page(Report.MIS, new Filter(day, day, null, null, true), 0, 50);
 
         ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
         ArgumentCaptor<SqlParameterSource> params = ArgumentCaptor.forClass(SqlParameterSource.class);
-        verify(jdbc).queryForObject(sql.capture(), params.capture(), eq(Long.class));
+        verify(jdbc).queryForObject(sql.capture(), params.capture(), any(RowMapper.class));
         assertThat(sql.getValue()).contains("s.booking_branch_id = :own").doesNotContain("CANCELLED");
         assertThat((byte[]) ((MapSqlParameterSource) params.getValue()).getValue("own"))
                 .isEqualTo(StaffMisReportService.bytes(branch));
@@ -147,9 +149,14 @@ class StaffMisReportServiceTest {
         }
     }
 
+    private static StaffMisReportService.Summary summary(long n) {
+        return new StaffMisReportService.Summary(n, java.math.BigDecimal.ONE, new java.math.BigDecimal("500"), java.math.BigDecimal.TEN);
+    }
+
     @Test
     void statusReadsAsWords() {
-        assertThat(StaffMisReportService.label("OUT_FOR_DELIVERY")).isEqualTo("Out For Delivery");
+        assertThat(StaffMisReportService.label("IN_SCAN")).isEqualTo("In Scan");
+        assertThat(StaffMisReportService.label("OUT_FOR_DELIVERY")).isEqualTo("DRS");
         assertThat(StaffMisReportService.label(null)).isNull();
     }
 }

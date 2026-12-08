@@ -68,7 +68,11 @@ public class StaffMisReportService {
     public record Filter(LocalDate from, LocalDate to, UUID branchId, UUID businessCustomerId, boolean includeCancelled) {
     }
 
-    public record Table(String report, List<Column> columns, List<Map<String, Object>> rows, int page, int size,
+    /** Totals over the whole filtered range, not just the page: shipments, chargeable weight (kg), grand total and GST. */
+    public record Summary(long shipments, BigDecimal weight, BigDecimal amount, BigDecimal gst) {
+    }
+
+    public record Table(String report, List<Column> columns, List<Map<String, Object>> rows, Summary summary, int page, int size,
                         long totalElements, int totalPages) {
     }
 
@@ -257,13 +261,14 @@ public class StaffMisReportService {
         int s = Math.min(MAX_PAGE, Math.max(1, size));
         int p = Math.max(0, page);
         Query q = query(filter);
-        long total = count(q);
+        Summary summary = summary(q);
+        long total = summary.shipments();
         q.params.addValue("limit", s).addValue("offset", (long) p * s);
         List<Column> cols = columns(report);
         long first = (long) p * s;
         List<Map<String, Object>> rows = jdbc.query(sql(report, q.where, " LIMIT :limit OFFSET :offset"), q.params,
                 (rs, i) -> row(rs, cols, first + i + 1));
-        return new Table(report.name(), cols, rows, p, s, total, (int) Math.ceil(total / (double) s));
+        return new Table(report.name(), cols, rows, summary, p, s, total, (int) Math.ceil(total / (double) s));
     }
 
     /** The whole range as an .xlsx with the sample sheet's headers, at most {@value #MAX_EXPORT} rows. */
@@ -279,6 +284,20 @@ public class StaffMisReportService {
         List<Column> cols = columns(report);
         List<Map<String, Object>> rows = jdbc.query(sql(report, q.where, ""), q.params, (rs, i) -> row(rs, cols, i + 1));
         return workbook(sheetName(report), cols, rows);
+    }
+
+    private Summary summary(Query q) {
+        Summary sum = jdbc.queryForObject("""
+                SELECT COUNT(*) AS n, SUM(COALESCE(s.chargeable_weight, s.actual_weight)) AS w, SUM(c.net_amount) AS a,
+                       SUM(c.gst_amount) AS g
+                FROM shipments s LEFT JOIN shipment_charges c ON c.shipment_id = s.id AND c.deleted = FALSE""" + q.where, q.params,
+                (rs, i) -> new Summary(rs.getLong("n"), zero(rs.getBigDecimal("w")).stripTrailingZeros(),
+                        money(zero(rs.getBigDecimal("a"))), money(zero(rs.getBigDecimal("g")))));
+        return sum == null ? new Summary(0, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO) : sum;
+    }
+
+    private static BigDecimal zero(BigDecimal v) {
+        return v == null ? BigDecimal.ZERO : v;
     }
 
     private long count(Query q) {
@@ -362,7 +381,7 @@ public class StaffMisReportService {
                     long v = rs.getLong(col.key());
                     yield rs.wasNull() ? null : v;
                 }
-                default -> "status".equals(col.key()) ? label(rs.getString(col.key())) : rs.getString(col.key());
+                default -> rs.getString(col.key());
             });
         }
         return r;
@@ -371,6 +390,12 @@ public class StaffMisReportService {
     /** OUT_FOR_DELIVERY → Out For Delivery. */
     static String label(String code) {
         if (code == null || code.isBlank()) return code;
+        switch (code) {
+            case "MANIFEST_CREATED": return "Loading Sheet Created";
+            case "OUT_FOR_DELIVERY": return "DRS";
+            case "FORWARDED": return "Forwarded to courier";
+            default: break;
+        }
         StringBuilder b = new StringBuilder();
         for (String w : code.toLowerCase(java.util.Locale.ROOT).split("_")) {
             if (w.isEmpty()) continue;
@@ -421,7 +446,7 @@ public class StaffMisReportService {
                         }
                         case "date" -> cell.setCellValue(formatDay(v.toString()));
                         case "datetime" -> cell.setCellValue(v.toString());
-                        default -> cell.setCellValue(v.toString());
+                        default -> cell.setCellValue("status".equals(col.key()) ? label(v.toString()) : v.toString());
                     }
                 }
             }
