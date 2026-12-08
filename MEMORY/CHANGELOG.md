@@ -8,6 +8,16 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-08 — Cash handover for a shipment whose payment is pending (V236)
+
+- `SubmitCashHandoverRequest.shipmentNumber` (optional, HANDOVER only): a Paid booking of the branch whose counter
+  payment is PENDING. Refused when it is already paid, cancelled, of another branch, or another handover for it is
+  waiting; the amount must cover what is due (`GET /branch-wallet/cash-handovers/shipment-due?shipmentNumber=` returns
+  it). Approving the handover turns `shipment_payments` PENDING → PAID (`settled_by_handover_id`); voiding it puts the
+  payment back to PENDING. Outstanding: the giver's collect + hand over nets to zero; a colleague receiver gains it.
+- A QR/UPI booking paid into a company admin (V235) now stays **Payment pending** until that admin approves its entry,
+  then turns PAID the same way (`cash_handovers.shipment_number` is set on the entry).
+
 ## 2026-12-08 — Cash booking paid by QR/UPI into a company admin's account (V235)
 
 - `CreateShipmentRequest.paymentReceivedBy` with `paymentMethod: UPI_QR`: the company admin whose QR/UPI the customer

@@ -82,6 +82,7 @@ public class ShipmentPaymentService {
     /**
      * As above; {@code receivedBy} (UPI_QR only, V235): the company admin whose QR/UPI the customer paid into. A
      * handover entry from the booking user to that admin is raised in the same transaction; the wallet is left alone.
+     * The payment stays PENDING until that admin approves the entry (V236).
      */
     @Transactional(propagation = Propagation.MANDATORY)
     public ShipmentPayment recordAtBooking(Shipment shipment, ShipmentPayment.Method method, String reference,
@@ -108,6 +109,11 @@ public class ShipmentPaymentService {
         p.setAmount(amount.setScale(2, RoundingMode.HALF_UP));
         if (method == ShipmentPayment.Method.RAZORPAY) {
             p.setStatus(ShipmentPayment.Status.PENDING);
+        } else if (receivedBy != null) {
+            // QR/UPI into a company admin's account (V235): pending until that admin approves the handover (V236).
+            p.setStatus(ShipmentPayment.Status.PENDING);
+            String ref = reference == null ? null : reference.trim();
+            p.setReference(ref == null || ref.isEmpty() ? null : ref.length() > 100 ? ref.substring(0, 100) : ref);
         } else {
             p.setStatus(ShipmentPayment.Status.PAID);
             p.setPaidAmount(p.getAmount());
@@ -183,6 +189,9 @@ public class ShipmentPaymentService {
             p.setStatus(ShipmentPayment.Status.PENDING);
             p.setPaidAmount(null);
             p.setReference(null);
+        } else if (method == ShipmentPayment.Method.UPI_QR && p.getReceivedByUserId() != null && !p.isPaid()) {
+            // QR/UPI into a company admin (V235): still pending until that admin approves its handover entry (V236).
+            p.setReference(cutReference(reference));
         } else {
             if (p.getPaidAt() == null) {
                 p.setPaidAt(Instant.now());

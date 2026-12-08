@@ -18,6 +18,7 @@ public record CashHandoverResponse(
         @Schema(description = "HANDOVER or EXPENSE") String kind,
         @Schema(description = "EXPENSE only") String category, String categoryLabel,
         @Schema(description = "V234: the user the cash was handed to (they decide); null = the branch desk") UUID toUserId,
-        String toUserName
+        String toUserName,
+        @Schema(description = "V236: the shipment whose pending payment this cash settles") String shipmentNumber
 ) {
 }

@@ -280,6 +280,18 @@ class ShipmentPaymentServiceTest {
     }
 
     @Test
+    void editKeepsAnAdminUpiPaymentPendingUntilTheAdminApproves() {
+        ShipmentPayment p = pending(null, null);
+        p.setMethod(ShipmentPayment.Method.UPI_QR);
+        p.setReceivedByUserId(UUID.randomUUID());
+        service.applyEdit(Shipment.builder().shipmentNumber("N").bookingBranchId(BRANCH).build(), p,
+                ShipmentPayment.Method.UPI_QR, " UTR5 ", new BigDecimal("95"));
+        assertThat(p.getStatus()).isEqualTo(ShipmentPayment.Status.PENDING);
+        assertThat(p.getAmount()).isEqualByComparingTo("95");
+        assertThat(p.getReference()).isEqualTo("UTR5");
+    }
+
+    @Test
     void editLeavesMoneyRazorpayReceivedAsItIs() {
         ShipmentPayment p = pending(null, null);
         p.setStatus(ShipmentPayment.Status.PAID);
@@ -308,7 +320,8 @@ class ShipmentPaymentServiceTest {
             ShipmentPayment p = service.recordAtBooking(shipment, ShipmentPayment.Method.UPI_QR, "UTR1", new BigDecimal("90"), admin);
 
             assertThat(p.getReceivedByUserId()).isEqualTo(admin);
-            assertThat(p.getStatus()).isEqualTo(ShipmentPayment.Status.PAID);
+            assertThat(p.getStatus()).as("pending until the admin approves the entry (V236)").isEqualTo(ShipmentPayment.Status.PENDING);
+            assertThat(p.getReference()).isEqualTo("UTR1");
             org.mockito.ArgumentCaptor<com.courier.modules.finance.application.CashHandoverService.UpiBookingCommand> cmd =
                     org.mockito.ArgumentCaptor.forClass(com.courier.modules.finance.application.CashHandoverService.UpiBookingCommand.class);
             verify(cashHandovers).recordUpiBooking(cmd.capture());

@@ -77,7 +77,7 @@ public class CashHandoverController {
         CashHandover saved = service.submit(new CashHandoverService.SubmitCommand(body.branchId(), body.amount(),
                 body.mode(), body.reference(), body.remarks(), body.handoverDate(), body.proofImageUrl(),
                 body.kind() == null ? com.courier.modules.finance.domain.CashHandoverKind.HANDOVER : body.kind(), body.category(),
-                body.toUserId()));
+                body.toUserId(), body.shipmentNumber()));
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(ApiResponse.success(toResponse(saved, new HashMap<>()), "Sent for approval"));
     }
@@ -138,7 +138,7 @@ public class CashHandoverController {
                 h.getVoidedBy(), name.apply(h.getVoidedBy()), h.getVoidedAt(), h.getVoidReason(),
                 h.getKind().name(), h.getExpenseCategory() == null ? null : h.getExpenseCategory().name(),
                 h.getExpenseCategory() == null ? null : h.getExpenseCategory().label(),
-                h.getToUserId(), name.apply(h.getToUserId()));
+                h.getToUserId(), name.apply(h.getToUserId()), h.getShipmentNumber());
     }
 
     /** Someone the caller can hand cash to. */
@@ -151,6 +151,20 @@ public class CashHandoverController {
     public ApiResponse<List<RecipientResponse>> upiReceivers() {
         return ApiResponse.success(service.upiReceivers().stream()
                 .map(u -> new RecipientResponse(u.userId(), u.displayName())).toList());
+    }
+
+    /** What is due on a shipment a handover can name (V236). */
+    public record ShipmentDueResponse(String shipmentNumber, java.math.BigDecimal amount) {
+    }
+
+    @GetMapping("/shipment-due")
+    @Operation(summary = "A shipment whose payment is pending, to settle with a handover",
+            description = "V236: the amount due on the branch's shipment. Refused when it is already paid, cancelled, of "
+                    + "another branch, or another handover for it is waiting.")
+    public ApiResponse<ShipmentDueResponse> shipmentDue(@RequestParam(required = false) UUID branchId,
+                                                        @RequestParam String shipmentNumber) {
+        var due = service.shipmentDue(branchId, shipmentNumber);
+        return ApiResponse.success(new ShipmentDueResponse(due.shipmentNumber(), due.amount()));
     }
 
     @GetMapping("/recipients")
