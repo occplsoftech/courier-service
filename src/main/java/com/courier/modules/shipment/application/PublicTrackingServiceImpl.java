@@ -167,15 +167,25 @@ public class PublicTrackingServiceImpl implements PublicTrackingService {
     public PublicTrackDetailResponse verifyAndGetDetail(String number, String phoneLast4) {
         Shipment shipment = findShipment(number);
         verifyPhone(shipment, phoneLast4);
+        return detail(shipment, true);
+    }
 
+    @Override
+    @Transactional(readOnly = true)
+    public PublicTrackDetailResponse getOpenDetail(String number) {
+        return detail(findShipment(number), false);
+    }
+
+    private PublicTrackDetailResponse detail(Shipment shipment, boolean withTickets) {
         UUID companyId = shipment.getCompanyId();
         String currentLocation = resolveCurrentLocation(shipment, companyId);
         PublicTrackPodResponse pod = verifiedPod(shipment);
-        List<PublicTrackTicketResponse> tickets = ticketRepository
-                .findAllByRelatedShipmentIdWithinCompany(shipment.getId(), companyId)
-                .stream()
-                .map(t -> toTicketResponse(t, companyId))
-                .toList();
+        List<PublicTrackTicketResponse> tickets = withTickets
+                ? ticketRepository.findAllByRelatedShipmentIdWithinCompany(shipment.getId(), companyId)
+                        .stream()
+                        .map(t -> toTicketResponse(t, companyId))
+                        .toList()
+                : List.of();
 
         return new PublicTrackDetailResponse(
                 shipment.getSenderName(), shipment.getSenderAddress(), shipment.getSenderContact(),
