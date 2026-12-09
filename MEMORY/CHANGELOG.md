@@ -26,6 +26,13 @@ See `modules/attendance.md`.
 
 ---
 
+## 2026-12-08 — Customer shipment-number series: code + running number, no padding
+
+- A business customer's own series (bulk-booked OCCPL Network shipments, V224) is now the customer code followed by a plain
+  running number: OCCPL0013 → `OCCPL00131`, `OCCPL00132`, `OCCPL00133` … `OCCPL001310` (owner). It was code + 4 digits
+  (`OCCPL00130001`); numbers already issued keep theirs and the counter carries on. A number already used is still skipped; a
+  number that would pass 30 characters is refused. Bulk sheet instructions updated.
+
 ## 2026-12-08 — Excel-style filters, Booking Date and State on MIS, Account MIS and Shipment Report
 
 ### Added

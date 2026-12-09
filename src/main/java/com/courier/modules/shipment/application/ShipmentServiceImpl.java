@@ -696,7 +696,7 @@ public class ShipmentServiceImpl implements ShipmentService {
             return null;
         }
         String code = customerCode.trim().toUpperCase(java.util.Locale.ROOT);
-        if (code.length() + "0000".length() > SHIPMENT_NUMBER_MAX) {
+        if (code.length() + 1 > SHIPMENT_NUMBER_MAX) {
             log.warn("Customer code {} is too long for its own shipment-number series; the monthly number is used", code);
             return null;
         }
@@ -704,7 +704,11 @@ public class ShipmentServiceImpl implements ShipmentService {
         // A number typed earlier by hand can collide with the series: skip it, as many times as needed (bounded).
         for (int i = 0; i < 1000; i++) {
             customerShipmentSequences.advance(id);
-            String candidate = code + CUSTOMER_SERIAL.formatted(customerShipmentSequences.nextValue());
+            String candidate = code + customerShipmentSequences.nextValue();
+            if (candidate.length() > SHIPMENT_NUMBER_MAX) {
+                throw new BusinessRuleException("The shipment-number series of customer " + code + " has grown past "
+                        + SHIPMENT_NUMBER_MAX + " characters.");
+            }
             if (!shipmentRepository.existsByCompanyIdAndShipmentNumber(companyId, candidate)) {
                 return candidate;
             }
@@ -712,8 +716,9 @@ public class ShipmentServiceImpl implements ShipmentService {
         throw new BusinessRuleException("No free shipment number is left in the series of customer " + code + ".");
     }
 
-    /** {@code 0001}: the serial part of a customer's own shipment number, straight after the code (VIWA0001). */
-    private static final String CUSTOMER_SERIAL = "%04d";
+    // A customer's own shipment number is the customer code followed by a plain counter, no padding (owner, 2026-12-08):
+    // OCCPL0013 -> OCCPL00131, OCCPL00132, OCCPL00133 ... OCCPL001310. Numbers issued before as code + 4 digits (OCCPL00130001)
+    // keep their number; the counter carries on.
     /** The shipments.shipment_number column. */
     private static final int SHIPMENT_NUMBER_MAX = 30;
 
