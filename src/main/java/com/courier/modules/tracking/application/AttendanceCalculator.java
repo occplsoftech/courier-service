@@ -19,8 +19,11 @@ public final class AttendanceCalculator {
 
     public enum Status { PRESENT, ABSENT, WEEKLY_OFF, /** Nothing to say: today before In, a future day, or before counting started. */ NONE }
 
-    /** @param countFrom nobody is absent before this day */
-    public record Rules(LocalTime shiftStart, Set<DayOfWeek> weeklyOff, LocalDate countFrom) { }
+    /**
+     * @param shiftEnd  not after {@code shiftStart} = the next day (night shift)
+     * @param countFrom nobody is absent before this day
+     */
+    public record Rules(LocalTime shiftStart, LocalTime shiftEnd, Set<DayOfWeek> weeklyOff, LocalDate countFrom) { }
 
     /** @param auto closed after 16 h because Out was never marked, so {@code out} is not a real time */
     public record Mark(UUID id, Instant in, Instant out, boolean auto, String inPlace, String outPlace,
@@ -31,10 +34,15 @@ public final class AttendanceCalculator {
         }
     }
 
-    /** Null figures are unknown or do not apply. {@code marks} are oldest first. */
+    /**
+     * Null figures are unknown or do not apply. {@code marks} are oldest first.
+     *
+     * @param earlySeconds    the last Out was this long before the shift end
+     * @param overtimeSeconds the last Out was this long after the shift end; on a weekly off, every hour worked
+     */
     public record Day(LocalDate date, Status status, List<Mark> marks, Instant firstIn, Instant lastOut,
-                      Long workedSeconds, Long lateSeconds, Integer waitingSeconds, Integer distanceM,
-                      boolean notMarkedOut) { }
+                      Long workedSeconds, Long lateSeconds, Long earlySeconds, Long overtimeSeconds,
+                      Integer waitingSeconds, Integer distanceM, boolean notMarkedOut) { }
 
     private AttendanceCalculator() {
     }
@@ -51,7 +59,7 @@ public final class AttendanceCalculator {
             Status status = date.isBefore(rules.countFrom()) ? Status.NONE
                     : off ? Status.WEEKLY_OFF
                     : date.isBefore(today) ? Status.ABSENT : Status.NONE;
-            return new Day(date, status, List.of(), null, null, null, null, null, null, false);
+            return new Day(date, status, List.of(), null, null, null, null, null, null, null, null, false);
         }
         List<Mark> sorted = marks.stream().sorted(Comparator.comparing(Mark::in)).toList();
         Instant firstIn = sorted.get(0).in();
@@ -65,8 +73,19 @@ public final class AttendanceCalculator {
         }
         // Whole minutes, as shown: 9:00:40 is on time for 9:00.
         long late = Duration.between(date.atTime(rules.shiftStart()).atZone(INDIA).toInstant(), firstIn).toMinutes() * 60;
-        return new Day(date, Status.PRESENT, sorted, firstIn, sorted.get(sorted.size() - 1).realOut(),
-                known ? worked : null, !off && late > 0 ? late : null,
+        Instant lastOut = sorted.get(sorted.size() - 1).realOut();
+        Long early = null;
+        Long overtime = null;
+        if (off) {
+            overtime = known && worked >= 60 ? worked / 60 * 60 : null;
+        } else if (lastOut != null) {
+            LocalDate endDay = rules.shiftEnd().isAfter(rules.shiftStart()) ? date : date.plusDays(1);
+            long after = Duration.between(endDay.atTime(rules.shiftEnd()).atZone(INDIA).toInstant(), lastOut).toMinutes() * 60;
+            early = after < 0 ? -after : null;
+            overtime = after > 0 ? after : null;
+        }
+        return new Day(date, Status.PRESENT, sorted, firstIn, lastOut,
+                known ? worked : null, !off && late > 0 ? late : null, early, overtime,
                 sum(sorted.stream().map(Mark::waitingSeconds).toList()),
                 sum(sorted.stream().map(Mark::distanceM).toList()),
                 sorted.stream().anyMatch(Mark::auto));

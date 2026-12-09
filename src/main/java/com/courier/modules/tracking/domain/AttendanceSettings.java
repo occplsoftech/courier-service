@@ -31,6 +31,10 @@ public class AttendanceSettings extends CompanyOwnedEntity {
     @Column(name = "shift_start", nullable = false)
     private LocalTime shiftStart = LocalTime.of(9, 0);
 
+    /** Not after {@code shiftStart} = the next day. */
+    @Column(name = "shift_end", nullable = false)
+    private LocalTime shiftEnd = LocalTime.of(18, 0);
+
     /** {@link DayOfWeek} names, comma separated. */
     @Column(name = "weekly_off", nullable = false, length = 80)
     private String weeklyOff = DayOfWeek.SUNDAY.name();
@@ -40,8 +44,17 @@ public class AttendanceSettings extends CompanyOwnedEntity {
     private LocalDate countFrom;
 
     public Set<DayOfWeek> weeklyOffDays() {
+        return days(weeklyOff);
+    }
+
+    public void setWeeklyOffDays(Collection<DayOfWeek> days) {
+        weeklyOff = days(days);
+    }
+
+    /** {@link DayOfWeek} names, comma separated, as stored here and on a person; "" = none. */
+    public static Set<DayOfWeek> days(String stored) {
         Set<DayOfWeek> days = EnumSet.noneOf(DayOfWeek.class);
-        for (String d : weeklyOff.split(",")) {
+        for (String d : stored.split(",")) {
             if (!d.isBlank()) {
                 days.add(DayOfWeek.valueOf(d.trim()));
             }
@@ -49,7 +62,7 @@ public class AttendanceSettings extends CompanyOwnedEntity {
         return days;
     }
 
-    public void setWeeklyOffDays(Collection<DayOfWeek> days) {
-        weeklyOff = days.stream().distinct().sorted().map(DayOfWeek::name).collect(Collectors.joining(","));
+    public static String days(Collection<DayOfWeek> days) {
+        return days.stream().distinct().sorted().map(DayOfWeek::name).collect(Collectors.joining(","));
     }
 }

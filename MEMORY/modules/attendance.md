@@ -4,8 +4,12 @@ In, Out and working days of company staff. Lives in `com.courier.modules.trackin
 its Out, for office staff as well as for delivery people.
 
 ## Rules
-- A day is the Indian date of the In. Shift start 09:00 with no grace, weekly off Sunday: both per company
-  (`attendance_settings`); `users.shift_start` overrides the start for one person.
+- A day is the Indian date of the In. Shift 09:00 to 18:00 with no grace, weekly off Sunday: all per company
+  (`attendance_settings`); `users.shift_start`, `users.shift_end` and `users.weekly_off` override each for one person
+  (null = the company's; `weekly_off` '' = no weekly off). An end not after the start is the next day (night shift);
+  start = end is refused.
+- Early going: the day's last real Out before the shift end. Overtime: the last real Out after the shift end, or on a
+  weekly off every hour worked. Neither without a real Out (still In, or closed automatically). Whole minutes, as late.
 - Nobody is absent before `count_from` (existing companies: the day after V240 ran).
 - An In without an Out is closed after 16 hours (`autoCloseExpired`, end reason AUTO) and shown as "Not marked out".
 - An Out may arrive late. It names its session and the time it was pressed, so it can never end a newer session, and it
