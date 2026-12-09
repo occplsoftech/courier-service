@@ -3,6 +3,7 @@ package com.courier.modules.tracking.application;
 import com.courier.modules.tracking.api.dto.AttendanceReportResponse;
 import com.courier.modules.tracking.api.dto.AttendanceSettingsDto;
 import com.courier.modules.tracking.api.dto.MyAttendanceResponse;
+import com.courier.modules.tracking.api.dto.ShiftDto;
 import com.courier.modules.tracking.domain.AttendanceSettings;
 import com.courier.modules.tracking.domain.AttendanceSettingsRepository;
 import com.courier.modules.tracking.domain.AttendanceStaffPort;
@@ -84,7 +85,12 @@ class AttendanceServiceTest {
 
     private static Person person(UUID id, String name, boolean active, LocalTime shift) {
         return new Person(id, name, "E-" + name, PUNE, "Pune", null, "Ops", null, active, active ? "ACTIVE" : "DISABLED",
-                null, LocalDate.of(2026, 11, 1), shift);
+                null, LocalDate.of(2026, 11, 1), shift, null, null);
+    }
+
+    private static Person person(UUID id, String name, LocalTime start, LocalTime end, Set<DayOfWeek> weeklyOff) {
+        return new Person(id, name, "E-" + name, PUNE, "Pune", null, "Ops", null, true, "ACTIVE",
+                null, LocalDate.of(2026, 11, 1), start, end, weeklyOff);
     }
 
     private void in(UUID user, String in, String out, String reason) {
@@ -110,8 +116,10 @@ class AttendanceServiceTest {
         assertThat(r.month()).isEqualTo(YearMonth.of(2026, 12));
         assertThat(r.days()).hasSize(31);
         // 1 to 7 Dec without the 4th and Sunday the 6th
-        assertThat(r.totals()).isEqualTo(new MyAttendanceResponse.Totals(2, 5, 2, 565));
+        assertThat(r.totals()).isEqualTo(new MyAttendanceResponse.Totals(2, 5, 2, 565, 0, 115));
         assertThat(r.days().get(3).lateMinutes()).isEqualTo(90);
+        assertThat(r.days().get(3).overtimeMinutes()).isEqualTo(115);
+        assertThat(r.shiftEnd()).isEqualTo(LocalTime.of(18, 0));
         assertThat(r.days().get(3).marks().get(0).inPlace()).isEqualTo("18.520430, 73.856744");
         assertThat(r.days().get(8).status()).isEqualTo("NONE");
         assertThat(r.days().get(7).lateMinutes()).isEqualTo(5);
@@ -201,7 +209,7 @@ class AttendanceServiceTest {
         AttendanceReportResponse r = service.report(days(TODAY, TODAY), 0, 2);
         assertThat(r.rows().content()).extracting(AttendanceReportResponse.Row::name).containsExactly("Charu", "Bela");
         assertThat(r.rows().totalElements()).isEqualTo(3);
-        assertThat(r.totals()).isEqualTo(new AttendanceReportResponse.Totals(2, 0, 1, 1, 0));
+        assertThat(r.totals()).isEqualTo(new AttendanceReportResponse.Totals(2, 0, 1, 1, 0, 0));
     }
 
     @Test
@@ -213,13 +221,70 @@ class AttendanceServiceTest {
     }
 
     @Test
+    void ownShiftEndAndWeeklyOffBeatTheCompanys() {
+        UUID a = UUID.randomUUID();
+        UUID b = UUID.randomUUID();
+        when(staff.staff(COMPANY, PUNE)).thenReturn(List.of(person(a, "A", true, null),
+                person(b, "B", LocalTime.of(7, 0), LocalTime.of(15, 0), Set.of(DayOfWeek.MONDAY))));
+        in(a, "2026-12-04T03:30:00Z", "2026-12-04T10:30:00Z", "USER"); // 9:00 to 16:00
+        in(b, "2026-12-04T03:30:00Z", "2026-12-04T10:30:00Z", "USER");
+        List<AttendanceReportResponse.Row> rows = service
+                .report(days(LocalDate.of(2026, 12, 4), LocalDate.of(2026, 12, 4)), 0, 50).rows().content();
+        assertThat(rows.get(0).earlyMinutes()).isEqualTo(120);
+        assertThat(rows.get(0).overtimeMinutes()).isNull();
+        assertThat(rows.get(1).lateMinutes()).isEqualTo(120);
+        assertThat(rows.get(1).overtimeMinutes()).isEqualTo(60);
+
+        // Sunday 6 Dec: the company's weekly off, a working day for B; Monday 7 Dec: B's weekly off.
+        List<AttendanceService.Line> lines = service.lines(days(LocalDate.of(2026, 12, 6), LocalDate.of(2026, 12, 7)));
+        assertThat(lines).extracting(l -> l.person().name() + " " + l.day().status())
+                .containsExactly("A WEEKLY_OFF", "B ABSENT", "A ABSENT", "B WEEKLY_OFF");
+    }
+
+    @Test
+    void emptyOwnWeeklyOffMeansNoDayOff() {
+        UUID a = UUID.randomUUID();
+        when(staff.staff(COMPANY, PUNE)).thenReturn(List.of(person(a, "A", null, null, Set.of())));
+        assertThat(service.lines(days(LocalDate.of(2026, 12, 6), LocalDate.of(2026, 12, 6))))
+                .singleElement().satisfies(l -> assertThat(l.day().status()).isEqualTo(AttendanceCalculator.Status.ABSENT));
+    }
+
+    @Test
     void onlyTheCompanyAdminChangesShiftTimes() {
-        AttendanceSettingsDto wanted = new AttendanceSettingsDto(LocalTime.of(10, 0), Set.of(DayOfWeek.SUNDAY, DayOfWeek.SATURDAY));
+        AttendanceSettingsDto wanted = new AttendanceSettingsDto(LocalTime.of(10, 0), LocalTime.of(19, 0),
+                Set.of(DayOfWeek.SUNDAY, DayOfWeek.SATURDAY));
+        ShiftDto own = new ShiftDto(LocalTime.of(7, 0), LocalTime.of(15, 0), Set.of(DayOfWeek.MONDAY));
         assertThatThrownBy(() -> service.updateSettings(wanted)).isInstanceOf(ForbiddenException.class);
-        assertThatThrownBy(() -> service.updateShiftStart(ME, null)).isInstanceOf(ForbiddenException.class);
+        assertThatThrownBy(() -> service.updateShift(ME, own)).isInstanceOf(ForbiddenException.class);
         login(Roles.COMPANY_ADMIN);
+        when(settings.findByCompanyId(COMPANY)).thenReturn(Optional.of(new AttendanceSettings()));
         assertThat(service.updateSettings(wanted)).isEqualTo(wanted);
-        assertThat(service.updateSettings(new AttendanceSettingsDto(LocalTime.of(10, 0), Set.of())).weeklyOff()).isEmpty();
-        assertThatThrownBy(() -> service.updateShiftStart(ME, null)).isInstanceOf(ResourceNotFoundException.class);
+        assertThat(service.updateSettings(new AttendanceSettingsDto(LocalTime.of(10, 0), null, Set.of())))
+                .isEqualTo(new AttendanceSettingsDto(LocalTime.of(10, 0), LocalTime.of(19, 0), Set.of()));
+        assertThatThrownBy(() -> service.updateShift(ME, own)).isInstanceOf(ResourceNotFoundException.class);
+    }
+
+    @Test
+    void ownShiftIsSavedAndReadBack() {
+        login(Roles.COMPANY_ADMIN);
+        UUID a = UUID.randomUUID();
+        when(staff.person(COMPANY, a)).thenReturn(Optional.of(person(a, "A", LocalTime.of(7, 0), null, Set.of(DayOfWeek.MONDAY))));
+        assertThat(service.shift(a)).isEqualTo(new ShiftDto(LocalTime.of(7, 0), null, Set.of(DayOfWeek.MONDAY)));
+        ShiftDto own = new ShiftDto(LocalTime.of(22, 0), LocalTime.of(6, 0), null);
+        service.updateShift(a, own);
+        verify(staff).setShift(COMPANY, a, own.shiftStart(), own.shiftEnd(), null);
+    }
+
+    @Test
+    void shiftCannotEndWhenItStarts() {
+        login(Roles.COMPANY_ADMIN);
+        UUID a = UUID.randomUUID();
+        when(staff.person(COMPANY, a)).thenReturn(Optional.of(person(a, "A", true, null)));
+        assertThatThrownBy(() -> service.updateSettings(new AttendanceSettingsDto(LocalTime.of(9, 0), LocalTime.of(9, 0), Set.of())))
+                .isInstanceOf(BusinessRuleException.class);
+        // 18:00 is the company's end, so an own start of 18:00 with no own end is the same mistake.
+        assertThatThrownBy(() -> service.updateShift(a, new ShiftDto(LocalTime.of(18, 0), null, null)))
+                .isInstanceOf(BusinessRuleException.class);
+        verify(staff, never()).setShift(any(), any(), any(), any(), any());
     }
 }

@@ -21,6 +21,20 @@ All notable changes to this project. Format based on
   may owe — blank = no limit; admin writes, finance reads) and `GET /auto-credit/branches`,
   `PUT /auto-credit/branches/{branchId}` (a branch's own on/off, floor, target; null = the company's). No row = on,
   7,000 / 10,000. Menu item Finance > Wallet Auto Credit. Wallet summary returns `autoCreditDue`.
+## 2026-12-09 — Attendance: shift end, early going, overtime, each person's weekly off (V243)
+
+### Added
+- **Shift end** for the company (default 18:00) and for one person; an end not after the start is the next day.
+- **Early going** (last Out before the shift end) and **overtime** (last Out after it; on a weekly off every hour worked)
+  on the person's month, the report and the Excel file (new columns "Early Going" and "Overtime" after "Late Time").
+- **One person's own weekly off**, replacing the company's for them; an empty list = no weekly off.
+
+### Changed
+- `GET/PUT /api/v1/attendance/people/{userId}/shift` carries `shiftStart`, `shiftEnd` and `weeklyOff` (each absent =
+  the company's). `PUT /api/v1/attendance/settings` takes `shiftEnd`; absent keeps the current one.
+- A shift that ends when it starts is refused.
+
+See `modules/attendance.md`.
 
 ---
 
