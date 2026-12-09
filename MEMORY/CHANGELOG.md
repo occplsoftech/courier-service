@@ -32,6 +32,8 @@ See `modules/attendance.md`.
   running number: OCCPL0013 → `OCCPL00131`, `OCCPL00132`, `OCCPL00133` … `OCCPL001310` (owner). It was code + 4 digits
   (`OCCPL00130001`); numbers already issued keep theirs and the counter carries on. A number already used is still skipped; a
   number that would pass 30 characters is refused. Bulk sheet instructions updated.
+- **V241**: customer OCCPL0013's counter is reset, so their next number is `OCCPL00131` (owner). Every company's customer with that
+  code is reset; numbers already issued keep theirs and cannot collide with the new ones.
 
 ## 2026-12-08 — Excel-style filters, Booking Date and State on MIS, Account MIS and Shipment Report
 
