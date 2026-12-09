@@ -207,20 +207,34 @@ class ShipmentServiceImplTest {
     // ------------------------------------------------------------------- create
 
     @Test
-    @DisplayName("customer series: code + 4-digit serial (VIWA0001), a number already used is skipped; no or too long a code gives none")
+    @DisplayName("customer series: code + running number (VIWA1, VIWA2…), a number already used is skipped; no or too long a code gives none")
     void customerSeriesNumbers() {
         var seq = org.mockito.Mockito.mock(com.courier.modules.shipment.domain.CustomerShipmentSequenceRepository.class);
         when(seq.nextValue()).thenReturn(1L, 2L, 3L);
         service.setCustomerShipmentSequences(seq);
         UUID customer = UUID.randomUUID();
-        when(shipmentRepository.existsByCompanyIdAndShipmentNumber(COMPANY, "VIWA0002")).thenReturn(true);
+        when(shipmentRepository.existsByCompanyIdAndShipmentNumber(COMPANY, "VIWA2")).thenReturn(true);
 
-        assertThat(service.nextCustomerShipmentNumber(COMPANY, customer, " viwa ")).isEqualTo("VIWA0001");
-        assertThat(service.nextCustomerShipmentNumber(COMPANY, customer, "VIWA")).isEqualTo("VIWA0003");
+        assertThat(service.nextCustomerShipmentNumber(COMPANY, customer, " viwa ")).isEqualTo("VIWA1");
+        assertThat(service.nextCustomerShipmentNumber(COMPANY, customer, "VIWA")).isEqualTo("VIWA3");
         verify(seq, org.mockito.Mockito.times(3)).advance(any());
 
         assertThat(service.nextCustomerShipmentNumber(COMPANY, customer, null)).isNull();
-        assertThat(service.nextCustomerShipmentNumber(COMPANY, customer, "X".repeat(27))).isNull();
+        assertThat(service.nextCustomerShipmentNumber(COMPANY, customer, "X".repeat(30))).isNull();
+    }
+
+    @Test
+    @DisplayName("customer series for OCCPL0013: OCCPL00131, OCCPL00132, OCCPL00133 … OCCPL001310, no padding")
+    void customerSeriesOccpl0013() {
+        var seq = org.mockito.Mockito.mock(com.courier.modules.shipment.domain.CustomerShipmentSequenceRepository.class);
+        when(seq.nextValue()).thenReturn(1L, 2L, 3L, 10L);
+        service.setCustomerShipmentSequences(seq);
+        UUID customer = UUID.randomUUID();
+
+        assertThat(service.nextCustomerShipmentNumber(COMPANY, customer, "OCCPL0013")).isEqualTo("OCCPL00131");
+        assertThat(service.nextCustomerShipmentNumber(COMPANY, customer, "OCCPL0013")).isEqualTo("OCCPL00132");
+        assertThat(service.nextCustomerShipmentNumber(COMPANY, customer, "OCCPL0013")).isEqualTo("OCCPL00133");
+        assertThat(service.nextCustomerShipmentNumber(COMPANY, customer, "OCCPL0013")).isEqualTo("OCCPL001310");
     }
 
     @Test
