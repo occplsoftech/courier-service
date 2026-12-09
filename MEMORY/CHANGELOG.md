@@ -8,6 +8,21 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-09 — Fix: handing cash to a colleague failed; User Performance is now Finance > Petty Cash
+
+### Fixed
+- **"Unexpected error" when handing cash to another user** (e.g. ₹50 from one user to another): the database's V206
+  check still required a proof image on every handover, while a handover to a colleague (V234) needs none. V243
+  replaces the checks: a HANDOVER needs a proof image unless it is handed to a user. The same old check also refused
+  kind `UPI_BOOKING` (V235), which made a cash booking paid by QR/UPI into a company admin's account fail; it is now
+  allowed (it always names its admin).
+
+### Changed
+- V244: menu item `user-performance-report` is now **Finance > Petty Cash** (`/finance/petty-cash`), same row and code,
+  so menu visibility and permissions carry over. The web app redirects the old `/reports/user-performance` address.
+
+---
+
 ## 2026-12-08 — Staff attendance
 
 ### Added
