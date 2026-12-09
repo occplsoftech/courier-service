@@ -88,6 +88,7 @@ class WalletServiceImplTest {
     @Mock private RechargeOrderTracker rechargeOrders;
     @Mock private RechargeOrderRepository rechargeOrderRepository;
     @Mock private CustomerWalletService customerWallets;
+    @Mock private WalletAutoCredit autoCredit;
 
     private WalletServiceImpl service;
     private Wallet wallet;
@@ -96,7 +97,7 @@ class WalletServiceImplTest {
     void setUp() {
         service = new WalletServiceImpl(walletRepository, transactionRepository, branchDirectory,
                 pendingCommission, paymentGatewayResolver, auditService, eventPublisher,
-                rechargeOrders, rechargeOrderRepository, customerWallets);
+                rechargeOrders, rechargeOrderRepository, customerWallets, autoCredit);
         when(paymentGatewayResolver.resolve(any())).thenReturn(paymentGateway);
         when(paymentGateway.name()).thenReturn("RAZORPAY");
         when(rechargeOrders.begin(any(), any(), any(), any(), any(), any(), any())).thenAnswer(inv -> {
@@ -354,6 +355,53 @@ class WalletServiceImplTest {
     }
 
     // ---------------------------------------------------------------------- debit
+
+    @Test
+    @DisplayName("auto credit: a debit that would leave less than 7000 is preceded by the company's credit up to 10000, owed")
+    void autoCreditKeepsTheBalance() {
+        when(autoCredit.ruleFor(wallet, TENANT)).thenReturn(new WalletAutoCredit.Rule(true,
+                new BigDecimal("7000"), new BigDecimal("10000"), null));
+        WalletTransaction entry = service.debit(new DebitCommand(BRANCH,
+                new BigDecimal("400.00"), SubTransactionType.PNL, ReferenceType.MANUAL, null, "penalty"));
+
+        // 1000 - 400 = 600 would be left: 9400 credited first, then the 400 debited.
+        org.mockito.ArgumentCaptor<WalletTransaction> saved = org.mockito.ArgumentCaptor.forClass(WalletTransaction.class);
+        verify(transactionRepository, org.mockito.Mockito.times(2)).save(saved.capture());
+        WalletTransaction credit = saved.getAllValues().get(0);
+        assertThat(credit.getSubTransactionType()).isEqualTo(SubTransactionType.ACR);
+        assertThat(credit.getAmount()).isEqualByComparingTo("9400.00");
+        assertThat(entry.getBalanceBefore()).isEqualByComparingTo("10400.00");
+        assertThat(entry.getBalanceAfter()).isEqualByComparingTo("10000.00");
+        assertThat(wallet.getAutoCreditDue()).isEqualByComparingTo("9400.00");
+    }
+
+    @Test
+    @DisplayName("auto credit: a recharge pays back what is owed first")
+    void rechargePaysBackAutoCredit() {
+        wallet.changeAutoCreditDue(new BigDecimal("3000.00"));
+        when(autoCredit.ruleFor(wallet, TENANT)).thenReturn(new WalletAutoCredit.Rule(true,
+                new BigDecimal("7000"), new BigDecimal("10000"), null));
+        service.credit(new CreditCommand(BRANCH, new BigDecimal("5000.00"), SubTransactionType.MCR, ReferenceType.MANUAL,
+                "REF-1", "recharge"));
+
+        org.mockito.ArgumentCaptor<WalletTransaction> saved = org.mockito.ArgumentCaptor.forClass(WalletTransaction.class);
+        verify(transactionRepository, org.mockito.Mockito.times(2)).save(saved.capture());
+        WalletTransaction repay = saved.getAllValues().get(1);
+        assertThat(repay.getSubTransactionType()).isEqualTo(SubTransactionType.ACP);
+        assertThat(repay.getAmount()).isEqualByComparingTo("3000.00");
+        // 1000 + 5000 - 3000: the repayment does not trigger another auto credit.
+        assertThat(wallet.getAvailableBalance()).isEqualByComparingTo("3000.00");
+        assertThat(wallet.getAutoCreditDue()).isEqualByComparingTo("0");
+    }
+
+    @Test
+    @DisplayName("auto credit types cannot be entered by hand")
+    void autoCreditIsNotManual() {
+        assertThatThrownBy(() -> service.credit(new CreditCommand(BRANCH, new BigDecimal("100.00"), SubTransactionType.ACR,
+                ReferenceType.MANUAL, null, null))).isInstanceOf(BusinessRuleException.class);
+        assertThat(SubTransactionType.creditable()).doesNotContain(SubTransactionType.ACR);
+        assertThat(SubTransactionType.debitable()).doesNotContain(SubTransactionType.ACP);
+    }
 
     @Test
     @DisplayName("debit writes a DR entry and lowers the balance")

@@ -36,7 +36,11 @@ public enum SubTransactionType {
     /** A customer's return-to-sender charge (Phase 12.1); may take the wallet below zero, like TPY. */
     RTO(Direction.DEBIT, "RTO Charge"),
     /** A customer's installation charge, recorded at delivery (V218); may take the wallet below zero, like RTO. */
-    INS(Direction.DEBIT, "Installation Charge");
+    INS(Direction.DEBIT, "Installation Charge"),
+    /** The company tops a branch wallet back up when a debit would leave it below its floor (V242); owed back. */
+    ACR(Direction.CREDIT, "Auto Credit"),
+    /** A recharge paying back auto credit the branch owed. */
+    ACP(Direction.DEBIT, "Auto Credit Repayment");
 
     /** Which {@link TransactionType} a reason may be filed under. */
     public enum Direction {
@@ -69,19 +73,27 @@ public enum SubTransactionType {
 
     /** Reasons that may be used on a credit — what a manual-credit dropdown offers. */
     public static List<SubTransactionType> creditable() {
-        return Arrays.stream(values()).filter(s -> s.supports(TransactionType.CR)).toList();
+        return Arrays.stream(values()).filter(s -> s.supports(TransactionType.CR) && !s.isAutoCredit()).toList();
     }
 
     /** Reasons that may be used on a debit. */
     public static List<SubTransactionType> debitable() {
-        return Arrays.stream(values()).filter(s -> s.supports(TransactionType.DR)).toList();
+        return Arrays.stream(values()).filter(s -> s.supports(TransactionType.DR) && !s.isAutoCredit()).toList();
     }
 
     /**
      * @throws BusinessRuleException (422) if the reason cannot be filed under this
      *         direction — e.g. a shipment booking recorded as a credit
      */
+    /** Auto credit and its repayment are posted by the wallet itself, never chosen by a person. */
+    public boolean isAutoCredit() {
+        return this == ACR || this == ACP;
+    }
+
     public void requireSupports(TransactionType type) {
+        if (isAutoCredit()) {
+            throw new com.courier.shared.exception.BusinessRuleException(label + " is posted automatically and cannot be entered by hand.");
+        }
         if (!supports(type)) {
             throw new BusinessRuleException(
                     "'%s' (%s) cannot be recorded as a %s."
