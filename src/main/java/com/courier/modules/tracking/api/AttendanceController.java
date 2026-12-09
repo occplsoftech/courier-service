@@ -2,7 +2,7 @@ package com.courier.modules.tracking.api;
 
 import com.courier.modules.tracking.api.dto.AttendanceReportResponse;
 import com.courier.modules.tracking.api.dto.AttendanceSettingsDto;
-import com.courier.modules.tracking.api.dto.ShiftStartDto;
+import com.courier.modules.tracking.api.dto.ShiftDto;
 import com.courier.modules.tracking.application.AttendanceExcel;
 import com.courier.modules.tracking.application.AttendanceService;
 import com.courier.shared.api.ApiResponse;
@@ -68,27 +68,29 @@ public class AttendanceController {
     }
 
     @GetMapping("/settings")
-    @Operation(summary = "Shift start and weekly off of the company")
+    @Operation(summary = "Shift start, shift end and weekly off of the company")
     public ApiResponse<AttendanceSettingsDto> settings() {
         return ApiResponse.success(attendance.settings());
     }
 
     @PutMapping("/settings")
-    @Operation(summary = "Change shift start and weekly off", description = "Company admin only. Earlier days are shown by the new times too.")
+    @Operation(summary = "Change shift start, shift end and weekly off",
+            description = "Company admin only. An end not after the start is the next day. Earlier days are shown by the new times too.")
     public ApiResponse<AttendanceSettingsDto> updateSettings(@Valid @RequestBody AttendanceSettingsDto settings) {
         return ApiResponse.success(attendance.updateSettings(settings));
     }
 
     @GetMapping("/people/{userId}/shift")
-    @Operation(summary = "One person's own shift start", description = "Company admin only. Empty = the company's.")
-    public ApiResponse<ShiftStartDto> shift(@PathVariable UUID userId) {
-        return ApiResponse.success(new ShiftStartDto(attendance.shiftStart(userId)));
+    @Operation(summary = "One person's own shift", description = "Company admin only. Each empty value = the company's.")
+    public ApiResponse<ShiftDto> shift(@PathVariable UUID userId) {
+        return ApiResponse.success(attendance.shift(userId));
     }
 
     @PutMapping("/people/{userId}/shift")
-    @Operation(summary = "Change one person's shift start", description = "Company admin only. Empty = the company's.")
-    public ApiResponse<ShiftStartDto> updateShift(@PathVariable UUID userId, @RequestBody ShiftStartDto shift) {
-        attendance.updateShiftStart(userId, shift.shiftStart());
-        return ApiResponse.success(shift);
+    @Operation(summary = "Change one person's shift",
+            description = "Company admin only. Each empty value = the company's; an empty weekly off list = no weekly off.")
+    public ApiResponse<ShiftDto> updateShift(@PathVariable UUID userId, @RequestBody ShiftDto shift) {
+        attendance.updateShift(userId, shift);
+        return ApiResponse.success(attendance.shift(userId));
     }
 }

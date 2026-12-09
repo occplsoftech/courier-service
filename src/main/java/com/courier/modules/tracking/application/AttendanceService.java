@@ -3,6 +3,7 @@ package com.courier.modules.tracking.application;
 import com.courier.modules.tracking.api.dto.AttendanceReportResponse;
 import com.courier.modules.tracking.api.dto.AttendanceSettingsDto;
 import com.courier.modules.tracking.api.dto.MyAttendanceResponse;
+import com.courier.modules.tracking.api.dto.ShiftDto;
 import com.courier.modules.tracking.application.AttendanceCalculator.Day;
 import com.courier.modules.tracking.application.AttendanceCalculator.Mark;
 import com.courier.modules.tracking.application.AttendanceCalculator.Rules;
@@ -40,7 +41,10 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /** A person's own month, the attendance of a manager's people, and the settings behind both. */
@@ -99,11 +103,13 @@ public class AttendanceService {
         MyAttendanceResponse.OpenSession open = dutyService.openSession(caller.companyId(), me.id())
                 .map(s -> new MyAttendanceResponse.OpenSession(s.getId(), s.getStartedAt(),
                         place(s.getInAddress(), s.getInLat(), s.getInLng()))).orElse(null);
-        return new MyAttendanceResponse(wanted, today, rules.shiftStart(), caller.hasRole(Roles.DELIVERY_PERSON),
+        return new MyAttendanceResponse(wanted, today, rules.shiftStart(), rules.shiftEnd(), caller.hasRole(Roles.DELIVERY_PERSON),
                 caller.permissions() != null && caller.permissions().contains(READ), open,
                 new MyAttendanceResponse.Totals(count(days, Status.PRESENT), count(days, Status.ABSENT),
                         (int) days.stream().filter(d -> d.lateSeconds() != null).count(),
-                        days.stream().mapToLong(d -> d.workedSeconds() == null ? 0 : d.workedSeconds()).sum() / 60),
+                        seconds(days, Day::workedSeconds) / 60,
+                        (int) days.stream().filter(d -> d.earlySeconds() != null).count(),
+                        seconds(days, Day::overtimeSeconds) / 60),
                 days.stream().map(AttendanceService::toMyDay).toList());
     }
 
@@ -125,7 +131,8 @@ public class AttendanceService {
         return new AttendanceReportResponse(
                 new AttendanceReportResponse.Totals(count(days, Status.PRESENT), count(days, Status.ABSENT),
                         (int) days.stream().filter(d -> d.lateSeconds() != null).count(), count(days, Status.NONE),
-                        (int) days.stream().filter(Day::notMarkedOut).count()),
+                        (int) days.stream().filter(Day::notMarkedOut).count(),
+                        (int) days.stream().filter(d -> d.earlySeconds() != null).count()),
                 PageResponse.from(new PageImpl<>(rows, request, lines.size())));
     }
 
@@ -181,32 +188,55 @@ public class AttendanceService {
 
     @Transactional(readOnly = true)
     public AttendanceSettingsDto settings() {
-        AttendanceSettings s = settings(requireReader().companyId());
-        return new AttendanceSettingsDto(s.getShiftStart(), s.weeklyOffDays());
+        return dto(settings(requireReader().companyId()));
     }
 
+    /** An absent shift end keeps the current one. */
     @Transactional
     public AttendanceSettingsDto updateSettings(AttendanceSettingsDto wanted) {
         AttendanceSettings s = settings(requireAdmin().companyId());
+        LocalTime end = wanted.shiftEnd() != null ? wanted.shiftEnd() : s.getShiftEnd();
+        requireLength(wanted.shiftStart(), end);
         s.setShiftStart(wanted.shiftStart());
+        s.setShiftEnd(end);
         s.setWeeklyOffDays(wanted.weeklyOff());
         settingsRepository.save(s);
-        return new AttendanceSettingsDto(s.getShiftStart(), s.weeklyOffDays());
+        return dto(s);
     }
 
     @Transactional(readOnly = true)
-    public LocalTime shiftStart(UUID userId) {
-        return requirePerson(requireAdmin(), userId).shiftStart();
+    public ShiftDto shift(UUID userId) {
+        Person p = requirePerson(requireAdmin(), userId);
+        return new ShiftDto(p.shiftStart(), p.shiftEnd(), p.weeklyOff());
     }
 
+    /** Each absent value = the company's. */
     @Transactional
-    public void updateShiftStart(UUID userId, LocalTime shiftStart) {
+    public void updateShift(UUID userId, ShiftDto shift) {
         AuthenticatedUser caller = requireAdmin();
         requirePerson(caller, userId);
-        staffPort.setShiftStart(caller.companyId(), userId, shiftStart);
+        AttendanceSettings company = settings(caller.companyId());
+        requireLength(shift.shiftStart() != null ? shift.shiftStart() : company.getShiftStart(),
+                shift.shiftEnd() != null ? shift.shiftEnd() : company.getShiftEnd());
+        staffPort.setShift(caller.companyId(), userId, shift.shiftStart(), shift.shiftEnd(),
+                shift.weeklyOff() == null ? null : Set.copyOf(shift.weeklyOff()));
     }
 
     // ------------------------------------------------------------------ helpers
+
+    private static void requireLength(LocalTime start, LocalTime end) {
+        if (start.equals(end)) {
+            throw new BusinessRuleException(ErrorCode.VALIDATION_FAILED, "The shift cannot end at the time it starts.");
+        }
+    }
+
+    private static AttendanceSettingsDto dto(AttendanceSettings s) {
+        return new AttendanceSettingsDto(s.getShiftStart(), s.getShiftEnd(), s.weeklyOffDays());
+    }
+
+    private static long seconds(List<Day> days, Function<Day, Long> figure) {
+        return days.stream().map(figure).filter(Objects::nonNull).mapToLong(Long::longValue).sum();
+    }
 
     private Person requirePerson(AuthenticatedUser caller, UUID userId) {
         return staffPort.person(caller.companyId(), userId).orElseThrow(() -> new ResourceNotFoundException("User", userId));
@@ -235,7 +265,9 @@ public class AttendanceService {
 
     private static Rules rules(AttendanceSettings s, Person p) {
         LocalDate from = s.getCountFrom() != null && s.getCountFrom().isAfter(p.countFrom()) ? s.getCountFrom() : p.countFrom();
-        return new Rules(p.shiftStart() != null ? p.shiftStart() : s.getShiftStart(), s.weeklyOffDays(), from);
+        return new Rules(p.shiftStart() != null ? p.shiftStart() : s.getShiftStart(),
+                p.shiftEnd() != null ? p.shiftEnd() : s.getShiftEnd(),
+                p.weeklyOff() != null ? p.weeklyOff() : s.weeklyOffDays(), from);
     }
 
     private static Mark mark(DutySessionRepository.InOut s) {
@@ -251,7 +283,8 @@ public class AttendanceService {
 
     private static MyAttendanceResponse.Day toMyDay(Day d) {
         return new MyAttendanceResponse.Day(d.date(), d.status().name(), d.firstIn(), d.lastOut(),
-                minutes(d.workedSeconds()), minutes(d.lateSeconds()), d.notMarkedOut(),
+                minutes(d.workedSeconds()), minutes(d.lateSeconds()), minutes(d.earlySeconds()),
+                minutes(d.overtimeSeconds()), d.notMarkedOut(),
                 d.marks().stream().map(m -> new MyAttendanceResponse.InOut(m.in(), m.realOut(), m.inPlace(),
                         m.auto() ? null : m.outPlace(), m.auto())).toList());
     }
@@ -261,7 +294,7 @@ public class AttendanceService {
         Person p = l.person();
         return new AttendanceReportResponse.Row(p.id(), d.date(), p.name(), p.employeeId(), p.placeName(), p.department(),
                 d.status().name(), d.firstIn(), d.lastOut(), minutes(d.workedSeconds()), minutes(d.lateSeconds()),
-                d.waitingSeconds() == null ? null : d.waitingSeconds() / 60L, km(d.distanceM()), d.notMarkedOut(),
+                minutes(d.earlySeconds()), minutes(d.overtimeSeconds()), d.waitingSeconds() == null ? null : d.waitingSeconds() / 60L, km(d.distanceM()), d.notMarkedOut(),
                 d.marks().size());
     }
 
