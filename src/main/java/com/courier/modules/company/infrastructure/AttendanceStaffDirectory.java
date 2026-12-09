@@ -1,5 +1,6 @@
 package com.courier.modules.company.infrastructure;
 
+import com.courier.modules.tracking.domain.AttendanceSettings;
 import com.courier.modules.tracking.domain.AttendanceStaffPort;
 import com.courier.shared.domain.TimeOrderedUuid;
 import lombok.RequiredArgsConstructor;
@@ -9,10 +10,12 @@ import org.springframework.stereotype.Component;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 /** Reads staff with their place, department and manager in one statement; the report covers the whole company at once. */
@@ -29,6 +32,7 @@ public class AttendanceStaffDirectory implements AttendanceStaffPort {
                    p.id AS place_id, p.branch_name AS place_name, u.department_id,
                    COALESCE(d.department_name, NULLIF(u.department, '')) AS department, NULLIF(TRIM(u.designation), '') AS designation,
                    u.status, %s AS manager, CAST(u.shift_start AS CHAR) AS shift_start,
+                   CAST(u.shift_end AS CHAR) AS shift_end, u.weekly_off,
                    CAST(GREATEST(COALESCE(u.joining_date, '2000-01-01'), DATE(DATE_ADD(u.created_at, INTERVAL 330 MINUTE))) AS CHAR) AS count_from
             FROM users u
             LEFT JOIN branches p ON p.id = COALESCE(u.branch_id, u.hub_id)
@@ -72,9 +76,19 @@ public class AttendanceStaffDirectory implements AttendanceStaffPort {
     }
 
     @Override
-    public void setShiftStart(UUID companyId, UUID userId, LocalTime shiftStart) {
-        jdbc.update("UPDATE users SET shift_start = :shift WHERE id = :user AND company_id = :company AND deleted = FALSE",
-                user(companyId, userId).addValue("shift", shiftStart == null ? null : shiftStart.toString()));
+    public void setShift(UUID companyId, UUID userId, LocalTime shiftStart, LocalTime shiftEnd, Set<DayOfWeek> weeklyOff) {
+        jdbc.update("UPDATE users SET shift_start = :start, shift_end = :end, weekly_off = :off "
+                        + "WHERE id = :user AND company_id = :company AND deleted = FALSE",
+                user(companyId, userId).addValue("start", time(shiftStart)).addValue("end", time(shiftEnd))
+                        .addValue("off", weeklyOff == null ? null : AttendanceSettings.days(weeklyOff)));
+    }
+
+    private static String time(LocalTime t) {
+        return t == null ? null : t.toString();
+    }
+
+    private static LocalTime time(String t) {
+        return t == null ? null : LocalTime.parse(t);
     }
 
     private static MapSqlParameterSource company(UUID companyId) {
@@ -86,14 +100,15 @@ public class AttendanceStaffDirectory implements AttendanceStaffPort {
     }
 
     private static Person person(ResultSet rs) throws SQLException {
-        String shift = rs.getString("shift_start");
+        String off = rs.getString("weekly_off");
         String status = rs.getString("status");
         String manager = rs.getString("manager");
         return new Person(uuid(rs, "id"), rs.getString("name"), rs.getString("emp"), uuid(rs, "place_id"),
                 rs.getString("place_name"), uuid(rs, "department_id"), rs.getString("department"),
                 rs.getString("designation"), "ACTIVE".equals(status), status,
                 manager == null || manager.isBlank() ? null : manager,
-                LocalDate.parse(rs.getString("count_from")), shift == null ? null : LocalTime.parse(shift));
+                LocalDate.parse(rs.getString("count_from")), time(rs.getString("shift_start")), time(rs.getString("shift_end")),
+                off == null ? null : AttendanceSettings.days(off));
     }
 
     private static UUID uuid(ResultSet rs, String column) throws SQLException {

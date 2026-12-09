@@ -25,11 +25,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 class AttendanceExcelTest {
 
     private static final LocalDate FRI = LocalDate.of(2026, 12, 4);
-    private static final Rules RULES = new Rules(LocalTime.of(9, 0), Set.of(DayOfWeek.SUNDAY), LocalDate.of(2026, 1, 1));
+    private static final Rules RULES = new Rules(LocalTime.of(9, 0), LocalTime.of(18, 0), Set.of(DayOfWeek.SUNDAY),
+            LocalDate.of(2026, 1, 1));
 
     private static Line line(String name, Mark... marks) {
         Person p = new Person(UUID.randomUUID(), name, "R03", UUID.randomUUID(), "Shaniwar Peth", null, "Delivery boys", null,
-                true, "ACTIVE", "Gitesh", LocalDate.of(2026, 1, 1), null);
+                true, "ACTIVE", "Gitesh", LocalDate.of(2026, 1, 1), null, null, null);
         return new Line(p, AttendanceCalculator.day(FRI, FRI.plusDays(4), List.of(marks), RULES));
     }
 
@@ -58,11 +59,11 @@ class AttendanceExcelTest {
             assertThat(cells(a.getRow(0)).get(0)).isEqualTo("OCCPL LOGISTICS PRIVATE LIMITED");
             assertThat(String.join("|", cells(a.getRow(1)))).isEqualTo("S.No|Date|Branch|Emp ID|Department|Designation|Name|"
                     + "Employee Status|Name of reporting manager|Attendance|Sessions|Checkins|In Time|Out Time|Working Hours|"
-                    + "Late Time|Total Waiting Time|Distance Travelled (km)");
+                    + "Late Time|Early Going|Overtime|Total Waiting Time|Distance Travelled (km)");
             assertThat(String.join("|", cells(a.getRow(2)))).isEqualTo("1|04-12-2026|Shaniwar Peth|R03|Delivery boys|-|Rohit|"
-                    + "Active|Gitesh|P|1|1|10:30 AM|07:55 PM|9hrs 25m|1hr 30m|7hrs 51m|20.7");
-            assertThat(String.join("|", cells(a.getRow(3)))).endsWith("|A|0|0|-|-|-|-|-|-");
-            assertThat(String.join("|", cells(a.getRow(4)))).endsWith("|P|2|2|09:00 AM|-|4hrs|-|-|-");
+                    + "Active|Gitesh|P|1|1|10:30 AM|07:55 PM|9hrs 25m|1hr 30m|-|1hr 55m|7hrs 51m|20.7");
+            assertThat(String.join("|", cells(a.getRow(3)))).endsWith("|A|0|0|-|-|-|-|-|-|-|-");
+            assertThat(String.join("|", cells(a.getRow(4)))).endsWith("|P|2|2|09:00 AM|-|4hrs|-|-|-|-|-");
 
             Sheet d = wb.getSheet("Detailed Report");
             assertThat(String.join("|", cells(d.getRow(1)))).isEqualTo("S.No|Date|Branch|Emp ID|Department|Designation|Name|"

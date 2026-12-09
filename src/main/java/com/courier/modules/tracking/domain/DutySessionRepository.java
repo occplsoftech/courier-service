@@ -16,6 +16,8 @@ public interface DutySessionRepository extends JpaRepository<DutySession, UUID> 
 
     Optional<DutySession> findFirstByCompanyIdAndUserIdAndEndedAtIsNullOrderByStartedAtDesc(UUID companyId, UUID userId);
 
+    List<DutySession> findByCompanyIdAndEndedAtIsNull(UUID companyId);
+
     Optional<DutySession> findByIdAndCompanyIdAndUserId(UUID id, UUID companyId, UUID userId);
 
     /** Sessions overlapping [from, to): started before {@code to} and ended after {@code from}. */

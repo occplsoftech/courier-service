@@ -47,6 +47,9 @@ final class WalletAttribution {
         if (sub == SubTransactionType.COM || sub == SubTransactionType.DRS || sub == SubTransactionType.DWC) {
             bucket = Bucket.COMMISSION;
             signed = credit ? amount : amount.negate();
+        } else if (sub == SubTransactionType.ACP) {
+            // Paying back auto credit is money moving between the branch and the company, not a user's spend.
+            bucket = Bucket.NONE;
         } else if (!credit) {
             bucket = Bucket.DEBIT;
         } else if (sub == SubTransactionType.SRF) {

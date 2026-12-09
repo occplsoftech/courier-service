@@ -121,6 +121,12 @@ public class DutyServiceImpl implements DutyService {
         return repository.findFirstByCompanyIdAndUserIdAndEndedAtIsNullOrderByStartedAtDesc(companyId, userId);
     }
 
+    @Override
+    @Transactional(readOnly = true)
+    public List<DutySession> openSessions(UUID companyId) {
+        return repository.findByCompanyIdAndEndedAtIsNull(companyId);
+    }
+
     /** Sessions can span two IST days; callers clip points to the day. */
     @Override
     public List<DutySession> sessionsOn(UUID companyId, UUID userId, LocalDate dayIst) {

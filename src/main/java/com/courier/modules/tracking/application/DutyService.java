@@ -32,6 +32,9 @@ public interface DutyService {
     /** The user's open session, if any. Explicit ids, no caller check, for internal use. */
     Optional<DutySession> openSession(UUID companyId, UUID userId);
 
+    /** Every open session of the company. Explicit ids, no caller check, for internal use. */
+    List<DutySession> openSessions(UUID companyId);
+
     /** The user's sessions overlapping the given Asia/Kolkata calendar day, earliest first. */
     List<DutySession> sessionsOn(UUID companyId, UUID userId, LocalDate dayIst);
 

@@ -85,6 +85,7 @@ class CustomerWalletMoneyInTest {
     @Mock private RechargeOrderTracker rechargeOrders;
     @Mock private RechargeOrderRepository rechargeOrderRepository;
     @Mock private CustomerWalletService customerWallets;
+    @Mock private WalletAutoCredit autoCredit;
 
     private WalletServiceImpl service;
     private Wallet wallet;
@@ -93,7 +94,7 @@ class CustomerWalletMoneyInTest {
     void setUp() {
         service = new WalletServiceImpl(walletRepository, transactionRepository, branchDirectory,
                 pendingCommission, paymentGatewayResolver, auditService, eventPublisher,
-                rechargeOrders, rechargeOrderRepository, customerWallets);
+                rechargeOrders, rechargeOrderRepository, customerWallets, autoCredit);
         CompanyContext.setCompanyId(TENANT);
         signedInAs(ADMIN, Roles.COMPANY_ADMIN);
 

@@ -166,6 +166,7 @@ public class WalletServiceImpl implements WalletService {
     private final RechargeOrderTracker rechargeOrders;
     private final RechargeOrderRepository rechargeOrderRepository;
     private final CustomerWalletService customerWallets;
+    private final WalletAutoCredit autoCredit;
 
     // ------------------------------------------------------------- provisioning
 
@@ -1309,6 +1310,59 @@ public class WalletServiceImpl implements WalletService {
                                    BigDecimal amount,
                                    ReferenceType referenceType, String referenceId, String remarks,
                                    String gateway, String paymentReference) {
+        // Auto credit (V242): a branch debit that would leave the wallet below its floor is preceded by the company's
+        // credit back up to the target, owed by the branch. Not for the repayment itself.
+        if (!type.isCredit() && reason != SubTransactionType.ACP && !wallet.isCustomerWallet() && wallet.isActive()) {
+            autoCreditBefore(wallet, companyId, Wallet.normalise(amount));
+        }
+        WalletTransaction entry = postEntry(wallet, companyId, type, reason, amount, referenceType, referenceId, remarks,
+                gateway, paymentReference);
+        // A recharge (online or manual) pays back what the branch owes first.
+        if (type.isCredit() && (reason == SubTransactionType.WRC || reason == SubTransactionType.MCR)
+                && !wallet.isCustomerWallet()) {
+            repayAutoCredit(wallet, companyId, Wallet.normalise(amount), entry);
+        }
+        return entry;
+    }
+
+    private void autoCreditBefore(Wallet wallet, UUID companyId, BigDecimal debit) {
+        WalletAutoCredit.Rule rule = autoCredit.ruleFor(wallet, companyId);
+        BigDecimal projected = Wallet.normalise(wallet.getAvailableBalance()).subtract(debit);
+        BigDecimal topUp = WalletAutoCredit.topUp(rule, projected, wallet.getAutoCreditDue());
+        if (topUp.signum() <= 0) return;
+        WalletTransaction credit = postEntry(wallet, companyId, TransactionType.CR, SubTransactionType.ACR, topUp,
+                ReferenceType.MANUAL, null, "Auto credit: balance kept at " + rule.target().stripTrailingZeros().toPlainString()
+                        + " (owed)", null, null);
+        wallet.changeAutoCreditDue(topUp);
+        walletRepository.save(wallet);
+        log.info("Wallet {} auto-credited {} {} (owed now {})", wallet.getWalletNumber(), wallet.getCurrency(),
+                topUp.toPlainString(), wallet.getAutoCreditDue().toPlainString());
+        auditService.record(AuditAction.WALLET_CREDITED, ENTITY, wallet.getId(), ledgerDetails(wallet, credit));
+        eventPublisher.publishEvent(new WalletEvent.WalletCredited(wallet.getId(), companyId, wallet.getBranchId(),
+                credit.getId(), SubTransactionType.ACR, topUp, credit.getBalanceAfter(), Instant.now()));
+    }
+
+    private void repayAutoCredit(Wallet wallet, UUID companyId, BigDecimal credited, WalletTransaction recharge) {
+        BigDecimal repay = WalletAutoCredit.repayment(wallet.getAutoCreditDue(), credited, wallet.getAvailableBalance());
+        if (repay.signum() <= 0) return;
+        WalletTransaction debit = postEntry(wallet, companyId, TransactionType.DR, SubTransactionType.ACP, repay,
+                ReferenceType.MANUAL, recharge.getTransactionNo(), "Auto credit paid back from recharge "
+                        + recharge.getTransactionNo(), null, null);
+        wallet.changeAutoCreditDue(repay.negate());
+        walletRepository.save(wallet);
+        log.info("Wallet {} paid back {} {} of auto credit (owed now {})", wallet.getWalletNumber(), wallet.getCurrency(),
+                repay.toPlainString(), wallet.getAutoCreditDue().toPlainString());
+        auditService.record(AuditAction.WALLET_DEBITED, ENTITY, wallet.getId(), ledgerDetails(wallet, debit));
+        eventPublisher.publishEvent(new WalletEvent.WalletDebited(wallet.getId(), companyId, wallet.getBranchId(),
+                debit.getId(), SubTransactionType.ACP, repay, debit.getBalanceAfter(), Instant.now()));
+    }
+
+    /** Applies the balance change and writes the matching ledger entry (see {@link #post}). */
+    private WalletTransaction postEntry(Wallet wallet, UUID companyId,
+                                        TransactionType type, SubTransactionType reason,
+                                        BigDecimal amount,
+                                        ReferenceType referenceType, String referenceId, String remarks,
+                                        String gateway, String paymentReference) {
 
         BigDecimal before = Wallet.normalise(wallet.getAvailableBalance());
         // TPY (TO_PAY received at branch) is a liability the branch owes the company the

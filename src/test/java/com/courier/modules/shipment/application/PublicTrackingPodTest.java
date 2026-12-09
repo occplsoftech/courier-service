@@ -189,6 +189,28 @@ class PublicTrackingPodTest {
     }
 
     @Test
+    @DisplayName("open details give sender, receiver and every POD photo with no phone check, and no tickets")
+    void openDetailsNeedNoPhoneCheck() {
+        people();
+        DeliveryAssignment a = delivered("Ramesh", "Security");
+        when(deliveries.findByShipmentIdWithinCompany(SHIPMENT, COMPANY)).thenReturn(Optional.of(a));
+        ShipmentAsset photo = asset("PHOTO", "s3://pod/photo.jpg", null);
+        ShipmentAsset proof = asset("PROOF", "s3://pod/proof-1.jpg", null);
+        when(assets.findAllByShipmentIdWithinCompany(SHIPMENT, COMPANY)).thenReturn(List.of(proof, photo));
+
+        var d = service.getOpenDetail("AWB1");
+
+        assertThat(d.senderName()).isEqualTo("Pioneer Surgicals");
+        assertThat(d.receiverAddress()).isEqualTo("Deccan Gymkhana, Pune");
+        assertThat(d.receiverContact()).isEqualTo("9876543210");
+        assertThat(d.pod().photoUrl()).isEqualTo("s3://pod/photo.jpg?signed");
+        assertThat(d.pod().receivedBy()).isEqualTo("Ramesh (Security)");
+        assertThat(d.pod().proofPhotos()).extracting(p -> p.url()).containsExactly("s3://pod/proof-1.jpg?signed");
+        assertThat(d.tickets()).isEmpty();
+        verify(limiter, never()).checkAllowed(anyString());
+    }
+
+    @Test
     @DisplayName("the phone check unlocks sender and receiver; wrong digits unlock nothing and are counted")
     void phoneCheck() {
         people();

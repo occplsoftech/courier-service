@@ -19,4 +19,9 @@ public enum ExpenseCategory {
     public String label() {
         return label;
     }
+
+    /** Everyday spends (owner, 2026-12-09): petrol / fuel and tea & refreshments need no approval. */
+    public boolean autoApproved() {
+        return this == PETROL || this == REFRESHMENTS;
+    }
 }
