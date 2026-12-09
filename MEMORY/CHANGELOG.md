@@ -8,6 +8,14 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-09 — Petrol and tea expenses approved automatically
+
+- An expense for **Petrol / Fuel** or **Tea & Refreshments** is approved the moment it is saved (`ExpenseCategory.autoApproved()`); every other category still waits for the accounts desk or a company admin.
+- The approval is recorded against the submitter with the note "Auto-approved: <category>", audited as `CASH_HANDOVER_APPROVED`, and the one notification sent is "Expense approved".
+- Web (courier-web): the Add expense form says "Approved automatically" for those two and its button reads "Save expense".
+
+---
+
 ## 2026-12-08 — Staff attendance
 
 ### Added

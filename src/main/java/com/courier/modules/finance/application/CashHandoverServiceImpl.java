@@ -163,7 +163,7 @@ public class CashHandoverServiceImpl implements CashHandoverService {
             throw new BusinessRuleException(expense ? "The expense date cannot be in the future." : "The handover date cannot be in the future.");
         }
 
-        CashHandover saved = repository.save(CashHandover.builder()
+        CashHandover built = CashHandover.builder()
                 .branchId(branchId)
                 .userId(caller.userId())
                 .toUserId(toUserId)
@@ -177,7 +177,13 @@ public class CashHandoverServiceImpl implements CashHandoverService {
                 .handoverDate(day)
                 .proofImageUrl(proof)
                 .submittedAt(now())
-                .build());
+                .build();
+        // Petrol / fuel and tea & refreshments are approved on the spot (owner, 2026-12-09).
+        boolean autoApproved = expense && command.category().autoApproved();
+        if (autoApproved) {
+            built.approve(caller.userId(), now(), "Auto-approved: " + command.category().label());
+        }
+        CashHandover saved = repository.save(built);
 
         log.info("Cash handover {} submitted: {} by user {} at branch {}", saved.getId(), amount.toPlainString(),
                 caller.userId(), branchId);
@@ -191,7 +197,10 @@ public class CashHandoverServiceImpl implements CashHandoverService {
         if (shipmentNumber != null) details.put("shipmentNumber", shipmentNumber);
         details.put("handoverDate", day.toString());
         auditService.record(AuditAction.CASH_HANDOVER_SUBMITTED, ENTITY, saved.getId(), details);
-        publish(saved, caller.userId(), null);
+        if (autoApproved) {
+            audit(AuditAction.CASH_HANDOVER_APPROVED, saved, saved.getDecisionRemarks());
+        }
+        publish(saved, caller.userId(), autoApproved ? saved.getDecisionRemarks() : null);
         return saved;
     }
 

@@ -47,6 +47,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -287,20 +288,40 @@ class CashHandoverServiceImplTest {
     }
 
     @Test
-    @DisplayName("an expense from cash in hand: a category, no bill needed, always CASH; it waits for approval")
+    @DisplayName("an expense from cash in hand: a category, no bill needed, always CASH; stationery waits for approval")
     void submitsExpense() {
         signedInAs(MANAGER, Roles.BRANCH_MANAGER);
-        CashHandover h = service.submit(expense("100", ExpenseCategory.PETROL, null, null));
+        CashHandover h = service.submit(expense("100", ExpenseCategory.STATIONERY, null, null));
 
         assertThat(h.isExpense()).isTrue();
-        assertThat(h.getExpenseCategory()).isEqualTo(ExpenseCategory.PETROL);
+        assertThat(h.getExpenseCategory()).isEqualTo(ExpenseCategory.STATIONERY);
         assertThat(h.getMode()).isEqualTo(CashHandoverMode.CASH);
         assertThat(h.getProofImageUrl()).isNull();
         assertThat(h.getStatus()).isEqualTo(CashHandoverStatus.PENDING);
         ArgumentCaptor<CashHandoverEvent> sent = ArgumentCaptor.forClass(CashHandoverEvent.class);
         verify(events).publishEvent(sent.capture());
         assertThat(sent.getValue().expense()).isTrue();
-        assertThat(sent.getValue().expenseCategory()).isEqualTo("Petrol / Fuel");
+        assertThat(sent.getValue().expenseCategory()).isEqualTo("Stationery");
+        verify(auditService, never()).record(eq(AuditAction.CASH_HANDOVER_APPROVED), any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("petrol / fuel and tea & refreshments are approved on the spot; no one has to approve them")
+    void everydayExpensesAutoApproved() {
+        signedInAs(RAVI);
+        for (ExpenseCategory c : new ExpenseCategory[] {ExpenseCategory.PETROL, ExpenseCategory.REFRESHMENTS}) {
+            CashHandover h = service.submit(expense("80", c, null, null));
+            assertThat(h.getStatus()).isEqualTo(CashHandoverStatus.APPROVED);
+            assertThat(h.getDecidedBy()).isEqualTo(RAVI);
+            assertThat(h.getDecidedAt()).isNotNull();
+            assertThat(h.getDecisionRemarks()).isEqualTo("Auto-approved: " + c.label());
+        }
+        ArgumentCaptor<CashHandoverEvent> sent = ArgumentCaptor.forClass(CashHandoverEvent.class);
+        verify(events, times(2)).publishEvent(sent.capture());
+        assertThat(sent.getAllValues()).allMatch(e -> e.status() == CashHandoverStatus.APPROVED);
+        verify(auditService, times(2)).record(eq(AuditAction.CASH_HANDOVER_APPROVED), any(), any(), any());
+        assertThat(ExpenseCategory.OTHER.autoApproved()).isFalse();
+        assertThat(ExpenseCategory.REPAIRS.autoApproved()).isFalse();
     }
 
     @Test
