@@ -17,16 +17,18 @@ import java.util.UUID;
  * @param canSeeStaff whether the staff list and the report are open to them
  */
 public record MyAttendanceResponse(YearMonth month, LocalDate today, @JsonFormat(pattern = "HH:mm") LocalTime shiftStart,
+                                   @JsonFormat(pattern = "HH:mm") LocalTime shiftEnd,
                                    boolean viaDuty, boolean canSeeStaff, OpenSession open, Totals totals, List<Day> days) {
 
     /** How late the person was is on the day's row: this may be a second In, after a break. */
     public record OpenSession(UUID id, Instant in, String inPlace) { }
 
-    public record Totals(int present, int absent, int late, long workedMinutes) { }
+    /** @param early days the last Out was before the shift end */
+    public record Totals(int present, int absent, int late, long workedMinutes, int early, long overtimeMinutes) { }
 
     /** @param status PRESENT, ABSENT, WEEKLY_OFF or NONE */
     public record Day(LocalDate date, String status, Instant in, Instant out, Long workedMinutes, Long lateMinutes,
-                      boolean notMarkedOut, List<InOut> marks) { }
+                      Long earlyMinutes, Long overtimeMinutes, boolean notMarkedOut, List<InOut> marks) { }
 
     public record InOut(Instant in, Instant out, String inPlace, String outPlace, boolean notMarkedOut) { }
 }

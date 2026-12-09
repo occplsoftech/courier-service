@@ -119,6 +119,28 @@ public class Wallet extends CompanyOwnedEntity {
     @Builder.Default
     private String currency = DEFAULT_CURRENCY;
 
+    /** Auto credit (V242) the branch still owes the company; a recharge pays it back first. */
+    @Column(name = "auto_credit_due", nullable = false, precision = 19, scale = MONEY_SCALE)
+    @Builder.Default
+    private BigDecimal autoCreditDue = ZERO;
+
+    /** The branch's own auto credit on/off, floor and target; null = the company's setting. */
+    @Setter
+    @Column(name = "auto_credit_enabled")
+    private Boolean autoCreditEnabled;
+    @Setter
+    @Column(name = "auto_credit_below", precision = 19, scale = MONEY_SCALE)
+    private BigDecimal autoCreditBelow;
+    @Setter
+    @Column(name = "auto_credit_target", precision = 19, scale = MONEY_SCALE)
+    private BigDecimal autoCreditTarget;
+
+    /** Records auto credit given (positive) or paid back (negative); never below zero. */
+    public void changeAutoCreditDue(BigDecimal delta) {
+        BigDecimal next = normalise(autoCreditDue).add(normalise(delta));
+        this.autoCreditDue = next.signum() < 0 ? ZERO : next;
+    }
+
     // ---------------------------------------------------------------- behaviour
 
     /** Available plus held — what the branch owns, not what it can spend. */

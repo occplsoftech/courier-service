@@ -30,7 +30,7 @@ public final class AttendanceExcel {
 
     static final List<String> ATTENDANCE = List.of("S.No", "Date", "Branch", "Emp ID", "Department", "Designation", "Name",
             "Employee Status", "Name of reporting manager", "Attendance", "Sessions", "Checkins", "In Time", "Out Time",
-            "Working Hours", "Late Time", "Total Waiting Time", "Distance Travelled (km)");
+            "Working Hours", "Late Time", "Early Going", "Overtime", "Total Waiting Time", "Distance Travelled (km)");
     static final List<String> DETAILED = List.of("S.No", "Date", "Branch", "Emp ID", "Department", "Designation", "Name",
             "Employee Status", "Attendance", "Checkins", "Login Time", "Login Location", "Logout Time", "Logout Location",
             "Checkin Time", "Checkin Location", "Checkin Notes", "Checkout Time", "Checkout Location", "Checkout Notes");
@@ -85,6 +85,8 @@ public final class AttendanceExcel {
         c = text(row, c, time(d.lastOut()));
         c = text(row, c, duration(d.workedSeconds()));
         c = text(row, c, duration(d.lateSeconds()));
+        c = text(row, c, duration(d.earlySeconds()));
+        c = text(row, c, duration(d.overtimeSeconds()));
         c = text(row, c, d.waitingSeconds() == null ? null : duration(d.waitingSeconds().longValue()));
         if (d.distanceM() == null) {
             text(row, c, null);

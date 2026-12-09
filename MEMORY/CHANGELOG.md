@@ -8,6 +8,33 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-09 — Branch wallet auto credit (keep balance at 10,000)
+
+### Added
+- **Auto credit (V242):** when a debit (booking, penalty, any debit) would leave a branch wallet below **credit below**
+  (default 7,000), the company first credits it back up to **keep balance at** (default 10,000) — ledger type `ACR`
+  "Auto Credit" — so the balance stays at 10,000 and the booking never fails for balance. The credit is **owed**:
+  `wallets.auto_credit_due` grows by it, and the branch's next recharge (online `WRC` or manual `MCR`) pays it back
+  first (`ACP` "Auto Credit Repayment"); the repayment itself never triggers another credit. Customer wallets are not
+  touched. `ACR`/`ACP` cannot be entered by hand, and `ACP` is not counted as a user's wallet debit.
+- Settings: `GET/PUT /api/v1/branch-wallet/auto-credit` (company: on/off, credit below, keep at, optional most a branch
+  may owe — blank = no limit; admin writes, finance reads) and `GET /auto-credit/branches`,
+  `PUT /auto-credit/branches/{branchId}` (a branch's own on/off, floor, target; null = the company's). No row = on,
+  7,000 / 10,000. Menu item Finance > Wallet Auto Credit. Wallet summary returns `autoCreditDue`.
+## 2026-12-09 — Attendance: shift end, early going, overtime, each person's weekly off (V243)
+
+### Added
+- **Shift end** for the company (default 18:00) and for one person; an end not after the start is the next day.
+- **Early going** (last Out before the shift end) and **overtime** (last Out after it; on a weekly off every hour worked)
+  on the person's month, the report and the Excel file (new columns "Early Going" and "Overtime" after "Late Time").
+- **One person's own weekly off**, replacing the company's for them; an empty list = no weekly off.
+
+### Changed
+- `GET/PUT /api/v1/attendance/people/{userId}/shift` carries `shiftStart`, `shiftEnd` and `weeklyOff` (each absent =
+  the company's). `PUT /api/v1/attendance/settings` takes `shiftEnd`; absent keeps the current one.
+- A shift that ends when it starts is refused.
+
+See `modules/attendance.md`.
 ## 2026-12-09 — Fix: handing cash to a colleague failed; User Performance is now Finance > Petty Cash
 
 ### Fixed
@@ -47,6 +74,8 @@ See `modules/attendance.md`.
   running number: OCCPL0013 → `OCCPL00131`, `OCCPL00132`, `OCCPL00133` … `OCCPL001310` (owner). It was code + 4 digits
   (`OCCPL00130001`); numbers already issued keep theirs and the counter carries on. A number already used is still skipped; a
   number that would pass 30 characters is refused. Bulk sheet instructions updated.
+- **V241**: customer OCCPL0013's counter is reset, so their next number is `OCCPL00131` (owner). Every company's customer with that
+  code is reset; numbers already issued keep theirs and cannot collide with the new ones.
 
 ## 2026-12-08 — Excel-style filters, Booking Date and State on MIS, Account MIS and Shipment Report
 
