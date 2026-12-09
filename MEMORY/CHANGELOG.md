@@ -55,6 +55,18 @@ See `modules/attendance.md`.
 - Web (courier-web): the Add expense form says "Approved automatically" for those two and its button reads "Save expense".
 
 ---
+## 2026-12-09 — Live location of all staff
+
+### Added
+- **Every company staff member who is In shares their position**, not only delivery people: `POST /me/locations`
+  takes points from any company staff member with an open session (vendors, customers and platform logins still 403).
+- `GET /delivery-staff/live` lists, after the delivery people, every other staff member in scope who is In. New fields
+  on each row: `kind` (DELIVERY / STAFF), `designation`, `placeName`, `inSource` (APP / WEB; WEB = no live position), `inLatitude`/`inLongitude` (the In place).
+- `GET /delivery-staff/{userId}/route` works for any staff member in scope (no POD points for office staff).
+
+### Notes
+- No migration. Distance and waiting time are measured for every tracked session, so the attendance report's distance
+  fills in for office staff too. Point volume grows with the number of staff tracked (30-day retention unchanged).
 
 ## 2026-12-08 — Staff attendance
 

@@ -1,6 +1,7 @@
 package com.courier.modules.tracking.application;
 
 import com.courier.modules.tracking.application.LocationService.Sample;
+import com.courier.modules.tracking.domain.AttendanceStaffPort;
 import com.courier.modules.tracking.domain.DutySession;
 import com.courier.modules.tracking.domain.LocationPoint;
 import com.courier.modules.tracking.domain.LocationPointRepository;
@@ -20,6 +21,7 @@ import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
@@ -47,12 +49,13 @@ class LocationServiceImplTest {
 
     private final LocationPointRepository repo = mock(LocationPointRepository.class);
     private final DutyService duty = mock(DutyService.class);
+    private final AttendanceStaffPort staff = mock(AttendanceStaffPort.class);
     private LocationServiceImpl service;
     private DutySession session;
 
     @BeforeEach
     void setUp() {
-        service = new LocationServiceImpl(repo, duty, Clock.fixed(NOW, ZoneOffset.UTC));
+        service = new LocationServiceImpl(repo, duty, staff, Clock.fixed(NOW, ZoneOffset.UTC));
         session = new DutySession();
         session.setCompanyId(COMPANY);
         session.setUserId(ME);
@@ -180,8 +183,19 @@ class LocationServiceImplTest {
     }
 
     @Test
-    void nonDeliveryPersonForbidden() {
-        login(Roles.COMPANY_ADMIN);
+    void staffWhoIsInSharesLocation() {
+        login(Roles.OPERATOR);
+        when(staff.person(COMPANY, ME)).thenReturn(Optional.of(new AttendanceStaffPort.Person(ME, "Asha", "E1", null, null,
+                null, null, null, true, "ACTIVE", null, LocalDate.of(2026, 1, 1), null, null, Set.of())));
+        var result = service.ingest(List.of(sample(NOW.minusSeconds(60), "12.9", "77.5")));
+        assertThat(result.accepted()).isEqualTo(1);
+        assertThat(saved()).hasSize(1);
+    }
+
+    @Test
+    void vendorOrCustomerCannotShare() {
+        login(Roles.CUSTOMER);
+        when(staff.person(COMPANY, ME)).thenReturn(Optional.empty());
         assertThatThrownBy(() -> service.ingest(List.of(sample(NOW, "12.9", "77.5"))))
                 .isInstanceOf(ForbiddenException.class);
         verify(repo, never()).saveAll(any());

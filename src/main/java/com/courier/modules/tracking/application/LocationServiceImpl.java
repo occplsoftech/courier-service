@@ -1,5 +1,6 @@
 package com.courier.modules.tracking.application;
 
+import com.courier.modules.tracking.domain.AttendanceStaffPort;
 import com.courier.modules.tracking.domain.DutySession;
 import com.courier.modules.tracking.domain.LocationPoint;
 import com.courier.modules.tracking.domain.LocationPointRepository;
@@ -43,24 +44,27 @@ public class LocationServiceImpl implements LocationService {
 
     private final LocationPointRepository repository;
     private final DutyService dutyService;
+    private final AttendanceStaffPort staffPort;
     private final Clock clock;
 
     @Autowired
-    public LocationServiceImpl(LocationPointRepository repository, DutyService dutyService) {
-        this(repository, dutyService, Clock.systemUTC());
+    public LocationServiceImpl(LocationPointRepository repository, DutyService dutyService, AttendanceStaffPort staffPort) {
+        this(repository, dutyService, staffPort, Clock.systemUTC());
     }
 
     /** Test seam: an injectable clock. */
-    LocationServiceImpl(LocationPointRepository repository, DutyService dutyService, Clock clock) {
+    LocationServiceImpl(LocationPointRepository repository, DutyService dutyService, AttendanceStaffPort staffPort,
+                        Clock clock) {
         this.repository = repository;
         this.dutyService = dutyService;
+        this.staffPort = staffPort;
         this.clock = clock;
     }
 
     @Override
     @Transactional
     public IngestResult ingest(List<Sample> samples) {
-        AuthenticatedUser caller = requireDeliveryPerson();
+        AuthenticatedUser caller = requireSharer();
         if (samples == null || samples.isEmpty() || samples.size() > MAX_BATCH) {
             throw new BusinessRuleException(ErrorCode.VALIDATION_FAILED,
                     "Send between 1 and " + MAX_BATCH + " points per request.");
@@ -161,10 +165,12 @@ public class LocationServiceImpl implements LocationService {
         return speed.setScale(2, RoundingMode.HALF_UP);
     }
 
-    private static AuthenticatedUser requireDeliveryPerson() {
+    /** A delivery person on duty, or any company staff member who is In (customers, vendors and platform logins are not). */
+    private AuthenticatedUser requireSharer() {
         AuthenticatedUser caller = SecurityUtils.requireCurrentUser();
-        if (!caller.hasRole(Roles.DELIVERY_PERSON)) {
-            throw new ForbiddenException("Only delivery people share location.");
+        boolean staff = caller.companyId() != null && staffPort.person(caller.companyId(), caller.userId()).isPresent();
+        if (!caller.hasRole(Roles.DELIVERY_PERSON) && !staff) {
+            throw new ForbiddenException("Location is shared only by company staff.");
         }
         return caller;
     }
