@@ -59,6 +59,10 @@ public interface WalletRepository extends JpaRepository<Wallet, UUID>,
 
     Optional<Wallet> findByWalletNumber(String walletNumber);
 
+    /** Auto credit settings screen: the company's branch wallets. */
+    @Query("select w from Wallet w where w.companyId = :companyId and w.branchId is not null")
+    List<Wallet> findBranchWalletsWithinCompany(@Param("companyId") UUID companyId);
+
     boolean existsByWalletNumber(String walletNumber);
 
     @Query("select w from Wallet w where w.companyId = :companyId and w.branchId in :branchIds")

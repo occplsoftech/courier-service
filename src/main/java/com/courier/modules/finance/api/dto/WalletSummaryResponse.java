@@ -51,6 +51,7 @@ public record WalletSummaryResponse(
         long transactionCount,
         Instant lastTransactionAt,
         BigDecimal lastRechargeAmount,
-        Instant lastRechargeAt
+        Instant lastRechargeAt,
+        @Schema(description = "Auto credit the branch still owes; its next recharge pays it back first") BigDecimal autoCreditDue
 ) {
 }
