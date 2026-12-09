@@ -1,5 +1,5 @@
 -- =============================================================================
--- V241 - Shift end and each person's own weekly off.
+-- V243 - Shift end and each person's own weekly off.
 --
 -- The end of the shift gives "early going" (last Out before it) and overtime (last Out after it, or every hour worked
 -- on a weekly off). A shift whose end is not after its start ends the next day (night shift).

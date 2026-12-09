@@ -8,7 +8,7 @@ All notable changes to this project. Format based on
 
 ---
 
-## 2026-12-09 — Attendance: shift end, early going, overtime, each person's weekly off (V241)
+## 2026-12-09 — Attendance: shift end, early going, overtime, each person's weekly off (V243)
 
 ### Added
 - **Shift end** for the company (default 18:00) and for one person; an end not after the start is the next day.
