@@ -1,0 +1,291 @@
+package com.courier.modules.tracking.application;
+
+import com.courier.modules.tracking.api.dto.AttendanceReportResponse;
+import com.courier.modules.tracking.api.dto.AttendanceSettingsDto;
+import com.courier.modules.tracking.api.dto.MyAttendanceResponse;
+import com.courier.modules.tracking.application.AttendanceCalculator.Day;
+import com.courier.modules.tracking.application.AttendanceCalculator.Mark;
+import com.courier.modules.tracking.application.AttendanceCalculator.Rules;
+import com.courier.modules.tracking.application.AttendanceCalculator.Status;
+import com.courier.modules.tracking.domain.AttendanceSettings;
+import com.courier.modules.tracking.domain.AttendanceSettingsRepository;
+import com.courier.modules.tracking.domain.AttendanceStaffPort;
+import com.courier.modules.tracking.domain.AttendanceStaffPort.Person;
+import com.courier.modules.tracking.domain.DutySession;
+import com.courier.modules.tracking.domain.DutySessionRepository;
+import com.courier.shared.api.PageResponse;
+import com.courier.shared.exception.BusinessRuleException;
+import com.courier.shared.exception.ErrorCode;
+import com.courier.shared.exception.ForbiddenException;
+import com.courier.shared.exception.ResourceNotFoundException;
+import com.courier.shared.security.AuthenticatedUser;
+import com.courier.shared.security.Roles;
+import com.courier.shared.security.SecurityUtils;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalTime;
+import java.time.YearMonth;
+import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.UUID;
+import java.util.stream.Collectors;
+
+/** A person's own month, the attendance of a manager's people, and the settings behind both. */
+@Service
+public class AttendanceService {
+
+    static final int MAX_DAYS = 31;
+    static final int MAX_PAGE = 200;
+    static final String READ = "ATTENDANCE_READ";
+
+    /** One person on one day: a line of the report. */
+    public record Line(Person person, Day day) { }
+
+    public record Filter(LocalDate from, LocalDate to, UUID branchId, UUID departmentId, String search) { }
+
+    private final DutyService dutyService;
+    private final DutySessionRepository sessions;
+    private final AttendanceSettingsRepository settingsRepository;
+    private final AttendanceStaffPort staffPort;
+    private final Clock clock;
+
+    @Autowired
+    public AttendanceService(DutyService dutyService, DutySessionRepository sessions,
+                             AttendanceSettingsRepository settingsRepository, AttendanceStaffPort staffPort) {
+        this(dutyService, sessions, settingsRepository, staffPort, Clock.systemUTC());
+    }
+
+    /** Test seam: an injectable clock. */
+    AttendanceService(DutyService dutyService, DutySessionRepository sessions,
+                      AttendanceSettingsRepository settingsRepository, AttendanceStaffPort staffPort, Clock clock) {
+        this.dutyService = dutyService;
+        this.sessions = sessions;
+        this.settingsRepository = settingsRepository;
+        this.staffPort = staffPort;
+        this.clock = clock;
+    }
+
+    @Transactional(readOnly = true)
+    public MyAttendanceResponse myMonth(YearMonth month) {
+        AuthenticatedUser caller = SecurityUtils.requireCurrentUser();
+        Person me = caller.companyId() == null ? null
+                : staffPort.person(caller.companyId(), caller.userId()).orElse(null);
+        if (me == null) {
+            throw new ForbiddenException("Attendance is for company staff.");
+        }
+        LocalDate today = today();
+        YearMonth wanted = month == null ? YearMonth.from(today) : month;
+        Rules rules = rules(settings(caller.companyId()), me);
+        Map<LocalDate, List<Mark>> marks = sessions
+                .findStartedBetween(caller.companyId(), me.id(), startOf(wanted.atDay(1)), startOf(wanted.plusMonths(1).atDay(1)))
+                .stream().map(AttendanceService::mark)
+                .collect(Collectors.groupingBy(m -> AttendanceCalculator.dayOf(m.in())));
+        List<Day> days = wanted.atDay(1).datesUntil(wanted.plusMonths(1).atDay(1))
+                .map(d -> AttendanceCalculator.day(d, today, marks.getOrDefault(d, List.of()), rules)).toList();
+
+        MyAttendanceResponse.OpenSession open = dutyService.openSession(caller.companyId(), me.id())
+                .map(s -> new MyAttendanceResponse.OpenSession(s.getId(), s.getStartedAt(),
+                        place(s.getInAddress(), s.getInLat(), s.getInLng()))).orElse(null);
+        return new MyAttendanceResponse(wanted, today, rules.shiftStart(), caller.hasRole(Roles.DELIVERY_PERSON),
+                caller.permissions() != null && caller.permissions().contains(READ), open,
+                new MyAttendanceResponse.Totals(count(days, Status.PRESENT), count(days, Status.ABSENT),
+                        (int) days.stream().filter(d -> d.lateSeconds() != null).count(),
+                        days.stream().mapToLong(d -> d.workedSeconds() == null ? 0 : d.workedSeconds()).sum() / 60),
+                days.stream().map(AttendanceService::toMyDay).toList());
+    }
+
+    @Transactional(readOnly = true)
+    public AttendanceReportResponse report(Filter filter, int page, int size) {
+        List<Line> lines = lines(filter);
+        LocalDate today = today();
+        if (today.equals(filter.from()) && today.equals(filter.to())) {
+            // Today's list is read to see who is missing: not In first, then late, then the others, each by name.
+            lines = lines.stream().sorted(Comparator.comparingInt((Line l) ->
+                    l.day().status() != Status.PRESENT ? 0 : l.day().lateSeconds() != null ? 1 : 2)
+                    .thenComparing(l -> l.person().name(), String.CASE_INSENSITIVE_ORDER)).toList();
+        }
+        List<Day> days = lines.stream().map(Line::day).toList();
+        PageRequest request = PageRequest.of(Math.max(0, page), Math.clamp(size, 1, MAX_PAGE));
+        int start = (int) Math.min(request.getOffset(), lines.size());
+        List<AttendanceReportResponse.Row> rows = lines.subList(start, Math.min(start + request.getPageSize(), lines.size()))
+                .stream().map(AttendanceService::toRow).toList();
+        return new AttendanceReportResponse(
+                new AttendanceReportResponse.Totals(count(days, Status.PRESENT), count(days, Status.ABSENT),
+                        (int) days.stream().filter(d -> d.lateSeconds() != null).count(), count(days, Status.NONE),
+                        (int) days.stream().filter(Day::notMarkedOut).count()),
+                PageResponse.from(new PageImpl<>(rows, request, lines.size())));
+    }
+
+    /** Every line of the filter the caller may see, by day, place and name. */
+    @Transactional(readOnly = true)
+    public List<Line> lines(Filter filter) {
+        AuthenticatedUser caller = requireReader();
+        LocalDate from = filter.from();
+        LocalDate to = filter.to();
+        if (from == null || to == null || from.isAfter(to) || ChronoUnit.DAYS.between(from, to) >= MAX_DAYS) {
+            throw new BusinessRuleException(ErrorCode.VALIDATION_FAILED, "Choose at most %d days.".formatted(MAX_DAYS));
+        }
+        UUID place = filter.branchId();
+        if (!caller.hasRole(Roles.COMPANY_ADMIN)) {
+            UUID own = staffPort.placeOf(caller.companyId(), caller.userId()).orElse(null);
+            if (own == null) {
+                return List.of();
+            }
+            if (place != null && !place.equals(own)) {
+                throw new ResourceNotFoundException("Branch", place);
+            }
+            place = own;
+        }
+        String search = filter.search() == null ? "" : filter.search().trim().toLowerCase(Locale.ROOT);
+        List<Person> people = staffPort.staff(caller.companyId(), place).stream()
+                .filter(p -> filter.departmentId() == null || filter.departmentId().equals(p.departmentId()))
+                .filter(p -> search.isEmpty() || contains(p.name(), search) || contains(p.employeeId(), search)).toList();
+
+        Map<UUID, Map<LocalDate, List<Mark>>> marks = sessions
+                .findStartedBetween(caller.companyId(), null, startOf(from), startOf(to.plusDays(1))).stream()
+                .collect(Collectors.groupingBy(DutySessionRepository.InOut::userId,
+                        Collectors.groupingBy(s -> AttendanceCalculator.dayOf(s.startedAt()),
+                                Collectors.mapping(AttendanceService::mark, Collectors.toList()))));
+        AttendanceSettings settings = settings(caller.companyId());
+        Map<UUID, Rules> rules = people.stream().collect(Collectors.toMap(Person::id, p -> rules(settings, p)));
+        LocalDate today = today();
+        List<Line> lines = new ArrayList<>();
+        for (LocalDate d = from; !d.isAfter(to) && !d.isAfter(today); d = d.plusDays(1)) {
+            for (Person p : people) {
+                List<Mark> of = marks.getOrDefault(p.id(), Map.of()).getOrDefault(d, List.of());
+                // Without an In there is a line only for someone who should have come: not before they count, not once disabled.
+                if (!of.isEmpty() || (p.active() && !d.isBefore(rules.get(p.id()).countFrom()))) {
+                    lines.add(new Line(p, AttendanceCalculator.day(d, today, of, rules.get(p.id()))));
+                }
+            }
+        }
+        return lines;
+    }
+
+    public String companyName() {
+        return staffPort.companyName(requireReader().companyId());
+    }
+
+    @Transactional(readOnly = true)
+    public AttendanceSettingsDto settings() {
+        AttendanceSettings s = settings(requireReader().companyId());
+        return new AttendanceSettingsDto(s.getShiftStart(), s.weeklyOffDays());
+    }
+
+    @Transactional
+    public AttendanceSettingsDto updateSettings(AttendanceSettingsDto wanted) {
+        AttendanceSettings s = settings(requireAdmin().companyId());
+        s.setShiftStart(wanted.shiftStart());
+        s.setWeeklyOffDays(wanted.weeklyOff());
+        settingsRepository.save(s);
+        return new AttendanceSettingsDto(s.getShiftStart(), s.weeklyOffDays());
+    }
+
+    @Transactional(readOnly = true)
+    public LocalTime shiftStart(UUID userId) {
+        return requirePerson(requireAdmin(), userId).shiftStart();
+    }
+
+    @Transactional
+    public void updateShiftStart(UUID userId, LocalTime shiftStart) {
+        AuthenticatedUser caller = requireAdmin();
+        requirePerson(caller, userId);
+        staffPort.setShiftStart(caller.companyId(), userId, shiftStart);
+    }
+
+    // ------------------------------------------------------------------ helpers
+
+    private Person requirePerson(AuthenticatedUser caller, UUID userId) {
+        return staffPort.person(caller.companyId(), userId).orElseThrow(() -> new ResourceNotFoundException("User", userId));
+    }
+
+    private static AuthenticatedUser requireReader() {
+        AuthenticatedUser caller = SecurityUtils.requireCurrentUser();
+        if (caller.companyId() == null) {
+            throw new ForbiddenException("A company is required.");
+        }
+        return caller;
+    }
+
+    private static AuthenticatedUser requireAdmin() {
+        AuthenticatedUser caller = requireReader();
+        if (!caller.hasRole(Roles.COMPANY_ADMIN)) {
+            throw new ForbiddenException("Only a company admin changes shift times.");
+        }
+        return caller;
+    }
+
+    /** The stored row, or a new one with the defaults. */
+    private AttendanceSettings settings(UUID companyId) {
+        return settingsRepository.findByCompanyId(companyId).orElseGet(AttendanceSettings::new);
+    }
+
+    private static Rules rules(AttendanceSettings s, Person p) {
+        LocalDate from = s.getCountFrom() != null && s.getCountFrom().isAfter(p.countFrom()) ? s.getCountFrom() : p.countFrom();
+        return new Rules(p.shiftStart() != null ? p.shiftStart() : s.getShiftStart(), s.weeklyOffDays(), from);
+    }
+
+    private static Mark mark(DutySessionRepository.InOut s) {
+        return new Mark(s.id(), s.startedAt(), s.endedAt(), DutySession.END_AUTO.equals(s.endReason()),
+                place(s.inAddress(), s.inLat(), s.inLng()), place(s.outAddress(), s.outLat(), s.outLng()),
+                s.distanceM(), s.waitingSeconds());
+    }
+
+    /** The address, or the coordinates until it is known. */
+    private static String place(String address, BigDecimal lat, BigDecimal lng) {
+        return address != null ? address : lat == null ? null : lat.toPlainString() + ", " + lng.toPlainString();
+    }
+
+    private static MyAttendanceResponse.Day toMyDay(Day d) {
+        return new MyAttendanceResponse.Day(d.date(), d.status().name(), d.firstIn(), d.lastOut(),
+                minutes(d.workedSeconds()), minutes(d.lateSeconds()), d.notMarkedOut(),
+                d.marks().stream().map(m -> new MyAttendanceResponse.InOut(m.in(), m.realOut(), m.inPlace(),
+                        m.auto() ? null : m.outPlace(), m.auto())).toList());
+    }
+
+    private static AttendanceReportResponse.Row toRow(Line l) {
+        Day d = l.day();
+        Person p = l.person();
+        return new AttendanceReportResponse.Row(p.id(), d.date(), p.name(), p.employeeId(), p.placeName(), p.department(),
+                d.status().name(), d.firstIn(), d.lastOut(), minutes(d.workedSeconds()), minutes(d.lateSeconds()),
+                d.waitingSeconds() == null ? null : d.waitingSeconds() / 60L, km(d.distanceM()), d.notMarkedOut(),
+                d.marks().size());
+    }
+
+    static BigDecimal km(Integer metres) {
+        return metres == null ? null : BigDecimal.valueOf(metres).divide(BigDecimal.valueOf(1000), 1, RoundingMode.HALF_UP);
+    }
+
+    private static Long minutes(Long seconds) {
+        return seconds == null ? null : seconds / 60;
+    }
+
+    private static int count(List<Day> days, Status status) {
+        return (int) days.stream().filter(d -> d.status() == status).count();
+    }
+
+    private static boolean contains(String value, String search) {
+        return value != null && value.toLowerCase(Locale.ROOT).contains(search);
+    }
+
+    private LocalDate today() {
+        return LocalDate.now(clock.withZone(AttendanceCalculator.INDIA));
+    }
+
+    private static Instant startOf(LocalDate day) {
+        return day.atStartOfDay(AttendanceCalculator.INDIA).toInstant();
+    }
+}

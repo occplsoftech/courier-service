@@ -15,6 +15,8 @@ import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -30,6 +32,9 @@ public class DutyServiceImpl implements DutyService {
 
     static final Duration MAX_SESSION = Duration.ofHours(16);
     private static final ZoneId INDIA = ZoneId.of("Asia/Kolkata");
+
+    private static final BigDecimal MAX_LAT = BigDecimal.valueOf(90);
+    private static final BigDecimal MAX_LNG = BigDecimal.valueOf(180);
 
     private final DutySessionRepository repository;
     private final DutyUserPort userPort;
@@ -49,37 +54,65 @@ public class DutyServiceImpl implements DutyService {
 
     @Override
     @Transactional
-    public DutySession start() {
-        AuthenticatedUser caller = requireDeliveryPerson();
+    public DutySession start(DutyMark mark) {
+        AuthenticatedUser caller = requireInPerson();
         DutyUserPort.LockedUser user = lock(caller);
         Optional<DutySession> open = openSession(caller.companyId(), caller.userId());
         if (open.isPresent()) {
             return open.get();
         }
-        UUID branchId = Optional.ofNullable(user.branchId())
-                .orElseThrow(() -> new BusinessRuleException("You are not assigned to a branch, so you cannot go on duty."));
+        if (caller.hasRole(Roles.DELIVERY_PERSON)) {
+            if (user.branchId() == null) {
+                throw new BusinessRuleException("You are not assigned to a branch, so you cannot go on duty.");
+            }
+        } else if (user.vendor()) {
+            throw new ForbiddenException("Attendance is for company staff.");
+        }
         DutySession session = new DutySession();
         session.setUserId(caller.userId());
-        session.setBranchId(branchId);
+        session.setBranchId(user.branchId());
         session.setStartedAt(clock.instant());
+        session.setInSource(mark.source());
+        if (validPosition(mark)) {
+            session.setInLat(round(mark.lat()));
+            session.setInLng(round(mark.lng()));
+            session.setInAccuracyM(accuracy(mark));
+            session.setInAddress(address(mark));
+        }
         return repository.save(session);
     }
 
     @Override
     @Transactional
-    public Optional<DutySession> end() {
-        AuthenticatedUser caller = requireDeliveryPerson();
+    public Optional<DutySession> end(DutyMark mark) {
+        AuthenticatedUser caller = requireInPerson();
         lock(caller);
-        return openSession(caller.companyId(), caller.userId()).map(s -> {
-            s.setEndedAt(clock.instant());
+        Optional<DutySession> target = openSession(caller.companyId(), caller.userId());
+        if (mark.sessionId() != null && target.filter(s -> mark.sessionId().equals(s.getId())).isEmpty()) {
+            // Not the open one: an Out sent late. Only a session closed for want of an Out can still take it.
+            target = repository.findByIdAndCompanyIdAndUserId(mark.sessionId(), caller.companyId(), caller.userId())
+                    .filter(s -> DutySession.END_AUTO.equals(s.getEndReason()) && mark.at() != null
+                            && mark.at().isAfter(s.getStartedAt()) && mark.at().isBefore(s.getEndedAt()));
+        }
+        return target.map(s -> {
+            Instant now = clock.instant();
+            boolean pressedEarlier = mark.at() != null && mark.at().isAfter(s.getStartedAt()) && mark.at().isBefore(now);
+            s.setEndedAt(pressedEarlier ? mark.at() : now);
             s.setEndReason(DutySession.END_USER);
+            s.setOutSource(mark.source());
+            if (validPosition(mark)) {
+                s.setOutLat(round(mark.lat()));
+                s.setOutLng(round(mark.lng()));
+                s.setOutAccuracyM(accuracy(mark));
+                s.setOutAddress(address(mark));
+            }
             return repository.save(s);
         });
     }
 
     @Override
     public Optional<DutySession> current() {
-        AuthenticatedUser caller = requireDeliveryPerson();
+        AuthenticatedUser caller = requireStaff();
         return openSession(caller.companyId(), caller.userId());
     }
 
@@ -127,10 +160,38 @@ public class DutyServiceImpl implements DutyService {
                 .orElseThrow(() -> new ForbiddenException("Unknown user."));
     }
 
-    private static AuthenticatedUser requireDeliveryPerson() {
+    private static boolean validPosition(DutyMark m) {
+        return m.lat() != null && m.lng() != null
+                && m.lat().abs().compareTo(MAX_LAT) <= 0 && m.lng().abs().compareTo(MAX_LNG) <= 0;
+    }
+
+    /** The columns are DECIMAL(9,6). */
+    private static BigDecimal round(BigDecimal degrees) {
+        return degrees.setScale(6, RoundingMode.HALF_UP);
+    }
+
+    private static Integer accuracy(DutyMark m) {
+        return m.accuracyM() != null && m.accuracyM() >= 0 ? m.accuracyM() : null;
+    }
+
+    private static String address(DutyMark m) {
+        return m.address() == null || m.address().isBlank() ? null : m.address().trim();
+    }
+
+    /** Company users. Whether someone belongs to a vendor is known only from their branch, so start() checks that. */
+    private static AuthenticatedUser requireInPerson() {
+        AuthenticatedUser caller = requireStaff();
+        if (caller.impersonated()) {
+            throw new ForbiddenException("Only the person themselves can mark In or Out.");
+        }
+        return caller;
+    }
+
+    private static AuthenticatedUser requireStaff() {
         AuthenticatedUser caller = SecurityUtils.requireCurrentUser();
-        if (!caller.hasRole(Roles.DELIVERY_PERSON)) {
-            throw new ForbiddenException("Only delivery people go on duty.");
+        if (caller.companyId() == null || caller.hasRole(Roles.CUSTOMER)
+                || caller.hasRole(Roles.SUPER_ADMIN) || caller.hasRole(Roles.PLATFORM_ADMIN)) {
+            throw new ForbiddenException("Attendance is for company staff.");
         }
         return caller;
     }

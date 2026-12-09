@@ -1,5 +1,7 @@
 package com.courier.modules.company.infrastructure;
 
+import com.courier.modules.company.domain.BranchRepository;
+import com.courier.modules.company.domain.BranchType;
 import com.courier.modules.company.domain.CompanyUserRepository;
 import com.courier.modules.company.domain.User;
 import com.courier.shared.domain.TimeOrderedUuid;
@@ -20,6 +22,7 @@ import java.util.UUID;
 public class TrackingUserDirectory implements DutyUserPort {
 
     private final CompanyUserRepository userRepository;
+    private final BranchRepository branchRepository;
 
     @Override
     @Transactional(readOnly = true)
@@ -37,7 +40,12 @@ public class TrackingUserDirectory implements DutyUserPort {
             return Optional.empty();
         }
         return userRepository.findByIdWithinCompanyForUpdate(userId, companyId)
-                .map(u -> new LockedUser(u.getId(), u.getBranchId()));
+                .map(u -> {
+                    UUID place = u.getBranchId() != null ? u.getBranchId() : u.getHubId();
+                    boolean vendor = place != null && branchRepository.findById(place)
+                            .filter(b -> b.getBranchType() == BranchType.PICKUP_DELIVERY_PARTNER).isPresent();
+                    return new LockedUser(u.getId(), place, vendor);
+                });
     }
 
     @Override

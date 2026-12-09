@@ -28,6 +28,8 @@ import java.util.UUID;
  *                    {@code @PreAuthorize("hasAuthority('SHIPMENT_CREATE')")} and the
  *                    existing {@code hasRole(...)} checks both keep working unchanged.
  * @param tokenId  the token's {@code jti}, needed for logout/denylisting
+ * @param impersonated someone else (an admin) opened this session as the user; it must not do what only the user
+ *                     in person can, such as marking attendance
  */
 public record AuthenticatedUser(
         UUID userId,
@@ -35,8 +37,14 @@ public record AuthenticatedUser(
         String email,
         Set<String> roles,
         Set<String> permissions,
-        String tokenId
+        String tokenId,
+        boolean impersonated
 ) {
+
+    public AuthenticatedUser(UUID userId, UUID companyId, String email, Set<String> roles, Set<String> permissions,
+                             String tokenId) {
+        this(userId, companyId, email, roles, permissions, tokenId, false);
+    }
 
     /**
      * Pre-permissions convenience constructor — every unit test building a principal by

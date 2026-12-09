@@ -219,6 +219,10 @@ class DefaultRoleCatalogTest {
         assertThat(definition("BRANCH_MANAGER").permissions()).contains("DELIVERY_TRACKING_READ");
         assertThat(definition("COMPANY_ADMIN").permissions()).contains("DELIVERY_TRACKING_READ");
         assertThat(definition("DELIVERY_PERSON").permissions()).doesNotContain("DELIVERY_TRACKING_READ");
+        for (String role : List.of("COMPANY_ADMIN", "BRANCH_MANAGER", "HUB_MANAGER")) {
+            assertThat(definition(role).permissions()).contains("ATTENDANCE_READ");
+        }
+        assertThat(definition("DELIVERY_PERSON").permissions()).doesNotContain("ATTENDANCE_READ");
         assertThat(DefaultPermissionCatalog.requiredFeatureFlag("DELIVERY_TRACKING_READ")).isNull();
     }
 

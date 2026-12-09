@@ -18,6 +18,11 @@ public interface GeocodingPort {
      */
     Optional<Coordinates> geocode(Query query);
 
+    /** The address at a position, in one line. Empty on a miss, a disabled provider, or any failure; never throws. */
+    default Optional<String> addressAt(BigDecimal latitude, BigDecimal longitude) {
+        return Optional.empty();
+    }
+
     /**
      * Whatever of a branch's address is known, most specific first. All fields optional;
      * the implementation uses as much as it has.

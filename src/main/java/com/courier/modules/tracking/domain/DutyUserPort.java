@@ -11,13 +11,14 @@ public interface DutyUserPort {
     Optional<UUID> branchOfUser(UUID userId, UUID companyId);
 
     /**
-     * Locks the user's row (write lock held to the end of the caller's transaction) and returns their branch.
+     * Locks the user's row (write lock held to the end of the caller's transaction) and returns where they are placed.
      * Empty if the user is unknown; a present-but-null branch is returned as {@code Optional.empty()} in
      * {@link LockedUser#branchId()}.
      */
     Optional<LockedUser> lockUser(UUID userId, UUID companyId);
 
-    record LockedUser(UUID userId, UUID branchId) {
+    /** @param branchId the user's branch, else their hub; @param vendor whether that place is a pickup/delivery partner */
+    record LockedUser(UUID userId, UUID branchId, boolean vendor) {
     }
 
     /** A delivery person as the live map shows them. */

@@ -9,13 +9,24 @@ import java.util.UUID;
 
 public interface DutyService {
 
-    /** Caller goes on duty; returns the already-open session if there is one. DELIVERY_PERSON only. */
-    DutySession start();
+    /** Caller goes In (a delivery person: on duty); returns the already-open session unchanged if there is one. Staff only. */
+    DutySession start(DutyMark mark);
 
-    /** Caller ends duty; empty when they were not on duty. DELIVERY_PERSON only. */
-    Optional<DutySession> end();
+    default DutySession start() {
+        return start(DutyMark.NONE);
+    }
 
-    /** Caller's open session, if any. DELIVERY_PERSON only. */
+    /**
+     * Caller goes Out; empty when there was nothing to end. With a session id only that session is touched: ended if
+     * open, or given its real Out if it had been closed after 16 h.
+     */
+    Optional<DutySession> end(DutyMark mark);
+
+    default Optional<DutySession> end() {
+        return end(DutyMark.NONE);
+    }
+
+    /** Caller's open session, if any. Staff only. */
     Optional<DutySession> current();
 
     /** The user's open session, if any. Explicit ids, no caller check, for internal use. */
