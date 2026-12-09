@@ -119,7 +119,7 @@ public class WalletMapper {
                 s.totalCredit(), s.totalDebit(),
                 s.todayCreditCommission(), s.bookingPendingCommission(), s.deliveryPendingCommission(),
                 s.transactionCount(), s.lastTransactionAt(),
-                s.lastRechargeAmount(), s.lastRechargeAt());
+                s.lastRechargeAmount(), s.lastRechargeAt(), Wallet.normalise(w.getAutoCreditDue()));
     }
 
     public WalletTransactionResponse toResponse(WalletTransaction t) {

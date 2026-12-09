@@ -47,6 +47,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -118,16 +119,23 @@ class CashHandoverServiceImplTest {
 
     private static final UUID SHAM = UUID.randomUUID();
 
-    private void branchUsers(UUID... users) {
-        when(branchDirectory.activeUsersOfBranch(COMPANY, BRANCH)).thenReturn(java.util.Arrays.stream(users)
-                .map(u -> new BranchDirectoryPort.UserRef(u, COMPANY, u.equals(SHAM) ? "Sham" : "User")).toList());
+    /** Branch managers of BRANCH, and the company-wide admins / accounts / finance users. */
+    private void recipientsAre(List<UUID> managers, List<UUID> companyWide) {
+        org.mockito.Mockito.lenient().when(branchDirectory.usersWithAnyRole(COMPANY, BRANCH, java.util.Set.of(Roles.BRANCH_MANAGER)))
+                .thenReturn(managers);
+        org.mockito.Mockito.lenient().when(branchDirectory.usersWithAnyRole(eq(COMPANY), org.mockito.ArgumentMatchers.isNull(),
+                eq(java.util.Set.of(Roles.COMPANY_ADMIN, com.courier.modules.company.domain.DefaultRoleCatalog.ACCOUNTS,
+                        com.courier.modules.company.domain.DefaultRoleCatalog.FINANCE_USER)))).thenReturn(companyWide);
+        java.util.stream.Stream.concat(managers.stream(), companyWide.stream()).forEach(u ->
+                org.mockito.Mockito.lenient().when(branchDirectory.findUser(u, COMPANY))
+                        .thenReturn(Optional.of(new BranchDirectoryPort.UserRef(u, COMPANY, u.equals(SHAM) ? "Sham" : u.equals(MANAGER) ? "Manager" : "Accounts"))));
     }
 
     @Test
     @DisplayName("cash handed to a colleague of the branch: no proof needed; never yourself, an outsider or an expense")
     void submitsToColleague() {
         when(branchDirectory.branchOfUser(SHAM, COMPANY)).thenReturn(Optional.of(BRANCH));
-        branchUsers(RAVI, SHAM, MANAGER);
+        recipientsAre(List.of(SHAM, MANAGER), List.of());
         signedInAs(RAVI);
         CashHandover h = service.submit(new CashHandoverService.SubmitCommand(null, new BigDecimal("700"),
                 CashHandoverMode.CASH, null, null, null, null, CashHandoverKind.HANDOVER, null, SHAM));
@@ -143,7 +151,7 @@ class CashHandoverServiceImplTest {
                 .isInstanceOf(BusinessRuleException.class).hasMessageContaining("someone else");
         assertThatThrownBy(() -> service.submit(new CashHandoverService.SubmitCommand(null, new BigDecimal("1"),
                 CashHandoverMode.CASH, null, null, null, null, CashHandoverKind.HANDOVER, null, UUID.randomUUID())))
-                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("active user of this branch");
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("branch manager, a company admin or an accounts user");
         assertThatThrownBy(() -> service.submit(new CashHandoverService.SubmitCommand(null, new BigDecimal("1"),
                 null, null, null, null, null, CashHandoverKind.EXPENSE, ExpenseCategory.PETROL, SHAM)))
                 .isInstanceOf(BusinessRuleException.class).hasMessageContaining("expense");
@@ -263,11 +271,20 @@ class CashHandoverServiceImplTest {
     }
 
     @Test
-    @DisplayName("who you can hand cash to: the branch's active users, you left out")
+    @DisplayName("who you can hand cash to: the branch manager, company admins and accounts users only; you left out")
     void recipients() {
-        branchUsers(RAVI, SHAM, MANAGER);
+        // RAVI (an operator) and other staff are not asked for: only the managers and the company-wide desk come back.
+        recipientsAre(List.of(MANAGER), List.of(ACCOUNTS, MANAGER));
         signedInAs(RAVI);
-        assertThat(service.recipients(null)).extracting(BranchDirectoryPort.UserRef::userId).containsExactly(SHAM, MANAGER);
+        assertThat(service.recipients(null)).extracting(BranchDirectoryPort.UserRef::userId).containsExactly(ACCOUNTS, MANAGER);
+        org.mockito.Mockito.verify(branchDirectory, never()).activeUsersOfBranch(any(), any());
+
+        signedInAs(MANAGER, Roles.BRANCH_MANAGER);
+        assertThat(service.recipients(null)).extracting(BranchDirectoryPort.UserRef::userId).containsExactly(ACCOUNTS);
+        // an operator of the branch is refused as a receiver
+        assertThatThrownBy(() -> service.submit(new CashHandoverService.SubmitCommand(null, new BigDecimal("1"),
+                CashHandoverMode.CASH, null, null, null, null, CashHandoverKind.HANDOVER, null, RAVI)))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("accounts user");
     }
 
     // ------------------------------------------------------------------------------------------------ submit
@@ -287,20 +304,40 @@ class CashHandoverServiceImplTest {
     }
 
     @Test
-    @DisplayName("an expense from cash in hand: a category, no bill needed, always CASH; it waits for approval")
+    @DisplayName("an expense from cash in hand: a category, no bill needed, always CASH; stationery waits for approval")
     void submitsExpense() {
         signedInAs(MANAGER, Roles.BRANCH_MANAGER);
-        CashHandover h = service.submit(expense("100", ExpenseCategory.PETROL, null, null));
+        CashHandover h = service.submit(expense("100", ExpenseCategory.STATIONERY, null, null));
 
         assertThat(h.isExpense()).isTrue();
-        assertThat(h.getExpenseCategory()).isEqualTo(ExpenseCategory.PETROL);
+        assertThat(h.getExpenseCategory()).isEqualTo(ExpenseCategory.STATIONERY);
         assertThat(h.getMode()).isEqualTo(CashHandoverMode.CASH);
         assertThat(h.getProofImageUrl()).isNull();
         assertThat(h.getStatus()).isEqualTo(CashHandoverStatus.PENDING);
         ArgumentCaptor<CashHandoverEvent> sent = ArgumentCaptor.forClass(CashHandoverEvent.class);
         verify(events).publishEvent(sent.capture());
         assertThat(sent.getValue().expense()).isTrue();
-        assertThat(sent.getValue().expenseCategory()).isEqualTo("Petrol / Fuel");
+        assertThat(sent.getValue().expenseCategory()).isEqualTo("Stationery");
+        verify(auditService, never()).record(eq(AuditAction.CASH_HANDOVER_APPROVED), any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("petrol / fuel and tea & refreshments are approved on the spot; no one has to approve them")
+    void everydayExpensesAutoApproved() {
+        signedInAs(RAVI);
+        for (ExpenseCategory c : new ExpenseCategory[] {ExpenseCategory.PETROL, ExpenseCategory.REFRESHMENTS}) {
+            CashHandover h = service.submit(expense("80", c, null, null));
+            assertThat(h.getStatus()).isEqualTo(CashHandoverStatus.APPROVED);
+            assertThat(h.getDecidedBy()).isEqualTo(RAVI);
+            assertThat(h.getDecidedAt()).isNotNull();
+            assertThat(h.getDecisionRemarks()).isEqualTo("Auto-approved: " + c.label());
+        }
+        ArgumentCaptor<CashHandoverEvent> sent = ArgumentCaptor.forClass(CashHandoverEvent.class);
+        verify(events, times(2)).publishEvent(sent.capture());
+        assertThat(sent.getAllValues()).allMatch(e -> e.status() == CashHandoverStatus.APPROVED);
+        verify(auditService, times(2)).record(eq(AuditAction.CASH_HANDOVER_APPROVED), any(), any(), any());
+        assertThat(ExpenseCategory.OTHER.autoApproved()).isFalse();
+        assertThat(ExpenseCategory.REPAIRS.autoApproved()).isFalse();
     }
 
     @Test
