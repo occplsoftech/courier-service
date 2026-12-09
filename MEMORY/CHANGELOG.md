@@ -14,7 +14,7 @@ All notable changes to this project. Format based on
 - **Every company staff member who is In shares their position**, not only delivery people: `POST /me/locations`
   takes points from any company staff member with an open session (vendors, customers and platform logins still 403).
 - `GET /delivery-staff/live` lists, after the delivery people, every other staff member in scope who is In. New fields
-  on each row: `kind` (DELIVERY / STAFF), `designation`, `placeName`, `inSource` (APP / WEB; WEB = no live position).
+  on each row: `kind` (DELIVERY / STAFF), `designation`, `placeName`, `inSource` (APP / WEB; WEB = no live position), `inLatitude`/`inLongitude` (the In place).
 - `GET /delivery-staff/{userId}/route` works for any staff member in scope (no POD points for office staff).
 
 ### Notes

@@ -137,7 +137,8 @@ public class DeliveryStaffQueryService {
                 open.map(DutySession::getStartedAt).orElse(null), last, last == null ? null : last.at(),
                 counts == null ? null : counts.currentDrsNumber(),
                 counts == null ? 0 : counts.delivered(), counts == null ? 0 : counts.pending(),
-                LiveStaffResponse.DELIVERY, null, null, open.map(DutySession::getInSource).orElse(null));
+                LiveStaffResponse.DELIVERY, null, null, open.map(DutySession::getInSource).orElse(null),
+                open.map(DutySession::getInLat).orElse(null), open.map(DutySession::getInLng).orElse(null));
     }
 
     private LiveStaffResponse toLive(UUID companyId, AttendanceStaffPort.Person p) {
@@ -146,7 +147,8 @@ public class DeliveryStaffQueryService {
         return new LiveStaffResponse(p.id(), p.name(), null, p.placeId(), open.isPresent(),
                 open.map(DutySession::getStartedAt).orElse(null), last, last == null ? null : last.at(),
                 null, 0, 0, LiveStaffResponse.STAFF, p.designation(), p.placeName(),
-                open.map(DutySession::getInSource).orElse(null));
+                open.map(DutySession::getInSource).orElse(null),
+                open.map(DutySession::getInLat).orElse(null), open.map(DutySession::getInLng).orElse(null));
     }
 
     /** Only a point from this session: nothing from before it, and nothing at all when not In. */

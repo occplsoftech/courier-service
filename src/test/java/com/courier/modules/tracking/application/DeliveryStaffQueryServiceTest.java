@@ -192,6 +192,8 @@ class DeliveryStaffQueryServiceTest {
     @Test
     void staffInOnWebsiteShowsWithoutPoint() {
         DutySession in = openFor(CLERK, Instant.parse("2026-12-02T03:30:00Z"), "WEB");
+        in.setInLat(new BigDecimal("19.076000"));
+        in.setInLng(new BigDecimal("72.877700"));
         when(duty.openSessions(COMPANY)).thenReturn(List.of(in));
         when(duty.openSession(COMPANY, CLERK)).thenReturn(Optional.of(in));
         when(people.staff(COMPANY, BRANCH)).thenReturn(List.of(person(CLERK, "Meena", BRANCH)));
@@ -200,6 +202,8 @@ class DeliveryStaffQueryServiceTest {
 
         assertThat(clerk.inSource()).isEqualTo("WEB");
         assertThat(clerk.lastPoint()).isNull();
+        assertThat(clerk.inLatitude()).isEqualByComparingTo("19.076");
+        assertThat(clerk.inLongitude()).isEqualByComparingTo("72.8777");
     }
 
     @Test
