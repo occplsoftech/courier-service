@@ -231,4 +231,46 @@ class BookingChargeServiceImplTest {
                 List.of(new BookingChargeService.CodSlab(d("1"), d("200"), d("10")), new BookingChargeService.CodSlab(d("100"), d("300"), d("20"))))))
                 .isInstanceOf(BusinessRuleException.class).hasMessageContaining("overlap");
     }
+
+    @Test
+    @DisplayName("credit booking: every charge with the customer's own active rate is added untouched by the clerk")
+    void creditAddsCustomerCharges() {
+        customer.add(rate(CUSTOMER, BookingChargeCode.REVERSE_PICKUP, BookingChargeCalc.FIXED, "300", null, true));
+        customer.add(rate(CUSTOMER, BookingChargeCode.HANDLING, BookingChargeCalc.FIXED, "150", null, true));
+        customer.add(rate(CUSTOMER, BookingChargeCode.GREEN_TAX, BookingChargeCalc.FIXED, "20", null, false));
+        customer.add(rate(CUSTOMER, BookingChargeCode.TO_PAY, BookingChargeCalc.FIXED, "40", null, true));
+
+        List<BookingChargeService.Picked> picks = service.withCustomerCharges(CUSTOMER, null,
+                List.of(new BookingChargeService.Picked(BookingChargeCode.HANDLING, d("120"))), null);
+
+        assertThat(picks).extracting(BookingChargeService.Picked::code)
+                .containsExactlyInAnyOrder(BookingChargeCode.HANDLING, BookingChargeCode.REVERSE_PICKUP);
+        assertThat(picks.stream().filter(p -> p.code() == BookingChargeCode.HANDLING).findFirst().orElseThrow().amount())
+                .isEqualByComparingTo("120");   // the clerk's typed amount stays
+        BookingChargeService.Resolved r = service.resolve(CUSTOMER, null, picks, d("1000"), d("10"), 1, null);
+        assertThat(r.othersTotal()).isEqualByComparingTo("420");
+    }
+
+    @Test
+    @DisplayName("credit booking from a screen without the Charges Master keeps its COD and adds the customer's charges")
+    void creditWithoutPicksKeepsCod() {
+        company.add(rate(null, BookingChargeCode.COD, BookingChargeCalc.PERCENT_OF_COD, "2", "100", true));
+        customer.add(rate(CUSTOMER, BookingChargeCode.PICKUP, BookingChargeCalc.FIXED, "1500", null, true));
+
+        assertThat(service.withCustomerCharges(CUSTOMER, null, null, d("5000"))).extracting(BookingChargeService.Picked::code)
+                .containsExactlyInAnyOrder(BookingChargeCode.COD, BookingChargeCode.PICKUP);
+        assertThat(service.withCustomerCharges(CUSTOMER, null, null, null)).extracting(BookingChargeService.Picked::code)
+                .containsExactly(BookingChargeCode.PICKUP);
+    }
+
+    @Test
+    @DisplayName("customer FOV rule: found for All Modes, none without one")
+    void customerFov() {
+        assertThat(service.hasCustomerFov(CUSTOMER, null)).isFalse();
+        var row = com.courier.modules.charge.domain.CustomerBookingSetting.of(CUSTOMER, null);
+        row.setFovPercent(d("0.2"));
+        settingList.add(row);
+        assertThat(service.hasCustomerFov(CUSTOMER, UUID.randomUUID())).isTrue();
+        assertThat(service.hasCustomerFov(null, null)).isFalse();
+    }
 }

@@ -103,6 +103,16 @@ public interface BookingChargeService {
     Resolved resolveOnEdit(UUID customerId, UUID serviceTypeId, List<Picked> picked, BigDecimal freight, BigDecimal chargeableKg,
                            int pieces, BigDecimal codAmount, List<Line> booked);
 
+    /**
+     * A credit (TBB) booking's picks with every charge the customer has their own active rate for added (as calculated)
+     * when not already picked: the clerk does not tick them. COD, To-Pay and Installation are left to their own rules.
+     * {@code picked} null (a screen without the Charges Master) keeps the COD charge it would have had.
+     */
+    List<Picked> withCustomerCharges(UUID customerId, UUID serviceTypeId, List<Picked> picked, BigDecimal codAmount);
+
+    /** True when the customer has their own FOV rule for this service type (or All Modes). */
+    boolean hasCustomerFov(UUID customerId, UUID serviceTypeId);
+
     /** The customer's FOV on this value, or null when they have no FOV rule (the system's 0.2%, min 100 applies). */
     BigDecimal fov(UUID customerId, UUID serviceTypeId, BigDecimal value);
 

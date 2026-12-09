@@ -1464,6 +1464,43 @@ class ShipmentServiceImplTest {
         assertThat(captor.getValue().getOtherCharges()).isEqualByComparingTo(line.getValue().getAmount());
     }
 
+    @Test
+    @DisplayName("TBB: the customer's own charges and FOV rule are added without ticking; not on another payment mode")
+    void tbbAddsCustomerChargesAndFov() {
+        UUID customerId = UUID.randomUUID();
+        com.courier.modules.charge.domain.BookingChargeRate reverse = com.courier.modules.charge.domain.BookingChargeRate.of(
+                customerId, com.courier.modules.charge.domain.BookingChargeCode.REVERSE_PICKUP);
+        reverse.set(com.courier.modules.charge.domain.BookingChargeCalc.FIXED, new BigDecimal("300"), null, true);
+        when(bookingChargeRates.findCustomerRates(any(), org.mockito.ArgumentMatchers.eq(customerId))).thenReturn(List.of(reverse));
+        var row = com.courier.modules.charge.domain.CustomerBookingSetting.of(customerId, null);
+        row.setFovPercent(new BigDecimal("0.2"));
+        row.setFovMin(new BigDecimal("150"));
+        when(bookingSettings.findForCustomer(any(), org.mockito.ArgumentMatchers.eq(customerId))).thenReturn(List.of(row));
+        PaymentMode tbb = new PaymentMode();
+        tbb.setCode("TBB");
+        tbb.setRequiresCreditAccount(true);
+        when(paymentModeService.getById(PAYMENT_MODE)).thenReturn(tbb);
+        allowWallet();
+
+        service.create(withCustomer(command(), customerId));
+
+        org.mockito.ArgumentCaptor<com.courier.modules.shipment.domain.ShipmentCharge> captor =
+                org.mockito.ArgumentCaptor.forClass(com.courier.modules.shipment.domain.ShipmentCharge.class);
+        verify(chargeRepository).save(captor.capture());
+        assertThat(captor.getValue().getOtherCharges()).isEqualByComparingTo("300");
+        assertThat(captor.getValue().getInsuranceCharge()).isEqualByComparingTo("150");
+        org.mockito.ArgumentCaptor<com.courier.modules.charge.domain.ShipmentBookingCharge> line =
+                org.mockito.ArgumentCaptor.forClass(com.courier.modules.charge.domain.ShipmentBookingCharge.class);
+        verify(bookingChargeLines).save(line.capture());
+        assertThat(line.getValue().getCode()).isEqualTo(com.courier.modules.charge.domain.BookingChargeCode.REVERSE_PICKUP);
+
+        org.mockito.Mockito.clearInvocations(chargeRepository);
+        when(paymentModeService.getById(PAYMENT_MODE)).thenReturn(paymentMode(false));
+        service.create(withCustomer(command(), customerId));
+        verify(chargeRepository).save(captor.capture());
+        assertThat(captor.getValue().getOtherCharges()).isEqualByComparingTo("0");
+    }
+
     private static CreateShipmentCommand withCustomer(CreateShipmentCommand c, UUID customerId) {
         try {
             var parts = CreateShipmentCommand.class.getRecordComponents();

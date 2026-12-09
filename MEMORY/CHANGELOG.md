@@ -67,6 +67,17 @@ See `modules/attendance.md`.
 ### Notes
 - No migration. Distance and waiting time are measured for every tracked session, so the attendance report's distance
   fills in for office staff too. Point volume grows with the number of staff tracked (30-day retention unchanged).
+## 2026-12-09 — Credit (TBB) bookings add the customer's own charges
+
+### Changed
+- **A business customer's credit booking (TBB, or a credit COD) adds every charge the customer has their own active
+  rate for, without the clerk ticking it**: handling, pickup, delivery, AWB, reverse pickup, insurance, appointment,
+  green tax and other. A typed amount is kept. COD, To-Pay and Installation keep their own rules. Charges with only a
+  company rate are still ticked by the clerk.
+- **FOV is added on such a booking when the customer has their own FOV rule** (at that rule), whether or not ticked.
+- The same on an edit, unless the booking keeps the price it was booked at.
+
+---
 
 ## 2026-12-08 — Staff attendance
 
