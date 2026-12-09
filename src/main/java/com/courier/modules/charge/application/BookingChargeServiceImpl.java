@@ -435,6 +435,41 @@ public class BookingChargeServiceImpl implements BookingChargeService {
         return new Resolved(codCharge, others, List.copyOf(out.values()));
     }
 
+    /** Charges a credit booking never takes from the customer's rates on its own: each has its own rule. */
+    private static final Set<BookingChargeCode> NOT_AUTOMATIC =
+            Set.of(BookingChargeCode.COD, BookingChargeCode.TO_PAY, BookingChargeCode.INSTALLATION);
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<Picked> withCustomerCharges(UUID customerId, UUID serviceTypeId, List<Picked> picked, BigDecimal codAmount) {
+        if (customerId == null) {
+            return picked;
+        }
+        UUID companyId = requireCompany();
+        Set<BookingChargeCode> owned = new HashSet<>();
+        Map<BookingChargeCode, Rate> effective = effectiveRates(companyId, customerId, serviceTypeId, owned);
+        List<Picked> out = new ArrayList<>();
+        if (picked != null) {
+            out.addAll(picked);
+        } else if (codAmount != null && codAmount.signum() > 0 && effective.get(BookingChargeCode.COD).active()) {
+            out.add(new Picked(BookingChargeCode.COD, null));
+        }
+        for (BookingChargeCode c : BookingChargeCode.clerkCodes()) {
+            Rate r = effective.get(c);
+            boolean already = out.stream().anyMatch(p -> p != null && p.code() == c);
+            if (owned.contains(c) && r.active() && !NOT_AUTOMATIC.contains(c) && !already) {
+                out.add(new Picked(c, null));
+            }
+        }
+        return out;
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public boolean hasCustomerFov(UUID customerId, UUID serviceTypeId) {
+        return customerId != null && effectiveSettings(customerId, serviceTypeId).fovPercent() != null;
+    }
+
     @Override
     @Transactional(readOnly = true)
     public BigDecimal fov(UUID customerId, UUID serviceTypeId, BigDecimal value) {
