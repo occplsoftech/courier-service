@@ -152,7 +152,7 @@ class DeliveryStaffQueryServiceTest {
 
     private static AttendanceStaffPort.Person person(UUID id, String name, UUID place) {
         return new AttendanceStaffPort.Person(id, name, "E-" + name, place, "Andheri", null, null, "Accountant", true,
-                "ACTIVE", null, LocalDate.of(2026, 1, 1), null);
+                "ACTIVE", null, LocalDate.of(2026, 1, 1), null, null, Set.of());
     }
 
     private static DutySession openFor(UUID user, Instant start, String source) {

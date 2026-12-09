@@ -186,7 +186,7 @@ class LocationServiceImplTest {
     void staffWhoIsInSharesLocation() {
         login(Roles.OPERATOR);
         when(staff.person(COMPANY, ME)).thenReturn(Optional.of(new AttendanceStaffPort.Person(ME, "Asha", "E1", null, null,
-                null, null, null, true, "ACTIVE", null, LocalDate.of(2026, 1, 1), null)));
+                null, null, null, true, "ACTIVE", null, LocalDate.of(2026, 1, 1), null, null, Set.of())));
         var result = service.ingest(List.of(sample(NOW.minusSeconds(60), "12.9", "77.5")));
         assertThat(result.accepted()).isEqualTo(1);
         assertThat(saved()).hasSize(1);
