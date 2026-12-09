@@ -37,10 +37,19 @@ public class PublicTrackController {
     @GetMapping("/{number}")
     @Operation(summary = "Track a shipment (public)",
             description = "Redacted projection — status, cities, timeline and the current "
-                    + "branch; no name, address, contact, photo or pricing detail (see /verify). Matched against either the tracking number (AWB) or the "
+                    + "branch; no name, address, contact, photo or pricing detail (see /details). Matched against either the tracking number (AWB) or the "
                     + "shipment number.")
     public ApiResponse<PublicTrackResponse> track(@PathVariable String number) {
         return ApiResponse.success(publicTrackingService.track(number));
+    }
+
+    @GetMapping("/{number}/details")
+    @Operation(summary = "Full detail for a shipment (public, no check)",
+            description = "Sender/receiver name+address+phone, current hub location and proof of "
+                    + "delivery with every proof photo (short-lived links), with no phone check, as the old "
+                    + "OCCPL tracking showed them. Customer-care tickets are not included.")
+    public ApiResponse<PublicTrackDetailResponse> details(@PathVariable String number) {
+        return ApiResponse.success(publicTrackingService.getOpenDetail(number));
     }
 
     @PostMapping("/{number}/verify")

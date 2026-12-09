@@ -29,6 +29,13 @@ public interface PublicTrackingService {
     PublicTrackDetailResponse verifyAndGetDetail(String number, String phoneLast4);
 
     /**
+     * The same detail view with no phone check: sender/receiver name, address and phone,
+     * current location and proof of delivery with every proof photo, for anyone who has the
+     * number (as the old OCCPL tracking showed it). Customer-care tickets are left out.
+     */
+    PublicTrackDetailResponse getOpenDetail(String number);
+
+    /**
      * "Raise a Complaint/Query" against this shipment, from the public tracking page.
      * Same second-factor gate as {@link #verifyAndGetDetail} — re-checked independently,
      * not trusted from an earlier call — and the same rate limiter/key, so a caller can't
