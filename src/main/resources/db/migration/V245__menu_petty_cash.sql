@@ -1,5 +1,5 @@
 -- =============================================================================
--- V244 — Menu tree: Reports > User Performance becomes Finance > Petty Cash (/finance/petty-cash), as courier-web
+-- V245 — Menu tree: Reports > User Performance becomes Finance > Petty Cash (/finance/petty-cash), as courier-web
 -- navigation.config.ts. Same row and code (user-performance-report), so roles' menu visibility and user permissions
 -- set on it carry over; its permission module stays as it was. The old route redirects in the web app.
 -- =============================================================================

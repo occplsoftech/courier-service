@@ -1,5 +1,5 @@
 -- =============================================================================
--- V243 — cash_handovers checks caught up with V234 and V235 (fix: "unexpected error" on handing cash to a colleague).
+-- V244 — cash_handovers checks caught up with V234 and V235 (fix: "unexpected error" on handing cash to a colleague).
 --
 -- V206's checks allowed only kinds HANDOVER / EXPENSE and required a proof image on every HANDOVER. Since V234 a
 -- handover to a colleague (to_user_id set) needs no image — the colleague confirms it — and since V235 a QR/UPI cash
