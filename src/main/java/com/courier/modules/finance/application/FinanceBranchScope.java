@@ -107,6 +107,23 @@ public class FinanceBranchScope {
                 .toList();
     }
 
+    /**
+     * Who cash can be handed to (owner, 2026-12-09): the branch's managers, and the company admins and accounts /
+     * finance users of the company. Not operators or other staff. By name.
+     */
+    public java.util.List<com.courier.modules.finance.domain.BranchDirectoryPort.UserRef> handoverRecipients(UUID companyId, UUID branchId) {
+        java.util.LinkedHashSet<UUID> ids = new java.util.LinkedHashSet<>(
+                branchDirectory.usersWithAnyRole(companyId, branchId, java.util.Set.of(Roles.BRANCH_MANAGER)));
+        ids.addAll(branchDirectory.usersWithAnyRole(companyId, null,
+                java.util.Set.of(Roles.COMPANY_ADMIN, DefaultRoleCatalog.ACCOUNTS, DefaultRoleCatalog.FINANCE_USER)));
+        return ids.stream()
+                .map(id -> branchDirectory.findUser(id, companyId))
+                .flatMap(java.util.Optional::stream)
+                .sorted(java.util.Comparator.comparing(com.courier.modules.finance.domain.BranchDirectoryPort.UserRef::displayName,
+                        String.CASE_INSENSITIVE_ORDER))
+                .toList();
+    }
+
     /** Active users of the branch (placed there or managing it), by name. */
     public java.util.List<com.courier.modules.finance.domain.BranchDirectoryPort.UserRef> activeUsersOfBranch(UUID companyId, UUID branchId) {
         return branchDirectory.activeUsersOfBranch(companyId, branchId);

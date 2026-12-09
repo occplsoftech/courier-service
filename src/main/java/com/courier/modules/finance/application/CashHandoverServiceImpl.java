@@ -133,8 +133,8 @@ public class CashHandoverServiceImpl implements CashHandoverService {
             if (toUserId.equals(caller.userId())) {
                 throw new BusinessRuleException("Choose someone else to hand the cash to.");
             }
-            if (scope.activeUsersOfBranch(companyId, branchId).stream().noneMatch(u -> u.userId().equals(toUserId))) {
-                throw new BusinessRuleException("Hand the cash to an active user of this branch.");
+            if (scope.handoverRecipients(companyId, branchId).stream().noneMatch(u -> u.userId().equals(toUserId))) {
+                throw new BusinessRuleException("Hand the cash to a branch manager, a company admin or an accounts user.");
             }
         }
         String shipmentNumber = normalizeShipment(command.shipmentNumber());
@@ -349,7 +349,7 @@ public class CashHandoverServiceImpl implements CashHandoverService {
         UUID companyId = scope.requireCompany();
         AuthenticatedUser caller = scope.caller();
         UUID branch = scope.resolveBranch(branchId, companyId, caller);
-        return scope.activeUsersOfBranch(companyId, branch).stream()
+        return scope.handoverRecipients(companyId, branch).stream()
                 .filter(u -> !u.userId().equals(caller.userId()))
                 .toList();
     }
