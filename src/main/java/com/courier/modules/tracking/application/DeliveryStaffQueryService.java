@@ -2,6 +2,7 @@ package com.courier.modules.tracking.application;
 
 import com.courier.modules.tracking.api.dto.LiveStaffResponse;
 import com.courier.modules.tracking.api.dto.RouteResponse;
+import com.courier.modules.tracking.domain.AttendanceStaffPort;
 import com.courier.modules.tracking.domain.DeliveryActivityPort;
 import com.courier.modules.tracking.domain.DutySession;
 import com.courier.modules.tracking.domain.DutyUserPort;
@@ -13,6 +14,7 @@ import com.courier.shared.exception.ResourceNotFoundException;
 import com.courier.shared.security.AuthenticatedUser;
 import com.courier.shared.security.Roles;
 import com.courier.shared.security.SecurityUtils;
+
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -20,12 +22,16 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
-/** Branch managers' and admins' view of delivery staff: who is on duty and where, and a day's route. */
+/** Branch managers' and admins' view of staff: delivery people, and everyone else who is In; where they are, and a day's route. */
 @Service
 public class DeliveryStaffQueryService {
 
@@ -36,21 +42,24 @@ public class DeliveryStaffQueryService {
     private final LocationService locationService;
     private final DutyUserPort userPort;
     private final DeliveryActivityPort activityPort;
+    private final AttendanceStaffPort staffPort;
     private final Clock clock;
 
     @Autowired
     public DeliveryStaffQueryService(DutyService dutyService, LocationService locationService,
-                                     DutyUserPort userPort, DeliveryActivityPort activityPort) {
-        this(dutyService, locationService, userPort, activityPort, Clock.systemUTC());
+                                     DutyUserPort userPort, DeliveryActivityPort activityPort,
+                                     AttendanceStaffPort staffPort) {
+        this(dutyService, locationService, userPort, activityPort, staffPort, Clock.systemUTC());
     }
 
     /** Test seam: an injectable clock. */
     DeliveryStaffQueryService(DutyService dutyService, LocationService locationService, DutyUserPort userPort,
-                              DeliveryActivityPort activityPort, Clock clock) {
+                              DeliveryActivityPort activityPort, AttendanceStaffPort staffPort, Clock clock) {
         this.dutyService = dutyService;
         this.locationService = locationService;
         this.userPort = userPort;
         this.activityPort = activityPort;
+        this.staffPort = staffPort;
         this.clock = clock;
     }
 
@@ -70,13 +79,28 @@ public class DeliveryStaffQueryService {
             branch = scope.branchId();
         }
         List<DutyUserPort.StaffUser> staff = userPort.activeDeliveryPeople(companyId, branch);
-        if (staff.isEmpty()) {
+        List<LiveStaffResponse> rows = new ArrayList<>();
+        if (!staff.isEmpty()) {
+            Map<UUID, DeliveryActivityPort.DayCounts> counts =
+                    activityPort.countsOn(companyId, staff.stream().map(DutyUserPort.StaffUser::userId).toList(), today());
+            staff.forEach(u -> rows.add(toLive(companyId, u, counts.get(u.userId()))));
+        }
+        rows.addAll(staffWhoAreIn(companyId, branch, staff));
+        return rows;
+    }
+
+    /** Everyone else placed at {@code branch} (null = whole company) with an open session, by name. */
+    private List<LiveStaffResponse> staffWhoAreIn(UUID companyId, UUID branch, List<DutyUserPort.StaffUser> delivery) {
+        Set<UUID> in = dutyService.openSessions(companyId).stream().map(DutySession::getUserId).collect(Collectors.toSet());
+        if (in.isEmpty()) {
             return List.of();
         }
-        LocalDate today = today();
-        Map<UUID, DeliveryActivityPort.DayCounts> counts =
-                activityPort.countsOn(companyId, staff.stream().map(DutyUserPort.StaffUser::userId).toList(), today);
-        return staff.stream().map(u -> toLive(companyId, u, counts.get(u.userId()))).toList();
+        Set<UUID> skip = delivery.stream().map(DutyUserPort.StaffUser::userId).collect(Collectors.toSet());
+        return staffPort.staff(companyId, branch).stream()
+                .filter(p -> p.active() && in.contains(p.id()) && !skip.contains(p.id()))
+                .sorted(Comparator.comparing(AttendanceStaffPort.Person::name, String.CASE_INSENSITIVE_ORDER))
+                .map(p -> toLive(companyId, p))
+                .toList();
     }
 
     @Transactional(readOnly = true)
@@ -91,8 +115,10 @@ public class DeliveryStaffQueryService {
         }
         Scope scope = scopeOf(caller, companyId);
         DutyUserPort.StaffUser user = userPort.findDeliveryPerson(userId, companyId)
+                .or(() -> staffPort.person(companyId, userId)
+                        .map(p -> new DutyUserPort.StaffUser(p.id(), p.name(), null, p.placeId())))
                 .filter(u -> scope.unrestricted() || (scope.branchId() != null && scope.branchId().equals(u.branchId())))
-                .orElseThrow(() -> new ResourceNotFoundException("Delivery person", userId));
+                .orElseThrow(() -> new ResourceNotFoundException("Staff member", userId));
 
         List<RouteResponse.RoutePoint> points = locationService.pointsOn(companyId, user.userId(), day).stream()
                 .map(p -> new RouteResponse.RoutePoint(p.getRecordedAt(), p.getLat(), p.getLng())).toList();
@@ -106,17 +132,31 @@ public class DeliveryStaffQueryService {
 
     private LiveStaffResponse toLive(UUID companyId, DutyUserPort.StaffUser u, DeliveryActivityPort.DayCounts counts) {
         Optional<DutySession> open = dutyService.openSession(companyId, u.userId());
-        LiveStaffResponse.LastPoint last = null;
-        if (open.isPresent()) {
-            // Only a point from this duty: nothing from before it, and nothing at all off duty.
-            last = locationService.latestPoint(companyId, u.userId())
-                    .filter(p -> !p.getRecordedAt().isBefore(open.get().getStartedAt()))
-                    .map(DeliveryStaffQueryService::toLastPoint).orElse(null);
-        }
+        LiveStaffResponse.LastPoint last = lastPoint(companyId, u.userId(), open);
         return new LiveStaffResponse(u.userId(), u.name(), u.mobile(), u.branchId(), open.isPresent(),
                 open.map(DutySession::getStartedAt).orElse(null), last, last == null ? null : last.at(),
                 counts == null ? null : counts.currentDrsNumber(),
-                counts == null ? 0 : counts.delivered(), counts == null ? 0 : counts.pending());
+                counts == null ? 0 : counts.delivered(), counts == null ? 0 : counts.pending(),
+                LiveStaffResponse.DELIVERY, null, null, open.map(DutySession::getInSource).orElse(null));
+    }
+
+    private LiveStaffResponse toLive(UUID companyId, AttendanceStaffPort.Person p) {
+        Optional<DutySession> open = dutyService.openSession(companyId, p.id());
+        LiveStaffResponse.LastPoint last = lastPoint(companyId, p.id(), open);
+        return new LiveStaffResponse(p.id(), p.name(), null, p.placeId(), open.isPresent(),
+                open.map(DutySession::getStartedAt).orElse(null), last, last == null ? null : last.at(),
+                null, 0, 0, LiveStaffResponse.STAFF, p.designation(), p.placeName(),
+                open.map(DutySession::getInSource).orElse(null));
+    }
+
+    /** Only a point from this session: nothing from before it, and nothing at all when not In. */
+    private LiveStaffResponse.LastPoint lastPoint(UUID companyId, UUID userId, Optional<DutySession> open) {
+        if (open.isEmpty()) {
+            return null;
+        }
+        return locationService.latestPoint(companyId, userId)
+                .filter(pt -> !pt.getRecordedAt().isBefore(open.get().getStartedAt()))
+                .map(DeliveryStaffQueryService::toLastPoint).orElse(null);
     }
 
     private static LiveStaffResponse.LastPoint toLastPoint(LocationPoint p) {

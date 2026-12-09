@@ -4,10 +4,22 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.UUID;
 
-/** One delivery person on the live map. {@code lastPoint}/{@code lastSeenAt} are null off duty or before the first point of this duty. */
+/**
+ * One person on the live map: a delivery person (on duty or not) or another staff member who is In.
+ * {@code lastPoint}/{@code lastSeenAt} are null off duty or before the first point of this session.
+ *
+ * @param kind        DELIVERY or STAFF
+ * @param designation STAFF only
+ * @param placeName   STAFF only: branch or hub, null for head office
+ * @param inSource    APP or WEB: how the open session was started; null off duty
+ */
 public record LiveStaffResponse(UUID userId, String name, String mobile, UUID branchId, boolean onDuty,
                                 Instant dutyStartedAt, LastPoint lastPoint, Instant lastSeenAt,
-                                String currentDrsNumber, int deliveredToday, int pendingToday) {
+                                String currentDrsNumber, int deliveredToday, int pendingToday,
+                                String kind, String designation, String placeName, String inSource) {
+
+    public static final String DELIVERY = "DELIVERY";
+    public static final String STAFF = "STAFF";
 
     public record LastPoint(Instant at, BigDecimal latitude, BigDecimal longitude, Integer accuracyM) { }
 }

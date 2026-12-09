@@ -13,7 +13,8 @@ its Out, for office staff as well as for delivery people.
 - In takes the server's time. A missing or refused location never blocks In or Out.
 - Vendors (and their delivery people) and customers have no attendance (403). An admin acting as someone else cannot
   mark In or Out for them (`AuthenticatedUser.impersonated`).
-- Only delivery people are tracked between In and Out.
+- Everyone who marks In in the phone app is tracked until Out (every 60 s or 25 m, with a notification), and shows on
+  the Staff Map. In from the website has no live position: the map shows them as "In on website".
 
 ## Who sees what
 Everyone their own month (`GET /me/attendance`). ATTENDANCE_READ opens the staff list, report and Excel; only company-wide
