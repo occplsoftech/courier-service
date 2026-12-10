@@ -171,7 +171,7 @@ public class DeliveryStaffQueryService {
 
     private AuthenticatedUser requireReader() {
         AuthenticatedUser caller = SecurityUtils.requireCurrentUser();
-        if (caller.hasRole(Roles.DELIVERY_PERSON)) {
+        if (caller.isRider()) {
             throw new ForbiddenException("Delivery people cannot view staff locations.");
         }
         if (caller.companyId() == null) {

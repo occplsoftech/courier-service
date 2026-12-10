@@ -182,7 +182,7 @@ public class ManifestServiceImpl implements ManifestService {
         Manifest manifest = loadOrThrow(id, requireCompany());
         // A delivery person reads only the THCs they drive (as /me/thc lists them); any other is "not found".
         AuthenticatedUser caller = SecurityUtils.requireCurrentUser();
-        if (caller.hasRole(Roles.DELIVERY_PERSON) && !caller.userId().equals(manifest.getDriverUserId())) {
+        if (caller.isRider() && !caller.userId().equals(manifest.getDriverUserId())) {
             throw new ResourceNotFoundException(ENTITY, id);
         }
         return manifest;

@@ -226,6 +226,71 @@ class PodVerificationServiceImplTest {
         verify(provider, never()).analyze(any());
     }
 
+    private Shipment deliveredShipment(boolean ownRecent) {
+        Shipment d = outForDeliveryShipment();
+        d.setStatus(ShipmentStatus.DELIVERED);
+        when(shipmentService.getById(SHIPMENT_ID)).thenReturn(d);
+        when(shipmentService.ownDeliveredWithin(SHIPMENT_ID, java.time.Duration.ofDays(7))).thenReturn(ownRecent);
+        when(provider.analyze(any())).thenReturn(result(92, false, false));
+        return d;
+    }
+
+    private void latestPod(PodVerificationStatus status) {
+        when(podVerificationRepository.findLatestByShipmentIdWithinCompany(SHIPMENT_ID, COMPANY))
+                .thenReturn(java.util.Optional.of(PodVerification.builder().shipmentId(SHIPMENT_ID)
+                        .verificationStatus(status).build()));
+    }
+
+    @Test
+    @DisplayName("verify admits DELIVERY_OPERATOR")
+    void verifyAdmitsDeliveryOperator() throws Exception {
+        var m = PodVerificationServiceImpl.class.getMethod("verify", UUID.class, PodVerificationService.VerifyPodCommand.class);
+        String expr = m.getAnnotation(org.springframework.security.access.prepost.PreAuthorize.class).value();
+        assertThat(expr).contains("'" + Roles.DELIVERY_OPERATOR + "'");
+    }
+
+    @Test
+    @DisplayName("deliveredOwnRecentNoPodAccepted")
+    void deliveredOwnRecentNoPodAccepted() {
+        deliveredShipment(true);
+
+        assertThat(service.verify(SHIPMENT_ID, command("Ramesh")).getVerificationStatus())
+                .isEqualTo(PodVerificationStatus.PENDING);
+    }
+
+    @Test
+    @DisplayName("deliveredOwnRejectedAccepted")
+    void deliveredOwnRejectedAccepted() {
+        deliveredShipment(true);
+        latestPod(PodVerificationStatus.FAIL);
+
+        assertThat(service.verify(SHIPMENT_ID, command("Ramesh")).getVerificationStatus())
+                .isEqualTo(PodVerificationStatus.PENDING);
+    }
+
+    @Test
+    @DisplayName("deliveredWithPendingPodRefused")
+    void deliveredWithPendingPodRefused() {
+        Shipment d = deliveredShipment(true);
+        latestPod(PodVerificationStatus.PENDING);
+
+        assertThatThrownBy(() -> service.verify(SHIPMENT_ID, command("Ramesh")))
+                .isInstanceOf(BusinessRuleException.class)
+                .hasMessage("POD already uploaded for " + d.getShipmentNumber() + ".");
+        verify(provider, never()).analyze(any());
+    }
+
+    @Test
+    @DisplayName("deliveredNotOwnOrOldRefused")
+    void deliveredNotOwnOrOldRefused() {
+        deliveredShipment(false);
+
+        assertThatThrownBy(() -> service.verify(SHIPMENT_ID, command("Ramesh")))
+                .isInstanceOf(BusinessRuleException.class)
+                .hasMessage("POD after delivery is only for your own deliveries of the last 7 days.");
+        verify(provider, never()).analyze(any());
+    }
+
     @Test
     @DisplayName("a missing photo is refused before any AI call")
     void missingPhotoRefused() {

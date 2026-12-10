@@ -103,7 +103,7 @@ public class AttendanceService {
         MyAttendanceResponse.OpenSession open = dutyService.openSession(caller.companyId(), me.id())
                 .map(s -> new MyAttendanceResponse.OpenSession(s.getId(), s.getStartedAt(),
                         place(s.getInAddress(), s.getInLat(), s.getInLng()))).orElse(null);
-        return new MyAttendanceResponse(wanted, today, rules.shiftStart(), rules.shiftEnd(), caller.hasRole(Roles.DELIVERY_PERSON),
+        return new MyAttendanceResponse(wanted, today, rules.shiftStart(), rules.shiftEnd(), caller.isRider(),
                 caller.permissions() != null && caller.permissions().contains(READ), open,
                 new MyAttendanceResponse.Totals(count(days, Status.PRESENT), count(days, Status.ABSENT),
                         (int) days.stream().filter(d -> d.lateSeconds() != null).count(),

@@ -49,7 +49,7 @@ public final class SecurityUtils {
 
     /** Branch- and company-wide reads are office work: a delivery person sees only their own runs and shipments. */
     public static void denyDeliveryPerson() {
-        if (requireCurrentUser().hasRole(Roles.DELIVERY_PERSON)) {
+        if (requireCurrentUser().isRider()) {
             throw new ForbiddenException("Delivery people only see their own work.");
         }
     }

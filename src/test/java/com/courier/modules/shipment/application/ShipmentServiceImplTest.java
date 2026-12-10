@@ -779,6 +779,28 @@ class ShipmentServiceImplTest {
     }
 
     @Test
+    @DisplayName("ownDeliveredWithin: only the caller's own delivery inside the window")
+    void ownDeliveredWithinOnlyOwnRecent() {
+        signedIn(Roles.DELIVERY_PERSON);
+        Shipment s = existingShipment(ShipmentStatus.DELIVERED);
+        var a = outForDelivery(s, CALLER);
+        a.setStatus(com.courier.modules.shipment.domain.DeliveryAssignmentStatus.DELIVERED);
+        a.setDeliveredAt(java.time.Instant.now().minus(java.time.Duration.ofDays(6)));
+        assertThat(service.ownDeliveredWithin(s.getId(), java.time.Duration.ofDays(7))).isTrue();
+
+        a.setDeliveredAt(java.time.Instant.now().minus(java.time.Duration.ofDays(8)));
+        assertThat(service.ownDeliveredWithin(s.getId(), java.time.Duration.ofDays(7))).isFalse();
+
+        a.setDeliveredAt(java.time.Instant.now().minus(java.time.Duration.ofDays(1)));
+        a.setDeliveryUserId(RIDER);
+        assertThat(service.ownDeliveredWithin(s.getId(), java.time.Duration.ofDays(7))).isFalse();
+
+        a.setDeliveryUserId(CALLER);
+        a.setStatus(com.courier.modules.shipment.domain.DeliveryAssignmentStatus.ASSIGNED);
+        assertThat(service.ownDeliveredWithin(s.getId(), java.time.Duration.ofDays(7))).isFalse();
+    }
+
+    @Test
     @DisplayName("officeOverrideStillNeedsPdpPhoto: an override reason does not waive the Pickup-Delivery Partner photo rule")
     void officeOverrideStillNeedsPdpPhoto() {
         signedIn(Roles.BRANCH_MANAGER);
@@ -800,6 +822,24 @@ class ShipmentServiceImplTest {
         assertThat(PreAuthorizeScan.methodsAdmitting(ShipmentServiceImpl.class, Roles.DELIVERY_PERSON))
                 .containsExactlyInAnyOrder("deliver", "markUndelivered", "uploadPodFile", "attachPodAsset", "addProofPhoto", "recordInstallation",
                         "startOwnDrs");
+    }
+
+    @Test
+    @DisplayName("road actions admit DELIVERY_OPERATOR, the same as DELIVERY_PERSON")
+    void roadActionsAdmitDeliveryOperator() {
+        assertThat(PreAuthorizeScan.methodsAdmitting(ShipmentServiceImpl.class, Roles.DELIVERY_OPERATOR))
+                .contains("deliver", "markUndelivered", "uploadPodFile", "attachPodAsset", "addProofPhoto", "recordInstallation");
+    }
+
+    @Test
+    @DisplayName("a Delivery Operator is held to their own shipments, like a delivery person")
+    void deliveryOperatorHeldToOwnShipments() {
+        signedIn(Roles.DELIVERY_OPERATOR);
+        Shipment s = existingShipment(ShipmentStatus.OUT_FOR_DELIVERY);
+        outForDelivery(s, RIDER);
+
+        assertThatThrownBy(() -> service.requireOwnDelivery(s.getId()))
+                .isInstanceOf(com.courier.shared.exception.ResourceNotFoundException.class);
     }
 
     @Test

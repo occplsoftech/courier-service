@@ -40,13 +40,15 @@ class MyWorkControllerTest {
             mock(com.courier.modules.shipment.domain.UserLookupPort.class),
             mock(com.courier.modules.shipment.application.storage.SignedLinks.class));
     private final ManifestMapper manifestMapper = mock(ManifestMapper.class);
+    private final com.courier.modules.shipment.application.MyDeliveriesService myDeliveries =
+            mock(com.courier.modules.shipment.application.MyDeliveriesService.class);
     private final com.courier.modules.shipment.application.SelfDrsService selfDrs =
             mock(com.courier.modules.shipment.application.SelfDrsService.class);
     private MyWorkController controller;
 
     @BeforeEach
     void setUp() {
-        controller = new MyWorkController(shipmentService, manifestService, shipmentMapper, manifestMapper, selfDrs);
+        controller = new MyWorkController(shipmentService, manifestService, shipmentMapper, manifestMapper, selfDrs, myDeliveries);
         AuthenticatedUser p = new AuthenticatedUser(ME, UUID.randomUUID(), "d@x.test",
                 Set.of(Roles.DELIVERY_PERSON), "jti");
         SecurityContextHolder.getContext().setAuthentication(
@@ -120,6 +122,16 @@ class MyWorkControllerTest {
 
         assertThat(out).containsExactly(resp);
         verify(manifestService).findDispatchedForCurrentDriver();
+    }
+
+    @Test
+    @DisplayName("deliveriesReturnsServiceResult")
+    void deliveriesReturnsServiceResult() {
+        var result = new com.courier.modules.shipment.application.MyDeliveriesService.MyDeliveries(List.of(), List.of(),
+                List.of(), new com.courier.modules.shipment.application.MyDeliveriesService.Counts(0, 0, 0, 0));
+        when(myDeliveries.mine()).thenReturn(result);
+
+        assertThat(controller.myDeliveries().data()).isSameAs(result);
     }
 
     @Test

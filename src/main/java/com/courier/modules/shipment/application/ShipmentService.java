@@ -655,6 +655,12 @@ public interface ShipmentService {
     void requireOwnDelivery(UUID shipmentId);
 
     /**
+     * True when the caller is the delivery user who closed this shipment's delivery, and it was delivered less than
+     * {@code window} ago. Lets the rider upload a missing or rejected POD after delivery (My Deliveries).
+     */
+    boolean ownDeliveredWithin(UUID shipmentId, java.time.Duration window);
+
+    /**
      * Opt-in per company ({@code CompanySettings.manualStatusOverrideEnabled}) manual
      * correction: pushes one shipment to {@code command.targetStatus()} by hand, for a
      * {@code COMPANY_ADMIN}/{@code BRANCH_MANAGER}, from any current status — including one

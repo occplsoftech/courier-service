@@ -159,7 +159,8 @@ public class ShipmentServiceImpl implements ShipmentService {
     /** {@link #WRITERS} plus the delivery person, for exactly the road actions the app makes: POD upload, deliver and
      *  a failed attempt. A delivery person is further held to their own shipments ({@link #requireOwnDelivery}). */
     private static final String DELIVERY_WRITERS = "hasAnyRole('" + Roles.COMPANY_ADMIN + "', '"
-            + Roles.BRANCH_MANAGER + "', '" + Roles.OPERATOR + "', '" + Roles.DELIVERY_PERSON + "')";
+            + Roles.BRANCH_MANAGER + "', '" + Roles.OPERATOR + "', '" + Roles.DELIVERY_PERSON + "', '"
+            + Roles.DELIVERY_OPERATOR + "')";
 
     /** Narrower than {@link #WRITERS} on purpose — {@link #overrideStatus} bypasses the
      *  normal per-screen flow entirely, so it stays out of an {@code OPERATOR}'s reach. */
@@ -3393,7 +3394,7 @@ public class ShipmentServiceImpl implements ShipmentService {
     @Transactional(readOnly = true)
     @PreAuthorize(READERS)
     public List<Shipment> openReturns() {
-        if (SecurityUtils.requireCurrentUser().hasRole(Roles.DELIVERY_PERSON)) {
+        if (SecurityUtils.requireCurrentUser().isRider()) {
             throw new com.courier.shared.exception.ForbiddenException("Delivery people only see their own work.");
         }
         UUID companyId = requireCompany();
@@ -3634,7 +3635,7 @@ public class ShipmentServiceImpl implements ShipmentService {
     public OverrideStatusResult overrideStatus(UUID shipmentId, OverrideStatusCommand command) {
         // A refused deliver() falls through to a raw status write below, which would let a delivery person skip the
         // POD rule; they never force a status, whatever other role they also hold.
-        if (SecurityUtils.requireCurrentUser().hasRole(Roles.DELIVERY_PERSON)) {
+        if (SecurityUtils.requireCurrentUser().isRider()) {
             throw new com.courier.shared.exception.ForbiddenException("Delivery people cannot override a shipment's status.");
         }
         UUID companyId = requireCompany();
@@ -4031,6 +4032,19 @@ public class ShipmentServiceImpl implements ShipmentService {
         requireOwnDeliveryIfDeliveryPerson(shipmentId, requireCompany());
     }
 
+    @Override
+    @Transactional(readOnly = true)
+    @PreAuthorize(READERS)
+    public boolean ownDeliveredWithin(UUID shipmentId, java.time.Duration window) {
+        UUID me = SecurityUtils.requireCurrentUser().userId();
+        Instant since = Instant.now().minus(window);
+        return deliveryAssignmentRepository.findByShipmentIdWithinCompany(shipmentId, requireCompany())
+                .filter(a -> a.getStatus() == DeliveryAssignmentStatus.DELIVERED)
+                .filter(a -> me.equals(a.getDeliveryUserId()))
+                .filter(a -> a.getDeliveredAt() != null && !a.getDeliveredAt().isBefore(since))
+                .isPresent();
+    }
+
     /**
      * A delivery person may act only on a shipment assigned to them: anything else is "not found" (404, not 403), so
      * other people's shipments are not revealed. No-op for every other caller.
@@ -4044,7 +4058,7 @@ public class ShipmentServiceImpl implements ShipmentService {
     /** True for every caller but a delivery person; for one, true only when the shipment is assigned to them. */
     private boolean ownDeliveryOrNotDeliveryPerson(UUID shipmentId, UUID companyId) {
         AuthenticatedUser caller = SecurityUtils.requireCurrentUser();
-        if (!caller.hasRole(Roles.DELIVERY_PERSON)) {
+        if (!caller.isRider()) {
             return true;
         }
         return deliveryAssignmentRepository.findByShipmentIdWithinCompany(shipmentId, companyId)
@@ -4067,7 +4081,7 @@ public class ShipmentServiceImpl implements ShipmentService {
      */
     private void requirePod(Shipment shipment, UUID companyId, DeliverCommand command, DeliveryAssignment assignment) {
         AuthenticatedUser caller = SecurityUtils.requireCurrentUser();
-        if (caller.hasRole(Roles.DELIVERY_PERSON)) {
+        if (caller.isRider()) {
             if (command.overrideReason() != null) {
                 throw new BusinessRuleException("Only office staff can deliver without POD.");
             }
@@ -4091,7 +4105,8 @@ public class ShipmentServiceImpl implements ShipmentService {
             }
             return;
         }
-        if (userLookup.hasRole(assignment.getDeliveryUserId(), companyId, Roles.DELIVERY_PERSON)
+        if ((userLookup.hasRole(assignment.getDeliveryUserId(), companyId, Roles.DELIVERY_PERSON)
+                || userLookup.hasRole(assignment.getDeliveryUserId(), companyId, Roles.DELIVERY_OPERATOR))
                 && !usablePodPhotoOnFile(shipment, companyId, command)) {
             if (command.overrideReason() == null) {
                 throw new BusinessRuleException(("Shipment %s is with a delivery person and has no POD photo. To deliver "
@@ -4552,7 +4567,7 @@ public class ShipmentServiceImpl implements ShipmentService {
     /** The caller's user id when they are a delivery person (own work only), else null. */
     private static UUID deliveryPersonId() {
         AuthenticatedUser caller = SecurityUtils.requireCurrentUser();
-        return caller.hasRole(Roles.DELIVERY_PERSON) ? caller.userId() : null;
+        return caller.isRider() ? caller.userId() : null;
     }
 
     /** {@code assignments} is already ordered newest-first (the repository query's own
