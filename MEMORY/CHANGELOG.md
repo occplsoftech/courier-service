@@ -8,6 +8,12 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-10 — Old Software Status Check: sample file
+
+- `GET /api/v1/legacy-shipments/status-check/template` (company admins): `old-status-check-sample.xlsx` with the columns
+  Order ID and Status and three sample rows on the first sheet, and the status words understood on a second sheet.
+- The web page shows the same format (columns and status words) and a **Download sample file** button.
+
 ## 2026-12-09 — Branch wallet auto credit (keep balance at 10,000)
 
 ### Added

@@ -19,11 +19,20 @@ import com.courier.shared.security.Roles;
 import jakarta.persistence.EntityManager;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.poi.ss.usermodel.Cell;
+import org.apache.poi.ss.usermodel.CellStyle;
+import org.apache.poi.ss.usermodel.Font;
+import org.apache.poi.ss.usermodel.Row;
+import org.apache.poi.ss.usermodel.Sheet;
+import org.apache.poi.ss.usermodel.Workbook;
+import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.io.InputStream;
 import java.time.Instant;
 import java.time.LocalDateTime;
@@ -101,6 +110,51 @@ public class LegacyStatusCheckService {
         log.info("Old-software status check in company {}: {} changed, {} same, {} to review, {} not found, {} with errors",
                 companyId, r.changed(), r.same(), r.review(), r.notFound(), r.errors());
         return r;
+    }
+
+    /**
+     * A sample sheet: the two columns read (Order ID, Status) with sample rows on the first sheet, and the status words
+     * understood on a second one. Only the first sheet is read, so the second can stay in the file.
+     */
+    @PreAuthorize(COMPANY_ADMIN)
+    public byte[] template() {
+        try (Workbook wb = new XSSFWorkbook(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            CellStyle head = wb.createCellStyle();
+            Font bold = wb.createFont();
+            bold.setBold(true);
+            head.setFont(bold);
+            Sheet sheet = wb.createSheet("Shipments");
+            write(sheet, head, new String[]{"Order ID", "Status"},
+                    new String[][]{{"OCCPL00131", "Delivered"}, {"OCCPL00132", "Out for delivery"}, {"OCCPL00133", "Pending for outscan"}});
+            write(wb.createSheet("Status words"), head, new String[]{"Status in the sheet", "Means here"},
+                    new String[][]{
+                            {"Pending for inscan, Pending inscan, Booked", "Booked"},
+                            {"Pending for outscan, Pending outscan, Inscan, In scan", "In-scanned"},
+                            {"Delivery, Out for delivery, Outscan, Out scan", "Out for delivery (DRS)"},
+                            {"Delivered", "Delivered"},
+                            {"Cancel, Cancelled, Canceled", "Cancelled (one booked here is listed for review instead)"},
+                            {"Anything else", "Listed for review, not changed"}});
+            wb.write(out);
+            return out.toByteArray();
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    private static void write(Sheet sheet, CellStyle head, String[] header, String[][] rows) {
+        Row h = sheet.createRow(0);
+        for (int i = 0; i < header.length; i++) {
+            Cell c = h.createCell(i);
+            c.setCellValue(header[i]);
+            c.setCellStyle(head);
+            sheet.setColumnWidth(i, (i == 0 ? 44 : 36) * 256);
+        }
+        for (int r = 0; r < rows.length; r++) {
+            Row row = sheet.createRow(r + 1);
+            for (int i = 0; i < rows[r].length; i++) {
+                row.createCell(i).setCellValue(rows[r][i]);
+            }
+        }
     }
 
     // ------------------------------------------------------------------ comparing
