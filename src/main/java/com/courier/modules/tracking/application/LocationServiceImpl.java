@@ -169,7 +169,7 @@ public class LocationServiceImpl implements LocationService {
     private AuthenticatedUser requireSharer() {
         AuthenticatedUser caller = SecurityUtils.requireCurrentUser();
         boolean staff = caller.companyId() != null && staffPort.person(caller.companyId(), caller.userId()).isPresent();
-        if (!caller.hasRole(Roles.DELIVERY_PERSON) && !staff) {
+        if (!caller.isRider() && !staff) {
             throw new ForbiddenException("Location is shared only by company staff.");
         }
         return caller;

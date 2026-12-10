@@ -66,7 +66,8 @@ public class PodVerificationServiceImpl implements PodVerificationService {
     /** {@link #WRITERS} plus the delivery person, for {@link #verify} only (the app's POD upload); a delivery person is
      *  held to their own shipments through {@code ShipmentService.requireOwnDelivery}. */
     private static final String DELIVERY_WRITERS = "hasAnyRole('" + Roles.COMPANY_ADMIN + "', '"
-            + Roles.BRANCH_MANAGER + "', '" + Roles.OPERATOR + "', '" + Roles.DELIVERY_PERSON + "')";
+            + Roles.BRANCH_MANAGER + "', '" + Roles.OPERATOR + "', '" + Roles.DELIVERY_PERSON + "', '"
+            + Roles.DELIVERY_OPERATOR + "')";
 
     private final PodVerificationRepository podVerificationRepository;
     private final ShipmentService shipmentService;

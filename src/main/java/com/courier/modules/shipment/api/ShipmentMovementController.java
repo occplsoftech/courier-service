@@ -414,8 +414,7 @@ public class ShipmentMovementController {
                                                          @RequestParam("kind") String kind) {
         // A delivery person's POD is the app's stamped upload (POST /shipments/{id}/pod/verify), which stores the file
         // through ShipmentService.uploadPodFile itself; this raw upload would let them swap the displayed POD photo.
-        if (com.courier.shared.security.SecurityUtils.requireCurrentUser()
-                .hasRole(com.courier.shared.security.Roles.DELIVERY_PERSON)) {
+        if (com.courier.shared.security.SecurityUtils.requireCurrentUser().isRider()) {
             throw new com.courier.shared.exception.ForbiddenException(
                     "Delivery people upload POD from the app's POD screen.");
         }

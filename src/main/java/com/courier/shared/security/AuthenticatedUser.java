@@ -87,6 +87,16 @@ public record AuthenticatedUser(
         return roles.contains(role);
     }
 
+    /**
+     * A delivery boy: Delivery Person, or Delivery Operator with no office role (companies give their delivery boys
+     * either). Riders work only on their own runs and shipments and give POD only through the app.
+     */
+    public boolean isRider() {
+        if (hasRole(Roles.DELIVERY_PERSON)) return true;
+        return hasRole(Roles.DELIVERY_OPERATOR) && !hasRole(Roles.COMPANY_ADMIN) && !hasRole(Roles.BRANCH_MANAGER)
+                && !hasRole(Roles.OPERATOR) && !hasRole(Roles.PLATFORM_ADMIN);
+    }
+
     @Override
     public String toString() {
         // Never log the token id or the full claim set.

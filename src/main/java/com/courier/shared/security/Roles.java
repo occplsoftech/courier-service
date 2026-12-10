@@ -36,6 +36,8 @@ public final class Roles {
     public static final String DRIVER = "DRIVER";
     /** Courier using the mobile app; see DefaultRoleCatalog.DELIVERY_PERSON. */
     public static final String DELIVERY_PERSON = "DELIVERY_PERSON";
+    /** Company role a company may give its delivery boys instead of Delivery Person; see {@link AuthenticatedUser#isRider()}. */
+    public static final String DELIVERY_OPERATOR = "DELIVERY_OPERATOR";
     public static final String CUSTOMER = "CUSTOMER";
 
     /** Read-only access for auditors, finance and support. */

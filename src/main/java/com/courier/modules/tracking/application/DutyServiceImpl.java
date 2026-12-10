@@ -61,7 +61,7 @@ public class DutyServiceImpl implements DutyService {
         if (open.isPresent()) {
             return open.get();
         }
-        if (caller.hasRole(Roles.DELIVERY_PERSON)) {
+        if (caller.isRider()) {
             if (user.branchId() == null) {
                 throw new BusinessRuleException("You are not assigned to a branch, so you cannot go on duty.");
             }

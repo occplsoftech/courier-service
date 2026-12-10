@@ -824,6 +824,24 @@ class ShipmentServiceImplTest {
     }
 
     @Test
+    @DisplayName("road actions admit DELIVERY_OPERATOR, the same as DELIVERY_PERSON")
+    void roadActionsAdmitDeliveryOperator() {
+        assertThat(PreAuthorizeScan.methodsAdmitting(ShipmentServiceImpl.class, Roles.DELIVERY_OPERATOR))
+                .contains("deliver", "markUndelivered", "uploadPodFile", "attachPodAsset", "addProofPhoto", "recordInstallation");
+    }
+
+    @Test
+    @DisplayName("a Delivery Operator is held to their own shipments, like a delivery person")
+    void deliveryOperatorHeldToOwnShipments() {
+        signedIn(Roles.DELIVERY_OPERATOR);
+        Shipment s = existingShipment(ShipmentStatus.OUT_FOR_DELIVERY);
+        outForDelivery(s, RIDER);
+
+        assertThatThrownBy(() -> service.requireOwnDelivery(s.getId()))
+                .isInstanceOf(com.courier.shared.exception.ResourceNotFoundException.class);
+    }
+
+    @Test
     @DisplayName("deliveryPersonCannotSendPhotoOrSignatureUrl: the app POD is the only POD, even when one is on file")
     void deliveryPersonCannotSendPhotoOrSignatureUrl() {
         signedIn(Roles.DELIVERY_PERSON);

@@ -242,6 +242,14 @@ class PodVerificationServiceImplTest {
     }
 
     @Test
+    @DisplayName("verify admits DELIVERY_OPERATOR")
+    void verifyAdmitsDeliveryOperator() throws Exception {
+        var m = PodVerificationServiceImpl.class.getMethod("verify", UUID.class, PodVerificationService.VerifyPodCommand.class);
+        String expr = m.getAnnotation(org.springframework.security.access.prepost.PreAuthorize.class).value();
+        assertThat(expr).contains("'" + Roles.DELIVERY_OPERATOR + "'");
+    }
+
+    @Test
     @DisplayName("deliveredOwnRecentNoPodAccepted")
     void deliveredOwnRecentNoPodAccepted() {
         deliveredShipment(true);
