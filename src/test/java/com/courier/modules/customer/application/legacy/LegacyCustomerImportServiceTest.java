@@ -277,6 +277,32 @@ class LegacyCustomerImportServiceTest {
     }
 
     @Test
+    @DisplayName("Fuel Master modes: \"BY AIR\" is Air and \"Cargo\" is Surface Cargo without picking")
+    void oldModeNames() throws Exception {
+        UUID tacoId = UUID.randomUUID();
+        Customer taco = Customer.builder().customerCode("OCCPL0001").customerType(CustomerType.BUSINESS)
+                .companyName("TACO Air - Moshi").firstName("a").lastName("b").build();
+        taco.setId(tacoId);
+        existing.add(taco);
+        ServiceType air = type("AIR", "Air");
+        air.setId(UUID.randomUUID());
+        ServiceType surfaceCargo = type("SURFACE_CARGO", "Surface Cargo");
+        surfaceCargo.setId(UUID.randomUUID());
+        when(serviceTypes.findAll()).thenReturn(List.of(type("SRF", "Surface"), premium, air, surfaceCargo));
+        InputStream file = xlsx("All Charges", CHARGE_HEADER, new Object[][]{
+                chargeRow("BY AIR", 20, "TACO Air - Moshi", "2025-04-01", "2050-03-31"),
+                chargeRow("CARGO", 20, "TACO Air - Moshi", "2025-04-01", "2050-03-31")
+        }, null, null);
+
+        Report r = service.apply(null, file, new Choices(Map.of(), Map.of()));
+
+        assertThat(r.unmatchedModes()).isEmpty();
+        assertThat(r.chargesApplied()).isEqualTo(2);
+        verify(charges).saveCustomerSettings(eq(tacoId), eq(air.getId()), any());
+        verify(charges).saveCustomerSettings(eq(tacoId), eq(surfaceCargo.getId()), any());
+    }
+
+    @Test
     @DisplayName("Fuel Master needs a file")
     void noFiles() {
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.preview(null, null, null))

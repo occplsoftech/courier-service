@@ -8,6 +8,14 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-10 — Fuel Master import: "BY AIR" is Air, "Cargo" is Surface Cargo
+
+### Changed
+- Import Old Customers (Fuel Master): the old mode "BY AIR" goes to the Air service type and "Cargo" to Surface Cargo
+  (matched by code or name) without picking. A pick in "2 · Match" still wins.
+
+---
+
 ## 2026-12-10 — Business customer's own charges on every staff booking
 
 ### Fixed
