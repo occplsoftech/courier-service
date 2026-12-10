@@ -3,6 +3,7 @@ package com.courier.modules.company.infrastructure;
 import com.courier.modules.company.domain.BranchRepository;
 import com.courier.modules.company.domain.BranchType;
 import com.courier.modules.company.domain.CompanyUserRepository;
+import com.courier.modules.company.domain.DefaultRoleCatalog;
 import com.courier.modules.company.domain.User;
 import com.courier.shared.domain.TimeOrderedUuid;
 import com.courier.shared.security.Roles;
@@ -20,6 +21,12 @@ import java.util.UUID;
 @Component
 @RequiredArgsConstructor
 public class TrackingUserDirectory implements DutyUserPort {
+
+    /**
+     * Who counts as a rider on the Staff map: Delivery Person, and Delivery Operator too, because many companies
+     * (and the user import's "delivery" type) give their riders that role.
+     */
+    static final List<String> RIDER_ROLES = List.of(Roles.DELIVERY_PERSON, DefaultRoleCatalog.DELIVERY_OPERATOR);
 
     private final CompanyUserRepository userRepository;
     private final BranchRepository branchRepository;
@@ -56,7 +63,7 @@ public class TrackingUserDirectory implements DutyUserPort {
         }
         // Same role rule as activeDeliveryPeople (company-role grant or legacy JWT role), so anyone on the map has a route.
         if (userRepository.countWithAnyRole(TimeOrderedUuid.toBytes(companyId), TimeOrderedUuid.toBytes(userId),
-                List.of(Roles.DELIVERY_PERSON)) == 0) {
+                RIDER_ROLES) == 0) {
             return Optional.empty();
         }
         return userRepository.findByIdWithinCompany(userId, companyId).map(TrackingUserDirectory::toStaff);
@@ -69,7 +76,7 @@ public class TrackingUserDirectory implements DutyUserPort {
             return List.of();
         }
         List<UUID> ids = userRepository.findActiveIdsWithAnyRole(TimeOrderedUuid.toBytes(companyId),
-                        branchId == null ? null : TimeOrderedUuid.toBytes(branchId), List.of(Roles.DELIVERY_PERSON))
+                        branchId == null ? null : TimeOrderedUuid.toBytes(branchId), RIDER_ROLES)
                 .stream().map(TimeOrderedUuid::fromBytes).toList();
         if (ids.isEmpty()) {
             return List.of();

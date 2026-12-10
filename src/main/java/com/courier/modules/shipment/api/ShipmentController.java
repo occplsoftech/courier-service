@@ -301,10 +301,15 @@ public class ShipmentController {
         Map<UUID, java.time.Instant> receivedAt = shipmentService.receivedAtFor(ids);
         Map<UUID, String> ewayBillNumbers = shipmentService.ewayBillNumbersFor(ids);
         Map<UUID, List<com.courier.modules.shipment.domain.ShipmentItem>> items = shipmentService.itemsFor(ids);
+        Map<UUID, com.courier.modules.shipment.application.ShipmentService.DeliveryPlace> places = shipmentService.deliveryPlacesFor(ids);
         return ApiResponse.success(PageResponse.from(page,
-                s -> mapper.toSummary(s, netAmounts.get(s.getId()), charges.get(s.getId()), deliveredAt.get(s.getId()),
-                        invoiceNumbers.get(s.getId()), receivedAt.get(s.getId()), ewayBillNumbers.get(s.getId()),
-                        items.getOrDefault(s.getId(), List.of()))));
+                s -> {
+                    var place = places.get(s.getId());
+                    return mapper.toSummary(s, netAmounts.get(s.getId()), charges.get(s.getId()), deliveredAt.get(s.getId()),
+                            invoiceNumbers.get(s.getId()), receivedAt.get(s.getId()), ewayBillNumbers.get(s.getId()),
+                            items.getOrDefault(s.getId(), List.of()), place == null ? null : place.district(),
+                            place == null ? null : place.state());
+                }));
     }
 
     @GetMapping("/summary")

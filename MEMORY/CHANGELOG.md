@@ -8,6 +8,21 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-09 — Import Fuel Master charges for customers already here
+
+### Added
+- **Fuel Master only:** `POST /api/v1/legacy-customers/import[/preview]` takes the Fuel Master without the customer
+  master. Each row goes to the business customer already here of that name (or code), else the one the admin picks
+  (`customerChoices`); the report lists `businessCustomers` to pick from. With both files, a Fuel Master name not in the
+  customer sheet also falls back to the customers already here.
+
+### Fixed
+- **FOV columns typed in the wrong place** are read for what they mean: no "below" % with an "above" % and a base
+  (Gamerz Nation, Anish's Services, Parsn Pune / Mumbai) = no FOV up to the base, that % above it (was the % on the
+  whole value); a % in the base column only (Vanda Fashion Agency) = that % on the whole value; amounts in the % columns
+  with a % in the base column (Medline Healthcare) = the base column's %.
+
+---
 ## 2026-12-09 — Cash given by an admin (Google Pay / PhonePe) adds to the user's outstanding (V247)
 
 ### Added

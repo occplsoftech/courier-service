@@ -37,24 +37,24 @@ public class LegacyCustomerImportController {
 
     @PostMapping(value = "/preview", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @Operation(summary = "Check the old customer master (and Fuel Master) row by row (saves nothing)",
-            description = "customers: the customer master .xlsx; charges: optional Fuel Master .xlsx. customerChoices: "
+            description = "customers: the customer master .xlsx (optional: without it, the Fuel Master charges go to business customers already here); charges: the Fuel Master .xlsx. customerChoices: "
                     + "optional JSON {\"old charges customer name\": \"customer code\"}; modeChoices: {\"old mode\": \"service type id\"}.")
-    public ApiResponse<Report> preview(@RequestParam("customers") MultipartFile customers,
+    public ApiResponse<Report> preview(@RequestParam(value = "customers", required = false) MultipartFile customers,
                                        @RequestParam(value = "charges", required = false) MultipartFile charges,
                                        @RequestParam(value = "customerChoices", required = false) String customerChoices,
                                        @RequestParam(value = "modeChoices", required = false) String modeChoices) throws IOException {
-        return ApiResponse.success(service.preview(customers.getInputStream(), stream(charges),
+        return ApiResponse.success(service.preview(stream(customers), stream(charges),
                 choices(customerChoices, modeChoices)));
     }
 
     @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @Operation(summary = "Import: add new customers, fill existing ones, set their charges",
             description = "Rows with errors and skipped rows are left out and listed. Running it again adds nothing twice.")
-    public ApiResponse<Report> apply(@RequestParam("customers") MultipartFile customers,
+    public ApiResponse<Report> apply(@RequestParam(value = "customers", required = false) MultipartFile customers,
                                      @RequestParam(value = "charges", required = false) MultipartFile charges,
                                      @RequestParam(value = "customerChoices", required = false) String customerChoices,
                                      @RequestParam(value = "modeChoices", required = false) String modeChoices) throws IOException {
-        Report r = service.apply(customers.getInputStream(), stream(charges), choices(customerChoices, modeChoices));
+        Report r = service.apply(stream(customers), stream(charges), choices(customerChoices, modeChoices));
         return ApiResponse.success(r, "%d added, %d updated, charges for %d".formatted(r.create(), r.update(), r.chargesApplied()));
     }
 

@@ -270,6 +270,14 @@ public class ShipmentMapper {
     public ShipmentSummaryResponse toSummary(Shipment s, BigDecimal netAmount, ShipmentCharge charge,
                                              Instant deliveredAt, String invoiceNumber, Instant receivedAt,
                                              String ewayBillNumber, List<ShipmentItem> items) {
+        return toSummary(s, netAmount, charge, deliveredAt, invoiceNumber, receivedAt, ewayBillNumber, items, null, null);
+    }
+
+    /** As above, with the delivery district and state (the shipment list: Shipment Booking report's Full Address / District). */
+    public ShipmentSummaryResponse toSummary(Shipment s, BigDecimal netAmount, ShipmentCharge charge,
+                                             Instant deliveredAt, String invoiceNumber, Instant receivedAt,
+                                             String ewayBillNumber, List<ShipmentItem> items, String deliveryDistrict,
+                                             String deliveryState) {
         List<ShipmentSummaryResponse.BoxSize> boxes = items.stream()
                 .filter(i -> i.getLengthCm() != null || i.getWidthCm() != null || i.getHeightCm() != null)
                 .map(i -> new ShipmentSummaryResponse.BoxSize(i.getQuantity(), i.getLengthCm(), i.getWidthCm(), i.getHeightCm()))
@@ -289,7 +297,8 @@ public class ShipmentMapper {
                 ewayBillNumber, s.getNumberOfPackages(), undelivered(s), s.getCodAmount(), s.isRto(), s.isReturnPickup(),
                 s.getActualWeight(), s.getReceiverAddress(), s.getForwarderNumber(),
                 s.getServiceTypeId(), s.getDeliveryPincode(), s.getDestinationAreaId(),
-                s.getPickupPincode(), s.getForwardProvider(), s.getForwardAwb(), boxes.isEmpty() ? null : boxes);
+                s.getPickupPincode(), s.getForwardProvider(), s.getForwardAwb(), boxes.isEmpty() ? null : boxes,
+                deliveryDistrict, deliveryState);
     }
 
     public ShipmentItemResponse toResponse(ShipmentItem i) {

@@ -2144,6 +2144,19 @@ public class ShipmentServiceImpl implements ShipmentService {
     @Override
     @Transactional(readOnly = true)
     @PreAuthorize(READERS)
+    public Map<UUID, DeliveryPlace> deliveryPlacesFor(Collection<UUID> shipmentIds) {
+        if (shipmentIds.isEmpty()) return Map.of();
+        Map<UUID, DeliveryPlace> out = new java.util.HashMap<>();
+        for (Object[] r : shipmentRepository.findDeliveryPlaces(shipmentIds.stream().map(TimeOrderedUuid::toBytes).toList())) {
+            out.put(TimeOrderedUuid.fromBytes((byte[]) r[0]),
+                    new DeliveryPlace(r[1] == null ? null : r[1].toString(), r[2] == null ? null : r[2].toString()));
+        }
+        return out;
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    @PreAuthorize(READERS)
     public Map<UUID, String> ewayBillNumbersFor(Collection<UUID> shipmentIds) {
         if (shipmentIds.isEmpty()) return Map.of();
         return ewayBillService.findLatestForShipments(shipmentIds).entrySet().stream()
