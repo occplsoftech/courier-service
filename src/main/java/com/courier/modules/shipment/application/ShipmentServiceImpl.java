@@ -1627,6 +1627,42 @@ public class ShipmentServiceImpl implements ShipmentService {
     }
 
     @Override
+    @Transactional
+    @PreAuthorize("hasAuthority('SHIPMENT_UPDATE')")
+    public List<ShipmentItem> setDescription(UUID id, String description) {
+        UUID companyId = requireCompany();
+        Shipment shipment = loadOrThrow(id, companyId);
+        if (shipment.getStatus() == ShipmentStatus.CANCELLED) {
+            throw new BusinessRuleException("Shipment %s is cancelled; its description cannot be changed."
+                    .formatted(shipment.getShipmentNumber()));
+        }
+        String next = description == null ? "" : description.trim().replaceAll("\\s+", " ");
+        if (next.isEmpty()) {
+            throw new BusinessRuleException("Enter the description.");
+        }
+        if (next.length() > 150) {
+            throw new BusinessRuleException("The description can be at most 150 characters.");
+        }
+        List<ShipmentItem> items = itemRepository.findAllByShipmentIdWithinCompany(id, companyId);
+        if (items.isEmpty()) {
+            throw new BusinessRuleException("Shipment %s has no items to describe.".formatted(shipment.getShipmentNumber()));
+        }
+        String previous = items.stream().map(ShipmentItem::getItemName).distinct().collect(Collectors.joining(", "));
+        if (previous.equals(next)) {
+            return items;
+        }
+        items.forEach(i -> i.setItemName(next));
+        List<ShipmentItem> saved = itemRepository.saveAll(items);
+        Map<String, Object> details = new java.util.LinkedHashMap<>();
+        details.put("shipmentNumber", shipment.getShipmentNumber());
+        details.put("description", next);
+        details.put("previousDescription", previous);
+        auditService.record(AuditAction.SHIPMENT_UPDATED, ENTITY, id, details);
+        log.info("Shipment {} ({}) description changed by {}", shipment.getShipmentNumber(), id, currentActor());
+        return saved;
+    }
+
+    @Override
     @Transactional(readOnly = true)
     @PreAuthorize("hasRole('" + Roles.COMPANY_ADMIN + "')")
     public ShipmentCharges previewRatePerKg(UUID id, BigDecimal ratePerKg) {

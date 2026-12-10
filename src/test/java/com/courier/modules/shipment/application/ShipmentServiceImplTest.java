@@ -343,6 +343,38 @@ class ShipmentServiceImplTest {
     }
 
     @Test
+    @DisplayName("Edit Description from the shipment page: every item renamed, audited with the old one; blank, too long or cancelled refused")
+    void setDescription() {
+        Shipment s = Shipment.builder().shipmentNumber("PUN-8").status(ShipmentStatus.DELIVERED)
+                .bookingBranchId(BOOKING_BRANCH).build();
+        s.setId(UUID.randomUUID()); s.setCompanyId(COMPANY);
+        var a = com.courier.modules.shipment.domain.ShipmentItem.builder().shipmentId(s.getId()).itemName("Parcel")
+                .weight(java.math.BigDecimal.ONE).build();
+        var b = com.courier.modules.shipment.domain.ShipmentItem.builder().shipmentId(s.getId()).itemName("Box")
+                .weight(java.math.BigDecimal.ONE).build();
+        when(shipmentRepository.findByIdWithinCompany(s.getId(), COMPANY)).thenReturn(Optional.of(s));
+        when(itemRepository.findAllByShipmentIdWithinCompany(s.getId(), COMPANY)).thenReturn(List.of(a, b));
+        when(itemRepository.saveAll(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        service.setDescription(s.getId(), "  Mobile   accessories ");
+        assertThat(a.getItemName()).isEqualTo("Mobile accessories");
+        assertThat(b.getItemName()).isEqualTo("Mobile accessories");
+        org.mockito.Mockito.verify(auditService).record(org.mockito.ArgumentMatchers.eq(com.courier.shared.audit.domain.AuditAction.SHIPMENT_UPDATED),
+                any(String.class), org.mockito.ArgumentMatchers.eq(s.getId()),
+                org.mockito.ArgumentMatchers.argThat((java.util.Map<String, Object> m) -> "Mobile accessories".equals(m.get("description"))
+                        && "Parcel, Box".equals(m.get("previousDescription"))));
+
+        service.setDescription(s.getId(), "Mobile accessories");   // unchanged: no second audit line
+        org.mockito.Mockito.verify(auditService, org.mockito.Mockito.times(1)).record(any(com.courier.shared.audit.domain.AuditAction.class), any(String.class), any(UUID.class), org.mockito.ArgumentMatchers.<java.util.Map<String, Object>>any());
+
+        assertThatThrownBy(() -> service.setDescription(s.getId(), "  ")).isInstanceOf(BusinessRuleException.class);
+        assertThatThrownBy(() -> service.setDescription(s.getId(), "x".repeat(151))).isInstanceOf(BusinessRuleException.class);
+        s.setStatus(ShipmentStatus.CANCELLED);
+        assertThatThrownBy(() -> service.setDescription(s.getId(), "Books")).isInstanceOf(BusinessRuleException.class)
+                .hasMessageContaining("cancelled");
+    }
+
+    @Test
     @DisplayName("Edit DRS: an undelivered parcel comes off the run (back to IN_SCAN); a delivered one cannot; a parcel joins the same run")
     void editDrs() {
         UUID boy = UUID.randomUUID();
