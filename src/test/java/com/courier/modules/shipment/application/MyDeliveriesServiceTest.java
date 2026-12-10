@@ -182,4 +182,11 @@ class MyDeliveriesServiceTest {
         assertThat(c.podPending()).isEqualTo(2);
         assertThat(c.podRejected()).isEqualTo(1);
     }
+
+    @Test
+    void springBuildsItWithoutAClockBean() throws Exception {
+        var c = MyDeliveriesService.class.getConstructor(DeliveryAssignmentRepository.class, ShipmentRepository.class,
+                PodVerificationRepository.class);
+        assertThat(c.isAnnotationPresent(org.springframework.beans.factory.annotation.Autowired.class)).isTrue();
+    }
 }

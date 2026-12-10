@@ -53,8 +53,15 @@ public class MyDeliveriesService {
     private final PodVerificationRepository pods;
     private final Clock clock;
 
+    @org.springframework.beans.factory.annotation.Autowired
     public MyDeliveriesService(DeliveryAssignmentRepository assignments, ShipmentRepository shipments,
-                               PodVerificationRepository pods, Clock clock) {
+                               PodVerificationRepository pods) {
+        this(assignments, shipments, pods, Clock.systemUTC());
+    }
+
+    /** Test seam: a fixed clock. */
+    MyDeliveriesService(DeliveryAssignmentRepository assignments, ShipmentRepository shipments,
+                        PodVerificationRepository pods, Clock clock) {
         this.assignments = assignments;
         this.shipments = shipments;
         this.pods = pods;
