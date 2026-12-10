@@ -50,7 +50,10 @@ public record ShipmentChargeResponse(
                 + "netAmount is then the edited one.")
         BigDecimal systemNetAmount,
         @Schema(description = "Why the final amount was changed; null when it was not.")
-        String finalAmountReason
+        String finalAmountReason,
+        @Schema(description = "True when the amounts are withheld: a credit (To Be Billed) shipment seen by a user below "
+                + "company admin. Every amount is then null.")
+        boolean amountsHidden
 ) {
     @Schema(name = "ApplicableChargeLine")
     public record ApplicableChargeLine(String chargeName, BigDecimal amount) {

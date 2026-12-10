@@ -73,6 +73,13 @@ public class BulkBookingService {
     private final BranchService branchService;
     private final ServiceTypeRepository serviceTypes;
     private final PaymentModeRepository paymentModes;
+    /** Blanks credit (To Be Billed) amounts for users below company admin; absent in plain unit tests. */
+    private com.courier.modules.shipment.application.CreditAmountPolicy creditAmounts;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setCreditAmounts(com.courier.modules.shipment.application.CreditAmountPolicy creditAmounts) {
+        this.creditAmounts = creditAmounts;
+    }
     private final PackageTypeRepository packageTypes;
     private final EntityManager em;
     private final BookingChargeService bookingCharges;
@@ -186,6 +193,9 @@ public class BulkBookingService {
     }
 
     private BigDecimal netAmount(Shipment s) {
+        if (creditAmounts != null && creditAmounts.hides(s.getPaymentModeId())) {
+            return null; // a credit booking's amount stays with the company admin (CreditAmountPolicy)
+        }
         return chargeRepository.findByShipmentIdWithinCompany(s.getId(), s.getCompanyId())
                 .map(ShipmentCharge::getNetAmount).orElse(null);
     }

@@ -40,6 +40,7 @@ import org.springframework.stereotype.Component;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
+import java.util.UUID;
 
 /** Wire contract <-> application/domain types for Shipment Booking. */
 @Component
@@ -48,6 +49,18 @@ public class ShipmentMapper {
 
     private final UserLookupPort userLookup;
     private final SignedLinks links;
+    /** Blanks credit (To Be Billed) amounts for users below company admin; absent in plain unit tests. */
+    private com.courier.modules.shipment.application.CreditAmountPolicy creditAmounts;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setCreditAmounts(com.courier.modules.shipment.application.CreditAmountPolicy creditAmounts) {
+        this.creditAmounts = creditAmounts;
+    }
+
+    /** True when the signed-in user must not see the amounts of a shipment paid by this mode. */
+    public boolean hidesAmounts(UUID paymentModeId) {
+        return creditAmounts != null && creditAmounts.hides(paymentModeId);
+    }
 
     public CreateShipmentCommand toCommand(CreateShipmentRequest r) {
         return new CreateShipmentCommand(
@@ -282,6 +295,10 @@ public class ShipmentMapper {
                 .filter(i -> i.getLengthCm() != null || i.getWidthCm() != null || i.getHeightCm() != null)
                 .map(i -> new ShipmentSummaryResponse.BoxSize(i.getQuantity(), i.getLengthCm(), i.getWidthCm(), i.getHeightCm()))
                 .toList();
+        if (hidesAmounts(s.getPaymentModeId())) {
+            netAmount = null;
+            charge = null;
+        }
         return new ShipmentSummaryResponse(
                 s.getId(), s.getShipmentNumber(), s.getTrackingNumber(), s.getBookingDate(),
                 s.getBookingBranchId(), s.getDeliveryBranchId(), s.getCurrentLocationId(), s.getNextLocationId(),
@@ -308,6 +325,17 @@ public class ShipmentMapper {
                 i.getDeclaredValue(), i.isFragile(), i.isDangerousGoods());
     }
 
+    /** The charge breakup, or one with every amount blank when the viewer may not see this credit shipment's amounts. */
+    public ShipmentChargeResponse toResponse(ShipmentService.ShipmentCharges c, UUID paymentModeId) {
+        return hidesAmounts(paymentModeId) ? hiddenCharges(c.charge().getShipmentId()) : toResponse(c);
+    }
+
+    /** A credit shipment's charges as a branch user gets them: no amount, no rate card. */
+    public static ShipmentChargeResponse hiddenCharges(UUID shipmentId) {
+        return new ShipmentChargeResponse(shipmentId, null, null, null, null, null, null, List.of(), null, null, null, null,
+                null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, true);
+    }
+
     public ShipmentChargeResponse toResponse(ShipmentService.ShipmentCharges c) {
         return new ShipmentChargeResponse(
                 c.charge().getShipmentId(),
@@ -326,7 +354,7 @@ public class ShipmentMapper {
                 c.charge().getMatchedRouteId(), c.matchedRouteCode(),
                 c.charge().getMatchedRateId(), c.matchedRateCode(),
                 c.charge().getAppliedFreightFactor(), c.charge().getCodCharge(),
-                c.charge().getSystemNetAmount(), c.charge().getFinalAmountReason());
+                c.charge().getSystemNetAmount(), c.charge().getFinalAmountReason(), false);
     }
 
     public com.courier.modules.shipment.api.dto.BookingPreviewResponse toResponse(ShipmentService.BookingPreview p) {
@@ -375,7 +403,7 @@ public class ShipmentMapper {
         return new com.courier.modules.shipment.api.dto.DrsShipmentRowResponse(
                 r.shipmentId(), r.shipmentNumber(), r.trackingNumber(),
                 r.receiverName(), r.receiverAddress(), r.receiverContact(), r.paymentModeId(),
-                r.netAmount(), r.status(), r.deliveredAt(), r.ewayBillNumber(), r.fromCity(), r.toCity(),
+                hidesAmounts(r.paymentModeId()) ? null : r.netAmount(), r.status(), r.deliveredAt(), r.ewayBillNumber(), r.fromCity(), r.toCity(),
                 r.codAmount(), r.deliveryPincode(), r.numberOfPackages(), r.actualWeight(), r.forwarderNumber());
     }
 

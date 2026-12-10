@@ -125,6 +125,17 @@ public class ShipmentActivityService {
     private final ShipmentService shipmentService;
     private final ObjectMapper objectMapper;
     private final ShipmentChangeLog changeLog;
+    /** Blanks credit (To Be Billed) amounts for users below company admin; absent in plain unit tests. */
+    private CreditAmountPolicy creditAmounts;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setCreditAmounts(CreditAmountPolicy creditAmounts) {
+        this.creditAmounts = creditAmounts;
+    }
+
+    /** Audit details that are a shipment's amount, left out of a credit shipment's history for users below company admin. */
+    private static final java.util.Set<String> AMOUNT_KEYS = java.util.Set.of("netAmount", "previousNetAmount", "amount",
+            "freight", "ratePerKg", "previousRatePerKg", "finalAmount", "systemNetAmount");
 
     /** Every field an edit changed, newest first: old → new, who and when (V220). Staff only, scoped like {@link #activity}. */
     @PreAuthorize(STAFF)
@@ -148,7 +159,9 @@ public class ShipmentActivityService {
         List<Origin> origins = new ArrayList<>();
 
         safely("status history", () -> history(c, s, out));
-        safely("audit log", () -> audit(c, s, out, riders, origins));
+        // A credit shipment's amounts stay with the company admin (CreditAmountPolicy): its history leaves them out.
+        boolean hideAmounts = creditAmounts != null && creditAmounts.hides(shipment.getPaymentModeId());
+        safely("audit log", () -> audit(c, s, out, riders, origins, hideAmounts));
         safely("hub out-scans", () -> rows("""
                 SELECT h.scanned_at, hb.branch_name, m.manifest_number, %s
                 FROM hub_out_scans h LEFT JOIN branches hb ON hb.id = h.hub_branch_id LEFT JOIN manifests m ON m.id = h.manifest_id
@@ -303,7 +316,8 @@ public class ShipmentActivityService {
         });
     }
 
-    private void audit(byte[] c, byte[] s, List<Activity> out, Map<String, String> riders, List<Origin> origins) {
+    private void audit(byte[] c, byte[] s, List<Activity> out, Map<String, String> riders, List<Origin> origins,
+                       boolean hideAmounts) {
         rows("""
                 SELECT a.occurred_at, a.action, a.details, COALESCE(%s, CONCAT(COALESCE(HEX(a.actor_id), ''), '|', COALESCE(a.actor_email, ''))), a.ip_address, a.user_agent
                 FROM audit_logs a LEFT JOIN users u ON u.id = a.actor_id
@@ -330,7 +344,7 @@ public class ShipmentActivityService {
                 else if (details.containsKey("ratePerKg")) title = "Rate/kg changed";
                 else if (details.containsKey("forwarderNumber")) title = "Forwarding No. updated";
             }
-            out.add(new Activity(at(r[0]), kindOfAudit(action), title, describe(details), who, null, null, null, null, device));
+            out.add(new Activity(at(r[0]), kindOfAudit(action), title, describe(details, hideAmounts), who, null, null, null, null, device));
         });
     }
 
@@ -493,11 +507,17 @@ public class ShipmentActivityService {
 
     /** "Receiver: A → B; Weight (kg): 2 → 3 · Net amount 590 (was 520)". */
     static String describe(Map<String, Object> d) {
+        return describe(d, false);
+    }
+
+    /** {@code hideAmounts}: a credit shipment seen below company admin, so its net amount is left out. */
+    static String describe(Map<String, Object> d, boolean hideAmounts) {
         List<String> parts = new ArrayList<>();
         for (Map.Entry<String, Object> e : d.entrySet()) {
             String label = DETAIL_LABELS.get(e.getKey());
             Object v = e.getValue();
             if (label == null || v == null || v.toString().isBlank()) continue;
+            if (hideAmounts && AMOUNT_KEYS.contains(e.getKey())) continue;
             if (e.getKey().equals("previousNetAmount")) continue;
             String text = label.isEmpty() ? v.toString() : label + " " + number(v);
             if (e.getKey().equals("netAmount") && d.get("previousNetAmount") != null

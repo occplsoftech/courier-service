@@ -145,6 +145,13 @@ public class DashboardServiceImpl implements DashboardService {
     private final DashboardBranchDirectoryPort branchDirectory;
     private final PodVerificationService podVerificationService;
     private final PaymentModeRepository paymentModeRepository;
+    /** Blanks credit (To Be Billed) amounts for users below company admin; absent in plain unit tests. */
+    private com.courier.modules.shipment.application.CreditAmountPolicy creditAmounts;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setCreditAmounts(com.courier.modules.shipment.application.CreditAmountPolicy creditAmounts) {
+        this.creditAmounts = creditAmounts;
+    }
 
     /**
      * Deliberately not {@code @Transactional}: {@link #ownWallet} calls into
@@ -671,7 +678,8 @@ public class DashboardServiceImpl implements DashboardService {
                         s.getDeliveryPincode(),
                         s.getStatus().name(),
                         s.getCreatedAt(),
-                        amountByShipmentId.get(s.getId())))
+                        creditAmounts != null && creditAmounts.hides(s.getPaymentModeId()) ? null
+                                : amountByShipmentId.get(s.getId())))
                 .collect(Collectors.toList());
     }
 }

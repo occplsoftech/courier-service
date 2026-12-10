@@ -10,4 +10,7 @@ public interface PaymentModeRepository extends MasterDataRepository<PaymentMode>
      *  (the consignee's amount). Used by the dashboard's "TO_PAY awaiting delivery" count,
      *  which needs the actual ids to filter shipments on rather than a fixed code. */
     List<PaymentMode> findByCompanyIdAndCollectAtDeliveryTrueAndCashOnDeliveryFalse(UUID companyId);
+
+    /** To Be Billed (credit) modes: billed to a customer account rather than collected. */
+    List<PaymentMode> findByCompanyIdAndRequiresCreditAccountTrue(UUID companyId);
 }
