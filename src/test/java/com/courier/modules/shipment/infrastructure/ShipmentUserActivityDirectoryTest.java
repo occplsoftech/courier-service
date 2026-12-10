@@ -3,6 +3,9 @@ package com.courier.modules.shipment.infrastructure;
 import com.courier.modules.finance.domain.BranchUserActivityPort.Booking;
 import com.courier.modules.finance.domain.BranchUserActivityPort.Delivery;
 import com.courier.modules.finance.domain.BranchUserActivityPort.PaymentKind;
+import com.courier.modules.international.domain.IntlEnums;
+import com.courier.modules.international.domain.IntlShipment;
+import com.courier.modules.international.domain.IntlShipmentRepository;
 import com.courier.modules.master.application.PaymentModeService;
 import com.courier.modules.master.domain.PaymentMode;
 import com.courier.modules.shipment.domain.DeliveryAssignment;
@@ -50,6 +53,7 @@ class ShipmentUserActivityDirectoryTest {
     @Mock private ShipmentChargeRepository charges;
     @Mock private DeliveryAssignmentRepository runs;
     @Mock private PaymentModeService paymentModes;
+    @Mock private IntlShipmentRepository intlShipments;
 
     private ShipmentUserActivityDirectory directory;
     private final PaymentMode paid = mode("Paid", true, false, false, false);
@@ -59,7 +63,7 @@ class ShipmentUserActivityDirectoryTest {
 
     @BeforeEach
     void setUp() {
-        directory = new ShipmentUserActivityDirectory(shipments, payments, charges, runs, paymentModes);
+        directory = new ShipmentUserActivityDirectory(shipments, payments, charges, runs, paymentModes, intlShipments);
         for (PaymentMode m : List.of(paid, toPay, cod, credit)) {
             when(paymentModes.getById(m.getId())).thenReturn(m);
         }
@@ -166,5 +170,43 @@ class ShipmentUserActivityDirectoryTest {
         d.setStatus(delivered ? DeliveryAssignmentStatus.DELIVERED : DeliveryAssignmentStatus.ASSIGNED);
         d.setDeliveredAt(delivered ? Instant.parse("2026-11-28T08:00:00Z") : null);
         return d;
+    }
+
+    @Test
+    @DisplayName("international bookings: a cash bill paid in cash is counter cash; a credit bill is credit")
+    void internationalBookings() {
+        IntlShipment cash = intl(IntlEnums.BillType.CASH, IntlEnums.PayBy.CASH, "AWB100", "1180.00");
+        IntlShipment upi = intl(IntlEnums.BillType.CASH, IntlEnums.PayBy.UPI, "AWB101", "500.00");
+        IntlShipment credit = intl(IntlEnums.BillType.CREDIT, IntlEnums.PayBy.CREDIT, "AWB102", "900.00");
+        when(intlShipments.findAllByCompanyIdAndBranchIdAndBookingDateBetween(COMPANY, BRANCH, DAY, DAY))
+                .thenReturn(List.of(cash, upi, credit));
+
+        List<Booking> out = directory.bookings(COMPANY, BRANCH, DAY, DAY);
+
+        assertThat(out).hasSize(3);
+        Booking a = out.get(0);
+        assertThat(a.shipmentNumber()).isEqualTo("AWB100");
+        assertThat(a.kind()).isEqualTo(PaymentKind.PAID);
+        assertThat(a.counterMethod()).isEqualTo("CASH");
+        assertThat(a.counterPaid()).isTrue();
+        assertThat(a.counterAmount()).isEqualByComparingTo("1180.00");
+        assertThat(a.bookedBy()).isEqualTo(USER);
+        assertThat(out.get(1).counterMethod()).isEqualTo("UPI");
+        assertThat(out.get(2).kind()).isEqualTo(PaymentKind.CREDIT);
+        assertThat(out.get(2).counterMethod()).isNull();
+        assertThat(out.get(2).counterAmount()).isEqualByComparingTo("0");
+    }
+
+    private static IntlShipment intl(IntlEnums.BillType bill, IntlEnums.PayBy payBy, String awb, String grand) {
+        IntlShipment s = new IntlShipment();
+        s.setBillType(bill);
+        s.setPayBy(payBy);
+        s.setAwbNo(awb);
+        s.setBookingDate(DAY);
+        s.setCreatedBy(USER);
+        s.setStatus(IntlEnums.Status.BOOKED);
+        s.setGrandTotal(new BigDecimal(grand));
+        s.setChargeableWeight(new BigDecimal("2.000"));
+        return s;
     }
 }
