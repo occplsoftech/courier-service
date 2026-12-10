@@ -877,4 +877,74 @@ class WalletServiceImplTest {
         assertThat(wallet.getAvailableBalance()).isEqualByComparingTo("1200.00");
         assertThat(inactiveWallet.getAvailableBalance()).isEqualByComparingTo("500.00");
     }
+
+    // ------------------------------------------------------- payment mode switch seams
+
+    @Test
+    @DisplayName("a TO_PAY -> PAID switch credits back the delivery branch's TO_PAY receipt debit, once")
+    void refundToPayReceiptDebitCreditsItBackOnce() {
+        WalletTransaction receipt = originalEntry(wallet.getId(), TransactionType.DR,
+                SubTransactionType.TPY, "240.00", "SHP-5");
+        WalletTransaction booking = originalEntry(wallet.getId(), TransactionType.DR,
+                SubTransactionType.SBK, "240.00", "SHP-5");
+        when(transactionRepository.findSettledByReferenceWithinCompany(ReferenceType.SHIPMENT, "SHP-5", TENANT))
+                .thenReturn(List.of(receipt, booking));
+        when(walletRepository.findByIdWithinCompany(wallet.getId(), TENANT)).thenReturn(Optional.of(wallet));
+
+        List<WalletTransaction> refunds = service.refundToPayReceiptDebit(
+                new ShipmentReversalCommand("SHP-5", "Shipment SHP-5 changed TO_PAY to PAID"));
+
+        assertThat(refunds).hasSize(1);
+        assertThat(refunds.get(0).getSubTransactionType()).isEqualTo(SubTransactionType.SRF);
+        assertThat(refunds.get(0).getRemarks()).contains("reversing " + receipt.getTransactionNo());
+        assertThat(wallet.getAvailableBalance()).isEqualByComparingTo("1240.00");
+
+        // Asked again with that refund on the ledger, nothing more is credited.
+        when(transactionRepository.findSettledByReferenceWithinCompany(ReferenceType.SHIPMENT, "SHP-5", TENANT))
+                .thenReturn(List.of(receipt, booking, refunds.get(0)));
+        assertThat(service.refundToPayReceiptDebit(new ShipmentReversalCommand("SHP-5", "again"))).isEmpty();
+    }
+
+    @Test
+    @DisplayName("a PAID -> TO_PAY switch debits back the booking branch's commission as ADJ")
+    void reverseBookingCommissionDebitsItBack() {
+        WalletTransaction commission = originalEntry(wallet.getId(), TransactionType.CR,
+                SubTransactionType.COM, "30.00", "SHP-6");
+        when(transactionRepository.findSettledByReferenceWithinCompany(ReferenceType.SHIPMENT, "SHP-6", TENANT))
+                .thenReturn(List.of(commission));
+        when(walletRepository.findByIdWithinCompany(wallet.getId(), TENANT)).thenReturn(Optional.of(wallet));
+
+        List<WalletTransaction> reversals = service.reverseBookingCommission(
+                new ShipmentReversalCommand("SHP-6", "Shipment SHP-6 changed PAID to TO_PAY"));
+
+        assertThat(reversals).hasSize(1);
+        assertThat(reversals.get(0).getSubTransactionType()).isEqualTo(SubTransactionType.ADJ);
+        assertThat(wallet.getAvailableBalance()).isEqualByComparingTo("970.00");
+    }
+
+    @Test
+    @DisplayName("cancelling after a switch reverses only what the switch left standing")
+    void cancelAfterSwitchSkipsWhatTheSwitchReversed() {
+        WalletTransaction receipt = originalEntry(wallet.getId(), TransactionType.DR,
+                SubTransactionType.TPY, "240.00", "SHP-7");
+        WalletTransaction receiptRefund = WalletTransaction.builder()
+                .transactionNo("TXN-REFUND").walletId(wallet.getId())
+                .transactionType(TransactionType.CR).subTransactionType(SubTransactionType.SRF)
+                .amount(new BigDecimal("240.00")).balanceBefore(BigDecimal.ZERO).balanceAfter(BigDecimal.ZERO)
+                .referenceType(ReferenceType.SHIPMENT).referenceId("SHP-7")
+                .remarks("changed TO_PAY to PAID — reversing " + receipt.getTransactionNo())
+                .build();
+        WalletTransaction booking = originalEntry(wallet.getId(), TransactionType.DR,
+                SubTransactionType.SBK, "260.00", "SHP-7");
+        when(transactionRepository.findSettledByReferenceWithinCompany(ReferenceType.SHIPMENT, "SHP-7", TENANT))
+                .thenReturn(List.of(receipt, receiptRefund, booking));
+        when(walletRepository.findByIdWithinCompany(wallet.getId(), TENANT)).thenReturn(Optional.of(wallet));
+
+        List<WalletTransaction> reversals = service.reverseForShipment(
+                new ShipmentReversalCommand("SHP-7", "Shipment SHP-7 cancelled"));
+
+        assertThat(reversals).hasSize(1);
+        assertThat(reversals.get(0).getAmount()).isEqualByComparingTo("260.00");
+        assertThat(wallet.getAvailableBalance()).isEqualByComparingTo("1260.00");
+    }
 }

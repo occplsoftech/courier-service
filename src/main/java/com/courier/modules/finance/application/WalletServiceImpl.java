@@ -810,7 +810,7 @@ public class WalletServiceImpl implements WalletService {
         List<WalletTransaction> originals = new java.util.ArrayList<>(
                 transactionRepository.findSettledByReferenceWithinCompany(
                         ReferenceType.PORTAL_BOOKING, command.bookingId().toString(), companyId));
-        java.util.Set<UUID> alreadyRefunded = refundedBookingDebitIds(originals);
+        java.util.Set<UUID> alreadyRefunded = reversedEntryIds(originals);
         List<WalletTransaction> refunds = new java.util.ArrayList<>();
         for (WalletTransaction original : originals) {
             if (original.getSubTransactionType() == SubTransactionType.SBK
@@ -1199,11 +1199,11 @@ public class WalletServiceImpl implements WalletService {
         // row-locking rule implies, in case two entries here land on different branches.
         originals.sort(java.util.Comparator.comparing(WalletTransaction::getWalletId));
 
-        java.util.Set<UUID> alreadyRefunded = refundedBookingDebitIds(originals);
+        java.util.Set<UUID> alreadyRefunded = reversedEntryIds(originals);
         List<WalletTransaction> reversals = new java.util.ArrayList<>();
         for (WalletTransaction original : originals) {
-            // A booking debit an admin's PAID -> TO_PAY switch already refunded must not be
-            // credited back a second time by the cancellation.
+            // An entry an admin's payment mode switch already reversed (a booking or TO_PAY
+            // debit, a commission) must not be reversed a second time by the cancellation.
             if (alreadyRefunded.contains(original.getId())) {
                 continue;
             }
@@ -1231,33 +1231,65 @@ public class WalletServiceImpl implements WalletService {
     @Transactional
     @PreAuthorize(AUTHENTICATED)
     public List<WalletTransaction> refundBookingDebit(ShipmentReversalCommand command) {
+        return reverseUnreversed(command, SubTransactionType.SBK);
+    }
+
+    @Override
+    @Transactional
+    @PreAuthorize(AUTHENTICATED)
+    public List<WalletTransaction> refundToPayReceiptDebit(ShipmentReversalCommand command) {
+        return reverseUnreversed(command, SubTransactionType.TPY);
+    }
+
+    @Override
+    @Transactional
+    @PreAuthorize(AUTHENTICATED)
+    public List<WalletTransaction> reverseBookingCommission(ShipmentReversalCommand command) {
+        return reverseUnreversed(command, SubTransactionType.COM);
+    }
+
+    /** Reverses, on its own wallet, every settled entry of {@code reason} on the shipment not already reversed. */
+    private List<WalletTransaction> reverseUnreversed(ShipmentReversalCommand command, SubTransactionType reason) {
         UUID companyId = requireCompany();
         List<WalletTransaction> originals = new java.util.ArrayList<>(
                 transactionRepository.findSettledByReferenceWithinCompany(
                         ReferenceType.SHIPMENT, command.shipmentNumber(), companyId));
-        java.util.Set<UUID> alreadyRefunded = refundedBookingDebitIds(originals);
-        List<WalletTransaction> refunds = new java.util.ArrayList<>();
+        java.util.Set<UUID> alreadyReversed = reversedEntryIds(originals);
+        List<WalletTransaction> reversals = new java.util.ArrayList<>();
         for (WalletTransaction original : originals) {
-            if (original.getSubTransactionType() == SubTransactionType.SBK
-                    && !alreadyRefunded.contains(original.getId())) {
-                refunds.add(postReversal(original, companyId, command.remarks()));
+            if (original.getSubTransactionType() == reason && !alreadyReversed.contains(original.getId())) {
+                reversals.add(postReversal(original, companyId, command.remarks()));
             }
         }
-        return refunds;
+        return reversals;
     }
 
-    /** Booking debits ({@code SBK}) on this shipment's ledger that a refund credit
-     *  ({@code SRF}) of the same amount has already answered, matched oldest-first. */
-    private static java.util.Set<UUID> refundedBookingDebitIds(List<WalletTransaction> ledger) {
-        List<WalletTransaction> debits = ledger.stream()
-                .filter(t -> t.getSubTransactionType() == SubTransactionType.SBK).toList();
+    /**
+     * Entries on this shipment's ledger that a reversal ({@code SRF}/{@code ADJ}) already answers. A
+     * reversal names its original in its remarks ("reversing TXN-..."); an older refund credit that does
+     * not is matched to a booking debit ({@code SBK}) of the same amount, oldest-first.
+     */
+    private static java.util.Set<UUID> reversedEntryIds(List<WalletTransaction> ledger) {
         java.util.Set<UUID> matched = new java.util.HashSet<>();
+        List<WalletTransaction> unnamed = new java.util.ArrayList<>();
         for (WalletTransaction t : ledger) {
-            if (t.getSubTransactionType() != SubTransactionType.SRF) {
+            if (t.getSubTransactionType() != SubTransactionType.SRF && t.getSubTransactionType() != SubTransactionType.ADJ) {
                 continue;
             }
-            debits.stream()
-                    .filter(d -> !matched.contains(d.getId()) && d.getAmount().compareTo(t.getAmount()) == 0)
+            WalletTransaction named = t.getRemarks() == null ? null : ledger.stream()
+                    .filter(o -> o.getTransactionNo() != null && !matched.contains(o.getId())
+                            && t.getRemarks().contains("reversing " + o.getTransactionNo()))
+                    .findFirst().orElse(null);
+            if (named != null) {
+                matched.add(named.getId());
+            } else if (t.getSubTransactionType() == SubTransactionType.SRF) {
+                unnamed.add(t);
+            }
+        }
+        for (WalletTransaction t : unnamed) {
+            ledger.stream()
+                    .filter(d -> d.getSubTransactionType() == SubTransactionType.SBK && !matched.contains(d.getId())
+                            && d.getAmount().compareTo(t.getAmount()) == 0)
                     .findFirst().ifPresent(d -> matched.add(d.getId()));
         }
         return matched;

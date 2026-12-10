@@ -109,6 +109,7 @@ import java.math.BigDecimal;
 import java.security.SecureRandom;
 import java.util.Comparator;
 import com.courier.modules.finance.application.command.BookingDebitCommand;
+import com.courier.modules.finance.application.command.CodDeliveryDebitCommand;
 import com.courier.modules.finance.application.command.ShipmentReversalCommand;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -898,7 +899,7 @@ public class ShipmentServiceImpl implements ShipmentService {
         // After booking, the money already moved on the delivery side (TO_PAY, COD) follows the booked
         // payment mode, so only a BOOKED shipment may switch it here.
         if (!shipment.isEditable() && !Objects.equals(command.paymentModeId(), shipment.getPaymentModeId())) {
-            throw new BusinessRuleException("The payment mode of shipment %s can only be changed while it is BOOKED."
+            throw new BusinessRuleException("The payment mode of shipment %s can only be changed here while it is BOOKED; after that use Change payment mode on its Track page."
                     .formatted(shipment.getShipmentNumber()));
         }
 
@@ -1729,11 +1730,7 @@ public class ShipmentServiceImpl implements ShipmentService {
         UUID companyId = requireCompany();
         Shipment shipment = loadOrThrow(id, companyId);
         requireCurrentVersion(shipment, expectedVersion);
-        if (!shipment.isEditable()) {
-            throw new BusinessRuleException(
-                    "Payment mode can only be changed while shipment %s is BOOKED."
-                            .formatted(shipment.getShipmentNumber()));
-        }
+        requireSwitchableStatus(shipment);
         PaymentMode current = paymentModeService.getById(shipment.getPaymentModeId());
         PaymentMode target = paymentModeService.getById(paymentModeId);
         requireSwitchable(current, target);
@@ -1748,24 +1745,48 @@ public class ShipmentServiceImpl implements ShipmentService {
                 stored.getRatePerKgOverride(), toPayChargeFor(target));
 
         BigDecimal previousNet = stored.getNetAmount();
+        String number = shipment.getShipmentNumber();
+        boolean arrived = arrivedAtDeliveryBranch(shipment);
         String direction;
         if (target.isCollectAtBooking()) {
-            // TO_PAY -> PAID: debit now, inside this transaction, so a short balance refuses the
-            // whole switch instead of leaving a PAID shipment undebited.
+            // TO_PAY -> PAID. A delivery branch it reached was debited the TO_PAY freight on arrival:
+            // credit that back (the ledger says whether there is one), since the booking branch pays it now.
+            walletService.refundToPayReceiptDebit(new ShipmentReversalCommand(number,
+                    "Shipment " + number + " changed TO_PAY to PAID"));
+            // Debit now, inside this transaction, so a short balance refuses the whole switch
+            // instead of leaving a PAID shipment undebited.
             requireSufficientBalance(shipment.getBookingBranchId(), recalculated.getNetAmount());
             walletService.debitForBooking(new BookingDebitCommand(shipment.getBookingBranchId(),
-                    recalculated.getNetAmount(), shipment.getShipmentNumber(),
-                    "Freight for shipment " + shipment.getShipmentNumber() + " (changed TO_PAY to PAID)"));
+                    recalculated.getNetAmount(), number,
+                    "Freight for shipment " + number + " (changed TO_PAY to PAID)"));
             direction = "debited";
         } else {
             // PAID -> TO_PAY: give back exactly what the ledger says was debited.
-            walletService.refundBookingDebit(new ShipmentReversalCommand(shipment.getShipmentNumber(),
-                    "Shipment " + shipment.getShipmentNumber() + " changed PAID to TO_PAY"));
+            walletService.refundBookingDebit(new ShipmentReversalCommand(number,
+                    "Shipment " + number + " changed PAID to TO_PAY"));
+            // A TO_PAY shipment earns its booking-branch commission at delivery; the one a PAID shipment
+            // earned on arrival comes back, unless the delivery commissions already ran (they won't again).
+            if (!shipment.isCommissionCredited()) {
+                walletService.reverseBookingCommission(new ShipmentReversalCommand(number,
+                        "Shipment " + number + " changed PAID to TO_PAY: commission is earned at delivery"));
+            }
+            // Already at its delivery branch: that branch owes the TO_PAY freight now, as it would have on arrival.
+            UUID deliveryBranch = arrived ? toPayBranch(shipment) : null;
+            if (deliveryBranch != null) {
+                walletService.debitForToPayReceivedAtBranch(new CodDeliveryDebitCommand(deliveryBranch,
+                        recalculated.getNetAmount(), number,
+                        "TO_PAY received at branch for shipment " + number + " (changed PAID to TO_PAY)"));
+            }
             direction = "refunded";
         }
 
         copyChargeValues(recalculated, stored);
         chargeRepository.save(stored);
+        // TO_PAY -> PAID after arrival: the commission a PAID shipment earns on arrival, which it missed
+        // being TO_PAY then. Not when the delivery commissions already credited it.
+        if (target.isCollectAtBooking() && arrived && !shipment.isCommissionCredited()) {
+            publishInScanCommissionIfEarned(shipment, companyId, stored);
+        }
         shipment.setPaymentModeChangedFromId(current.getId());
         shipment.setPaymentModeChangedAt(Instant.now());
         shipment.setPaymentModeChangedBy(SecurityUtils.getCurrentUserId().orElse(null));
@@ -1793,7 +1814,10 @@ public class ShipmentServiceImpl implements ShipmentService {
         BigDecimal balance = walletService.getForBranch(shipment.getBookingBranchId()).getAvailableBalance();
 
         List<com.courier.modules.shipment.api.dto.PaymentModeChangeResponse.Target> targets = new ArrayList<>();
-        if (shipment.isEditable() && stored != null && (current.isCollectAtBooking() || isToPay(current))
+        UUID deliveryBranch = arrivedAtDeliveryBranch(shipment) ? toPayBranch(shipment) : null;
+        BigDecimal deliveryBalance = deliveryBranch == null ? BigDecimal.ZERO
+                : walletService.getForBranch(deliveryBranch).getAvailableBalance();
+        if (switchableStatus(shipment) && stored != null && (current.isCollectAtBooking() || isToPay(current))
                 && !shipmentPaymentService.walletUntouched(id, companyId)) {
             for (PaymentMode candidate : paymentModeService.search(com.courier.modules.master.domain.MasterDataCriteria.of(
                     companyId, java.util.Set.of(com.courier.modules.master.domain.MasterStatus.ACTIVE), null),
@@ -1817,9 +1841,15 @@ public class ShipmentServiceImpl implements ShipmentService {
                 // A debit moves the new net; a credit moves what the ledger holds, which is the
                 // booked net for a normally-debited shipment.
                 BigDecimal walletAmount = debit ? fresh.getNetAmount() : stored.getNetAmount();
+                // At its delivery branch already: that branch gets its TO_PAY debit (the stored net)
+                // back on a switch to PAID, or is debited the new net on a switch to TO_PAY.
+                BigDecimal deliveryAmount = deliveryBranch == null ? null
+                        : debit ? stored.getNetAmount() : fresh.getNetAmount();
+                boolean sufficient = debit ? balance.compareTo(walletAmount) >= 0
+                        : deliveryAmount == null || deliveryBalance.compareTo(deliveryAmount) >= 0;
                 targets.add(new com.courier.modules.shipment.api.dto.PaymentModeChangeResponse.Target(
                         candidate.getId(), candidate.getName(), debit ? "DEBIT" : "CREDIT",
-                        fresh.getNetAmount(), walletAmount, !debit || balance.compareTo(walletAmount) >= 0));
+                        fresh.getNetAmount(), walletAmount, sufficient, deliveryBranch, deliveryAmount));
             }
         }
         String fromName = shipment.getPaymentModeChangedFromId() == null ? null
@@ -1833,6 +1863,44 @@ public class ShipmentServiceImpl implements ShipmentService {
 
     private static boolean isToPay(PaymentMode mode) {
         return mode.isCollectAtDelivery() && !mode.isCashOnDelivery() && !mode.isRequiresCreditAccount();
+    }
+
+    /**
+     * Any status but cancelled (its wallet entries were already reversed) and on its way back to the
+     * sender (an RTO's money is settled by the return flow). Money already moved for the old payment mode
+     * is reversed and charged for the new one — see changePaymentMode.
+     */
+    private static boolean switchableStatus(Shipment shipment) {
+        return shipment.getStatus() != ShipmentStatus.CANCELLED && !shipment.isRto();
+    }
+
+    private static void requireSwitchableStatus(Shipment shipment) {
+        if (shipment.getStatus() == ShipmentStatus.CANCELLED) {
+            throw new BusinessRuleException("Shipment %s is cancelled; its payment mode cannot be changed."
+                    .formatted(shipment.getShipmentNumber()));
+        }
+        if (shipment.isRto()) {
+            throw new BusinessRuleException("Shipment %s is returning to the sender; its payment mode cannot be changed."
+                    .formatted(shipment.getShipmentNumber()));
+        }
+    }
+
+    /** It reached its final delivery branch, where TO_PAY's freight is debited and PAID's commission credited. */
+    private static boolean arrivedAtDeliveryBranch(Shipment shipment) {
+        return shipment.getStatus() == ShipmentStatus.IN_SCAN
+                || shipment.getStatus() == ShipmentStatus.OUT_FOR_DELIVERY
+                || shipment.getStatus() == ShipmentStatus.DELIVERED;
+    }
+
+    /**
+     * The branch a TO_PAY shipment's freight is debited from on arrival: its delivery branch, or its booking
+     * branch for a local delivery. None for a Direct Company Delivery, which has no delivery branch to debit.
+     */
+    private static UUID toPayBranch(Shipment shipment) {
+        if (shipment.getDeliveryBranchId() != null) {
+            return shipment.getDeliveryBranchId();
+        }
+        return shipment.getManifestId() == null ? shipment.getBookingBranchId() : null;
     }
 
     private static boolean isSwitchPair(PaymentMode from, PaymentMode to) {
