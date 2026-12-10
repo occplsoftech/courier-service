@@ -25,9 +25,9 @@ public interface DutyUserPort {
     record StaffUser(UUID userId, String name, String mobile, UUID branchId) {
     }
 
-    /** The user if they exist in the company and hold the DELIVERY_PERSON role (any status), else empty. */
+    /** The user if they exist in the company and hold the DELIVERY_PERSON or DELIVERY_OPERATOR role (any status), else empty. */
     Optional<StaffUser> findDeliveryPerson(UUID userId, UUID companyId);
 
-    /** Active DELIVERY_PERSON users of the company, placed at {@code branchId} when given (null = every branch), by name. */
+    /** Active DELIVERY_PERSON and DELIVERY_OPERATOR users of the company, placed at {@code branchId} when given (null = every branch), by name. */
     List<StaffUser> activeDeliveryPeople(UUID companyId, UUID branchId);
 }
