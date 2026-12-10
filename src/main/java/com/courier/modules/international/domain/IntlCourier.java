@@ -17,7 +17,7 @@ import org.hibernate.type.SqlTypes;
 import java.math.BigDecimal;
 import java.util.UUID;
 
-/** International courier master (V248): the courier, its forwarder and its fuel surcharge %. */
+/** International courier master (V249): the courier, its forwarder and its fuel surcharge %. */
 @Entity
 @Getter
 @Setter

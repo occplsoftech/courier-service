@@ -62,7 +62,7 @@ public class ShipmentUserActivityDirectory implements BranchUserActivityPort {
     }
 
     /**
-     * An international booking (V248) as a booking of its user: a cash bill is paid at the counter by its pay-by, so
+     * An international booking (V249) as a booking of its user: a cash bill is paid at the counter by its pay-by, so
      * one paid in cash adds its grand total to the user's cash in hand, as a domestic cash booking does.
      */
     static Booking intlBooking(IntlShipment s) {

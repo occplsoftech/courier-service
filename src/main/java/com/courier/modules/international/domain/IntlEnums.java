@@ -1,6 +1,6 @@
 package com.courier.modules.international.domain;
 
-/** The fixed choices of an international booking (V248 check constraints). */
+/** The fixed choices of an international booking (V249 check constraints). */
 public final class IntlEnums {
 
     private IntlEnums() {

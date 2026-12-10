@@ -11,7 +11,7 @@ All notable changes to this project. Format based on
 ## 2026-12-10 — International shipment booking
 
 ### Added
-- **International Booking** (V248, owner 2026-12-10, from the old software's international form): export / import
+- **International Booking** (V249, owner 2026-12-10, from the old software's international form): export / import
   bookings through a courier. The courier's airway number (AWB) is the shipment number, unique in the company (a
   deleted booking frees it). Module `com.courier.modules.international`; API `/api/v1/international`.
   - `intl_couriers`: courier master (name, forwarder, fuel surcharge %), company admins. The booking copies the

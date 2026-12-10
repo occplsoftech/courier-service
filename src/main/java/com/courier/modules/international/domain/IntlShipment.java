@@ -20,7 +20,7 @@ import java.math.BigDecimal;
 import java.util.UUID;
 
 /**
- * An international export / import booking (V248). The courier's airway number ({@code awbNo}) is the shipment
+ * An international export / import booking (V249). The courier's airway number ({@code awbNo}) is the shipment
  * number, unique in the company. Courier name, forwarder and fuel % are copied from the courier master at booking.
  */
 @Entity

@@ -36,7 +36,7 @@ import java.util.UUID;
 import java.util.regex.Pattern;
 
 /**
- * International export / import booking (V248), as the old software's international form. The courier's airway
+ * International export / import booking (V249), as the old software's international form. The courier's airway
  * number is the shipment number. Charges and GST are typed by hand; the server adds them up again so a total can
  * never disagree with its parts. The fuel % comes from the courier master and is copied onto the booking.
  */
