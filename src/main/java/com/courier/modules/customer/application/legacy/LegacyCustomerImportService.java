@@ -59,8 +59,8 @@ import java.util.regex.Pattern;
  *       already used by another customer goes to the alternate mobile. An e-mail column holding a login ID is not kept.
  *       The Password column is never read; no portal logins are made.</li>
  *   <li>"Wallet Customer" rows are the branches' cash accounts: skipped (they come with the branch import).</li>
- *   <li>Fuel Master: per customer and mode ("All Mode" = All Modes, else the service type of that name, or the one the
- *       admin picks), the row valid today (else the latest): fuel %, FOV, CFT and COD slabs into the customer's
+ *   <li>Fuel Master: per customer and mode ("All Mode" = All Modes, else the service type of that name; "BY AIR" = Air and
+ *       "Cargo" = Surface Cargo; or the one the admin picks), the row valid today (else the latest): fuel %, FOV, CFT and COD slabs into the customer's
  *       automatic settings; docket, pickup, delivery, handling, insurance, reverse pickup, appointment, To-Pay and a
  *       fixed COD into their charge overrides.</li>
  *   <li>Running it again changes nothing twice: customers are matched again, settings and overrides replaced.</li>
@@ -452,8 +452,7 @@ public class LegacyCustomerImportService {
                 UUID chosen = modePicks.get(norm(g.mode));
                 ServiceType t = chosen != null
                         ? ctx.types.stream().filter(x -> x.getId().equals(chosen)).findFirst().orElse(null)
-                        : ctx.types.stream().filter(x -> norm(x.getCode()).equals(norm(g.mode)) || norm(x.getName()).equals(norm(g.mode)))
-                        .findFirst().orElse(null);
+                        : serviceType(ctx.types, g.mode);
                 if (t == null) {
                     ctx.unmatchedModes.merge(g.mode, 1, Integer::sum);
                     g.action = Action.SKIPPED;
@@ -698,6 +697,23 @@ public class LegacyCustomerImportService {
         String first = space < 0 ? n : n.substring(0, space);
         String last = space < 0 ? "-" : n.substring(space + 1).trim();
         return new String[]{cut(first, 100), cut(last.isEmpty() ? "-" : last, 100)};
+    }
+
+    /** Old software mode names that are a different service type here (owner, 2026-12-10). */
+    private static final Map<String, String> OLD_MODES = Map.of(
+            "byair", "air",
+            "cargo", "surfacecargo");
+
+    /** The service type of this code or name, else the one the old mode name stands for. */
+    private static ServiceType serviceType(List<ServiceType> types, String mode) {
+        String m = norm(mode);
+        for (String wanted : new String[]{m, OLD_MODES.get(m)}) {
+            if (wanted == null) continue;
+            for (ServiceType t : types) {
+                if (norm(t.getCode()).equals(wanted) || norm(t.getName()).equals(wanted)) return t;
+            }
+        }
+        return null;
     }
 
     static String norm(String s) {
