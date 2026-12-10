@@ -81,6 +81,9 @@ public interface ManifestService {
     /** Draft only: co-loader, own vehicle and driver, bags — what ASSIGN entered, changed before dispatch. */
     Manifest updateDraft(UUID manifestId, UUID coLoaderId, UUID vehicleId, UUID driverUserId, Integer bagsCount);
 
+    /** As above, with the vendor (a Pickup-Delivery Partner branch; null for none). */
+    Manifest updateDraft(UUID manifestId, UUID coLoaderId, UUID vendorBranchId, UUID vehicleId, UUID driverUserId, Integer bagsCount);
+
     /** Draft only: the co-loader's number for each AWB on it (blank clears it). */
     void setForwarderNumbers(UUID manifestId, java.util.Map<UUID, String> forwarderNumbers);
 

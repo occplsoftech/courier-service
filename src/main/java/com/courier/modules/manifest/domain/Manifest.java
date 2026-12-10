@@ -103,6 +103,11 @@ public class Manifest extends CompanyOwnedEntity {
     @Column(name = "co_loader_id", columnDefinition = "BINARY(16)")
     private UUID coLoaderId;
 
+    /** The vendor (a Pickup-Delivery Partner branch) the parcels go out with, separate from the co-loader (V248). */
+    @JdbcTypeCode(SqlTypes.BINARY)
+    @Column(name = "vendor_branch_id", columnDefinition = "BINARY(16)")
+    private UUID vendorBranchId;
+
     @Column(name = "forwarding_number", length = 60)
     private String forwardingNumber;
 
