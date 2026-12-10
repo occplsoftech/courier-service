@@ -301,4 +301,12 @@ class LegacyStatusCheckServiceTest {
         assertThatThrownBy(() -> service.preview(sheetWith(new String[]{"Order ID"}, new String[]{"1001"})))
                 .isInstanceOf(BusinessRuleException.class).hasMessageContaining("Status");
     }
+
+    @Test
+    void template_isASheetThisCheckReads_withKnownStatuses() throws Exception {
+        List<LegacySheet.OldRow> rows = LegacySheet.read(new java.io.ByteArrayInputStream(service.template()), List.of("Order ID", "Status"));
+
+        assertThat(rows).extracting(LegacySheet.OldRow::orderId).containsExactly("OCCPL00131", "OCCPL00132", "OCCPL00133");
+        assertThat(rows).allSatisfy(r -> assertThat(LegacyShipmentImportService.status(r.status())).isNotNull());
+    }
 }
