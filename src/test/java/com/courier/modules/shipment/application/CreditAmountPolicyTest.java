@@ -97,7 +97,28 @@ class CreditAmountPolicyTest {
         assertThat(hidden.netAmount()).isNull();
         assertThat(hidden.freight()).isNull();
 
+        ShipmentCharge typed = new ShipmentCharge();
+        typed.setShipmentId(UUID.randomUUID());
+        typed.setFreight(new BigDecimal("400"));
+        typed.setNetAmount(new BigDecimal("590"));
+        typed.setOtherCharges(new BigDecimal("15"));
+        typed.setDoorDeliveryCharge(new BigDecimal("25"));
+        typed.setAppointmentDeliveryCharge(new BigDecimal("35"));
+        typed.setCodCharge(new BigDecimal("100"));
+        var charges = new ShipmentService.ShipmentCharges(typed, null, null, List.of());
+        var forBranch = mapper.toResponse(charges, TBB);
+        assertThat(forBranch.amountsHidden()).isTrue();
+        assertThat(forBranch.freight()).isNull();
+        assertThat(forBranch.netAmount()).isNull();
+        // kept so an edit saves them back unchanged (not shown on screen)
+        assertThat(forBranch.otherCharges()).isEqualByComparingTo("15");
+        assertThat(forBranch.doorDeliveryCharge()).isEqualByComparingTo("25");
+        assertThat(forBranch.appointmentDeliveryCharge()).isEqualByComparingTo("35");
+        assertThat(forBranch.codCharge()).isEqualByComparingTo("100");
+        assertThat(mapper.toResponse(charges, PAID).netAmount()).isEqualByComparingTo("590");
+
         signIn("COMPANY_ADMIN");
+        assertThat(mapper.toResponse(charges, TBB).amountsHidden()).isFalse();
         assertThat(mapper.toSummary(credit, new BigDecimal("590"), charge, null, null, null, null).netAmount())
                 .isEqualByComparingTo("590");
     }

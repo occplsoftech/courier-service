@@ -325,15 +325,30 @@ public class ShipmentMapper {
                 i.getDeclaredValue(), i.isFragile(), i.isDangerousGoods());
     }
 
-    /** The charge breakup, or one with every amount blank when the viewer may not see this credit shipment's amounts. */
+    /** The charge breakup, or one without the rate-card amounts when the viewer may not see this credit shipment's. */
     public ShipmentChargeResponse toResponse(ShipmentService.ShipmentCharges c, UUID paymentModeId) {
-        return hidesAmounts(paymentModeId) ? hiddenCharges(c.charge().getShipmentId()) : toResponse(c);
+        if (!hidesAmounts(paymentModeId)) {
+            return toResponse(c);
+        }
+        var ch = c.charge();
+        return hiddenCharges(ch.getShipmentId(), ch.getOtherCharges(), ch.getAppointmentDeliveryCharge(),
+                ch.getDoorDeliveryCharge(), ch.getCodCharge());
     }
 
-    /** A credit shipment's charges as a branch user gets them: no amount, no rate card. */
+    /** A credit shipment's charges as a branch user gets them: no freight, tax, total or rate card. */
     public static ShipmentChargeResponse hiddenCharges(UUID shipmentId) {
-        return new ShipmentChargeResponse(shipmentId, null, null, null, null, null, null, List.of(), null, null, null, null,
-                null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, true);
+        return hiddenCharges(shipmentId, null, null, null, null);
+    }
+
+    /**
+     * Only what an edit sends back unchanged is kept: the Other, Appointment and Door-delivery charges the clerk typed at
+     * booking, and the COD charge (an edit reads it to keep COD ticked). The screens show none of it ({@code amountsHidden}).
+     */
+    private static ShipmentChargeResponse hiddenCharges(UUID shipmentId, java.math.BigDecimal other,
+                                                       java.math.BigDecimal appointment, java.math.BigDecimal door,
+                                                       java.math.BigDecimal cod) {
+        return new ShipmentChargeResponse(shipmentId, null, null, null, null, null, null, List.of(), null, null, null,
+                other, appointment, door, null, null, null, null, null, null, null, null, null, null, null, cod, null, null, true);
     }
 
     public ShipmentChargeResponse toResponse(ShipmentService.ShipmentCharges c) {

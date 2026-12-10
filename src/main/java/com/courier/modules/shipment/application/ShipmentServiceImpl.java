@@ -1246,8 +1246,8 @@ public class ShipmentServiceImpl implements ShipmentService {
         // The client may not be one of this user's own branch: the form still opens, only without the name.
         String customerName = customerId == null ? null
                 : tryResolve(() -> customerService.getById(customerId).displayName());
-        // A credit shipment's amount and rate stay with the company admin (CreditAmountPolicy).
-        boolean hiddenAmounts = creditAmounts != null && creditAmounts.hides(shipment.getPaymentModeId());
+        // Not blanked for a credit shipment (CreditAmountPolicy): an edit sends the saved amount back to keep a typed or
+        // agreed price. The edit screens do not show it to users below company admin.
         return new com.courier.modules.shipment.api.dto.ShipmentEditFormResponse(
                 com.courier.modules.shipment.domain.BookedVia.editScreen(shipment, itemRows, !route.isEmpty(), charge),
                 shipment.getBookedVia(), shipment.keepsPrice() && charge != null,
@@ -1256,12 +1256,10 @@ public class ShipmentServiceImpl implements ShipmentService {
                 lines.stream().filter(l -> l.code().clerk())
                         .map(l -> new com.courier.modules.shipment.api.dto.ShipmentEditFormResponse.ChargeLine(l.code(), l.amount())).toList(),
                 typedOtherCharges(charge, lines),
-                charge == null || hiddenAmounts ? null : charge.getNetAmount(),
-                charge == null || hiddenAmounts ? null : charge.getSystemNetAmount(),
+                charge == null ? null : charge.getNetAmount(), charge == null ? null : charge.getSystemNetAmount(),
                 charge == null ? null : charge.getFinalAmountReason(), charge == null ? null : charge.getOdaCharge(),
                 charge == null ? null : charge.getDoorDeliveryCharge(), charge == null ? null : charge.getAppointmentDeliveryCharge(),
-                charge == null || hiddenAmounts ? null : charge.getRatePerKgOverride(),
-                charge == null || hiddenAmounts ? null : charge.getAppliedFreightFactor(),
+                charge == null ? null : charge.getRatePerKgOverride(), charge == null ? null : charge.getAppliedFreightFactor(),
                 payment == null ? null : payment.getMethod(), payment == null ? null : payment.getStatus(),
                 payment == null ? null : payment.getReference(),
                 route.stream().map(com.courier.modules.crossing.domain.CrossingDetail::getBranchId).toList(),
