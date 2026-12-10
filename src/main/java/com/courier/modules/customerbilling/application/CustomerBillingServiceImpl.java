@@ -93,7 +93,7 @@ public class CustomerBillingServiceImpl implements CustomerBillingService {
         BigDecimal weight = BigDecimal.ZERO, amount = BigDecimal.ZERO, prepaid = BigDecimal.ZERO;
         for (CustomerInvoiceGenerator.Unbilled u : items) {
             qty += u.quantity(); weight = weight.add(u.weight()); amount = amount.add(u.amount());
-            if (u.prepaid()) prepaid = prepaid.add(u.amount());
+            prepaid = prepaid.add(u.prepaidAmount());
         }
         return new UnbilledSummary(customerId, items.size(), qty, weight, amount, prepaid);
     }

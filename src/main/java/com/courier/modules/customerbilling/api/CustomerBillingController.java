@@ -168,7 +168,7 @@ public class CustomerBillingController {
                 new CustomerInfoResponse(c.id(), c.code(), c.name(), c.mobile(), c.email(), c.gstNumber(), c.billingAddress()),
                 v.lines().stream().map(l -> new LineResponse(l.getId(), l.getShipmentId(), l.getShipmentNumber(), l.getBookingDate(),
                         l.getConsignee(), l.getDestinationPincode(), l.getQuantity(), l.getActualWeight(), l.getPaymentMode(),
-                        l.isPrepaid(), l.getGstAmount(), l.getAmount())).toList(),
+                        l.isPrepaid(), l.getGstAmount(), l.getExpenseAmount(), l.getExpenseNote(), l.getAmount())).toList(),
                 v.payments().stream().map(p -> new PaymentResponse(p.getId(), p.getAmount(), p.getPaidOn(), p.getMethod(),
                         p.getReference(), p.getRemarks(), p.getProofName(), service.proofLink(p.getProofUrl()), p.getCreatedAt())).toList(),
                 i.getCreatedAt(), i.getVersion());
