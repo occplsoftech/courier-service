@@ -527,9 +527,25 @@ public class ManifestServiceImpl implements ManifestService {
     @PreAuthorize("hasAuthority('MANIFEST_CREATE')")
     public Manifest updateDraft(UUID manifestId, UUID coLoaderId, UUID vehicleId, UUID driverUserId, Integer bagsCount) {
         UUID companyId = requireCompany();
+        return updateDraft(manifestId, coLoaderId, loadDraft(manifestId, companyId).getVendorBranchId(), vehicleId, driverUserId, bagsCount);
+    }
+
+    @Override
+    @Transactional
+    @PreAuthorize("hasAuthority('MANIFEST_CREATE')")
+    public Manifest updateDraft(UUID manifestId, UUID coLoaderId, UUID vendorBranchId, UUID vehicleId, UUID driverUserId,
+                                Integer bagsCount) {
+        UUID companyId = requireCompany();
         Manifest manifest = loadDraft(manifestId, companyId);
         if (coLoaderId != null) {
             coLoaderService.requireActive(coLoaderId);
+        }
+        if (vendorBranchId != null) {
+            boolean vendor = branchDirectory.findBranch(vendorBranchId, companyId)
+                    .filter(b -> b.active() && "PICKUP_DELIVERY_PARTNER".equals(b.branchType())).isPresent();
+            if (!vendor) {
+                throw new BusinessRuleException("Choose an active vendor (Pickup-Delivery Partner) for this manifest.");
+            }
         }
         if (vehicleId != null && !vehicleService.getById(vehicleId).isActive()) {
             throw new BusinessRuleException("This vehicle is not active.");
@@ -541,6 +557,7 @@ public class ManifestServiceImpl implements ManifestService {
             throw new BusinessRuleException("Bags must be between 0 and 9999.");
         }
         manifest.setCoLoaderId(coLoaderId);
+        manifest.setVendorBranchId(vendorBranchId);
         manifest.setVehicleId(vehicleId);
         manifest.setDriverUserId(driverUserId);
         manifest.setBagsCount(bagsCount);

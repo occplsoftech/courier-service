@@ -815,7 +815,7 @@ class ShipmentMovementServiceImplTest {
     }
 
     @Test
-    @DisplayName("assignOutForDelivery hands shipments to a co-loader instead of a staff delivery boy; one of the two is required")
+    @DisplayName("assignOutForDelivery hands shipments to a co-loader instead of a staff delivery boy; someone is required")
     void outForDeliveryByCoLoader() {
         Shipment shipment = shipment(ShipmentStatus.IN_SCAN);
         UUID coLoader = UUID.randomUUID();
@@ -831,9 +831,30 @@ class ShipmentMovementServiceImplTest {
         assertThat(saved.getValue().getDeliveryUserId()).isNull();
         org.mockito.Mockito.verify(coLoaderLookup).requireActive(coLoader);
         assertThatThrownBy(() -> service.assignOutForDelivery(List.of(shipment.getId()), null, null, null, null, null))
-                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("the co-loader or the vendor");
-        assertThatThrownBy(() -> service.assignOutForDelivery(List.of(shipment.getId()), UUID.randomUUID(), null, null, null, coLoader))
-                .isInstanceOf(BusinessRuleException.class);
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("a co-loader or a vendor");
+    }
+
+    @Test
+    @DisplayName("like a manifest, a DRS may name a delivery boy with an optional co-loader and vendor together")
+    void outForDeliveryBoyWithCoLoaderAndVendor() {
+        Shipment shipment = shipment(ShipmentStatus.IN_SCAN);
+        UUID boy = UUID.randomUUID();
+        UUID coLoader = UUID.randomUUID();
+        UUID vendorId = UUID.randomUUID();
+        when(branchService.listActiveDirectory()).thenReturn(List.of(branchOf(vendorId, BranchType.PICKUP_DELIVERY_PARTNER)));
+        when(shipmentRepository.findByIdWithinCompany(shipment.getId(), COMPANY)).thenReturn(Optional.of(shipment));
+        when(deliveryAssignmentRepository.findByShipmentIdWithinCompany(shipment.getId(), COMPANY)).thenReturn(Optional.empty());
+        org.mockito.ArgumentCaptor<DeliveryAssignment> saved = org.mockito.ArgumentCaptor.forClass(DeliveryAssignment.class);
+        when(deliveryAssignmentRepository.save(saved.capture())).thenAnswer(inv -> inv.getArgument(0));
+
+        var result = service.assignOutForDelivery(List.of(shipment.getId()), boy, null, null, null, coLoader, vendorId, null);
+
+        assertThat(result.successCount()).isEqualTo(1);
+        assertThat(saved.getValue().getDeliveryUserId()).isEqualTo(boy);
+        assertThat(saved.getValue().getCoLoaderId()).isEqualTo(coLoader);
+        assertThat(saved.getValue().getVendorBranchId()).isEqualTo(vendorId);
+        verify(userService).getById(boy);
+        verify(coLoaderLookup).requireActive(coLoader);
     }
 
     @Test
@@ -867,7 +888,7 @@ class ShipmentMovementServiceImplTest {
     }
 
     @Test
-    @DisplayName("a DRS vendor must be an active Pickup-Delivery Partner, and the only one chosen")
+    @DisplayName("a DRS vendor must be an active Pickup-Delivery Partner, also when a co-loader is named")
     void outForDeliveryVendorRefused() {
         List<UUID> ids = List.of(UUID.randomUUID());
         UUID plain = UUID.randomUUID();
@@ -880,7 +901,7 @@ class ShipmentMovementServiceImplTest {
         assertThatThrownBy(() -> service.assignOutForDelivery(ids, null, null, null, null, null, closed, null))
                 .isInstanceOf(BusinessRuleException.class).hasMessageContaining("active vendor");
         assertThatThrownBy(() -> service.assignOutForDelivery(ids, null, null, null, null, UUID.randomUUID(), closed, null))
-                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("Choose one");
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("active vendor");
         verify(deliveryAssignmentRepository, never()).save(any());
     }
 

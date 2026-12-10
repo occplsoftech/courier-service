@@ -8,6 +8,45 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-10 — Fuel Master import: "BY AIR" is Air, "Cargo" is Surface Cargo
+
+### Changed
+- Import Old Customers (Fuel Master): the old mode "BY AIR" goes to the Air service type and "Cargo" to Surface Cargo
+  (matched by code or name) without picking. A pick in "2 · Match" still wins.
+
+---
+
+## 2026-12-10 — Every customer portal booking is numbered from the customer's own series
+
+- Owner: "when a shipment is booked by the customer, auto-generate the shipment number from the customer portal". Not only bulk
+  rows: every OCCPL Network booking a customer makes in the portal (single booking, bulk sheet, Shopify / WooCommerce order, API)
+  without a number of its own now gets the next number of the customer's series — customer code + running number (OCCPL00131…) —
+  at booking (`PortalBookingService.request` marks it `customerSeries`). Staff-side requests (forwarding) keep the branch's number.
+- The temporary "Generate shipment numbers" action also numbers an old pickup that reserved no number from the series, and takes
+  the number only once a branch can issue the shipment (no gaps from pickups with nowhere to go).
+
+## 2026-12-10 — International shipment booking
+
+### Added
+- **International Booking** (V249, owner 2026-12-10, from the old software's international form): export / import
+  bookings through a courier. The courier's airway number (AWB) is the shipment number, unique in the company (a
+  deleted booking frees it). Module `com.courier.modules.international`; API `/api/v1/international`.
+  - `intl_couriers`: courier master (name, forwarder, fuel surcharge %), company admins. The booking copies the
+    courier's name, forwarder and fuel %, so a later change does not move old bookings.
+  - `intl_shipments` + `intl_shipment_packages`: shipment, consigner (India, optional customer, KYC), consignee
+    (country, zip, contact, email), box rows (boxes x weight per box; L x W x H optional, volumetric = L x W x H / 5000;
+    a higher typed chargeable weight is kept), charges typed by hand (freight, destination, ESS, transport,
+    clearance, other) and GST typed by hand (CGST / SGST / IGST). The server adds them up again: fuel = total x
+    courier % / 100, sub total = total + fuel, grand total = sub total + GST.
+  - Bill type CASH (paid by cash / UPI / card / bank transfer) or CREDIT (customer required, paid by credit).
+    List by period, branch and search (AWB, forward no, names); get; cancel with a reason.
+  - Petty cash: `ShipmentUserActivityDirectory.bookings` adds the branch's international bookings, so a cash bill
+    paid in cash adds its grand total to the booking user's cash in hand; cancelling takes it out again.
+  - Menu: OCCPL Operation > International Booking / International Shipments; Masters > International Couriers.
+- Web (courier-web): International Booking page (laid out as the old form, live totals), International Shipments
+  list (totals, receipt print, cancel, CSV) and Masters > International Couriers.
+
+---
 ## 2026-12-10 — Business customer's own charges on every staff booking
 
 ### Fixed

@@ -2928,14 +2928,17 @@ public class ShipmentServiceImpl implements ShipmentService {
                                         BigDecimal fuelCost, BigDecimal deliveryCharge, UUID coLoaderId,
                                         UUID vendorBranchId) {
         UUID companyId = requireCompany();
-        if (java.util.stream.Stream.of(deliveryUserId, coLoaderId, vendorBranchId).filter(Objects::nonNull).count() != 1) {
-            throw new BusinessRuleException("Choose one: the delivery boy, the co-loader or the vendor who delivers these shipments.");
+        // Like a manifest: a delivery boy, a co-loader and a vendor may each be named, in any combination, but at least one.
+        if (deliveryUserId == null && coLoaderId == null && vendorBranchId == null) {
+            throw new BusinessRuleException("Choose who delivers these shipments: a delivery boy, a co-loader or a vendor.");
         }
         if (deliveryUserId != null) {
             userService.getById(deliveryUserId); // 404s if foreign/missing — no role restriction, see module doc
-        } else if (coLoaderId != null) {
+        }
+        if (coLoaderId != null) {
             coLoaderLookup.requireActive(coLoaderId);
-        } else {
+        }
+        if (vendorBranchId != null) {
             requireActiveVendor(vendorBranchId);
         }
 

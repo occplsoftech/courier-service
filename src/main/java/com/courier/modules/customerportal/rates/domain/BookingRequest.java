@@ -30,7 +30,9 @@ public record BookingRequest(UUID companyId,
                              boolean installationRequired,
                              /** The shipment number the customer gave on a bulk sheet row; null = generated. */
                              String shipmentNumber,
-                             /** A bulk-sheet row: without a number of its own, it is numbered from the customer's series (V224). */
+                             /** A customer portal booking: without a number of its own, its OCCPL Network shipment is numbered from the
+                              *  customer's own series (V224; every portal booking since 2026-12-10, bulk rows only before). False for
+                              *  staff-side requests such as forwarding. */
                              boolean customerSeries) {
 
     /** The same booking with this shipment number. */

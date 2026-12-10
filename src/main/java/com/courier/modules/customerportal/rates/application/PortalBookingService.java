@@ -388,7 +388,9 @@ public class PortalBookingService {
                         l.label(), l.label(), component(l.component()), l.amount())).toList(),
                 option.getChargeableWeightKg(), null, returnOf(snapshot), str(pkg.get("ucode")),
                 Boolean.TRUE.equals(snapshot.get("installationRequired")), str(pkg.get("shipmentNumber")),
-                Boolean.TRUE.equals(snapshot.get("bulk")));
+                // Every booking a customer makes in the portal (single, bulk sheet, store order, API) is numbered from the customer's
+                // own series when it has no number of its own (owner, 2026-12-10); it was bulk rows only.
+                true);
     }
 
     /** The booking request a stored booking was made with (no map pins): what the shipment backfill issues from. */
