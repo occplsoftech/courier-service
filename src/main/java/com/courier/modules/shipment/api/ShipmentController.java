@@ -202,6 +202,24 @@ public class ShipmentController {
         return ApiResponse.success(new ForwarderNumberResponse(s.getId(), s.getForwarderNumber()), "Forwarding number saved");
     }
 
+    public record SetDescriptionRequest(@jakarta.validation.constraints.NotBlank
+                                        @jakarta.validation.constraints.Size(max = 150) String description) {
+    }
+
+    public record DescriptionResponse(UUID shipmentId, String description) {
+    }
+
+    @PutMapping("/{id}/description")
+    @Operation(summary = "Change a shipment's package description",
+            description = "Needs SHIPMENT_UPDATE. Sets the description (the name of every item) of a shipment that is not "
+                    + "cancelled, at any other status; at most 150 characters. Recorded in the audit log with the old one.")
+    public ApiResponse<DescriptionResponse> setDescription(@PathVariable UUID id,
+            @Valid @RequestBody SetDescriptionRequest request) {
+        var items = shipmentService.setDescription(id, request.description());
+        return ApiResponse.success(new DescriptionResponse(id, items.isEmpty() ? null : items.get(0).getItemName()),
+                "Description saved");
+    }
+
     @GetMapping("/{id}/payment-mode")
     @Operation(summary = "Payment-mode switch options for a shipment",
             description = "COMPANY_ADMIN only. The PAID/TO_PAY targets a BOOKED shipment can move to, "

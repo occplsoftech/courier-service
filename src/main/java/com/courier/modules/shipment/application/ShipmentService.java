@@ -196,6 +196,9 @@ public interface ShipmentService {
      */
     Shipment setForwarderNumber(UUID id, String forwarderNumber);
 
+    /** Change the package description (every item's name) of a shipment that is not cancelled; returns the items. */
+    List<ShipmentItem> setDescription(UUID id, String description);
+
     /**
      * {@code COMPANY_ADMIN} only: switches a still-{@code BOOKED} shipment between a
      * collect-at-booking mode (PAID) and a collect-at-delivery one (TO_PAY). To PAID debits the
