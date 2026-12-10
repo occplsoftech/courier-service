@@ -17,6 +17,8 @@ public record ManifestResponse(
         BigDecimal fuelCost, BigDecimal driverAdvance, BigDecimal tollAmount, BigDecimal otherAmount,
         Instant createdAt, Instant updatedAt, Long version,
         int shipmentCount, BigDecimal totalWeight, int totalPackages,
-        UUID coLoaderId, String forwardingNumber, Integer bagsCount
+        UUID coLoaderId, String forwardingNumber, Integer bagsCount,
+        /** The vendor (Pickup-Delivery Partner branch) named on the manifest; null for none. */
+        UUID vendorBranchId
 ) {
 }

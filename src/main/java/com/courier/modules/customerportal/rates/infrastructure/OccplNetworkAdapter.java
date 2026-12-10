@@ -219,7 +219,7 @@ public class OccplNetworkAdapter implements CourierProviderAdapter,
             return BookingOutcome.rejected("SHIPMENT_NUMBER_TAKEN", "Shipment number " + b.shipmentNumber() + " is already in use.");
         }
         if (b.shipmentNumber() == null && b.customerSeries()) {
-            // A bulk-sheet row without a number of its own: the next number of the customer's own series (V224).
+            // A portal booking without a number of its own: the next number of the customer's own series (V224).
             b = b.withShipmentNumber(customerSeriesNumber(b));
         }
         PincodeLocation pickupAt = pincodes.location(b.pickup().pincode()).orElse(null);
@@ -281,15 +281,20 @@ public class OccplNetworkAdapter implements CourierProviderAdapter,
         }
         // The number reserved on the pickup at booking (the sheet's own or the customer's series), else the branch numbers it.
         String number = p.getShipmentNo() != null && !p.getShipmentNo().isBlank() ? p.getShipmentNo().trim() : request.shipmentNumber();
-        BookingRequest b = number == null ? request : request.withShipmentNumber(number);
-        if (number != null && shipmentService.isShipmentNumberInUse(b.companyId(), number)) {
+        if (number != null && shipmentService.isShipmentNumberInUse(request.companyId(), number)) {
             return BookingOutcome.rejected("SHIPMENT_NUMBER_TAKEN", "Shipment number " + number + " is already used by another shipment.");
         }
-        PincodeLocation pickupAt = pincodes.location(b.pickup().pincode()).orElse(null);
-        Issuing issuing = issuingBranch(b.customerId(), b.companyId(), b.pickup().pincode(), pickupAt);
+        PincodeLocation pickupAt = pincodes.location(request.pickup().pincode()).orElse(null);
+        Issuing issuing = issuingBranch(request.customerId(), request.companyId(), request.pickup().pincode(), pickupAt);
         if (issuing.branch() == null) {
             return BookingOutcome.rejected("NO_BRANCH", "No shipment number: " + issuing.problem() + ".");
         }
+        if (number == null && request.customerSeries()) {
+            // An older pickup that reserved no number: the customer's own series, like a new portal booking. Taken only now
+            // that a branch can issue it, so a pickup with nowhere to go does not use up numbers.
+            number = customerSeriesNumber(request);
+        }
+        BookingRequest b = number == null ? request : request.withShipmentNumber(number);
         try {
             com.courier.modules.shipment.domain.Shipment s = shipmentService.createFromPortalBooking(portalShipment(b, issuing.branch()));
             pickups.attachPortalShipment(p.getId(), s.getId(), s.getShipmentNumber(), issuing.branch().getId());
