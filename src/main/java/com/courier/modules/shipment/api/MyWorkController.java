@@ -37,6 +37,8 @@ public class MyWorkController {
 
     private static final ZoneId INDIA = ZoneId.of("Asia/Kolkata");
 
+    private final com.courier.modules.shipment.application.MyDeliveriesService myDeliveries;
+
     private final ShipmentService shipmentService;
     private final ManifestService manifestService;
     private final ShipmentMapper shipmentMapper;
@@ -44,7 +46,9 @@ public class MyWorkController {
     private Clock clock = Clock.system(INDIA);
 
     public MyWorkController(ShipmentService shipmentService, ManifestService manifestService,
-                            ShipmentMapper shipmentMapper, ManifestMapper manifestMapper) {
+                            ShipmentMapper shipmentMapper, ManifestMapper manifestMapper,
+                            com.courier.modules.shipment.application.MyDeliveriesService myDeliveries) {
+        this.myDeliveries = myDeliveries;
         this.shipmentService = shipmentService;
         this.manifestService = manifestService;
         this.shipmentMapper = shipmentMapper;
@@ -70,6 +74,16 @@ public class MyWorkController {
                 .filter(r -> me.equals(r.deliveryUserId()))
                 .sorted(java.util.Comparator.comparing(ShipmentService.DrsSummary::runDate).reversed())
                 .map(shipmentMapper::toResponse).toList());
+    }
+
+    @GetMapping("/deliveries")
+    @PreAuthorize("hasAnyRole('DELIVERY_PERSON','DELIVERY_OPERATOR')")
+    @Operation(summary = "My deliveries",
+            description = "The caller's own shipments: still out for delivery (any day), delivered in the last 7 days "
+                    + "with each one's POD state (NONE, CHECKING, APPROVED, REJECTED, NOT_NEEDED), and the delivered ones "
+                    + "still needing a POD photo (rejected first). Counts for the three tabs.")
+    public ApiResponse<com.courier.modules.shipment.application.MyDeliveriesService.MyDeliveries> myDeliveries() {
+        return ApiResponse.success(myDeliveries.mine());
     }
 
     @GetMapping("/thc")
