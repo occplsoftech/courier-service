@@ -2649,7 +2649,7 @@ public class ShipmentServiceImpl implements ShipmentService {
     }
 
     /** Still at its booking branch, on no manifest, with no other branch to go to: the booking branch can deliver it itself. */
-    private static boolean localAtBookingBranch(Shipment s) {
+    static boolean localAtBookingBranch(Shipment s) {
         return (s.getStatus() == ShipmentStatus.BOOKED || s.getStatus() == ShipmentStatus.READY_FOR_MANIFEST)
                 && s.getManifestId() == null && !s.isRto()
                 && (s.getCurrentLocationId() == null || Objects.equals(s.getCurrentLocationId(), s.getBookingBranchId()))
