@@ -82,7 +82,7 @@ public class DeliveryAssignment extends CompanyOwnedEntity {
     @Column(name = "drs_number", length = 20)
     private String drsNumber;
 
-    /** True when the delivery boy made this DRS himself in the app (Make my DRS); false for an office DRS (V248). */
+    /** True when the delivery boy made this DRS himself in the app (Make my DRS); false for an office DRS (V250). */
     @Builder.Default
     @Column(name = "self_made", nullable = false)
     private boolean selfMade = false;
