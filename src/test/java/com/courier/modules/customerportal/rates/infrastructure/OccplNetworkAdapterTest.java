@@ -764,6 +764,77 @@ class OccplNetworkAdapterTest {
         org.mockito.Mockito.verify(shipmentService, org.mockito.Mockito.never()).createFromPortalBooking(any());
     }
 
+    // ------------------------------------------------------------------ the customer's own series for every portal booking
+
+    private com.courier.modules.customerportal.rates.domain.BookingRequest portalBooking() {
+        var b = booking();
+        return new com.courier.modules.customerportal.rates.domain.BookingRequest(b.companyId(), b.customerId(), b.reference(),
+                b.serviceCode(), b.rate(), b.pickup(), b.delivery(), b.contents(), b.customerTotal(), b.charges(), b.chargeableWeightKg(),
+                null, null, null, false, null, true);
+    }
+
+    private void customerCode(String code) {
+        var c = new com.courier.modules.customer.domain.Customer();
+        c.setCustomerCode(code);
+        when(customers.findActiveBusinessCustomer(any(), any())).thenReturn(Optional.of(c));
+    }
+
+    @Test
+    @DisplayName("a portal booking without a number of its own is numbered from the customer's series (OCCPL00131)")
+    void portalBookingUsesCustomerSeries() {
+        pickupPincodeMapped(Optional.of(branch("PUN", "Pune HQ")));
+        customerCode("OCCPL0013");
+        when(shipmentService.nextCustomerShipmentNumber(any(), any(), org.mockito.ArgumentMatchers.eq("OCCPL0013"))).thenReturn("OCCPL00131");
+        pickup("PU-20");
+        var shipment = com.courier.modules.shipment.domain.Shipment.builder().shipmentNumber("OCCPL00131").trackingNumber("270").build();
+        shipment.setId(UUID.randomUUID());
+        when(shipmentService.createFromPortalBooking(any())).thenReturn(shipment);
+
+        assertThat(adapter.book(portalBooking()).awbNumber()).isEqualTo("OCCPL00131");
+        var cmd = org.mockito.ArgumentCaptor.forClass(com.courier.modules.shipment.application.command.PortalShipmentCommand.class);
+        org.mockito.Mockito.verify(shipmentService).createFromPortalBooking(cmd.capture());
+        assertThat(cmd.getValue().shipmentNumber()).isEqualTo("OCCPL00131");
+    }
+
+    @Test
+    @DisplayName("a staff-side request (customerSeries false) keeps the branch's own number")
+    void staffRequestKeepsBranchNumber() {
+        pickupPincodeMapped(Optional.of(branch("PUN", "Pune HQ")));
+        customerCode("OCCPL0013");
+        pickup("PU-21");
+        var shipment = com.courier.modules.shipment.domain.Shipment.builder().shipmentNumber("PUN-000010").trackingNumber("271").build();
+        shipment.setId(UUID.randomUUID());
+        when(shipmentService.createFromPortalBooking(any())).thenReturn(shipment);
+
+        adapter.book(booking());
+
+        org.mockito.Mockito.verify(shipmentService, org.mockito.Mockito.never()).nextCustomerShipmentNumber(any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("an old pickup without a reserved number takes the series when issued, and none is used up while there is no branch")
+    void issueForPickupTakesSeriesOnlyWithABranch() {
+        pickupPincodeMapped(Optional.empty());
+        var c = new com.courier.modules.customer.domain.Customer();
+        c.setCustomerCode("OCCPL0013");
+        when(customers.findActiveBusinessCustomer(any(), any())).thenReturn(Optional.of(c));
+        openPickup("PU-22", null, com.courier.modules.pickup.domain.PickupStatus.REQUESTED);
+
+        assertThat(adapter.issueForPickup(portalBooking(), "PU-22").result())
+                .isEqualTo(com.courier.modules.customerportal.rates.domain.BookingOutcome.Result.REJECTED);
+        org.mockito.Mockito.verify(shipmentService, org.mockito.Mockito.never()).nextCustomerShipmentNumber(any(), any(), any());
+
+        var home = branch("BAR", "Baramati");
+        c.setHomeBranchId(home.getId());
+        when(branchMappings.findBranchInCompany(home.getId())).thenReturn(Optional.of(home));
+        when(shipmentService.nextCustomerShipmentNumber(any(), any(), org.mockito.ArgumentMatchers.eq("OCCPL0013"))).thenReturn("OCCPL00132");
+        var shipment = com.courier.modules.shipment.domain.Shipment.builder().shipmentNumber("OCCPL00132").trackingNumber("272").build();
+        shipment.setId(UUID.randomUUID());
+        when(shipmentService.createFromPortalBooking(any())).thenReturn(shipment);
+
+        assertThat(adapter.issueForPickup(portalBooking(), "PU-22").awbNumber()).isEqualTo("OCCPL00132");
+    }
+
     @Test
     @DisplayName("labels are never downloaded from OCCPL; the portal prints them")
     void noLabels() {
