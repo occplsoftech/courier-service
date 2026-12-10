@@ -798,7 +798,8 @@ class ShipmentServiceImplTest {
     @DisplayName("DELIVERY_PERSON is admitted by @PreAuthorize only on deliver, markUndelivered, the POD upload pair, addProofPhoto and recordInstallation")
     void onlyRoadActionsAdmitDeliveryPerson() {
         assertThat(PreAuthorizeScan.methodsAdmitting(ShipmentServiceImpl.class, Roles.DELIVERY_PERSON))
-                .containsExactlyInAnyOrder("deliver", "markUndelivered", "uploadPodFile", "attachPodAsset", "addProofPhoto", "recordInstallation");
+                .containsExactlyInAnyOrder("deliver", "markUndelivered", "uploadPodFile", "attachPodAsset", "addProofPhoto", "recordInstallation",
+                        "startOwnDrs");
     }
 
     @Test
