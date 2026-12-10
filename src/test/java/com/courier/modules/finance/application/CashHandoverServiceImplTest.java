@@ -340,6 +340,59 @@ class CashHandoverServiceImplTest {
         assertThat(ExpenseCategory.REPAIRS.autoApproved()).isFalse();
     }
 
+    // ------------------------------------------------------------------------------------------------ cash given (V247)
+
+    private static final UUID ADMIN = UUID.randomUUID();
+
+    private static CashHandoverService.GiveCommand give(UUID to, String amount, LocalDate day) {
+        return new CashHandoverService.GiveCommand(null, to, new BigDecimal(amount),
+                com.courier.modules.finance.domain.UpiApp.PHONEPE, " UTR123 ", "for petrol", day, null);
+    }
+
+    @Test
+    @DisplayName("an admin records money sent by PhonePe: approved at once, to the user; only to an active user of the branch")
+    void adminGivesCash() {
+        when(branchDirectory.branchOfUser(ADMIN, COMPANY)).thenReturn(Optional.of(BRANCH));
+        when(branchDirectory.activeUsersOfBranch(COMPANY, BRANCH)).thenReturn(List.of(
+                new BranchDirectoryPort.UserRef(RAVI, COMPANY, "Ravi"), new BranchDirectoryPort.UserRef(ADMIN, COMPANY, "Admin")));
+        signedInAs(ADMIN, Roles.COMPANY_ADMIN);
+
+        CashHandover h = service.give(give(RAVI, "2000", null));
+        assertThat(h.getKind()).isEqualTo(CashHandoverKind.CASH_GIVEN);
+        assertThat(h.getUserId()).isEqualTo(ADMIN);
+        assertThat(h.getToUserId()).isEqualTo(RAVI);
+        assertThat(h.getStatus()).isEqualTo(CashHandoverStatus.APPROVED);
+        assertThat(h.getDecidedBy()).isEqualTo(ADMIN);
+        assertThat(h.getMode()).isEqualTo(CashHandoverMode.UPI);
+        assertThat(h.getReference()).isEqualTo("UTR123");
+        assertThat(h.getRemarks()).isEqualTo("Sent by PhonePe · for petrol");
+        assertThat(h.getHandoverDate()).isEqualTo(TODAY);
+        ArgumentCaptor<CashHandoverEvent> sent = ArgumentCaptor.forClass(CashHandoverEvent.class);
+        verify(events).publishEvent(sent.capture());
+        assertThat(sent.getValue().cashGiven()).isTrue();
+        assertThat(sent.getValue().toUserId()).isEqualTo(RAVI);
+
+        assertThat(service.giveTargets(null)).extracting(BranchDirectoryPort.UserRef::userId).containsExactly(RAVI);
+        assertThatThrownBy(() -> service.give(give(ADMIN, "1", null)))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("someone else");
+        assertThatThrownBy(() -> service.give(give(UUID.randomUUID(), "1", null)))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("active user of this branch");
+        assertThatThrownBy(() -> service.give(give(RAVI, "1", TODAY.plusDays(1))))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("future");
+        assertThatThrownBy(() -> service.give(give(RAVI, "0", null)))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("more than zero");
+    }
+
+    @Test
+    @DisplayName("only a company admin records money sent to a user")
+    void onlyAdminGivesCash() {
+        signedInAs(MANAGER, Roles.BRANCH_MANAGER);
+        assertThatThrownBy(() -> service.give(give(RAVI, "100", null)))
+                .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+        assertThatThrownBy(() -> service.giveTargets(null))
+                .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+    }
+
     @Test
     @DisplayName("an expense needs a category, and Other needs a note; a handover still needs its proof")
     void expenseRules() {

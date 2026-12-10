@@ -41,6 +41,7 @@ public final class UserPerformance {
      * @param closingOutstanding cash not yet handed over or spent (approved) at the end of it
      * @param awaitingApproval   handovers and expenses submitted and not yet approved or rejected — still outstanding
      * @param expenses           approved expenses dated in the window: cash spent for the branch (V206)
+     * @param cashGiven          money a company admin sent the user in the window (V247); adds to their outstanding
      * @param successRate        delivered ÷ (delivered + still pending), percent; null with nothing assigned
      */
     public record Row(UUID userId, String userName, boolean system,
@@ -51,7 +52,8 @@ public final class UserPerformance {
                       BigDecimal successRate,
                       BigDecimal walletDebit, BigDecimal walletRefund, BigDecimal walletNet, BigDecimal commission,
                       BigDecimal cashCollected, BigDecimal openingOutstanding, BigDecimal handedOver,
-                      BigDecimal closingOutstanding, BigDecimal awaitingApproval, BigDecimal expenses) {
+                      BigDecimal closingOutstanding, BigDecimal awaitingApproval, BigDecimal expenses,
+                      BigDecimal cashGiven) {
     }
 
     /**

@@ -67,14 +67,15 @@ class StaffMisReportServiceTest {
     @Test
     void sheetsCarryTheSampleWorkbookHeaders() {
         assertThat(StaffMisReportService.MIS_COLUMNS).extracting(Column::header).containsExactly(
-                "Booking Date", "AWB.No", "Customer", "Consigner", "Pincode", "Consignee", "Receiver City", "Receiver Pincode",
+                "Booking Date", "AWB.No", "Customer", "Consigner", "Pincode", "Consignee", "Full Address", "Receiver City", "District",
+                "Receiver Pincode",
                 "State", "Mode", "Pay Mode", "Bill Generated", "Amount", "Weight", "NOP", "Branch Name", "User", "Eway No",
                 "Forwarding No", "Forwarder Name");
-        assertThat(StaffMisReportService.ACCOUNT_COLUMNS).hasSize(47).extracting(Column::header).doesNotContain("Network")
-                .startsWith("Booking Date", "SrNo").contains("State");
-        assertThat(StaffMisReportService.ACCOUNT_COLUMNS.get(46).header()).isEqualTo("Branch");
-        assertThat(StaffMisReportService.SHIPMENT_COLUMNS).hasSize(33).extracting(Column::header)
-                .startsWith("Booking Date").contains("Shipment No", "LxWxH", "State").doesNotContain("Order ID", "Dimension")
+        assertThat(StaffMisReportService.ACCOUNT_COLUMNS).hasSize(49).extracting(Column::header).doesNotContain("Network")
+                .startsWith("Booking Date", "SrNo").contains("State", "District", "Receiver Full Address");
+        assertThat(StaffMisReportService.ACCOUNT_COLUMNS.get(48).header()).isEqualTo("Branch");
+        assertThat(StaffMisReportService.SHIPMENT_COLUMNS).hasSize(35).extracting(Column::header)
+                .startsWith("Booking Date").contains("Shipment No", "LxWxH", "State", "District", "Delivery Full Address").doesNotContain("Order ID", "Dimension")
                 .endsWith("Updation Date");
         // Every column but SrNo can be filtered on its heading, in all three sheets.
         for (Report r : Report.values()) {
@@ -108,7 +109,7 @@ class StaffMisReportServiceTest {
         assertThat(t.totalElements()).isEqualTo(3);
         assertThat(t.summary().amount()).isEqualByComparingTo("500");
         assertThat(sql.getValue()).contains("s.status <> 'CANCELLED'").doesNotContain(":own");
-        assertThat(t.columns()).hasSize(47);
+        assertThat(t.columns()).hasSize(49);
         verify(jdbc, never()).query(contains("FROM users WHERE id"), any(SqlParameterSource.class), any(RowMapper.class));
     }
 
@@ -245,7 +246,7 @@ class StaffMisReportServiceTest {
             assertThat(s.getRow(0).getCell(1).getStringCellValue()).isEqualTo("AWB.No");
             assertThat(s.getRow(1).getCell(0).getStringCellValue()).isEqualTo("04-12-2026");
             assertThat(s.getRow(1).getCell(1).getStringCellValue()).isEqualTo("BC0001-000001");
-            assertThat(s.getRow(1).getCell(12).getNumericCellValue()).isEqualTo(185.0);
+            assertThat(s.getRow(1).getCell(14).getNumericCellValue()).isEqualTo(185.0);   // Amount: after Full Address and District
         }
     }
 

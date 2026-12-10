@@ -56,10 +56,25 @@ public class CustomerInvoiceGenerator {
     @PersistenceContext
     private EntityManager em;
 
-    /** An unbilled booking, as read from {@code shipments}. */
+    /**
+     * An unbilled booking, as read from {@code shipments}. {@code amount} = the booking's net charge + its additional
+     * charges / expenses ({@code expense}, billed as entered, no GST; {@code expenseNote} = their reasons). A PAID
+     * booking settled its net charge at the counter: only that part is {@link #prepaidAmount()}.
+     */
     public record Unbilled(UUID shipmentId, String shipmentNumber, LocalDate bookingDate, String consignee,
                            String destinationPincode, int quantity, BigDecimal weight, String paymentMode,
-                           boolean prepaid, BigDecimal gst, BigDecimal amount) {
+                           boolean prepaid, BigDecimal gst, BigDecimal amount, BigDecimal expense, String expenseNote) {
+        public Unbilled(UUID shipmentId, String shipmentNumber, LocalDate bookingDate, String consignee,
+                        String destinationPincode, int quantity, BigDecimal weight, String paymentMode,
+                        boolean prepaid, BigDecimal gst, BigDecimal amount) {
+            this(shipmentId, shipmentNumber, bookingDate, consignee, destinationPincode, quantity, weight, paymentMode,
+                    prepaid, gst, amount, BigDecimal.ZERO.setScale(2), null);
+        }
+
+        /** The part already paid at the counter (a PAID booking's net charge, not its later expenses). */
+        public BigDecimal prepaidAmount() {
+            return prepaid ? amount.subtract(expense) : BigDecimal.ZERO;
+        }
     }
 
     public record CustomerBillingInfo(UUID id, String mobile, String type, String status, BillingFrequency frequency) {
@@ -89,7 +104,10 @@ public class CustomerInvoiceGenerator {
         @SuppressWarnings("unchecked")
         List<Object[]> rows = em.createNativeQuery(
                 "SELECT s.id, s.shipment_number, s.created_at, s.receiver_name, s.delivery_pincode, "
-                        + "s.number_of_packages, s.actual_weight, pm.name, pm.code, sc.gst_amount, sc.net_amount "
+                        + "s.number_of_packages, s.actual_weight, pm.name, pm.code, sc.gst_amount, sc.net_amount, "
+                        + "(SELECT COALESCE(SUM(e.amount), 0) FROM shipment_expenses e WHERE e.shipment_id = s.id AND e.deleted = 0), "
+                        + "(SELECT GROUP_CONCAT(CONCAT(e.reason, ' ₹', e.amount) ORDER BY e.created_at SEPARATOR '; ') "
+                        + "   FROM shipment_expenses e WHERE e.shipment_id = s.id AND e.deleted = 0) "
                         + "FROM shipments s LEFT JOIN shipment_charges sc ON sc.shipment_id = s.id AND sc.deleted = 0 "
                         + "LEFT JOIN master_payment_modes pm ON pm.id = s.payment_mode_id "
                         + "WHERE s.company_id = :c AND s.deleted = 0 AND s.status <> 'CANCELLED' AND s.legacy_order_id IS NULL "
@@ -103,10 +121,13 @@ public class CustomerInvoiceGenerator {
                 .getResultList();
         List<Unbilled> out = new ArrayList<>();
         for (Object[] r : rows) {
+            BigDecimal expense = dec(r[11], 2);
+            String note = r[12] == null ? null : r[12].toString();
+            if (note != null && note.length() > 500) note = note.substring(0, 497) + "...";
             out.add(new Unbilled(uuid(r[0]), String.valueOf(r[1]), ((Timestamp) r[2]).toLocalDateTime().toLocalDate(),
                     r[3] == null ? null : r[3].toString(), r[4] == null ? null : r[4].toString(),
                     r[5] == null ? 0 : ((Number) r[5]).intValue(), dec(r[6], 3), r[7] == null ? null : r[7].toString(),
-                    "PAID".equals(r[8]), dec(r[9], 2), dec(r[10], 2)));
+                    "PAID".equals(r[8]), dec(r[9], 2), dec(r[10], 2).add(expense), expense, note));
         }
         return out;
     }
@@ -127,7 +148,7 @@ public class CustomerInvoiceGenerator {
         int qty = 0;
         for (Unbilled u : items) {
             gst = gst.add(u.gst()); total = total.add(u.amount()); weight = weight.add(u.weight()); qty += u.quantity();
-            if (u.prepaid()) prepaid = prepaid.add(u.amount());
+            prepaid = prepaid.add(u.prepaidAmount());
         }
         CustomerInvoice invoice = CustomerInvoice.builder()
                 .customerId(customerId).invoiceNumber(nextNumber(company, today)).invoiceDate(today)
@@ -141,7 +162,8 @@ public class CustomerInvoiceGenerator {
             lines.save(CustomerInvoiceLine.builder().invoiceId(saved.getId()).shipmentId(u.shipmentId())
                     .shipmentNumber(u.shipmentNumber()).bookingDate(u.bookingDate()).consignee(u.consignee())
                     .destinationPincode(u.destinationPincode()).quantity(u.quantity()).actualWeight(u.weight())
-                    .paymentMode(u.paymentMode()).prepaid(u.prepaid()).gstAmount(u.gst()).amount(u.amount()).build());
+                    .paymentMode(u.paymentMode()).prepaid(u.prepaid()).gstAmount(u.gst())
+                    .expenseAmount(u.expense()).expenseNote(u.expenseNote()).amount(u.amount()).build());
         }
         log.info("Customer invoice {} ({}) generated for customer {} in company {}: {} shipment(s), total {}",
                 saved.getInvoiceNumber(), source, customerId, company, items.size(), total);
