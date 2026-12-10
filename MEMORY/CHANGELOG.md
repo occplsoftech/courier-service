@@ -8,6 +8,15 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-10 — Every customer portal booking is numbered from the customer's own series
+
+- Owner: "when a shipment is booked by the customer, auto-generate the shipment number from the customer portal". Not only bulk
+  rows: every OCCPL Network booking a customer makes in the portal (single booking, bulk sheet, Shopify / WooCommerce order, API)
+  without a number of its own now gets the next number of the customer's series — customer code + running number (OCCPL00131…) —
+  at booking (`PortalBookingService.request` marks it `customerSeries`). Staff-side requests (forwarding) keep the branch's number.
+- The temporary "Generate shipment numbers" action also numbers an old pickup that reserved no number from the series, and takes
+  the number only once a branch can issue the shipment (no gaps from pickups with nowhere to go).
+
 ## 2026-12-10 — International shipment booking
 
 ### Added
