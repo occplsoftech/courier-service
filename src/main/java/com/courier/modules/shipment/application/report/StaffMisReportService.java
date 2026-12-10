@@ -112,7 +112,8 @@ public class StaffMisReportService {
     static final List<Column> MIS_COLUMNS = List.of(
             c("bookingDate", "Booking Date", "date"),
             c("awbNo", "AWB.No", "text"), c("customer", "Customer", "text"), c("consigner", "Consigner", "text"),
-            c("pincode", "Pincode", "text"), c("consignee", "Consignee", "text"), c("receiverCity", "Receiver City", "text"),
+            c("pincode", "Pincode", "text"), c("consignee", "Consignee", "text"), c("fullAddress", "Full Address", "text"),
+            c("receiverCity", "Receiver City", "text"), c("district", "District", "text"),
             c("receiverPincode", "Receiver Pincode", "text"), c("state", "State", "text"), c("mode", "Mode", "text"),
             c("payMode", "Pay Mode", "text"), c("billGenerated", "Bill Generated", "text"), c("amount", "Amount", "money"),
             c("weight", "Weight", "number"), c("nop", "NOP", "int"), c("branchName", "Branch Name", "text"),
@@ -124,9 +125,11 @@ public class StaffMisReportService {
     static final List<Column> ACCOUNT_COLUMNS = List.of(
             c("date", "Booking Date", "date"), c("srNo", "SrNo", "int"), c("awb", "AWB", "text"), c("invoiceNo", "Invoice No", "text"),
             c("mode", "Mode", "text"), c("type", "Type", "text"), c("fwdNo", "FWD No.", "text"),
-            c("origin", "Orgin", "text"), c("destination", "Destination", "text"), c("customer", "Customer", "text"),
+            c("origin", "Orgin", "text"), c("destination", "Destination", "text"), c("district", "District", "text"),
+            c("customer", "Customer", "text"),
             c("consigner", "Consigner", "text"), c("consignee", "Consignee", "text"), c("senderAddress", "Sender Address", "text"),
-            c("receiverAddress", "Receiver Address", "text"), c("senderPincode", "Sender Pincode", "text"),
+            c("receiverAddress", "Receiver Address", "text"), c("fullAddress", "Receiver Full Address", "text"),
+            c("senderPincode", "Sender Pincode", "text"),
             c("receiverPincode", "Receiver Pincode", "text"), c("state", "State", "text"), c("weight", "Weight", "number"),
             c("billType", "Bill Type", "text"),
             c("nop", "NOP", "int"), c("status", "Status", "text"), c("deliveryDate", "Delivery Date", "date"),
@@ -148,7 +151,8 @@ public class StaffMisReportService {
             c("forwardingNumber", "Forwarding Number", "text"), c("customerName", "Customer Name", "text"),
             c("pickupAddress", "Pickup Address", "text"), c("pickupCity", "Pickup City", "text"), c("fromPincode", "From Pincode", "text"),
             c("pickupContact", "Pickup Contact", "text"), c("consigneeName", "Consignee Name", "text"),
-            c("deliveryAddress", "Delivery Address", "text"), c("deliveryCity", "Delivery City", "text"),
+            c("deliveryAddress", "Delivery Address", "text"), c("fullAddress", "Delivery Full Address", "text"),
+            c("deliveryCity", "Delivery City", "text"), c("district", "District", "text"),
             c("toPincode", "To Pincode", "text"), c("state", "State", "text"), c("deliveryContact", "Delivery Contact", "text"),
             c("paymentMethod", "Payment Method", "text"), c("parcelType", "Parcel Type", "text"),
             c("packageDescription", "Package Description", "text"), c("modeOfDelivery", "Mode of Delivery", "text"),
@@ -176,6 +180,18 @@ public class StaffMisReportService {
 
     /** The delivery pincode's state, from the pincode master sheet. */
     private static final String STATE = "(SELECT ps.state FROM pincode_master_sheet ps WHERE ps.pincode = s.delivery_pincode ORDER BY ps.row_no LIMIT 1)";
+    /** The delivery district: from the shipment's delivery area, else from its delivery pincode's area (location masters). */
+    private static final String DISTRICT = """
+            COALESCE(
+              (SELECT d.name FROM master_areas a JOIN master_cities ci ON ci.id = a.city_id JOIN master_districts d ON d.id = ci.district_id
+                WHERE a.id = s.destination_area_id),
+              (SELECT d.name FROM master_pincodes p JOIN master_areas a ON a.id = p.area_id JOIN master_cities ci ON ci.id = a.city_id
+                 JOIN master_districts d ON d.id = ci.district_id
+                WHERE p.code = s.delivery_pincode AND p.deleted = FALSE ORDER BY p.created_at LIMIT 1))""";
+    /** The receiver's whole address in one cell: street, city, district (unless it is the city), state and pincode (once). */
+    private static final String FULL_ADDRESS = "CONCAT_WS(', ', NULLIF(TRIM(s.receiver_address), ''), NULLIF(TRIM(s.to_city), ''), "
+            + "NULLIF(" + DISTRICT + ", s.to_city), " + STATE + ", CASE WHEN COALESCE(s.receiver_address, '') LIKE CONCAT('%', s.delivery_pincode, '%') "
+            + "THEN NULL ELSE s.delivery_pincode END)";
     private static final String USER = "COALESCE(NULLIF(TRIM(u.display_name), ''), NULLIF(TRIM(CONCAT_WS(' ', u.first_name, u.last_name)), ''), u.username)";
     private static final String GST = "COALESCE(c.gst_amount, 0)";
     private static final String CHARGES_TOTAL = "c.freight + c.handling_charge + c.oda_charge + c.door_delivery_charge + c.insurance_charge"
@@ -189,7 +205,9 @@ public class StaffMisReportService {
             Map.entry("consigner", "s.sender_name"),
             Map.entry("pincode", "s.pickup_pincode"),
             Map.entry("consignee", "s.receiver_name"),
+            Map.entry("fullAddress", FULL_ADDRESS),
             Map.entry("receiverCity", "s.to_city"),
+            Map.entry("district", DISTRICT),
             Map.entry("receiverPincode", "s.delivery_pincode"),
             Map.entry("state", STATE),
             Map.entry("mode", "st.name"),
@@ -217,11 +235,13 @@ public class StaffMisReportService {
             Map.entry("fwdNo", FORWARDING_NO),
             Map.entry("origin", "s.from_city"),
             Map.entry("destination", "s.to_city"),
+            Map.entry("district", DISTRICT),
             Map.entry("customer", CUSTOMER),
             Map.entry("consigner", "s.sender_name"),
             Map.entry("consignee", "s.receiver_name"),
             Map.entry("senderAddress", "s.sender_address"),
             Map.entry("receiverAddress", "s.receiver_address"),
+            Map.entry("fullAddress", FULL_ADDRESS),
             Map.entry("senderPincode", "s.pickup_pincode"),
             Map.entry("receiverPincode", "s.delivery_pincode"),
             Map.entry("state", STATE),
@@ -271,6 +291,8 @@ public class StaffMisReportService {
             Map.entry("pickupContact", "s.sender_contact"),
             Map.entry("consigneeName", "s.receiver_name"),
             Map.entry("deliveryAddress", "s.receiver_address"),
+            Map.entry("fullAddress", FULL_ADDRESS),
+            Map.entry("district", DISTRICT),
             Map.entry("deliveryCity", "s.to_city"),
             Map.entry("toPincode", "s.delivery_pincode"),
             Map.entry("deliveryContact", "s.receiver_contact"),
