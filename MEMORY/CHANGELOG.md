@@ -8,6 +8,17 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-10 — Business customer's own charges on every staff booking
+
+### Fixed
+- Staff bookings for a business customer now add the customer's own Charges Master charges, fuel and FOV whatever the
+  payment mode (Paid, To Pay, TBB). Before, they were added only on TBB (credit) bookings, so a Paid booking for a
+  business customer lost them. `ShipmentServiceImpl` now decides by `businessCustomerId != null` (create and edit).
+- Web (courier-web): Business Customer Booking shows a "Client charges · added automatically" box (the customer's
+  charges, fuel %, GST on them) and adds them to the net amount; the client's FOV rule replaces the generic FOV.
+  Credit Shipment page adds them for every booking with a client, not only credit ones.
+
+---
 ## 2026-12-09 — Import Fuel Master charges for customers already here
 
 ### Added
