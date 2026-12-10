@@ -68,6 +68,15 @@ public class CustomerInvoiceLine extends CompanyOwnedEntity {
     @Column(name = "gst_amount", nullable = false, precision = 14, scale = 2)
     private BigDecimal gstAmount;
 
+    /** Additional charges / expenses added after booking, included in {@link #amount} (no GST). */
+    @Column(name = "expense_amount", nullable = false, precision = 14, scale = 2)
+    @Builder.Default
+    private BigDecimal expenseAmount = BigDecimal.ZERO;
+
+    /** Their reasons, e.g. "Loading ₹200.00; Octroi ₹150.00". */
+    @Column(name = "expense_note", length = 500)
+    private String expenseNote;
+
     @Column(name = "amount", nullable = false, precision = 14, scale = 2)
     private BigDecimal amount;
 }

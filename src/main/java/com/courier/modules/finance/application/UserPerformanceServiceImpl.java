@@ -51,6 +51,7 @@ import static com.courier.modules.finance.application.CashHandoverServiceImpl.IS
  *
  * <p><b>Outstanding cash</b> counts from {@code trackingFrom} (V191): cash taken at the counter (Paid bookings paid in
  * cash, not cancelled) plus To-Pay / COD collected on delivery, plus cash a colleague handed to them (V234, approved),
+ * plus money a company admin sent them by Google Pay / PhonePe / UPI (V247),
  * minus approved handovers and approved expenses (V206:
  * cash spent for the branch) (pending ones are shown as
  * awaiting approval and still count as outstanding). Opening = up to the
@@ -160,6 +161,12 @@ public class UserPerformanceServiceImpl implements UserPerformanceService {
         }
         for (CashHandover h : facts.approvedHandovers) {
             if (w.inPeriod(h.getHandoverDate())) {
+                // V247: money an admin sent counts for the user who got it, never as the admin's handover.
+                if (h.isCashGiven()) {
+                    Acc r = acc.computeIfAbsent(h.getToUserId(), k -> new Acc());
+                    r.cashGiven = r.cashGiven.add(h.getAmount());
+                    continue;
+                }
                 Acc a = acc.computeIfAbsent(h.getUserId(), k -> new Acc());
                 if (h.isExpense()) a.expenses = a.expenses.add(h.getAmount());
                 else a.handedOver = a.handedOver.add(h.getAmount());
@@ -254,9 +261,10 @@ public class UserPerformanceServiceImpl implements UserPerformanceService {
                 }
             });
             case HANDOVERS -> facts.allHandovers.stream()
-                    .filter(h -> w.inPeriod(h.getHandoverDate()) && h.getUserId().equals(key))
+                    .filter(h -> w.inPeriod(h.getHandoverDate())
+                            && (h.getUserId().equals(key) || (h.isCashGiven() && h.getToUserId().equals(key))))
                     .forEach(h -> out.add(new DetailRow(h.getHandoverDate(), h.getSubmittedAt(), h.getId().toString(),
-                            h.isExpense() ? "EXPENSE" : h.getMode().name(), detailOf(h, w.companyId), h.getStatus().name(),
+                            h.isExpense() ? "EXPENSE" : h.isCashGiven() ? "CASH_GIVEN" : h.getMode().name(), detailOf(h, w.companyId), h.getStatus().name(),
                             money(h.getAmount()))));
         }
         out.sort(Comparator.comparing(DetailRow::at, Comparator.nullsLast(Comparator.reverseOrder())));
@@ -330,7 +338,10 @@ public class UserPerformanceServiceImpl implements UserPerformanceService {
             }
         }
         for (CashHandover h : facts.approvedHandovers) {
-            add.accept(h.getUserId(), Map.entry(h.getHandoverDate(), h.getAmount().negate()));
+            // V247: money an admin sent adds to the user who got it (below); the admin never held it as cash.
+            if (!h.isCashGiven()) {
+                add.accept(h.getUserId(), Map.entry(h.getHandoverDate(), h.getAmount().negate()));
+            }
             // For a shipment whose payment was pending (V236): the cash was collected for that shipment and is counted
             // nowhere else, so collecting and handing it over nets to zero for the giver.
             if (h.getShipmentNumber() != null && h.getKind() == com.courier.modules.finance.domain.CashHandoverKind.HANDOVER) {
@@ -365,13 +376,16 @@ public class UserPerformanceServiceImpl implements UserPerformanceService {
                 a.delivered, a.deliveryPending, a.failedAttempts, money(a.deliveryCash), success,
                 money(a.walletDebit), money(a.walletRefund), money(a.walletDebit.subtract(a.walletRefund)),
                 money(a.commission), money(collected), money(a.openingOutstanding), money(a.handedOver),
-                money(a.closingOutstanding), money(a.awaitingApproval), money(a.expenses));
+                money(a.closingOutstanding), money(a.awaitingApproval), money(a.expenses), money(a.cashGiven));
     }
 
     private String detailOf(CashHandover h, UUID companyId) {
         StringBuilder sb = new StringBuilder();
         if (h.isExpense() && h.getExpenseCategory() != null) sb.append(h.getExpenseCategory().label()).append(" · ");
-        if (h.getDecidedBy() != null) {
+        if (h.isCashGiven()) {
+            sb.append("Given by ").append(scope.displayName(h.getUserId(), companyId))
+                    .append(" to ").append(scope.displayName(h.getToUserId(), companyId));
+        } else if (h.getDecidedBy() != null) {
             sb.append(h.getStatus() == com.courier.modules.finance.domain.CashHandoverStatus.REJECTED ? "Rejected by " : "Approved by ")
                     .append(scope.displayName(h.getDecidedBy(), companyId));
         } else {
@@ -437,13 +451,13 @@ public class UserPerformanceServiceImpl implements UserPerformanceService {
         BigDecimal deliveryCash = BigDecimal.ZERO;
         BigDecimal walletDebit = BigDecimal.ZERO, walletRefund = BigDecimal.ZERO, commission = BigDecimal.ZERO;
         BigDecimal handedOver = BigDecimal.ZERO, openingOutstanding = BigDecimal.ZERO, closingOutstanding = BigDecimal.ZERO;
-        BigDecimal awaitingApproval = BigDecimal.ZERO, expenses = BigDecimal.ZERO;
+        BigDecimal awaitingApproval = BigDecimal.ZERO, expenses = BigDecimal.ZERO, cashGiven = BigDecimal.ZERO;
 
         boolean hasAnything() {
             return booked > 0 || delivered > 0 || deliveryPending > 0
                     || walletDebit.signum() != 0 || walletRefund.signum() != 0 || commission.signum() != 0
                     || handedOver.signum() != 0 || openingOutstanding.signum() != 0 || closingOutstanding.signum() != 0
-                    || awaitingApproval.signum() != 0 || expenses.signum() != 0;
+                    || awaitingApproval.signum() != 0 || expenses.signum() != 0 || cashGiven.signum() != 0;
         }
 
         void add(Acc o) {
@@ -458,6 +472,7 @@ public class UserPerformanceServiceImpl implements UserPerformanceService {
             openingOutstanding = openingOutstanding.add(o.openingOutstanding);
             closingOutstanding = closingOutstanding.add(o.closingOutstanding);
             awaitingApproval = awaitingApproval.add(o.awaitingApproval); expenses = expenses.add(o.expenses);
+            cashGiven = cashGiven.add(o.cashGiven);
         }
     }
 }

@@ -90,6 +90,25 @@ public interface CashHandoverService {
 
     CashHandover recordUpiBooking(UpiBookingCommand command);
 
+    /**
+     * Money a company admin sent to a user by Google Pay / PhonePe / UPI (V247).
+     *
+     * @param userId        who got the money: an active user of the branch, not the admin
+     * @param app           how it was sent; null = UPI
+     * @param reference     the UPI transaction id (UTR), optional
+     * @param givenOn       the day it was sent (IST); today when null, never in the future
+     * @param proofImageUrl a screenshot from {@link #uploadProof}, optional
+     */
+    record GiveCommand(UUID branchId, UUID userId, BigDecimal amount, com.courier.modules.finance.domain.UpiApp app,
+                       String reference, String remarks, LocalDate givenOn, String proofImageUrl) {
+    }
+
+    /** A company admin records money sent to a user: APPROVED at once, it adds to that user's outstanding cash. */
+    CashHandover give(GiveCommand command);
+
+    /** Who a company admin can send money to: the branch's active users, the admin left out (V247). */
+    List<com.courier.modules.finance.domain.BranchDirectoryPort.UserRef> giveTargets(UUID branchId);
+
     /** The company admins a QR/UPI booking can be paid into (V235). */
     List<com.courier.modules.finance.domain.BranchDirectoryPort.UserRef> upiReceivers();
 

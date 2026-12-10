@@ -179,6 +179,38 @@ class UserPerformanceServiceImplTest {
     }
 
     @Test
+    @DisplayName("money an admin sent by Google Pay (V247) adds to the user's outstanding, never to the admin's; voided ones don't count")
+    void cashGivenByAdmin() {
+        java.util.function.Function<String, CashHandover> given = amount -> {
+            CashHandover h = CashHandover.builder().branchId(BRANCH).userId(MANAGER).toUserId(RAVI)
+                    .kind(CashHandoverKind.CASH_GIVEN).mode(CashHandoverMode.UPI).amount(new BigDecimal(amount))
+                    .remarks("Sent by Google Pay").handoverDate(D28).submittedAt(ist(D28, 10)).build();
+            h.setCompanyId(COMPANY);
+            h.approve(MANAGER, ist(D28, 10), null);
+            return h;
+        };
+        CashHandover voided = given.apply("999");
+        voided.voidWith(MANAGER, ist(D28, 12), "wrong user");
+        when(handovers.findForBranchBetween(COMPANY, BRANCH, LocalDate.of(2026, 11, 20), D28)).thenReturn(List.of(
+                approved(RAVI, D26, "600"), approved(RAVI, D28, "500"), given.apply("2000"), voided));
+        signedInAs(MANAGER, Roles.BRANCH_MANAGER);
+        Report r = service.report(null, D27, D28, null);
+
+        assertThat(row(r, RAVI).closingOutstanding()).as("400 before, plus 2000 sent to him").isEqualByComparingTo("2400");
+        assertThat(row(r, RAVI).cashGiven()).isEqualByComparingTo("2000");
+        assertThat(row(r, RAVI).handedOver()).as("not a handover of his").isEqualByComparingTo("500");
+        assertThat(r.rows().stream().filter(x -> MANAGER.equals(x.userId())).findFirst()
+                .map(Row::closingOutstanding).orElse(BigDecimal.ZERO)).as("the admin never held it as cash")
+                .isEqualByComparingTo("0");
+
+        var details = service.details(null, D27, D28, RAVI, Metric.HANDOVERS, null);
+        assertThat(details).anySatisfy(d -> {
+            assertThat(d.type()).isEqualTo("CASH_GIVEN");
+            assertThat(d.detail()).contains("Given by").contains("Sent by Google Pay");
+        });
+    }
+
+    @Test
     @DisplayName("cash handed over for a shipment whose payment was pending (V236): collected and handed over, net zero for the giver")
     void handedForShipment() {
         CashHandover forShipment = CashHandover.builder().branchId(BRANCH).userId(RAVI).toUserId(SURESH)

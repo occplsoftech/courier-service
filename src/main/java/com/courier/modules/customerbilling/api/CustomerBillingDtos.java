@@ -63,7 +63,8 @@ public final class CustomerBillingDtos {
 
     public record LineResponse(UUID id, UUID shipmentId, String shipmentNumber, LocalDate bookingDate, String consignee,
                                String destinationPincode, int quantity, BigDecimal actualWeight, String paymentMode,
-                               boolean prepaid, BigDecimal gstAmount, BigDecimal amount) {
+                               boolean prepaid, BigDecimal gstAmount, BigDecimal expenseAmount, String expenseNote,
+                               BigDecimal amount) {
     }
 
     public record PaymentResponse(UUID id, BigDecimal amount, LocalDate paidOn, PaymentMethod method,

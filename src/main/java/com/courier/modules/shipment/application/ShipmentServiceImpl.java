@@ -540,7 +540,7 @@ public class ShipmentServiceImpl implements ShipmentService {
         BigDecimal codAmount = codAmountFor(paymentMode, command.codAmount());
         BigDecimal appointmentDeliveryCharge = command.appointmentDeliveryCharge() == null
                 ? BigDecimal.ZERO : command.appointmentDeliveryCharge();
-        boolean credit = creditBooking(paymentMode, command.businessCustomerId());
+        boolean credit = customerBooking(command.businessCustomerId());
         boolean insuranceApplicable = Boolean.TRUE.equals(command.insuranceApplicable())
                 || credit && bookingChargeService.hasCustomerFov(command.businessCustomerId(), command.serviceTypeId());
         DeliveryType deliveryType = command.deliveryType() == null ? DeliveryType.DOOR : command.deliveryType();
@@ -972,7 +972,7 @@ public class ShipmentServiceImpl implements ShipmentService {
         if (form != null && !priceKept && updatedMode.isCashOnDelivery() && codAmount == null) {
             throw new BusinessRuleException("Enter the COD collection amount: what the rider collects from the consignee.");
         }
-        boolean credit = creditBooking(updatedMode, customerId);
+        boolean credit = customerBooking(customerId);
         boolean insuranceApplicable = Boolean.TRUE.equals(command.insuranceApplicable())
                 || credit && !priceKept && bookingChargeService.hasCustomerFov(customerId, command.serviceTypeId());
         DeliveryType deliveryType = command.deliveryType() == null ? DeliveryType.DOOR : command.deliveryType();
@@ -1455,11 +1455,11 @@ public class ShipmentServiceImpl implements ShipmentService {
     }
 
     /**
-     * A business customer's credit booking, TBB or a credit COD (both billed to them): their own charges and FOV rule
-     * are added without the clerk ticking them.
+     * A business customer's booking, whatever the payment mode (TBB, COD, Paid, To Pay): their own charges and FOV rule
+     * from the Charges Master are added without the clerk ticking them (owner, 2026-12-09; was TBB / COD only).
      */
-    private static boolean creditBooking(PaymentMode mode, UUID customerId) {
-        return customerId != null && (mode.isRequiresCreditAccount() || mode.isCashOnDelivery());
+    private static boolean customerBooking(UUID customerId) {
+        return customerId != null;
     }
 
     private Extras extras(UUID customerId, UUID serviceTypeId, BigDecimal typedOther,
@@ -2139,6 +2139,19 @@ public class ShipmentServiceImpl implements ShipmentService {
         return ewayBillService.findLatestForShipments(shipmentIds).entrySet().stream()
                 .filter(e -> e.getValue().invoiceNumber() != null)
                 .collect(Collectors.toMap(Map.Entry::getKey, e -> e.getValue().invoiceNumber()));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    @PreAuthorize(READERS)
+    public Map<UUID, DeliveryPlace> deliveryPlacesFor(Collection<UUID> shipmentIds) {
+        if (shipmentIds.isEmpty()) return Map.of();
+        Map<UUID, DeliveryPlace> out = new java.util.HashMap<>();
+        for (Object[] r : shipmentRepository.findDeliveryPlaces(shipmentIds.stream().map(TimeOrderedUuid::toBytes).toList())) {
+            out.put(TimeOrderedUuid.fromBytes((byte[]) r[0]),
+                    new DeliveryPlace(r[1] == null ? null : r[1].toString(), r[2] == null ? null : r[2].toString()));
+        }
+        return out;
     }
 
     @Override

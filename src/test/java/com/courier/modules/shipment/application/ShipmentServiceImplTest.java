@@ -1465,8 +1465,8 @@ class ShipmentServiceImplTest {
     }
 
     @Test
-    @DisplayName("TBB: the customer's own charges and FOV rule are added without ticking; not on another payment mode")
-    void tbbAddsCustomerChargesAndFov() {
+    @DisplayName("Business customer: their own charges and FOV rule are added without ticking, on TBB and on Paid; not without a customer")
+    void customerBookingAddsCustomerChargesAndFov() {
         UUID customerId = UUID.randomUUID();
         com.courier.modules.charge.domain.BookingChargeRate reverse = com.courier.modules.charge.domain.BookingChargeRate.of(
                 customerId, com.courier.modules.charge.domain.BookingChargeCode.REVERSE_PICKUP);
@@ -1494,9 +1494,17 @@ class ShipmentServiceImplTest {
         verify(bookingChargeLines).save(line.capture());
         assertThat(line.getValue().getCode()).isEqualTo(com.courier.modules.charge.domain.BookingChargeCode.REVERSE_PICKUP);
 
+        // A Paid booking for the same customer: the same charges (was TBB / COD only).
         org.mockito.Mockito.clearInvocations(chargeRepository);
         when(paymentModeService.getById(PAYMENT_MODE)).thenReturn(paymentMode(false));
         service.create(withCustomer(command(), customerId));
+        verify(chargeRepository).save(captor.capture());
+        assertThat(captor.getValue().getOtherCharges()).isEqualByComparingTo("300");
+        assertThat(captor.getValue().getInsuranceCharge()).isEqualByComparingTo("150");
+
+        // No business customer: nothing added.
+        org.mockito.Mockito.clearInvocations(chargeRepository);
+        service.create(command());
         verify(chargeRepository).save(captor.capture());
         assertThat(captor.getValue().getOtherCharges()).isEqualByComparingTo("0");
     }

@@ -64,6 +64,8 @@ import java.util.regex.Pattern;
  *       automatic settings; docket, pickup, delivery, handling, insurance, reverse pickup, appointment, To-Pay and a
  *       fixed COD into their charge overrides.</li>
  *   <li>Running it again changes nothing twice: customers are matched again, settings and overrides replaced.</li>
+ *   <li>The Fuel Master alone (no customer master): each row goes to the business customer already here of that name
+ *       (or code), or to the one the admin picks (owner, 2026-12-09).</li>
  * </ul>
  */
 @Slf4j
@@ -94,7 +96,8 @@ public class LegacyCustomerImportService {
     public record Report(boolean applied, int customers, int create, int update, int unchanged, int skipped, int errors,
                          int warnings, int chargeRows, int chargesApplied, int chargesSkipped,
                          List<NameCount> unmatchedChargeCustomers, List<NameCount> unmatchedModes,
-                         List<Option> serviceTypes, List<CustomerLine> customerLines, List<ChargeLine> chargeLines) {
+                         List<Option> serviceTypes, List<CustomerLine> customerLines, List<ChargeLine> chargeLines,
+                         List<Option> businessCustomers) {
     }
 
     /** The admin's picks: an old charges customer name → a customer code, an old mode → a service type id. */
@@ -184,6 +187,17 @@ public class LegacyCustomerImportService {
             this.r = r;
         }
 
+        /** A business customer already here, for charges rows whose customer is not in the customer sheet. */
+        static CPlan existing(Customer c) {
+            CPlan p = new CPlan(null);
+            p.existing = c;
+            p.customerId = c.getId();
+            p.code = c.getCustomerCode();
+            p.name = c.displayName();
+            p.action = Action.UNCHANGED;
+            return p;
+        }
+
         CreateCustomerCommand command() {
             String[] parts = splitName(name);
             return new CreateCustomerCommand(code, CustomerType.BUSINESS, name, parts[0], null, parts[1], mobile,
@@ -220,6 +234,8 @@ public class LegacyCustomerImportService {
         final Map<String, Integer> unmatchedCustomers = new LinkedHashMap<>();
         final Map<String, Integer> unmatchedModes = new LinkedHashMap<>();
         List<ServiceType> types = List.of();
+        /** Business customers already here (id, code, name), to pick for an unmatched Fuel Master name. */
+        List<Option> businessCustomers = List.of();
 
         UUID idByName(String name) {
             CPlan p = planByName.get(norm(name));
@@ -232,7 +248,10 @@ public class LegacyCustomerImportService {
         ctx.companyId = CompanyContext.getCompanyId().orElseThrow(() -> new BusinessRuleException(
                 "No company is bound to this request."));
         Choices pick = choices == null ? Choices.NONE : choices;
-        List<CustomerRow> rows = LegacyCustomerSheets.customers(customersFile);
+        if (customersFile == null && chargesFile == null) {
+            throw new BusinessRuleException("Choose the customer master, the Fuel Master, or both.");
+        }
+        List<CustomerRow> rows = customersFile == null ? List.of() : LegacyCustomerSheets.customers(customersFile);
         Charges chargeSheet = chargesFile == null ? Charges.NONE : LegacyCustomerSheets.charges(chargesFile);
         ctx.types = serviceTypes.findAll().stream()
                 .filter(t -> ctx.companyId.equals(t.getCompanyId()) && t.isActive())
@@ -269,6 +288,18 @@ public class LegacyCustomerImportService {
                 p.parentName = null;
             }
         }
+        // Charges rows whose customer is not in the customer sheet (or with no customer sheet at all) go to the business
+        // customer already here of that name or code; the sheet's own customers win.
+        for (Customer c : existing) {
+            if (c.getCustomerType() == CustomerType.BUSINESS) {
+                CPlan p = CPlan.existing(c);
+                ctx.planByName.putIfAbsent(norm(c.displayName()), p);
+                ctx.planByCode.putIfAbsent(c.getCustomerCode(), p);
+            }
+        }
+        ctx.businessCustomers = existing.stream().filter(c -> c.getCustomerType() == CustomerType.BUSINESS)
+                .map(c -> new Option(c.getId() == null ? null : c.getId().toString(), c.getCustomerCode(), c.displayName()))
+                .sorted(Comparator.comparing(Option::name, String.CASE_INSENSITIVE_ORDER)).toList();
         planCharges(ctx, chargeSheet, pick);
         return ctx;
     }
@@ -407,10 +438,13 @@ public class LegacyCustomerImportService {
             ctx.charges.add(g);
             String pickedCode = customerPicks.get(norm(g.customerName));
             CPlan c = pickedCode != null ? ctx.planByCode.get(pickedCode) : ctx.planByName.get(norm(g.customerName));
+            if (c == null && pickedCode == null) {
+                c = ctx.planByCode.get(Customer.normaliseCode(g.customerName));
+            }
             if (c == null || c.action == Action.SKIPPED || c.action == Action.ERROR) {
                 ctx.unmatchedCustomers.merge(g.customerName, 1, Integer::sum);
                 g.action = Action.SKIPPED;
-                g.message = c == null ? "No customer of this name in the sheet: pick one." : "Its customer is not imported.";
+                g.message = c == null ? "No business customer of this name: pick one." : "Its customer is not imported.";
                 continue;
             }
             g.customer = c;
@@ -452,15 +486,10 @@ public class LegacyCustomerImportService {
         BigDecimal fovAbove = positive(g.r.get("fov_above"));
         BigDecimal fovBase = positive(g.r.get("fov_base"));
         BigDecimal fovMin = positive(g.r.get("fov_min"));
-        BigDecimal fovPct = fovBelow != null ? fovBelow : fovAbove;
-        if (fovPct != null && (fovPct.compareTo(HUNDRED) > 0 || fovAbove != null && fovAbove.compareTo(HUNDRED) > 0)) {
-            notes.add("FOV % " + g.r.get("fov_below") + " / " + g.r.get("fov_above") + " is not a % : left out");
-            fovPct = null;
-        }
-        if (fovBase != null && fovBase.compareTo(BigDecimal.ONE) < 0) {
-            notes.add("FOV base " + g.r.get("fov_base") + " is not an amount: no value limit");
-            fovBase = null;
-        }
+        Fov fov = fov(fovBelow, fovAbove, fovBase, notes);
+        BigDecimal fovPct = fov.percent();
+        fovAbove = fov.above();
+        fovBase = fov.limit();
         Integer cftSurface = cft(g.r.get("cft"), notes, "CFT");
         Integer cftAir = cft(g.r.get("air_cft"), notes, "Air CFT");
         List<CodSlab> slabs = new ArrayList<>();
@@ -473,8 +502,8 @@ public class LegacyCustomerImportService {
             }
         }
         Settings s = new Settings(fuel, fuel == null ? null : fuelOn, fovPct, fovPct == null ? null : fovBase,
-                fovPct == null || fovAbove == null || fovAbove.compareTo(fovPct) == 0 ? null : fovAbove,
-                fovPct == null ? null : fovMin, cftSurface, cftAir, slabs.isEmpty() ? null : slabs);
+                fovPct == null ? null : fovAbove, fovPct == null ? null : fovMin, cftSurface, cftAir,
+                slabs.isEmpty() ? null : slabs);
         try {
             s = BookingChargeServiceImpl.check(s);
         } catch (BusinessRuleException e) {
@@ -487,6 +516,7 @@ public class LegacyCustomerImportService {
         g.settings = anySetting ? s : null;
 
         fixed(g, BookingChargeCode.AWB, g.r.get("docket_charge"));
+        // The export's column labels are shifted ("ODA Charge [pickup_charges]"): the bracketed field name is the truth.
         fixed(g, BookingChargeCode.PICKUP, g.r.get("pickup_charges"));
         fixed(g, BookingChargeCode.DELIVERY, g.r.get("delivery_charge"));
         fixed(g, BookingChargeCode.HANDLING, g.r.get("handling_charges"));
@@ -507,18 +537,63 @@ public class LegacyCustomerImportService {
         }
         if (g.settings == null && g.overrides.isEmpty()) {
             g.action = Action.UNCHANGED;
-            g.message = "Nothing set on this row (all zero).";
+            g.message = "Nothing set on this row (all zero)." + (notes.isEmpty() ? "" : " (" + String.join("; ", notes) + ")");
             return;
         }
         g.action = Action.CREATE;
         List<String> parts = new ArrayList<>();
         if (s.fuelPercent() != null) parts.add("fuel " + s.fuelPercent().stripTrailingZeros().toPlainString() + "% on " + s.fuelOn().toLowerCase(Locale.ROOT));
-        if (s.fovPercent() != null) parts.add("FOV " + s.fovPercent().stripTrailingZeros().toPlainString() + "%");
+        if (s.fovPercent() != null) parts.add("FOV " + plain(s.fovPercent()) + "%"
+                + (s.fovValueLimit() == null ? "" : " up to ₹" + plain(s.fovValueLimit())
+                + (s.fovPercentAbove() == null ? "" : ", " + plain(s.fovPercentAbove()) + "% above"))
+                + (s.fovMin() == null ? "" : ", min ₹" + plain(s.fovMin())));
         if (s.cftSurface() != null || s.cftAir() != null) parts.add("CFT " + s.cftSurface() + "/" + s.cftAir());
         if (s.codSlabs() != null) parts.add(s.codSlabs().size() + " COD slabs");
         g.overrides.forEach((k, v) -> parts.add(k.label() + " " + (v.calc() == BookingChargeCalc.PERCENT_OF_COD
                 ? "min ₹" + v.minAmount().stripTrailingZeros().toPlainString() : "₹" + v.value().stripTrailingZeros().toPlainString())));
         g.message = String.join(" · ", parts) + (notes.isEmpty() ? "" : " (" + String.join("; ", notes) + ")");
+    }
+
+    /** The FOV rule read from the old columns: % up to the limit, % above it. */
+    record Fov(BigDecimal percent, BigDecimal limit, BigDecimal above) {
+    }
+
+    /**
+     * The old Fuel Master's FOV columns: "Fov Below" % (value up to the base), "Fov Above" % (value above it), "Fov Base"
+     * (the amount). Rows typed into the wrong columns are read for what they plainly mean:
+     * <ul>
+     *   <li>no "below" %, an "above" % and a base: no FOV up to the base, the "above" % on the value above it;</li>
+     *   <li>a % in the base column (below 1) and no % in the % columns (empty, or amounts): that % on the whole value.</li>
+     * </ul>
+     */
+    static Fov fov(BigDecimal below, BigDecimal above, BigDecimal base, List<String> notes) {
+        boolean belowPct = below != null && below.compareTo(HUNDRED) <= 0;
+        boolean abovePct = above != null && above.compareTo(HUNDRED) <= 0;
+        if (below != null && !belowPct || above != null && !abovePct) {
+            notes.add("FOV % columns hold " + plain(below) + " / " + plain(above) + " (amounts, not %): ignored");
+            below = belowPct ? below : null;
+            above = abovePct ? above : null;
+        }
+        if (base != null && base.compareTo(BigDecimal.ONE) < 0) {
+            if (below == null && above == null) {
+                notes.add("FOV " + plain(base) + "% read from the Fov Base column");
+                return new Fov(base, null, null);
+            }
+            notes.add("FOV base " + plain(base) + " is not an amount: no value limit");
+            base = null;
+        }
+        if (below == null && above == null) {
+            return new Fov(null, null, null);
+        }
+        if (below == null && base != null) {
+            return new Fov(BigDecimal.ZERO, base, above);
+        }
+        BigDecimal pct = below != null ? below : above;
+        return new Fov(pct, base, above == null || above.compareTo(pct) == 0 ? null : above);
+    }
+
+    private static String plain(BigDecimal v) {
+        return v == null ? "-" : v.stripTrailingZeros().toPlainString();
     }
 
     private static void fixed(GPlan g, BookingChargeCode code, String text) {
@@ -575,7 +650,7 @@ public class LegacyCustomerImportService {
         return new Report(applied, lines.size(), create, update, unchanged, skipped, errors, warnings, chargeLines.size(),
                 applyCharges, skipCharges, names(ctx.unmatchedCustomers), names(ctx.unmatchedModes),
                 ctx.types.stream().map(t -> new Option(t.getId().toString(), t.getCode(), t.getName())).toList(),
-                lines, chargeLines);
+                lines, chargeLines, ctx.businessCustomers);
     }
 
     private static int count(List<CustomerLine> lines, Action a) {

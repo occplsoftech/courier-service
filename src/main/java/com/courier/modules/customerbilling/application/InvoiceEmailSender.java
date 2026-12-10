@@ -111,6 +111,10 @@ public class InvoiceEmailSender {
                     .append("</td><td style=\"padding:6px;border-bottom:1px solid #eee\">")
                     .append(l.getBookingDate() == null ? "" : l.getBookingDate().format(DATE))
                     .append("</td><td style=\"padding:6px;border-bottom:1px solid #eee\">").append(esc(l.getConsignee()))
+                    // Additional charges added after booking: included in the amount, shown with their reasons.
+                    .append(l.getExpenseAmount() != null && l.getExpenseAmount().signum() > 0
+                            ? "<br><span style=\"color:#666;font-size:12px\">Incl. charges " + money(l.getExpenseAmount())
+                              + (l.getExpenseNote() == null ? "" : ": " + esc(l.getExpenseNote())) + "</span>" : "")
                     .append("</td><td style=\"padding:6px;border-bottom:1px solid #eee;text-align:right\">").append(l.getQuantity())
                     .append("</td><td style=\"padding:6px;border-bottom:1px solid #eee;text-align:right\">").append(l.getActualWeight().stripTrailingZeros().toPlainString())
                     .append("</td><td style=\"padding:6px;border-bottom:1px solid #eee;text-align:right\">").append(money(l.getAmount()))

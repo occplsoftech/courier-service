@@ -82,6 +82,25 @@ public class CashHandoverController {
                 .body(ApiResponse.success(toResponse(saved, new HashMap<>()), "Sent for approval"));
     }
 
+    @PostMapping("/give")
+    @Operation(summary = "Record money sent to a user by Google Pay / PhonePe / UPI",
+            description = "COMPANY_ADMIN only (V247). Approved at once; the amount adds to that user's outstanding cash. "
+                    + "Void it to take it off again.")
+    public ResponseEntity<ApiResponse<CashHandoverResponse>> give(@Valid @RequestBody com.courier.modules.finance.api.dto.GiveCashRequest body) {
+        CashHandover saved = service.give(new CashHandoverService.GiveCommand(body.branchId(), body.userId(), body.amount(),
+                body.app(), body.reference(), body.remarks(), body.givenOn(), body.proofImageUrl()));
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(ApiResponse.success(toResponse(saved, new HashMap<>()), "Added to the user's cash in hand"));
+    }
+
+    @GetMapping("/give-targets")
+    @Operation(summary = "Who a company admin can record money sent to",
+            description = "COMPANY_ADMIN only (V247): active users of the branch, you left out.")
+    public ApiResponse<List<RecipientResponse>> giveTargets(@RequestParam(required = false) UUID branchId) {
+        return ApiResponse.success(service.giveTargets(branchId).stream()
+                .map(u -> new RecipientResponse(u.userId(), u.displayName())).toList());
+    }
+
     @PostMapping("/{id}/approve")
     @Operation(summary = "Approve a handover after viewing its proof",
             description = "BRANCH_MANAGER, ACCOUNTS or COMPANY_ADMIN of the branch; never your own. reason = optional note.")

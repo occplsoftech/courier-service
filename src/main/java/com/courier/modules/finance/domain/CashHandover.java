@@ -131,6 +131,11 @@ public class CashHandover extends CompanyOwnedEntity {
         return kind == CashHandoverKind.EXPENSE;
     }
 
+    /** Money an admin sent to a user (V247): it adds to {@link #toUserId}'s cash in hand. */
+    public boolean isCashGiven() {
+        return kind == CashHandoverKind.CASH_GIVEN;
+    }
+
     public boolean isPending() {
         return status == CashHandoverStatus.PENDING;
     }
