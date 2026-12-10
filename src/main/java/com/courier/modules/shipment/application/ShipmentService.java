@@ -297,6 +297,12 @@ public interface ShipmentService {
      */
     Map<UUID, String> ewayBillNumbersFor(Collection<UUID> shipmentIds);
 
+    /** Each shipment's delivery district and state (either may be null); one query for the page. */
+    Map<UUID, DeliveryPlace> deliveryPlacesFor(Collection<UUID> shipmentIds);
+
+    record DeliveryPlace(String district, String state) {
+    }
+
     /** The packed items per shipment, batch-fetched for a list. A shipment missing from the map has none. */
     Map<UUID, List<ShipmentItem>> itemsFor(Collection<UUID> shipmentIds);
 

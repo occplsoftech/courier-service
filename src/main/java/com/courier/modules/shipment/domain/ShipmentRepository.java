@@ -484,4 +484,20 @@ public interface ShipmentRepository extends JpaRepository<Shipment, UUID>,
     /** User Performance Report: every shipment a branch booked on the days given (booking date, inclusive). */
     List<Shipment> findAllByCompanyIdAndBookingBranchIdAndBookingDateBetween(UUID companyId, UUID bookingBranchId,
                                                                             LocalDate from, LocalDate to);
+
+    /**
+     * Each shipment's delivery district and state: district from the location masters through its delivery area, else
+     * its delivery pincode's area; state from the pincode master sheet. Rows: [id BINARY(16), district, state].
+     */
+    @Query(value = """
+            SELECT s.id,
+                   COALESCE(
+                     (SELECT d.name FROM master_areas a JOIN master_cities ci ON ci.id = a.city_id
+                        JOIN master_districts d ON d.id = ci.district_id WHERE a.id = s.destination_area_id),
+                     (SELECT d.name FROM master_pincodes p JOIN master_areas a ON a.id = p.area_id
+                        JOIN master_cities ci ON ci.id = a.city_id JOIN master_districts d ON d.id = ci.district_id
+                       WHERE p.code = s.delivery_pincode AND p.deleted = FALSE ORDER BY p.created_at LIMIT 1)),
+                   (SELECT ps.state FROM pincode_master_sheet ps WHERE ps.pincode = s.delivery_pincode ORDER BY ps.row_no LIMIT 1)
+            FROM shipments s WHERE s.id IN (:ids)""", nativeQuery = true)
+    List<Object[]> findDeliveryPlaces(@Param("ids") java.util.Collection<byte[]> ids);
 }
