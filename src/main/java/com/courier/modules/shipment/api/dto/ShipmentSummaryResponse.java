@@ -61,7 +61,11 @@ public record ShipmentSummaryResponse(
         @io.swagger.v3.oas.annotations.media.Schema(description = "Courier partner the hub forwarded it to (e.g. DELHIVERY); null when not forwarded") String forwardProvider,
         @io.swagger.v3.oas.annotations.media.Schema(description = "The courier partner's AWB for it; null when not forwarded") String forwardAwb,
         @io.swagger.v3.oas.annotations.media.Schema(description = "Box sizes in cm, for the Shipment Booking report; only on the shipment list, "
-                + "null when no size was entered") java.util.List<BoxSize> boxes
+                + "null when no size was entered") java.util.List<BoxSize> boxes,
+        @io.swagger.v3.oas.annotations.media.Schema(description = "Delivery district (location masters: the delivery area, else the "
+                + "delivery pincode); only on the shipment list") String deliveryDistrict,
+        @io.swagger.v3.oas.annotations.media.Schema(description = "Delivery state (pincode master sheet); only on the shipment list")
+        String deliveryState
 ) {
 
     /** {@code quantity} boxes of one size; a side that was not entered is null. */
