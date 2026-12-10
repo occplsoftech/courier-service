@@ -572,6 +572,13 @@ public interface ShipmentService {
      * {@code ManifestService.dispatch} gives its own trip-expense fields — and are
      * stamped on every row this call touches, same as the generated {@code drsNumber}.
      */
+    /**
+     * A delivery boy's own DRS ("Make my DRS"): assigns {@code shipmentIds} to {@code callerId} on one new DRS number.
+     * Only {@link SelfDrsService} calls this, after its own branch and duty checks; the per-shipment status rules of
+     * {@link #assignOutForDelivery} still apply. Skips the delivery-user lookup (a rider may not read users).
+     */
+    BulkMovementResult startOwnDrs(Collection<UUID> shipmentIds, UUID callerId, UUID vehicleId);
+
     BulkMovementResult assignOutForDelivery(Collection<UUID> shipmentIds, UUID deliveryUserId,
                                              UUID vehicleId, java.math.BigDecimal fuelCost,
                                              java.math.BigDecimal deliveryCharge);
@@ -786,16 +793,25 @@ public interface ShipmentService {
      *  (pre-V31, number null) still group by delivery user + delivery branch + calendar day. */
     record DrsSummary(UUID deliveryUserId, UUID deliveryBranchId, java.time.LocalDate runDate,
                       String drsNumber, int shipmentCount, int deliveredCount, int pendingCount, UUID coLoaderId,
-                      int failedCount, UUID vendorBranchId) {
+                      int failedCount, UUID vendorBranchId,
+                      /** The delivery boy made this DRS himself in the app (Make my DRS). */
+                      boolean selfMade) {
+        public DrsSummary(UUID deliveryUserId, UUID deliveryBranchId, java.time.LocalDate runDate,
+                          String drsNumber, int shipmentCount, int deliveredCount, int pendingCount, UUID coLoaderId,
+                          int failedCount, UUID vendorBranchId) {
+            this(deliveryUserId, deliveryBranchId, runDate, drsNumber, shipmentCount, deliveredCount, pendingCount,
+                    coLoaderId, failedCount, vendorBranchId, false);
+        }
+
         public DrsSummary(UUID deliveryUserId, UUID deliveryBranchId, java.time.LocalDate runDate,
                           String drsNumber, int shipmentCount, int deliveredCount, int pendingCount, UUID coLoaderId) {
             this(deliveryUserId, deliveryBranchId, runDate, drsNumber, shipmentCount, deliveredCount, pendingCount,
-                    coLoaderId, 0, null);
+                    coLoaderId, 0, null, false);
         }
 
         public DrsSummary(UUID deliveryUserId, UUID deliveryBranchId, java.time.LocalDate runDate,
                           String drsNumber, int shipmentCount, int deliveredCount, int pendingCount) {
-            this(deliveryUserId, deliveryBranchId, runDate, drsNumber, shipmentCount, deliveredCount, pendingCount, null, 0, null);
+            this(deliveryUserId, deliveryBranchId, runDate, drsNumber, shipmentCount, deliveredCount, pendingCount, null, 0, null, false);
         }
     }
 
@@ -810,7 +826,14 @@ public interface ShipmentService {
     }
 
     record DrsDetail(UUID deliveryUserId, UUID deliveryBranchId, java.time.LocalDate runDate,
-                     String drsNumber, List<DrsShipmentRow> shipments, UUID vehicleId) {
+                     String drsNumber, List<DrsShipmentRow> shipments, UUID vehicleId,
+                     /** The delivery boy made this DRS himself in the app (Make my DRS). */
+                     boolean selfMade) {
+        public DrsDetail(UUID deliveryUserId, UUID deliveryBranchId, java.time.LocalDate runDate,
+                         String drsNumber, List<DrsShipmentRow> shipments, UUID vehicleId) {
+            this(deliveryUserId, deliveryBranchId, runDate, drsNumber, shipments, vehicleId, false);
+        }
+
         public DrsDetail(UUID deliveryUserId, UUID deliveryBranchId, java.time.LocalDate runDate,
                          String drsNumber, List<DrsShipmentRow> shipments) {
             this(deliveryUserId, deliveryBranchId, runDate, drsNumber, shipments, null);

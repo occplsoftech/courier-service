@@ -42,11 +42,13 @@ class MyWorkControllerTest {
     private final ManifestMapper manifestMapper = mock(ManifestMapper.class);
     private final com.courier.modules.shipment.application.MyDeliveriesService myDeliveries =
             mock(com.courier.modules.shipment.application.MyDeliveriesService.class);
+    private final com.courier.modules.shipment.application.SelfDrsService selfDrs =
+            mock(com.courier.modules.shipment.application.SelfDrsService.class);
     private MyWorkController controller;
 
     @BeforeEach
     void setUp() {
-        controller = new MyWorkController(shipmentService, manifestService, shipmentMapper, manifestMapper, myDeliveries);
+        controller = new MyWorkController(shipmentService, manifestService, shipmentMapper, manifestMapper, selfDrs, myDeliveries);
         AuthenticatedUser p = new AuthenticatedUser(ME, UUID.randomUUID(), "d@x.test",
                 Set.of(Roles.DELIVERY_PERSON), "jti");
         SecurityContextHolder.getContext().setAuthentication(
@@ -130,5 +132,47 @@ class MyWorkControllerTest {
         when(myDeliveries.mine()).thenReturn(result);
 
         assertThat(controller.myDeliveries().data()).isSameAs(result);
+    }
+
+    @Test
+    void checkReturnsVerdict() {
+        var verdict = new com.courier.modules.shipment.application.SelfDrsService.SelfDrsCheck(
+                true, false, UUID.randomUUID(), "AWB1", null, "Asha", "411038", null, null);
+        when(selfDrs.check("AWB1")).thenReturn(verdict);
+
+        assertThat(controller.checkSelfDrs("AWB1").data()).isSameAs(verdict);
+    }
+
+    @Test
+    void postReturnsDrsNumberAndRows() {
+        UUID id = UUID.randomUUID();
+        UUID vehicle = UUID.randomUUID();
+        var result = new com.courier.modules.shipment.application.SelfDrsService.SelfDrsResult("DRS-9", List.of(
+                new com.courier.modules.shipment.application.SelfDrsService.SelfDrsResult.Row(id, "AWB1", true, null)));
+        when(selfDrs.start(List.of(id), vehicle)).thenReturn(result);
+
+        var out = controller.startSelfDrs(new com.courier.modules.shipment.api.dto.SelfDrsRequest(List.of(id), vehicle)).data();
+
+        assertThat(out.drsNumber()).isEqualTo("DRS-9");
+        assertThat(out.rows()).hasSize(1);
+    }
+
+    @Test
+    void requestLimitsAreDeclared() throws Exception {
+        var field = com.courier.modules.shipment.api.dto.SelfDrsRequest.class.getDeclaredMethod("shipmentIds");
+        var size = field.getAnnotation(jakarta.validation.constraints.Size.class);
+        assertThat(size).isNotNull();
+        assertThat(size.max()).isEqualTo(100);
+        assertThat(field.getAnnotation(jakarta.validation.constraints.NotEmpty.class)).isNotNull();
+    }
+
+    @Test
+    void endpointsAreForDeliveryBoysOnly() throws Exception {
+        for (String name : List.of("checkSelfDrs", "startSelfDrs")) {
+            var m = java.util.Arrays.stream(MyWorkController.class.getMethods()).filter(x -> x.getName().equals(name))
+                    .findFirst().orElseThrow();
+            assertThat(m.getAnnotation(org.springframework.security.access.prepost.PreAuthorize.class).value())
+                    .contains("DELIVERY_PERSON").contains("DELIVERY_OPERATOR");
+        }
     }
 }

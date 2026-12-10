@@ -8,6 +8,8 @@ public record DrsDetailResponse(
         UUID deliveryUserId, UUID deliveryBranchId, LocalDate runDate,
         String drsNumber, List<DrsShipmentRowResponse> shipments,
         /** The run's vehicle, when one was given at DRS time. */
-        UUID vehicleId
+        UUID vehicleId,
+        /** The delivery boy made this DRS himself in the app (Make my DRS): staff show it as "Self DRS". */
+        boolean selfMade
 ) {
 }

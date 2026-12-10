@@ -2650,7 +2650,7 @@ public class ShipmentServiceImpl implements ShipmentService {
     }
 
     /** Still at its booking branch, on no manifest, with no other branch to go to: the booking branch can deliver it itself. */
-    private static boolean localAtBookingBranch(Shipment s) {
+    static boolean localAtBookingBranch(Shipment s) {
         return (s.getStatus() == ShipmentStatus.BOOKED || s.getStatus() == ShipmentStatus.READY_FOR_MANIFEST)
                 && s.getManifestId() == null && !s.isRto()
                 && (s.getCurrentLocationId() == null || Objects.equals(s.getCurrentLocationId(), s.getBookingBranchId()))
@@ -2908,6 +2908,22 @@ public class ShipmentServiceImpl implements ShipmentService {
         return startDrs(shipmentIds, deliveryUserId, vehicleId, fuelCost, deliveryCharge, coLoaderId, null);
     }
 
+    @Override
+    @Transactional
+    @PreAuthorize("hasAnyRole('" + Roles.DELIVERY_PERSON + "', 'DELIVERY_OPERATOR')")
+    public BulkMovementResult startOwnDrs(Collection<UUID> shipmentIds, UUID callerId, UUID vehicleId) {
+        UUID companyId = requireCompany();
+        if (!callerId.equals(SecurityUtils.requireCurrentUser().userId())) {
+            throw new com.courier.shared.exception.ForbiddenException("A delivery boy's own DRS is for himself only.");
+        }
+        String drsNumber = nextDrsNumber(companyId);
+        List<MovementOutcome> outcomes = new ArrayList<>();
+        for (UUID shipmentId : shipmentIds) {
+            outcomes.add(assignOneOutForDelivery(companyId, shipmentId, callerId, drsNumber, vehicleId, null, null, null, null, true));
+        }
+        return new BulkMovementResult(outcomes, drsNumber);
+    }
+
     private BulkMovementResult startDrs(Collection<UUID> shipmentIds, UUID deliveryUserId, UUID vehicleId,
                                         BigDecimal fuelCost, BigDecimal deliveryCharge, UUID coLoaderId,
                                         UUID vendorBranchId) {
@@ -2927,7 +2943,7 @@ public class ShipmentServiceImpl implements ShipmentService {
         List<MovementOutcome> outcomes = new ArrayList<>();
         for (UUID shipmentId : shipmentIds) {
             outcomes.add(assignOneOutForDelivery(companyId, shipmentId, deliveryUserId, drsNumber,
-                    vehicleId, fuelCost, deliveryCharge, coLoaderId, vendorBranchId));
+                    vehicleId, fuelCost, deliveryCharge, coLoaderId, vendorBranchId, false));
         }
         return new BulkMovementResult(outcomes, drsNumber);
     }
@@ -2945,7 +2961,7 @@ public class ShipmentServiceImpl implements ShipmentService {
     private MovementOutcome assignOneOutForDelivery(UUID companyId, UUID shipmentId, UUID deliveryUserId,
                                                       String drsNumber, UUID vehicleId, BigDecimal fuelCost,
                                                       BigDecimal deliveryCharge, UUID coLoaderId,
-                                                      UUID vendorBranchId) {
+                                                      UUID vendorBranchId, boolean selfMade) {
         Shipment shipment = shipmentRepository.findByIdWithinCompany(shipmentId, companyId).orElse(null);
         if (shipment == null) {
             return new MovementOutcome(shipmentId.toString(), false, "No such shipment.");
@@ -2996,6 +3012,7 @@ public class ShipmentServiceImpl implements ShipmentService {
             assignment.reassign(deliveryUserId, coLoaderId, vendorBranchId, shipment.getDeliveryBranchId());
         }
         assignment.setDrsNumber(drsNumber);
+        assignment.setSelfMade(selfMade);
         assignment.setVehicleId(vehicleId);
         assignment.setFuelCost(fuelCost);
         assignment.setDeliveryCharge(deliveryCharge);
@@ -3052,7 +3069,7 @@ public class ShipmentServiceImpl implements ShipmentService {
                 continue;
             }
             MovementOutcome outcome = assignOneOutForDelivery(companyId, shipmentId, runUser, drsNumber,
-                    runVehicle, null, null, runCoLoader, runVendor);
+                    runVehicle, null, null, runCoLoader, runVendor, false);
             if (outcome.success()) {
                 // Same run: keep it on the run's day, so it lists and prints with the rest.
                 deliveryAssignmentRepository.findByShipmentIdWithinCompany(shipmentId, companyId)
@@ -4449,7 +4466,8 @@ public class ShipmentServiceImpl implements ShipmentService {
                     return new DrsSummary(e.getKey().deliveryUserId(), e.getKey().deliveryBranchId(),
                             e.getKey().runDate(), representativeDrsNumber(e.getValue()), e.getValue().size(),
                             (int) delivered, e.getValue().size() - (int) delivered - failed, e.getKey().coLoaderId(),
-                            failed, e.getKey().vendorBranchId());
+                            failed, e.getKey().vendorBranchId(),
+                            e.getValue().stream().anyMatch(DeliveryAssignment::isSelfMade));
                 })
                 .sorted(Comparator.comparing(DrsSummary::runDate)
                         .thenComparing(DrsSummary::drsNumber, Comparator.nullsFirst(Comparator.naturalOrder())).reversed())
@@ -4539,7 +4557,8 @@ public class ShipmentServiceImpl implements ShipmentService {
                 .filter(Objects::nonNull)
                 .toList();
         UUID vehicleId = assignments.stream().map(DeliveryAssignment::getVehicleId).filter(Objects::nonNull).findFirst().orElse(null);
-        return new DrsDetail(deliveryUserId, deliveryBranchId, runDate, representativeDrsNumber(assignments), rows, vehicleId);
+        return new DrsDetail(deliveryUserId, deliveryBranchId, runDate, representativeDrsNumber(assignments), rows, vehicleId,
+                assignments.stream().anyMatch(DeliveryAssignment::isSelfMade));
     }
 
     /** The caller's user id when they are a delivery person (own work only), else null. */

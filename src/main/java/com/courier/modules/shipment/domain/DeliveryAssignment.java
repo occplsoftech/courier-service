@@ -82,6 +82,11 @@ public class DeliveryAssignment extends CompanyOwnedEntity {
     @Column(name = "drs_number", length = 20)
     private String drsNumber;
 
+    /** True when the delivery boy made this DRS himself in the app (Make my DRS); false for an office DRS (V250). */
+    @Builder.Default
+    @Column(name = "self_made", nullable = false)
+    private boolean selfMade = false;
+
     /** Optional — the delivery boy's own vehicle for this run, not validated against
      *  {@code manifest.domain.Vehicle} here (the manifest module is the only one allowed
      *  to depend the other way; see {@code ManifestServiceImpl}'s class doc). The
