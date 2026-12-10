@@ -90,6 +90,20 @@ class CashHandoverNotificationListenerTest {
     }
 
     @Test
+    @DisplayName("money an admin sent (V247): only the user who got it is told, as cash added to their hand")
+    void cashGivenToUser() {
+        listener.on(new CashHandoverEvent(COMPANY, UUID.randomUUID(), BRANCH, MEERA, MEERA, CashHandoverStatus.APPROVED,
+                new BigDecimal("2000"), CashHandoverMode.UPI, LocalDate.of(2026, 11, 28), null, null, RAVI, true));
+
+        ArgumentCaptor<String> message = ArgumentCaptor.forClass(String.class);
+        verify(notifications).notify(eq(RAVI), eq(NotificationType.CASH_HANDOVER_APPROVED), eq("Money received from Meera Joshi"),
+                message.capture(), isNull());
+        verify(notifications, never()).notify(eq(MEERA), any(), anyString(), anyString(), any());
+        assertThat(message.getValue())
+                .isEqualTo("Meera Joshi sent you ₹2,000.00 on 28 Nov 2026. It is added to your cash in hand.");
+    }
+
+    @Test
     @DisplayName("an expense goes to the branch's accounts desk (not the manager), worded as an expense")
     void expenseToAccounts() {
         when(directory.usersWithAnyRole(COMPANY, BRANCH, CashHandoverNotificationListener.EXPENSE_BRANCH_APPROVERS))

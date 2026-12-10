@@ -328,6 +328,94 @@ public class CashHandoverServiceImpl implements CashHandoverService {
     }
 
     @Override
+    @Transactional
+    @PreAuthorize(FinanceBranchScope.COMPANY_USERS_ONLY)
+    public CashHandover give(GiveCommand command) {
+        UUID companyId = scope.requireCompany();
+        AuthenticatedUser caller = scope.caller();
+        if (!caller.hasRole(Roles.COMPANY_ADMIN)) {
+            throw new AccessDeniedException("Only a company admin records money sent to a user.");
+        }
+        UUID branchId = scope.resolveBranch(command.branchId(), companyId, caller);
+        BigDecimal amount = command.amount();
+        if (amount == null || amount.signum() <= 0) {
+            throw new BusinessRuleException("The amount must be more than zero.");
+        }
+        if (amount.compareTo(MAX_AMOUNT) > 0 || amount.stripTrailingZeros().scale() > 2) {
+            throw new BusinessRuleException("Enter a valid amount in rupees and paise.");
+        }
+        UUID userId = command.userId();
+        if (userId == null) {
+            throw new BusinessRuleException("Choose the user you sent the money to.");
+        }
+        if (userId.equals(caller.userId())) {
+            throw new BusinessRuleException("Choose someone else: this records money sent to another user.");
+        }
+        if (scope.activeUsersOfBranch(companyId, branchId).stream().noneMatch(u -> u.userId().equals(userId))) {
+            throw new BusinessRuleException("Choose an active user of this branch.");
+        }
+        String proof = trimToNull(command.proofImageUrl(), 500);
+        if (proof != null && !(proof.startsWith("https://") || proof.startsWith("http://"))) {
+            throw new BusinessRuleException("Upload the image again.");
+        }
+        LocalDate today = LocalDate.now(clock.withZone(IST));
+        LocalDate day = command.givenOn() == null ? today : command.givenOn();
+        if (day.isAfter(today)) {
+            throw new BusinessRuleException("The date cannot be in the future.");
+        }
+        com.courier.modules.finance.domain.UpiApp app = command.app() == null
+                ? com.courier.modules.finance.domain.UpiApp.OTHER_UPI : command.app();
+        String note = trimToNull(command.remarks(), 450);
+        String remarks = "Sent by " + app.label() + (note == null ? "" : " · " + note);
+
+        CashHandover built = CashHandover.builder()
+                .branchId(branchId)
+                .userId(caller.userId())
+                .toUserId(userId)
+                .kind(CashHandoverKind.CASH_GIVEN)
+                .mode(CashHandoverMode.UPI)
+                .amount(amount.setScale(Wallet.MONEY_SCALE))
+                .reference(trimToNull(command.reference(), 100))
+                .remarks(remarks)
+                .handoverDate(day)
+                .proofImageUrl(proof)
+                .submittedAt(now())
+                .build();
+        // The admin is the one who sent it, so there is nobody else to confirm it.
+        built.approve(caller.userId(), now(), null);
+        CashHandover saved = repository.save(built);
+
+        log.info("Cash given {}: {} by admin {} to user {} at branch {}", saved.getId(), amount.toPlainString(),
+                caller.userId(), userId, branchId);
+        Map<String, Object> details = new LinkedHashMap<>();
+        details.put("branchId", branchId.toString());
+        details.put("amount", amount.toPlainString());
+        details.put("kind", "CASH_GIVEN");
+        details.put("app", app.name());
+        details.put("toUserId", userId.toString());
+        details.put("handoverDate", day.toString());
+        auditService.record(AuditAction.CASH_HANDOVER_SUBMITTED, ENTITY, saved.getId(), details);
+        audit(AuditAction.CASH_HANDOVER_APPROVED, saved, null);
+        publish(saved, caller.userId(), null);
+        return saved;
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    @PreAuthorize(FinanceBranchScope.COMPANY_USERS_ONLY)
+    public List<com.courier.modules.finance.domain.BranchDirectoryPort.UserRef> giveTargets(UUID branchId) {
+        UUID companyId = scope.requireCompany();
+        AuthenticatedUser caller = scope.caller();
+        if (!caller.hasRole(Roles.COMPANY_ADMIN)) {
+            throw new AccessDeniedException("Only a company admin records money sent to a user.");
+        }
+        UUID branch = scope.resolveBranch(branchId, companyId, caller);
+        return scope.activeUsersOfBranch(companyId, branch).stream()
+                .filter(u -> !u.userId().equals(caller.userId()))
+                .toList();
+    }
+
+    @Override
     @Transactional(readOnly = true)
     @PreAuthorize(FinanceBranchScope.COMPANY_USERS_ONLY)
     public List<com.courier.modules.finance.domain.BranchDirectoryPort.UserRef> upiReceivers() {
@@ -438,7 +526,8 @@ public class CashHandoverServiceImpl implements CashHandoverService {
     private void publish(CashHandover h, UUID actor, String note) {
         events.publishEvent(new CashHandoverEvent(scope.requireCompany(), h.getId(), h.getBranchId(), h.getUserId(), actor,
                 h.getStatus(), h.getAmount(), h.getMode(), h.getHandoverDate(), note,
-                h.isExpense() && h.getExpenseCategory() != null ? h.getExpenseCategory().label() : null, h.getToUserId()));
+                h.isExpense() && h.getExpenseCategory() != null ? h.getExpenseCategory().label() : null, h.getToUserId(),
+                h.isCashGiven()));
     }
 
     /** "Cash handover (bank deposit) from Ravi approved" / "Expense (Petrol) by Ravi voided: wrong amount". */

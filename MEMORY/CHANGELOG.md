@@ -23,6 +23,17 @@ All notable changes to this project. Format based on
   with a % in the base column (Medline Healthcare) = the base column's %.
 
 ---
+## 2026-12-09 — Cash given by an admin (Google Pay / PhonePe) adds to the user's outstanding (V247)
+
+### Added
+- **Cash given:** a company admin records money sent to a user by Google Pay / PhonePe / Paytm / UPI —
+  `POST /api/v1/branch-wallet/cash-handovers/give` (user, amount, app, UTR, date, remarks, optional screenshot) and
+  `GET .../give-targets` (the branch's active users, the admin left out). COMPANY_ADMIN only.
+- Stored as `cash_handovers.kind = 'CASH_GIVEN'` (V247): user_id = the admin, to_user_id = the user who got it, mode UPI,
+  remarks "Sent by <app>", **approved on the spot**. It **adds to the user's outstanding** (Petty Cash / My Petty Cash)
+  from its date, never counts as the admin's handover or outstanding; the report row has a new `cashGiven` figure and
+  the user's Handovers detail lists it ("Given by … to …"). Voiding it takes the amount off again.
+- The user gets a bell notification "Money received from <admin>".
 
 ## 2026-12-09 — Branch wallet auto credit (keep balance at 10,000)
 
