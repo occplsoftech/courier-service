@@ -26,4 +26,7 @@ public interface UserLookupPort {
 
     /** Whether the user holds this company role code within this company. False for a foreign, unknown or null id. */
     boolean hasRole(UUID userId, UUID companyId, String roleCode);
+
+    /** Where the user works: their branch, else their hub; empty when neither is set or the user is not found. */
+    Optional<UUID> placeOf(UUID userId, UUID companyId);
 }

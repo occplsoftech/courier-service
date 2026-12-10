@@ -2907,6 +2907,22 @@ public class ShipmentServiceImpl implements ShipmentService {
         return startDrs(shipmentIds, deliveryUserId, vehicleId, fuelCost, deliveryCharge, coLoaderId, null);
     }
 
+    @Override
+    @Transactional
+    @PreAuthorize("hasAnyRole('" + Roles.DELIVERY_PERSON + "', 'DELIVERY_OPERATOR')")
+    public BulkMovementResult startOwnDrs(Collection<UUID> shipmentIds, UUID callerId, UUID vehicleId) {
+        UUID companyId = requireCompany();
+        if (!callerId.equals(SecurityUtils.requireCurrentUser().userId())) {
+            throw new com.courier.shared.exception.ForbiddenException("A delivery boy's own DRS is for himself only.");
+        }
+        String drsNumber = nextDrsNumber(companyId);
+        List<MovementOutcome> outcomes = new ArrayList<>();
+        for (UUID shipmentId : shipmentIds) {
+            outcomes.add(assignOneOutForDelivery(companyId, shipmentId, callerId, drsNumber, vehicleId, null, null, null, null));
+        }
+        return new BulkMovementResult(outcomes, drsNumber);
+    }
+
     private BulkMovementResult startDrs(Collection<UUID> shipmentIds, UUID deliveryUserId, UUID vehicleId,
                                         BigDecimal fuelCost, BigDecimal deliveryCharge, UUID coLoaderId,
                                         UUID vendorBranchId) {

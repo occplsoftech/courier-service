@@ -572,6 +572,13 @@ public interface ShipmentService {
      * {@code ManifestService.dispatch} gives its own trip-expense fields — and are
      * stamped on every row this call touches, same as the generated {@code drsNumber}.
      */
+    /**
+     * A delivery boy's own DRS ("Make my DRS"): assigns {@code shipmentIds} to {@code callerId} on one new DRS number.
+     * Only {@link SelfDrsService} calls this, after its own branch and duty checks; the per-shipment status rules of
+     * {@link #assignOutForDelivery} still apply. Skips the delivery-user lookup (a rider may not read users).
+     */
+    BulkMovementResult startOwnDrs(Collection<UUID> shipmentIds, UUID callerId, UUID vehicleId);
+
     BulkMovementResult assignOutForDelivery(Collection<UUID> shipmentIds, UUID deliveryUserId,
                                              UUID vehicleId, java.math.BigDecimal fuelCost,
                                              java.math.BigDecimal deliveryCharge);
