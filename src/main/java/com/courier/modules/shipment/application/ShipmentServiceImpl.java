@@ -4011,6 +4011,19 @@ public class ShipmentServiceImpl implements ShipmentService {
         requireOwnDeliveryIfDeliveryPerson(shipmentId, requireCompany());
     }
 
+    @Override
+    @Transactional(readOnly = true)
+    @PreAuthorize(READERS)
+    public boolean ownDeliveredWithin(UUID shipmentId, java.time.Duration window) {
+        UUID me = SecurityUtils.requireCurrentUser().userId();
+        Instant since = Instant.now().minus(window);
+        return deliveryAssignmentRepository.findByShipmentIdWithinCompany(shipmentId, requireCompany())
+                .filter(a -> a.getStatus() == DeliveryAssignmentStatus.DELIVERED)
+                .filter(a -> me.equals(a.getDeliveryUserId()))
+                .filter(a -> a.getDeliveredAt() != null && !a.getDeliveredAt().isBefore(since))
+                .isPresent();
+    }
+
     /**
      * A delivery person may act only on a shipment assigned to them: anything else is "not found" (404, not 403), so
      * other people's shipments are not revealed. No-op for every other caller.

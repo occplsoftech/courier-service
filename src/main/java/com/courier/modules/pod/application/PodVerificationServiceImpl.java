@@ -61,6 +61,8 @@ public class PodVerificationServiceImpl implements PodVerificationService {
      *  crediting delivery commission. */
     private static final String REVIEWERS = "hasRole('" + Roles.COMPANY_ADMIN + "')";
     private static final String READERS = "isAuthenticated()";
+    /** How long after delivery the rider may still upload a missing or rejected POD. */
+    private static final java.time.Duration AFTER_DELIVERY_WINDOW = java.time.Duration.ofDays(7);
     /** {@link #WRITERS} plus the delivery person, for {@link #verify} only (the app's POD upload); a delivery person is
      *  held to their own shipments through {@code ShipmentService.requireOwnDelivery}. */
     private static final String DELIVERY_WRITERS = "hasAnyRole('" + Roles.COMPANY_ADMIN + "', '"
@@ -99,7 +101,17 @@ public class PodVerificationServiceImpl implements PodVerificationService {
         shipmentService.requireOwnDelivery(shipmentId);
         Shipment shipment = shipmentService.getById(shipmentId);
 
-        if (shipment.getStatus() != ShipmentStatus.OUT_FOR_DELIVERY) {
+        if (shipment.getStatus() == ShipmentStatus.DELIVERED) {
+            // POD after delivery: the rider fixes a missing or rejected POD of his own recent delivery.
+            if (!shipmentService.ownDeliveredWithin(shipmentId, AFTER_DELIVERY_WINDOW)) {
+                throw new BusinessRuleException("POD after delivery is only for your own deliveries of the last 7 days.");
+            }
+            podVerificationRepository.findLatestByShipmentIdWithinCompany(shipmentId, companyId)
+                    .filter(v -> v.getVerificationStatus() != PodVerificationStatus.FAIL)
+                    .ifPresent(v -> {
+                        throw new BusinessRuleException("POD already uploaded for %s.".formatted(shipment.getShipmentNumber()));
+                    });
+        } else if (shipment.getStatus() != ShipmentStatus.OUT_FOR_DELIVERY) {
             throw new BusinessRuleException("Shipment %s is %s — POD verification only applies to "
                     .formatted(shipment.getShipmentNumber(), shipment.getStatus())
                     + "an OUT_FOR_DELIVERY shipment.");
