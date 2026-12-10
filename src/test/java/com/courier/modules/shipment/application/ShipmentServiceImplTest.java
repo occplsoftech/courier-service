@@ -798,7 +798,8 @@ class ShipmentServiceImplTest {
     @DisplayName("DELIVERY_PERSON is admitted by @PreAuthorize only on deliver, markUndelivered, the POD upload pair, addProofPhoto and recordInstallation")
     void onlyRoadActionsAdmitDeliveryPerson() {
         assertThat(PreAuthorizeScan.methodsAdmitting(ShipmentServiceImpl.class, Roles.DELIVERY_PERSON))
-                .containsExactlyInAnyOrder("deliver", "markUndelivered", "uploadPodFile", "attachPodAsset", "addProofPhoto", "recordInstallation");
+                .containsExactlyInAnyOrder("deliver", "markUndelivered", "uploadPodFile", "attachPodAsset", "addProofPhoto", "recordInstallation",
+                        "startOwnDrs");
     }
 
     @Test
@@ -909,6 +910,29 @@ class ShipmentServiceImplTest {
 
         assertThat(service.countOnManifest(manifestId, java.util.Set.of(ShipmentStatus.DISPATCHED, ShipmentStatus.IN_SCAN)))
                 .isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("listDrs: a run the delivery boy made himself is marked self DRS; an office run is not")
+    void listDrsSelfMade() {
+        UUID boy = UUID.randomUUID();
+        java.time.Instant now = java.time.Instant.now();
+        java.util.function.BiFunction<String, Boolean, com.courier.modules.shipment.domain.DeliveryAssignment> da = (no, self) ->
+                com.courier.modules.shipment.domain.DeliveryAssignment.builder().shipmentId(UUID.randomUUID())
+                        .deliveryBranchId(DELIVERY_BRANCH).deliveryUserId(boy).assignedAt(now).drsNumber(no).selfMade(self).build();
+        when(deliveryAssignmentRepository.findByBranchAndAssignedAtBetween(org.mockito.ArgumentMatchers.eq(COMPANY), org.mockito.ArgumentMatchers.eq(DELIVERY_BRANCH), any(), any()))
+                .thenReturn(List.of(da.apply("DRS000008", true), da.apply("DRS000008", false), da.apply("DRS000007", false)));
+
+        var runs = service.listDrs(null, null, DELIVERY_BRANCH);
+
+        assertThat(runs).extracting(ShipmentService.DrsSummary::drsNumber).containsExactly("DRS000008", "DRS000007");
+        assertThat(runs).extracting(ShipmentService.DrsSummary::selfMade).containsExactly(true, false);
+
+        when(deliveryAssignmentRepository.findByDeliveryUserAndAssignedAtBetween(org.mockito.ArgumentMatchers.eq(COMPANY), org.mockito.ArgumentMatchers.eq(boy), any(), any()))
+                .thenReturn(List.of(da.apply("DRS000008", true), da.apply("DRS000007", false)));
+        java.time.LocalDate today = java.time.LocalDate.now(java.time.ZoneOffset.UTC);
+        assertThat(service.getDrsDetail(boy, null, DELIVERY_BRANCH, today, "DRS000008").selfMade()).isTrue();
+        assertThat(service.getDrsDetail(boy, null, DELIVERY_BRANCH, today, "DRS000007").selfMade()).isFalse();
     }
 
     @Test

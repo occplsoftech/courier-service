@@ -8,12 +8,14 @@ public record DrsSummaryResponse(
         String drsNumber, int shipmentCount, int deliveredCount, int pendingCount,
         UUID coLoaderId, int failedCount,
         /** The vendor (Pickup-Delivery Partner branch) who takes the run out, null when none. */
-        UUID vendorBranchId
+        UUID vendorBranchId,
+        /** The delivery boy made this DRS himself in the app (Make my DRS): staff show it as "Self DRS". */
+        boolean selfMade
 ) {
     public DrsSummaryResponse(UUID deliveryUserId, UUID deliveryBranchId, LocalDate runDate,
                               String drsNumber, int shipmentCount, int deliveredCount, int pendingCount,
                               UUID coLoaderId) {
         this(deliveryUserId, deliveryBranchId, runDate, drsNumber, shipmentCount, deliveredCount, pendingCount,
-                coLoaderId, 0, null);
+                coLoaderId, 0, null, false);
     }
 }
