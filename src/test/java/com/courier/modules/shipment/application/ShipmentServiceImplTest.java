@@ -2551,6 +2551,125 @@ class ShipmentServiceImplTest {
         verify(shipmentRepository, never()).save(any());
     }
 
+    // ------------------------------------------- payment mode switch, at any status
+
+    private static final UUID PAID_MODE = UUID.randomUUID();
+    private static final UUID TO_PAY_MODE = UUID.randomUUID();
+
+    /** A shipment of {@code status} booked under {@code from}, with a stored charge of 150.00 and a 1000.00 wallet. */
+    private Shipment switchable(ShipmentStatus status, boolean fromPaid) {
+        Shipment s = existingShipment(status);
+        s.setPaymentModeId(fromPaid ? PAID_MODE : TO_PAY_MODE);
+        PaymentMode paid = paymentMode(true);
+        paid.setId(PAID_MODE);
+        paid.setName("Paid");
+        PaymentMode toPay = paymentMode(false);
+        toPay.setId(TO_PAY_MODE);
+        toPay.setName("To Pay");
+        when(paymentModeService.getById(PAID_MODE)).thenReturn(paid);
+        when(paymentModeService.getById(TO_PAY_MODE)).thenReturn(toPay);
+        when(shipmentRepository.findByIdWithinCompany(s.getId(), COMPANY)).thenReturn(Optional.of(s));
+        com.courier.modules.shipment.domain.ShipmentCharge stored = com.courier.modules.shipment.domain.ShipmentCharge.builder()
+                .netAmount(new BigDecimal("150.00")).build();
+        when(chargeRepository.findByShipmentIdWithinCompany(s.getId(), COMPANY)).thenReturn(Optional.of(stored));
+        Wallet wallet = mock(Wallet.class);
+        when(wallet.getAvailableBalance()).thenReturn(new BigDecimal("1000.00"));
+        when(walletService.getForBranch(any())).thenReturn(wallet);
+        return s;
+    }
+
+    @Test
+    @DisplayName("TO_PAY -> PAID after arrival credits back the delivery branch's TO_PAY debit and debits the booking branch")
+    void toPayToPaidAfterArrivalMovesTheFreightToTheBookingBranch() {
+        Shipment s = switchable(ShipmentStatus.OUT_FOR_DELIVERY, false);
+
+        Shipment saved = service.changePaymentMode(s.getId(), null, PAID_MODE);
+
+        assertThat(saved.getPaymentModeId()).isEqualTo(PAID_MODE);
+        org.mockito.InOrder order = org.mockito.Mockito.inOrder(walletService);
+        order.verify(walletService).refundToPayReceiptDebit(any());
+        var debit = org.mockito.ArgumentCaptor.forClass(com.courier.modules.finance.application.command.BookingDebitCommand.class);
+        order.verify(walletService).debitForBooking(debit.capture());
+        assertThat(debit.getValue().branchId()).isEqualTo(BOOKING_BRANCH);
+        verify(walletService, never()).refundBookingDebit(any());
+        verify(walletService, never()).debitForToPayReceivedAtBranch(any());
+    }
+
+    @Test
+    @DisplayName("PAID -> TO_PAY after arrival refunds the booking branch, takes back its commission and debits the delivery branch")
+    void paidToToPayAfterArrivalMovesTheFreightToTheDeliveryBranch() {
+        Shipment s = switchable(ShipmentStatus.IN_SCAN, true);
+
+        service.changePaymentMode(s.getId(), null, TO_PAY_MODE);
+
+        verify(walletService).refundBookingDebit(any());
+        verify(walletService).reverseBookingCommission(any());
+        var debit = org.mockito.ArgumentCaptor.forClass(com.courier.modules.finance.application.command.CodDeliveryDebitCommand.class);
+        verify(walletService).debitForToPayReceivedAtBranch(debit.capture());
+        assertThat(debit.getValue().branchId()).isEqualTo(DELIVERY_BRANCH);
+        verify(walletService, never()).debitForBooking(any());
+    }
+
+    @Test
+    @DisplayName("PAID -> TO_PAY in transit only refunds the booking branch: the delivery branch is debited on arrival as usual")
+    void paidToToPayInTransitLeavesTheDeliveryBranch() {
+        Shipment s = switchable(ShipmentStatus.DISPATCHED, true);
+
+        service.changePaymentMode(s.getId(), null, TO_PAY_MODE);
+
+        verify(walletService).refundBookingDebit(any());
+        verify(walletService, never()).debitForToPayReceivedAtBranch(any());
+    }
+
+    @Test
+    @DisplayName("PAID -> TO_PAY after the delivery commissions ran keeps the booking branch's commission")
+    void paidToToPayAfterCommissionsKeepsTheCommission() {
+        Shipment s = switchable(ShipmentStatus.DELIVERED, true);
+        s.setCommissionCredited(true);
+
+        service.changePaymentMode(s.getId(), null, TO_PAY_MODE);
+
+        verify(walletService, never()).reverseBookingCommission(any());
+        verify(walletService).debitForToPayReceivedAtBranch(any());
+    }
+
+    @Test
+    @DisplayName("TO_PAY -> PAID after arrival credits the booking branch's commission it would have earned on arrival")
+    void toPayToPaidAfterArrivalCreditsTheArrivalCommission() {
+        Shipment s = switchable(ShipmentStatus.IN_SCAN, false);
+        when(branchService.instantCommissionOf(BOOKING_BRANCH)).thenReturn(true);
+
+        service.changePaymentMode(s.getId(), null, PAID_MODE);
+
+        verify(eventPublisher, org.mockito.Mockito.atLeastOnce()).publishEvent(
+                org.mockito.ArgumentMatchers.<Object>argThat(e -> e instanceof ShipmentEvent.InScanCommissionEarned));
+    }
+
+    @Test
+    @DisplayName("a cancelled shipment's payment mode is not switched: its wallet entries were already reversed")
+    void cancelledShipmentIsNotSwitched() {
+        Shipment s = switchable(ShipmentStatus.CANCELLED, true);
+
+        assertThatThrownBy(() -> service.changePaymentMode(s.getId(), null, TO_PAY_MODE))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("cancelled");
+        verify(walletService, never()).refundBookingDebit(any());
+    }
+
+    @Test
+    @DisplayName("the switch is offered after booking too")
+    void switchIsOfferedAfterBooking() {
+        Shipment s = switchable(ShipmentStatus.DELIVERED, false);
+        PaymentMode paid = paymentModeService.getById(PAID_MODE);
+        paid.activate();
+        when(paymentModeService.search(any(), any())).thenReturn(new org.springframework.data.domain.PageImpl<>(List.of(paid)));
+
+        var options = service.paymentModeChangeOptions(s.getId());
+
+        assertThat(options.targets()).extracting(t -> t.id()).containsExactly(PAID_MODE);
+        assertThat(options.targets().get(0).deliveryBranchId()).isEqualTo(DELIVERY_BRANCH);
+        assertThat(options.targets().get(0).deliveryWalletAmount()).isEqualByComparingTo("150.00");
+    }
+
     @Test
     @DisplayName("re-pricing a paid booking refunds the old wallet debit and debits the new net, so the wallet moves by the difference")
     void editOfPaidBookingPostsTheDifference() {

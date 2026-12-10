@@ -11,7 +11,7 @@ import java.util.UUID;
 @Schema(name = "PaymentModeChangeResponse")
 public record PaymentModeChangeResponse(
         UUID currentModeId, String currentModeName,
-        @Schema(description = "True while the shipment is BOOKED and has a switchable counterpart mode")
+        @Schema(description = "True while the shipment is not cancelled or returning and has a switchable counterpart mode")
         boolean changeable,
         @Schema(description = "The shipment's current net amount, i.e. what a switch to PAID debits "
                 + "or a switch from PAID refunds") BigDecimal currentNetAmount,
@@ -21,8 +21,13 @@ public record PaymentModeChangeResponse(
 ) {
     /** A mode the shipment can be switched to. {@code netAmount} is the new net after the
      *  switch (To-Pay charge added or removed); {@code direction} is {@code DEBIT} (to a
-     *  collect-at-booking mode) or {@code CREDIT} (back to collect-at-delivery). */
+     *  collect-at-booking mode) or {@code CREDIT} (back to collect-at-delivery), for the booking
+     *  branch wallet. Once the shipment reached its delivery branch, that branch's wallet moves the
+     *  other way by {@code deliveryWalletAmount} (credited back its TO_PAY debit on a switch to PAID,
+     *  debited the TO_PAY freight on a switch to TO_PAY); null when it does not move.
+     *  {@code sufficientBalance} covers whichever wallet the switch debits. */
     public record Target(UUID id, String name, String direction, BigDecimal netAmount,
-                         BigDecimal walletAmount, boolean sufficientBalance) {
+                         BigDecimal walletAmount, boolean sufficientBalance,
+                         UUID deliveryBranchId, BigDecimal deliveryWalletAmount) {
     }
 }

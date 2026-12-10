@@ -343,6 +343,22 @@ public interface WalletService {
     List<WalletTransaction> refundBookingDebit(ShipmentReversalCommand command);
 
     /**
+     * Credits back ({@code SRF}) every TO_PAY receipt debit ({@code TPY}) on this shipment that has
+     * not already been credited back — the TO_PAY -> PAID switch seam, once the shipment has reached
+     * its delivery branch. Each refund lands on the wallet the debit came from. Returns the credits
+     * posted; empty when the shipment was never debited at its delivery branch.
+     */
+    List<WalletTransaction> refundToPayReceiptDebit(ShipmentReversalCommand command);
+
+    /**
+     * Debits back ({@code ADJ}) every booking-branch commission credit ({@code COM}) on this shipment
+     * that has not already been debited back — the PAID -> TO_PAY switch seam: a TO_PAY shipment earns
+     * its commission at delivery instead, so the one credited on arrival must not stay as well. May take
+     * the balance below zero: the money was credited, so it comes back whatever the wallet holds now.
+     */
+    List<WalletTransaction> reverseBookingCommission(ShipmentReversalCommand command);
+
+    /**
      * Derived view of a wallet, assembled for the summary endpoint.
      *
      * @param branchCode      / {@code branchName} — the labels a statement needs, resolved
