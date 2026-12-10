@@ -787,16 +787,25 @@ public interface ShipmentService {
      *  (pre-V31, number null) still group by delivery user + delivery branch + calendar day. */
     record DrsSummary(UUID deliveryUserId, UUID deliveryBranchId, java.time.LocalDate runDate,
                       String drsNumber, int shipmentCount, int deliveredCount, int pendingCount, UUID coLoaderId,
-                      int failedCount, UUID vendorBranchId) {
+                      int failedCount, UUID vendorBranchId,
+                      /** The delivery boy made this DRS himself in the app (Make my DRS). */
+                      boolean selfMade) {
+        public DrsSummary(UUID deliveryUserId, UUID deliveryBranchId, java.time.LocalDate runDate,
+                          String drsNumber, int shipmentCount, int deliveredCount, int pendingCount, UUID coLoaderId,
+                          int failedCount, UUID vendorBranchId) {
+            this(deliveryUserId, deliveryBranchId, runDate, drsNumber, shipmentCount, deliveredCount, pendingCount,
+                    coLoaderId, failedCount, vendorBranchId, false);
+        }
+
         public DrsSummary(UUID deliveryUserId, UUID deliveryBranchId, java.time.LocalDate runDate,
                           String drsNumber, int shipmentCount, int deliveredCount, int pendingCount, UUID coLoaderId) {
             this(deliveryUserId, deliveryBranchId, runDate, drsNumber, shipmentCount, deliveredCount, pendingCount,
-                    coLoaderId, 0, null);
+                    coLoaderId, 0, null, false);
         }
 
         public DrsSummary(UUID deliveryUserId, UUID deliveryBranchId, java.time.LocalDate runDate,
                           String drsNumber, int shipmentCount, int deliveredCount, int pendingCount) {
-            this(deliveryUserId, deliveryBranchId, runDate, drsNumber, shipmentCount, deliveredCount, pendingCount, null, 0, null);
+            this(deliveryUserId, deliveryBranchId, runDate, drsNumber, shipmentCount, deliveredCount, pendingCount, null, 0, null, false);
         }
     }
 
@@ -811,7 +820,14 @@ public interface ShipmentService {
     }
 
     record DrsDetail(UUID deliveryUserId, UUID deliveryBranchId, java.time.LocalDate runDate,
-                     String drsNumber, List<DrsShipmentRow> shipments, UUID vehicleId) {
+                     String drsNumber, List<DrsShipmentRow> shipments, UUID vehicleId,
+                     /** The delivery boy made this DRS himself in the app (Make my DRS). */
+                     boolean selfMade) {
+        public DrsDetail(UUID deliveryUserId, UUID deliveryBranchId, java.time.LocalDate runDate,
+                         String drsNumber, List<DrsShipmentRow> shipments, UUID vehicleId) {
+            this(deliveryUserId, deliveryBranchId, runDate, drsNumber, shipments, vehicleId, false);
+        }
+
         public DrsDetail(UUID deliveryUserId, UUID deliveryBranchId, java.time.LocalDate runDate,
                          String drsNumber, List<DrsShipmentRow> shipments) {
             this(deliveryUserId, deliveryBranchId, runDate, drsNumber, shipments, null);

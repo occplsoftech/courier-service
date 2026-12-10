@@ -727,6 +727,38 @@ class ShipmentMovementServiceImplTest {
     }
 
     @Test
+    @DisplayName("startOwnDrs marks every row it makes as a self DRS")
+    void ownDrsIsSelfMade() {
+        Shipment shipment = shipment(ShipmentStatus.IN_SCAN);
+        when(shipmentRepository.findByIdWithinCompany(shipment.getId(), COMPANY)).thenReturn(Optional.of(shipment));
+        when(deliveryAssignmentRepository.findByShipmentIdWithinCompany(shipment.getId(), COMPANY)).thenReturn(Optional.empty());
+        org.mockito.ArgumentCaptor<DeliveryAssignment> saved = org.mockito.ArgumentCaptor.forClass(DeliveryAssignment.class);
+        when(deliveryAssignmentRepository.save(saved.capture())).thenAnswer(inv -> inv.getArgument(0));
+
+        var result = service.startOwnDrs(List.of(shipment.getId()), CALLER, null);
+
+        assertThat(result.successCount()).isEqualTo(1);
+        assertThat(saved.getValue().isSelfMade()).isTrue();
+    }
+
+    @Test
+    @DisplayName("an office DRS is not a self DRS, even when the parcel was on one before")
+    void officeDrsClearsSelfMade() {
+        Shipment shipment = shipment(ShipmentStatus.IN_SCAN);
+        DeliveryAssignment before = DeliveryAssignment.builder().shipmentId(shipment.getId()).deliveryUserId(CALLER)
+                .deliveryBranchId(DELIVERY_BRANCH).assignedAt(java.time.Instant.now()).drsNumber("DRS000001").selfMade(true).build();
+        before.setId(UUID.randomUUID());
+        when(shipmentRepository.findByIdWithinCompany(shipment.getId(), COMPANY)).thenReturn(Optional.of(shipment));
+        when(deliveryAssignmentRepository.findByShipmentIdWithinCompany(shipment.getId(), COMPANY)).thenReturn(Optional.of(before));
+        when(deliveryAssignmentRepository.save(any(DeliveryAssignment.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        var result = service.assignOutForDelivery(List.of(shipment.getId()), UUID.randomUUID(), null, null, null);
+
+        assertThat(result.successCount()).isEqualTo(1);
+        assertThat(before.isSelfMade()).isFalse();
+    }
+
+    @Test
     @DisplayName("assignOutForDelivery delivers a local booking straight from its booking branch (Scan → Assign to Delivery)")
     void outForDeliveryLocalFromBookingBranch() {
         Shipment shipment = shipment(ShipmentStatus.BOOKED);
