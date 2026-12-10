@@ -540,13 +540,16 @@ public class ShipmentServiceImpl implements ShipmentService {
         BigDecimal codAmount = codAmountFor(paymentMode, command.codAmount());
         BigDecimal appointmentDeliveryCharge = command.appointmentDeliveryCharge() == null
                 ? BigDecimal.ZERO : command.appointmentDeliveryCharge();
-        boolean insuranceApplicable = Boolean.TRUE.equals(command.insuranceApplicable());
+        boolean credit = creditBooking(paymentMode, command.businessCustomerId());
+        boolean insuranceApplicable = Boolean.TRUE.equals(command.insuranceApplicable())
+                || credit && bookingChargeService.hasCustomerFov(command.businessCustomerId(), command.serviceTypeId());
         DeliveryType deliveryType = command.deliveryType() == null ? DeliveryType.DOOR : command.deliveryType();
         BigDecimal doorDeliveryCharge = deliveryType == DeliveryType.DOOR && command.doorDeliveryCharge() != null
                 ? command.doorDeliveryCharge() : BigDecimal.ZERO;
         BigDecimal toPayCharge = toPayChargeFor(paymentMode);
         Extras extras = extras(command.businessCustomerId(), command.serviceTypeId(), command.otherCharges(),
-                command.additionalCharges(), List.of(), freightCalc, command.ratePerKgOverride(), command.odaCharge(),
+                credit ? bookingChargeService.withCustomerCharges(command.businessCustomerId(), command.serviceTypeId(),
+                        command.additionalCharges(), codAmount) : command.additionalCharges(), List.of(), freightCalc, command.ratePerKgOverride(), command.odaCharge(),
                 weight.chargeableWeight(), totalQuantity(items), codAmount, insuranceApplicable,
                 fovValue(command.invoiceValue(), command.declaredValue()));
         BigDecimal otherCharges = extras.otherCharges();
@@ -969,7 +972,9 @@ public class ShipmentServiceImpl implements ShipmentService {
         if (form != null && !priceKept && updatedMode.isCashOnDelivery() && codAmount == null) {
             throw new BusinessRuleException("Enter the COD collection amount: what the rider collects from the consignee.");
         }
-        boolean insuranceApplicable = Boolean.TRUE.equals(command.insuranceApplicable());
+        boolean credit = creditBooking(updatedMode, customerId);
+        boolean insuranceApplicable = Boolean.TRUE.equals(command.insuranceApplicable())
+                || credit && !priceKept && bookingChargeService.hasCustomerFov(customerId, command.serviceTypeId());
         DeliveryType deliveryType = command.deliveryType() == null ? DeliveryType.DOOR : command.deliveryType();
         com.courier.modules.company.domain.Branch bookingBranch = branchService.getById(branchId);
 
@@ -1030,7 +1035,10 @@ public class ShipmentServiceImpl implements ShipmentService {
 
             BigDecimal value = fovValue(command.invoiceValue(), command.declaredValue());
             extras = form != null
-                    ? extras(customerId, command.serviceTypeId(), command.otherCharges(), pickedOnEdit(form, previousLines, codAmount),
+                    ? extras(customerId, command.serviceTypeId(), command.otherCharges(), credit
+                                    ? bookingChargeService.withCustomerCharges(customerId, command.serviceTypeId(),
+                                            pickedOnEdit(form, previousLines, codAmount), codAmount)
+                                    : pickedOnEdit(form, previousLines, codAmount),
                             previousLines, freightCalc, command.ratePerKgOverride(), command.odaCharge(), weight.chargeableWeight(),
                             totalQuantity(items), codAmount, insuranceApplicable, value)
                     // Without the form, the Charges Master lines and the fuel ride unchanged inside Other Charges.
@@ -1444,6 +1452,14 @@ public class ShipmentServiceImpl implements ShipmentService {
     /** What rides on top of freight: Other Charges with the Charges Master lines and fuel in it, COD, FOV and each line. */
     private record Extras(BigDecimal otherCharges, BigDecimal codCharge, BigDecimal fovAmount,
                           List<com.courier.modules.charge.application.BookingChargeService.Line> lines) {
+    }
+
+    /**
+     * A business customer's credit booking, TBB or a credit COD (both billed to them): their own charges and FOV rule
+     * are added without the clerk ticking them.
+     */
+    private static boolean creditBooking(PaymentMode mode, UUID customerId) {
+        return customerId != null && (mode.isRequiresCreditAccount() || mode.isCashOnDelivery());
     }
 
     private Extras extras(UUID customerId, UUID serviceTypeId, BigDecimal typedOther,

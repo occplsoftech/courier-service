@@ -24,7 +24,7 @@ import java.util.UUID;
 @RestController
 @RequestMapping("/api/v1/delivery-staff")
 @SecurityRequirement(name = "bearerAuth")
-@Tag(name = "Delivery Staff", description = "Live map and day routes of delivery people")
+@Tag(name = "Delivery Staff", description = "Live map and day routes of delivery people and other staff who are In")
 @PreAuthorize("hasAuthority('DELIVERY_TRACKING_READ')")
 @RequiredArgsConstructor
 public class DeliveryStaffController {
@@ -32,9 +32,10 @@ public class DeliveryStaffController {
     private final DeliveryStaffQueryService queryService;
 
     @GetMapping("/live")
-    @Operation(summary = "Delivery staff right now",
-            description = "Every active delivery person in scope. A branch manager sees their own branch (another branch is 404); "
-                    + "a company admin sees all branches, or one with `branchId`.")
+    @Operation(summary = "Staff right now",
+            description = "Every active delivery person in scope (`kind` DELIVERY), then every other staff member in scope "
+                    + "who is In (`kind` STAFF; `inSource` WEB means no live position). A branch manager sees their own "
+                    + "branch (another branch is 404); a company admin sees all branches and head office, or one with `branchId`.")
     public ApiResponse<List<LiveStaffResponse>> live(@RequestParam(required = false) UUID branchId) {
         return ApiResponse.success(queryService.live(branchId));
     }

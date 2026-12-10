@@ -2,6 +2,7 @@ package com.courier.modules.tracking.application;
 
 import com.courier.modules.tracking.api.dto.LiveStaffResponse;
 import com.courier.modules.tracking.api.dto.RouteResponse;
+import com.courier.modules.tracking.domain.AttendanceStaffPort;
 import com.courier.modules.tracking.domain.DeliveryActivityPort;
 import com.courier.modules.tracking.domain.DutySession;
 import com.courier.modules.tracking.domain.DutyUserPort;
@@ -52,11 +53,12 @@ class DeliveryStaffQueryServiceTest {
     private final LocationService locations = mock(LocationService.class);
     private final DutyUserPort users = mock(DutyUserPort.class);
     private final DeliveryActivityPort activity = mock(DeliveryActivityPort.class);
+    private final AttendanceStaffPort people = mock(AttendanceStaffPort.class);
     private DeliveryStaffQueryService service;
 
     @BeforeEach
     void setUp() {
-        service = new DeliveryStaffQueryService(duty, locations, users, activity, Clock.fixed(NOW, ZoneOffset.UTC));
+        service = new DeliveryStaffQueryService(duty, locations, users, activity, people, Clock.fixed(NOW, ZoneOffset.UTC));
         when(users.branchOfUser(MANAGER, COMPANY)).thenReturn(Optional.of(BRANCH));
         when(duty.openSession(any(), any())).thenReturn(Optional.empty());
         when(locations.latestPoint(any(), any())).thenReturn(Optional.empty());
@@ -143,6 +145,101 @@ class DeliveryStaffQueryServiceTest {
                 .thenReturn(Optional.of(point(Instant.parse("2026-12-01T12:00:00Z"), "12.9", "77.5")));
 
         assertThat(service.live(null).get(0).lastPoint()).isNull();
+    }
+
+    private static final UUID CLERK = UUID.randomUUID();
+    private static final UUID CLERK2 = UUID.randomUUID();
+
+    private static AttendanceStaffPort.Person person(UUID id, String name, UUID place) {
+        return new AttendanceStaffPort.Person(id, name, "E-" + name, place, "Andheri", null, null, "Accountant", true,
+                "ACTIVE", null, LocalDate.of(2026, 1, 1), null, null, Set.of());
+    }
+
+    private static DutySession openFor(UUID user, Instant start, String source) {
+        DutySession s = session(start);
+        s.setUserId(user);
+        s.setInSource(source);
+        return s;
+    }
+
+    @Test
+    void liveListsStaffWhoAreInButNotStaffWhoAreOut() {
+        Instant start = Instant.parse("2026-12-02T03:30:00Z");
+        Instant seen = Instant.parse("2026-12-02T09:59:00Z");
+        when(users.activeDeliveryPeople(COMPANY, BRANCH)).thenReturn(List.of(staff(RIDER, "Ravi", BRANCH)));
+        DutySession in = openFor(CLERK, start, "APP");
+        when(duty.openSessions(COMPANY)).thenReturn(List.of(in));
+        when(duty.openSession(COMPANY, CLERK)).thenReturn(Optional.of(in));
+        when(people.staff(COMPANY, BRANCH)).thenReturn(List.of(
+                person(CLERK, "Meena", BRANCH), person(CLERK2, "Kiran", BRANCH), person(RIDER, "Ravi", BRANCH)));
+        when(locations.latestPoint(COMPANY, CLERK)).thenReturn(Optional.of(point(seen, "19.1", "72.8")));
+
+        List<LiveStaffResponse> live = service.live(null);
+
+        assertThat(live).extracting(LiveStaffResponse::userId).containsExactly(RIDER, CLERK);
+        assertThat(live.get(0).kind()).isEqualTo("DELIVERY");
+        LiveStaffResponse clerk = live.get(1);
+        assertThat(clerk.kind()).isEqualTo("STAFF");
+        assertThat(clerk.onDuty()).isTrue();
+        assertThat(clerk.dutyStartedAt()).isEqualTo(start);
+        assertThat(clerk.designation()).isEqualTo("Accountant");
+        assertThat(clerk.placeName()).isEqualTo("Andheri");
+        assertThat(clerk.inSource()).isEqualTo("APP");
+        assertThat(clerk.lastSeenAt()).isEqualTo(seen);
+        assertThat(clerk.currentDrsNumber()).isNull();
+    }
+
+    @Test
+    void staffInOnWebsiteShowsWithoutPoint() {
+        DutySession in = openFor(CLERK, Instant.parse("2026-12-02T03:30:00Z"), "WEB");
+        in.setInLat(new BigDecimal("19.076000"));
+        in.setInLng(new BigDecimal("72.877700"));
+        when(duty.openSessions(COMPANY)).thenReturn(List.of(in));
+        when(duty.openSession(COMPANY, CLERK)).thenReturn(Optional.of(in));
+        when(people.staff(COMPANY, BRANCH)).thenReturn(List.of(person(CLERK, "Meena", BRANCH)));
+
+        LiveStaffResponse clerk = service.live(null).get(0);
+
+        assertThat(clerk.inSource()).isEqualTo("WEB");
+        assertThat(clerk.lastPoint()).isNull();
+        assertThat(clerk.inLatitude()).isEqualByComparingTo("19.076");
+        assertThat(clerk.inLongitude()).isEqualByComparingTo("72.8777");
+    }
+
+    @Test
+    void managerSeesOnlyStaffOfOwnBranch() {
+        when(duty.openSessions(COMPANY)).thenReturn(List.of(openFor(CLERK, NOW.minusSeconds(3600), "APP")));
+        when(people.staff(COMPANY, BRANCH)).thenReturn(List.of());
+
+        assertThat(service.live(null)).isEmpty();
+    }
+
+    @Test
+    void managerWithoutBranchSeesNobody() {
+        when(users.branchOfUser(MANAGER, COMPANY)).thenReturn(Optional.empty());
+        when(duty.openSessions(COMPANY)).thenReturn(List.of(openFor(CLERK, NOW.minusSeconds(3600), "APP")));
+        when(people.staff(eq(COMPANY), any())).thenReturn(List.of(person(CLERK, "Meena", null)));
+
+        assertThat(service.live(null)).isEmpty();
+    }
+
+    @Test
+    void routeWorksForOfficeStaff() {
+        when(users.findDeliveryPerson(CLERK, COMPANY)).thenReturn(Optional.empty());
+        when(people.person(COMPANY, CLERK)).thenReturn(Optional.of(person(CLERK, "Meena", BRANCH)));
+        when(locations.pointsOn(COMPANY, CLERK, TODAY)).thenReturn(List.of(point(NOW.minusSeconds(60), "19.1", "72.8")));
+
+        RouteResponse r = service.route(CLERK, null);
+
+        assertThat(r.points()).hasSize(1);
+        assertThat(r.podPoints()).isEmpty();
+    }
+
+    @Test
+    void routeOfStaffAtOtherBranch404() {
+        when(people.person(COMPANY, CLERK)).thenReturn(Optional.of(person(CLERK, "Meena", OTHER_BRANCH)));
+
+        assertThatThrownBy(() -> service.route(CLERK, null)).isInstanceOf(ResourceNotFoundException.class);
     }
 
     @Test
