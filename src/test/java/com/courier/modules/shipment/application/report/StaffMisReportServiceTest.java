@@ -260,4 +260,27 @@ class StaffMisReportServiceTest {
         assertThat(StaffMisReportService.label("OUT_FOR_DELIVERY")).isEqualTo("DRS");
         assertThat(StaffMisReportService.label(null)).isNull();
     }
+
+    @Test
+    @org.junit.jupiter.api.DisplayName("a credit row's charge amounts are blank for a branch user; COD and the goods value stay")
+    void creditRowBlankForBranchUser() throws Exception {
+        var rs = org.mockito.Mockito.mock(java.sql.ResultSet.class);
+        org.mockito.Mockito.when(rs.getBoolean("__credit")).thenReturn(true);
+        org.mockito.Mockito.when(rs.getBigDecimal(org.mockito.ArgumentMatchers.anyString())).thenReturn(new java.math.BigDecimal("590"));
+        org.mockito.Mockito.when(rs.getString("awbNo")).thenReturn("OC1");
+        var cols = java.util.List.of(new StaffMisReportService.Column("awbNo", "AWB.No", "text"),
+                new StaffMisReportService.Column("amount", "Amount", "money"),
+                new StaffMisReportService.Column("freight", "Freight", "money"),
+                new StaffMisReportService.Column("cod", "COD", "money"),
+                new StaffMisReportService.Column("invoiceValue", "Invoice Value", "money"));
+
+        var hidden = StaffMisReportService.row(rs, cols, 1, true);
+        assertThat(hidden.get("awbNo")).isEqualTo("OC1");
+        assertThat(hidden.get("amount")).isNull();
+        assertThat(hidden.get("freight")).isNull();
+        assertThat(hidden.get("cod")).isNotNull();
+        assertThat(hidden.get("invoiceValue")).isNotNull();
+        assertThat(StaffMisReportService.row(rs, cols, 1, false).get("amount")).isNotNull();   // the company admin
+        assertThat(StaffMisReportService.cells(StaffMisReportService.Report.MIS)).isNotEmpty();
+    }
 }

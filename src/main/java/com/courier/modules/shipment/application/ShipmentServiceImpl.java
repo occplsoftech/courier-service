@@ -185,6 +185,13 @@ public class ShipmentServiceImpl implements ShipmentService {
 
     private final ShipmentRepository shipmentRepository;
     private final ShipmentItemRepository itemRepository;
+    /** Blanks credit (To Be Billed) amounts for users below company admin; absent in plain unit tests. */
+    private CreditAmountPolicy creditAmounts;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setCreditAmounts(CreditAmountPolicy creditAmounts) {
+        this.creditAmounts = creditAmounts;
+    }
     private final ShipmentChargeRepository chargeRepository;
     private final ShipmentStatusHistoryRepository historyRepository;
     private final ShipmentDocumentRepository documentRepository;
@@ -1240,6 +1247,8 @@ public class ShipmentServiceImpl implements ShipmentService {
         // The client may not be one of this user's own branch: the form still opens, only without the name.
         String customerName = customerId == null ? null
                 : tryResolve(() -> customerService.getById(customerId).displayName());
+        // Not blanked for a credit shipment (CreditAmountPolicy): an edit sends the saved amount back to keep a typed or
+        // agreed price. The edit screens do not show it to users below company admin.
         return new com.courier.modules.shipment.api.dto.ShipmentEditFormResponse(
                 com.courier.modules.shipment.domain.BookedVia.editScreen(shipment, itemRows, !route.isEmpty(), charge),
                 shipment.getBookedVia(), shipment.keepsPrice() && charge != null,

@@ -40,6 +40,7 @@ import org.springframework.stereotype.Component;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
+import java.util.UUID;
 
 /** Wire contract <-> application/domain types for Shipment Booking. */
 @Component
@@ -48,6 +49,18 @@ public class ShipmentMapper {
 
     private final UserLookupPort userLookup;
     private final SignedLinks links;
+    /** Blanks credit (To Be Billed) amounts for users below company admin; absent in plain unit tests. */
+    private com.courier.modules.shipment.application.CreditAmountPolicy creditAmounts;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setCreditAmounts(com.courier.modules.shipment.application.CreditAmountPolicy creditAmounts) {
+        this.creditAmounts = creditAmounts;
+    }
+
+    /** True when the signed-in user must not see the amounts of a shipment paid by this mode. */
+    public boolean hidesAmounts(UUID paymentModeId) {
+        return creditAmounts != null && creditAmounts.hides(paymentModeId);
+    }
 
     public CreateShipmentCommand toCommand(CreateShipmentRequest r) {
         return new CreateShipmentCommand(
@@ -282,6 +295,10 @@ public class ShipmentMapper {
                 .filter(i -> i.getLengthCm() != null || i.getWidthCm() != null || i.getHeightCm() != null)
                 .map(i -> new ShipmentSummaryResponse.BoxSize(i.getQuantity(), i.getLengthCm(), i.getWidthCm(), i.getHeightCm()))
                 .toList();
+        if (hidesAmounts(s.getPaymentModeId())) {
+            netAmount = null;
+            charge = null;
+        }
         return new ShipmentSummaryResponse(
                 s.getId(), s.getShipmentNumber(), s.getTrackingNumber(), s.getBookingDate(),
                 s.getBookingBranchId(), s.getDeliveryBranchId(), s.getCurrentLocationId(), s.getNextLocationId(),
@@ -308,6 +325,32 @@ public class ShipmentMapper {
                 i.getDeclaredValue(), i.isFragile(), i.isDangerousGoods());
     }
 
+    /** The charge breakup, or one without the rate-card amounts when the viewer may not see this credit shipment's. */
+    public ShipmentChargeResponse toResponse(ShipmentService.ShipmentCharges c, UUID paymentModeId) {
+        if (!hidesAmounts(paymentModeId)) {
+            return toResponse(c);
+        }
+        var ch = c.charge();
+        return hiddenCharges(ch.getShipmentId(), ch.getOtherCharges(), ch.getAppointmentDeliveryCharge(),
+                ch.getDoorDeliveryCharge(), ch.getCodCharge());
+    }
+
+    /** A credit shipment's charges as a branch user gets them: no freight, tax, total or rate card. */
+    public static ShipmentChargeResponse hiddenCharges(UUID shipmentId) {
+        return hiddenCharges(shipmentId, null, null, null, null);
+    }
+
+    /**
+     * Only what an edit sends back unchanged is kept: the Other, Appointment and Door-delivery charges the clerk typed at
+     * booking, and the COD charge (an edit reads it to keep COD ticked). The screens show none of it ({@code amountsHidden}).
+     */
+    private static ShipmentChargeResponse hiddenCharges(UUID shipmentId, java.math.BigDecimal other,
+                                                       java.math.BigDecimal appointment, java.math.BigDecimal door,
+                                                       java.math.BigDecimal cod) {
+        return new ShipmentChargeResponse(shipmentId, null, null, null, null, null, null, List.of(), null, null, null,
+                other, appointment, door, null, null, null, null, null, null, null, null, null, null, null, cod, null, null, true);
+    }
+
     public ShipmentChargeResponse toResponse(ShipmentService.ShipmentCharges c) {
         return new ShipmentChargeResponse(
                 c.charge().getShipmentId(),
@@ -326,7 +369,7 @@ public class ShipmentMapper {
                 c.charge().getMatchedRouteId(), c.matchedRouteCode(),
                 c.charge().getMatchedRateId(), c.matchedRateCode(),
                 c.charge().getAppliedFreightFactor(), c.charge().getCodCharge(),
-                c.charge().getSystemNetAmount(), c.charge().getFinalAmountReason());
+                c.charge().getSystemNetAmount(), c.charge().getFinalAmountReason(), false);
     }
 
     public com.courier.modules.shipment.api.dto.BookingPreviewResponse toResponse(ShipmentService.BookingPreview p) {
@@ -375,7 +418,7 @@ public class ShipmentMapper {
         return new com.courier.modules.shipment.api.dto.DrsShipmentRowResponse(
                 r.shipmentId(), r.shipmentNumber(), r.trackingNumber(),
                 r.receiverName(), r.receiverAddress(), r.receiverContact(), r.paymentModeId(),
-                r.netAmount(), r.status(), r.deliveredAt(), r.ewayBillNumber(), r.fromCity(), r.toCity(),
+                hidesAmounts(r.paymentModeId()) ? null : r.netAmount(), r.status(), r.deliveredAt(), r.ewayBillNumber(), r.fromCity(), r.toCity(),
                 r.codAmount(), r.deliveryPincode(), r.numberOfPackages(), r.actualWeight(), r.forwarderNumber());
     }
 

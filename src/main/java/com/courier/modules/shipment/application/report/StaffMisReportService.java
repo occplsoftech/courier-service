@@ -64,6 +64,20 @@ public class StaffMisReportService {
             + Roles.DRIVER + "') and !hasRole('" + Roles.CUSTOMER + "')";
 
     private final NamedParameterJdbcTemplate jdbc;
+    /** Blanks credit (To Be Billed) amounts for users below company admin; absent in plain unit tests. */
+    private com.courier.modules.shipment.application.CreditAmountPolicy creditAmounts;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setCreditAmounts(com.courier.modules.shipment.application.CreditAmountPolicy creditAmounts) {
+        this.creditAmounts = creditAmounts;
+    }
+
+    private boolean hideCredit() {
+        return creditAmounts != null && creditAmounts.restrictsCurrentUser();
+    }
+
+    /** Money columns a credit row still shows to everyone: what the goods are worth and the COD to collect, not charges. */
+    static final java.util.Set<String> NOT_CHARGES = java.util.Set.of("cod", "invoiceValue", "valueCargo");
 
     /** The reports, one per sheet of the sample workbook. */
     public enum Report { MIS, ACCOUNT, SHIPMENT }
@@ -329,7 +343,7 @@ public class StaffMisReportService {
     private static String selectOf(List<Column> cols, Map<String, String> cells) {
         return cols.stream().filter(col -> cells.containsKey(col.key()))
                 .map(col -> cells.get(col.key()) + " AS `" + col.key() + "`")
-                .collect(Collectors.joining(",\n", "SELECT ", "\n"));
+                .collect(Collectors.joining(",\n", "SELECT ", ",\nCOALESCE(pm.requires_credit_account, FALSE) AS `__credit`\n"));
     }
 
     private static final String MIS_SELECT = selectOf(MIS_COLUMNS, MIS_CELLS);
@@ -392,13 +406,14 @@ public class StaffMisReportService {
         int s = Math.min(MAX_PAGE, Math.max(1, size));
         int p = Math.max(0, page);
         Query q = query(report, filter);
-        Summary summary = summary(q);
+        boolean hide = hideCredit();
+        Summary summary = summary(q, hide);
         long total = summary.shipments();
         q.params.addValue("limit", s).addValue("offset", (long) p * s);
         List<Column> cols = columns(report);
         long first = (long) p * s;
         List<Map<String, Object>> rows = jdbc.query(sql(report, q.where, " LIMIT :limit OFFSET :offset"), q.params,
-                (rs, i) -> row(rs, cols, first + i + 1));
+                (rs, i) -> row(rs, cols, first + i + 1, hide));
         return new Table(report.name(), cols, rows, summary, p, s, total, (int) Math.ceil(total / (double) s));
     }
 
@@ -407,21 +422,24 @@ public class StaffMisReportService {
     @PreAuthorize(STAFF)
     public byte[] export(Report report, Filter filter) {
         Query q = query(report, filter);
+        boolean hide = hideCredit();
         long total = count(q);
         if (total > MAX_EXPORT) {
             throw new BusinessRuleException("%,d shipments match. Export at most %,d at a time: choose a shorter date range or a branch."
                     .formatted(total, MAX_EXPORT));
         }
         List<Column> cols = columns(report);
-        List<Map<String, Object>> rows = jdbc.query(sql(report, q.where, ""), q.params, (rs, i) -> row(rs, cols, i + 1));
+        List<Map<String, Object>> rows = jdbc.query(sql(report, q.where, ""), q.params, (rs, i) -> row(rs, cols, i + 1, hide));
         return workbook(sheetName(report), cols, rows);
     }
 
-    private Summary summary(Query q) {
-        Summary sum = jdbc.queryForObject("""
-                SELECT COUNT(*) AS n, SUM(COALESCE(s.chargeable_weight, s.actual_weight)) AS w, SUM(c.net_amount) AS a,
-                       SUM(c.gst_amount) AS g
-                """ + q.from("FROM shipments s LEFT JOIN shipment_charges c ON c.shipment_id = s.id AND c.deleted = FALSE") + q.where, q.params,
+    /** {@code hideCredit}: the amount and GST totals leave out credit shipments, whose amounts this user does not see. */
+    private Summary summary(Query q, boolean hideCredit) {
+        String charge = hideCredit ? "CASE WHEN COALESCE(pm.requires_credit_account, FALSE) THEN NULL ELSE %s END" : "%s";
+        Summary sum = jdbc.queryForObject("SELECT COUNT(*) AS n, SUM(COALESCE(s.chargeable_weight, s.actual_weight)) AS w, SUM("
+                + charge.formatted("c.net_amount") + ") AS a, SUM(" + charge.formatted("c.gst_amount") + ") AS g "
+                + q.from("FROM shipments s LEFT JOIN shipment_charges c ON c.shipment_id = s.id AND c.deleted = FALSE"
+                + " LEFT JOIN master_payment_modes pm ON pm.id = s.payment_mode_id") + q.where, q.params,
                 (rs, i) -> new Summary(rs.getLong("n"), zero(rs.getBigDecimal("w")).stripTrailingZeros(),
                         money(zero(rs.getBigDecimal("a"))), money(zero(rs.getBigDecimal("g")))));
         return sum == null ? new Summary(0, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO) : sum;
@@ -571,10 +589,20 @@ public class StaffMisReportService {
 
     /** One result row as the report's columns, in order; {@code srNo} is the row's place in the whole result. */
     static Map<String, Object> row(ResultSet rs, List<Column> cols, long srNo) throws SQLException {
+        return row(rs, cols, srNo, false);
+    }
+
+    /** {@code hideCredit}: a credit (To Be Billed) row's charge amounts are left blank for this user. */
+    static Map<String, Object> row(ResultSet rs, List<Column> cols, long srNo, boolean hideCredit) throws SQLException {
         Map<String, Object> r = new LinkedHashMap<>();
+        boolean blank = hideCredit && rs.getBoolean("__credit");
         for (Column col : cols) {
             if ("srNo".equals(col.key())) {
                 r.put("srNo", srNo);
+                continue;
+            }
+            if (blank && "money".equals(col.type()) && !NOT_CHARGES.contains(col.key())) {
+                r.put(col.key(), null);
                 continue;
             }
             r.put(col.key(), switch (col.type()) {

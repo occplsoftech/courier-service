@@ -126,7 +126,14 @@ public class ShipmentController {
                     + "checked when it is booked. Needs SHIPMENT_CREATE, like booking.")
     public ApiResponse<com.courier.modules.shipment.api.dto.BookingPreviewResponse> preview(
             @Valid @RequestBody CreateShipmentRequest request) {
-        return ApiResponse.success(mapper.toResponse(shipmentService.preview(mapper.toCommand(request))));
+        var preview = mapper.toResponse(shipmentService.preview(mapper.toCommand(request)));
+        if (mapper.hidesAmounts(request.paymentModeId())) {
+            preview = new com.courier.modules.shipment.api.dto.BookingPreviewResponse(
+                    ShipmentMapper.hiddenCharges(null), preview.actualWeight(), preview.volumetricWeight(),
+                    preview.chargeableWeight(), preview.destinationCityName(), preview.weightSlabLabel(), null,
+                    preview.ewayBillRequired(), preview.walletSufficient(), null);
+        }
+        return ApiResponse.success(preview);
     }
 
     @PutMapping("/{id}")
@@ -428,7 +435,8 @@ public class ShipmentController {
     @Operation(summary = "Fetch a shipment's charge breakup",
             description = "The Pricing Engine's own charge lines, persisted at booking time.")
     public ApiResponse<ShipmentChargeResponse> getCharges(@PathVariable UUID id) {
-        return ApiResponse.success(mapper.toResponse(shipmentService.getCharges(id)));
+        return ApiResponse.success(mapper.toResponse(shipmentService.getCharges(id),
+                shipmentService.getById(id).getPaymentModeId()));
     }
 
     @GetMapping("/{id}/history")
