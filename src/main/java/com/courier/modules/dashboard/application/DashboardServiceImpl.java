@@ -642,7 +642,8 @@ public class DashboardServiceImpl implements DashboardService {
                 .map((Shipment s) -> new DashboardActivityResponse(
                         "booking-" + s.getId(), "BOOKING", "New booking",
                         s.getShipmentNumber() + " to " + s.getReceiverName(),
-                        s.getCreatedAt(), bookingAmounts.get(s.getId())));
+                        s.getCreatedAt(), creditAmounts != null && creditAmounts.hides(s.getPaymentModeId()) ? null
+                                : bookingAmounts.get(s.getId())));
 
         Stream<DashboardActivityResponse> deliveries = recentDeliveries.stream()
                 .map((ShipmentStatusHistory h) -> {
