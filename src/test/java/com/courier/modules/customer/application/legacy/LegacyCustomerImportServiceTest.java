@@ -242,6 +242,78 @@ class LegacyCustomerImportServiceTest {
     }
 
     @Test
+    @DisplayName("Fuel Master alone: rows go to the business customers already here, by name or picked code; others listed")
+    void chargesOnlyForExistingCustomers() throws Exception {
+        UUID tacoId = UUID.randomUUID();
+        Customer taco = Customer.builder().customerCode("OCCPL0001").customerType(CustomerType.BUSINESS)
+                .companyName("TACO AIR - MOSHI").firstName("a").lastName("b").build();
+        taco.setId(tacoId);
+        UUID bhosariId = UUID.randomUUID();
+        Customer bhosari = Customer.builder().customerCode("OCCPL0002").customerType(CustomerType.BUSINESS)
+                .companyName("Taco Bhosari Plant").firstName("a").lastName("b").build();
+        bhosari.setId(bhosariId);
+        existing.add(taco);
+        existing.add(bhosari);
+
+        Report preview = service.preview(null, chargesFile(), null);
+        assertThat(preview.customers()).isZero();
+        assertThat(preview.businessCustomers()).extracting(LegacyCustomerImportService.Option::code)
+                .containsExactly("OCCPL0001", "OCCPL0002"); // by name: TACO AIR - MOSHI, Taco Bhosari Plant
+        assertThat(preview.unmatchedChargeCustomers()).extracting(LegacyCustomerImportService.NameCount::name)
+                .containsExactly("TACO Air - Bhosari", "Nobody Ltd");
+
+        UUID train = UUID.randomUUID();
+        ServiceType trainType = type("TRN", "Rail");
+        trainType.setId(train);
+        when(serviceTypes.findAll()).thenReturn(List.of(type("SRF", "Surface"), premium, trainType));
+        Report r = service.apply(null, chargesFile(),
+                new Choices(Map.of("TACO Air - Bhosari", "OCCPL0002"), Map.of("Train", train)));
+
+        assertThat(r.chargesApplied()).isEqualTo(3);
+        verify(customerService, never()).create(any());
+        verify(charges).saveCustomerSettings(eq(tacoId), isNull(), any());
+        verify(charges).saveCustomerSettings(eq(tacoId), eq(premium.getId()), any());
+        verify(charges).saveCustomerSettings(eq(bhosariId), eq(train), any());
+    }
+
+    @Test
+    @DisplayName("Fuel Master needs a file")
+    void noFiles() {
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.preview(null, null, null))
+                .hasMessageContaining("Fuel Master");
+    }
+
+    @Test
+    @DisplayName("FOV columns: tiered, above-only with a base, % typed in the base column, amounts in the % columns")
+    void fovColumns() {
+        List<String> notes = new ArrayList<>();
+        BigDecimal p02 = new BigDecimal("0.2");
+        var tiered = LegacyCustomerImportService.fov(p02, new BigDecimal("0.1"), new BigDecimal("50000"), notes);
+        assertThat(tiered).isEqualTo(new LegacyCustomerImportService.Fov(p02, new BigDecimal("50000"), new BigDecimal("0.1")));
+
+        // Gamerz Nation: no "below" %, 0.2 above ₹50,000: nothing up to the base.
+        var aboveOnly = LegacyCustomerImportService.fov(null, p02, new BigDecimal("50000"), notes);
+        assertThat(aboveOnly.percent()).isEqualByComparingTo("0");
+        assertThat(aboveOnly.limit()).isEqualByComparingTo("50000");
+        assertThat(aboveOnly.above()).isEqualByComparingTo("0.2");
+
+        // Vanda Fashion Agency: 0.2 in the base column only.
+        assertThat(LegacyCustomerImportService.fov(null, null, p02, notes))
+                .isEqualTo(new LegacyCustomerImportService.Fov(p02, null, null));
+
+        // Medline Healthcare: amounts in the % columns, 0.2 in the base column.
+        assertThat(LegacyCustomerImportService.fov(new BigDecimal("50000"), new BigDecimal("51000"), p02, notes))
+                .isEqualTo(new LegacyCustomerImportService.Fov(p02, null, null));
+
+        // One % for both: no separate "above" %.
+        assertThat(LegacyCustomerImportService.fov(p02, p02, null, notes))
+                .isEqualTo(new LegacyCustomerImportService.Fov(p02, null, null));
+        assertThat(LegacyCustomerImportService.fov(null, null, null, notes).percent()).isNull();
+        assertThat(notes).anyMatch(n -> n.contains("Fov Base column"))
+                .anyMatch(n -> n.contains("amounts, not %"));
+    }
+
+    @Test
     @DisplayName("phones: 10 digits after +91 / 0; placeholders and short numbers left out")
     void phones() {
         assertThat(LegacyCustomerImportService.mobile("+91 98220 12345")).isEqualTo("9822012345");
