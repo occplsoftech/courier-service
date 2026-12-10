@@ -151,7 +151,9 @@ public class ManifestController {
     // ---- draft (CREATED) editing: Scan → Manifest tab → Edit, before Dispatch
 
     /** Co-loader, own vehicle / driver and bags of a draft manifest. */
-    public record UpdateManifestDraftRequest(UUID coLoaderId, UUID vehicleId, UUID driverUserId,
+    public record UpdateManifestDraftRequest(UUID coLoaderId,
+                                             @io.swagger.v3.oas.annotations.media.Schema(description = "Vendor (Pickup-Delivery Partner branch); null for none")
+                                             UUID vendorBranchId, UUID vehicleId, UUID driverUserId,
                                              @jakarta.validation.constraints.Min(0) @jakarta.validation.constraints.Max(9999) Integer bagsCount) {
     }
 
@@ -162,9 +164,10 @@ public class ManifestController {
     }
 
     @org.springframework.web.bind.annotation.PatchMapping("/{id}")
-    @Operation(summary = "Change a draft manifest's trip details", description = "Only while CREATED: co-loader, vehicle, driver, bags.")
+    @Operation(summary = "Change a draft manifest's trip details", description = "Only while CREATED: co-loader, vendor, vehicle, driver, bags.")
     public ApiResponse<ManifestResponse> updateDraft(@PathVariable UUID id, @Valid @RequestBody UpdateManifestDraftRequest request) {
-        Manifest m = manifestService.updateDraft(id, request.coLoaderId(), request.vehicleId(), request.driverUserId(), request.bagsCount());
+        Manifest m = manifestService.updateDraft(id, request.coLoaderId(), request.vendorBranchId(), request.vehicleId(),
+                request.driverUserId(), request.bagsCount());
         return ApiResponse.success(mapper.toResponse(m, aggregateFor(m.getId())));
     }
 

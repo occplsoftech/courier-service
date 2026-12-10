@@ -540,6 +540,27 @@ class ManifestServiceImplTest {
         com.courier.shared.activity.application.ActivityContext.clear();
     }
 
+    @Test
+    @org.junit.jupiter.api.DisplayName("a draft manifest names a vendor (Pickup-Delivery Partner), separate from the co-loader")
+    void draftNamesAVendor() {
+        Manifest draft = existingManifest(ManifestStatus.CREATED);
+        when(manifestRepository.findByIdWithinCompany(draft.getId(), COMPANY)).thenReturn(Optional.of(draft));
+        UUID vendor = UUID.randomUUID(), notVendor = UUID.randomUUID();
+        when(branchDirectory.findBranch(vendor, COMPANY)).thenReturn(Optional.of(
+                new com.courier.modules.manifest.domain.BranchDirectoryPort.BranchRef(vendor, COMPANY, "PICKUP_DELIVERY_PARTNER", true)));
+        when(branchDirectory.findBranch(notVendor, COMPANY)).thenReturn(Optional.of(
+                new com.courier.modules.manifest.domain.BranchDirectoryPort.BranchRef(notVendor, COMPANY, "BRANCH", true)));
+
+        Manifest saved = service.updateDraft(draft.getId(), null, vendor, null, null, 2);
+        assertThat(saved.getVendorBranchId()).isEqualTo(vendor);
+        assertThat(saved.getCoLoaderId()).isNull();
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.updateDraft(draft.getId(), null, notVendor, null, null, 2))
+                .hasMessageContaining("active vendor");
+        // The older call (no vendor argument) keeps the vendor already named.
+        assertThat(service.updateDraft(draft.getId(), null, null, null, 3).getVendorBranchId()).isEqualTo(vendor);
+    }
+
     private Manifest existingManifest(ManifestStatus status) {
         return existingManifest(status, DeliveryMode.BRANCH_DELIVERY, DELIVERY_BRANCH);
     }

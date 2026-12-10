@@ -42,7 +42,7 @@ public class ManifestMapper {
                 m.getFuelCost(), m.getDriverAdvance(), m.getTollAmount(), m.getOtherAmount(),
                 m.getCreatedAt(), m.getUpdatedAt(), m.getVersion(),
                 aggregate.shipmentCount(), aggregate.totalWeight(), aggregate.totalPackages(),
-                m.getCoLoaderId(), m.getForwardingNumber(), m.getBagsCount());
+                m.getCoLoaderId(), m.getForwardingNumber(), m.getBagsCount(), m.getVendorBranchId());
     }
 
     public ManifestSummaryStatsResponse toSummaryStats(ManifestSummaryStats s) {
