@@ -65,6 +65,8 @@ class SelfDrsRulesTest {
     void onMyDrs() {
         assertThat(SelfDrsRules.judge(shipment(ShipmentStatus.OUT_FOR_DELIVERY, OTHER, MINE), MINE, ME, assignedTo(ME)).reason())
                 .isEqualTo("Already on your DRS.");
+        assertThat(SelfDrsRules.judge(shipment(ShipmentStatus.OUT_FOR_DELIVERY, OTHER, MINE), MINE, ME, assignedTo(ME)).mine())
+                .isTrue();
     }
 
     @Test

@@ -16,8 +16,12 @@ final class SelfDrsRules {
 
     enum Kind { LOCAL_BOOKING, IN_SCANNED }
 
-    /** {@code reason == null} means it may be taken; {@code kind} says why. */
-    record Verdict(Kind kind, String reason) {
+    /** {@code reason == null} means it may be taken; {@code kind} says why. {@code mine}: already on the caller's DRS. */
+    record Verdict(Kind kind, String reason, boolean mine) {
+        Verdict(Kind kind, String reason) {
+            this(kind, reason, false);
+        }
+
         boolean ok() {
             return reason == null;
         }
@@ -44,7 +48,7 @@ final class SelfDrsRules {
                 return Verdict.no("Returned.");
             case OUT_FOR_DELIVERY:
                 boolean mine = current.map(a -> callerId.equals(a.getDeliveryUserId())).orElse(false);
-                return Verdict.no(mine ? "Already on your DRS." : "Already on another DRS.");
+                return mine ? new Verdict(null, "Already on your DRS.", true) : Verdict.no("Already on another DRS.");
             case IN_SCAN:
                 return Objects.equals(s.getDeliveryBranchId(), branchId)
                         ? new Verdict(Kind.IN_SCANNED, null) : Verdict.no("Not at your branch.");

@@ -68,9 +68,15 @@ public class SelfDrsService {
         if (found.isEmpty()) {
             return new SelfDrsCheck(false, false, null, wanted, null, null, null, null, NOT_FOUND);
         }
-        Shipment s = found.get(0);
+        // A number can be one shipment's tracking number and another's shipment number: the tracking number wins.
+        Shipment s = found.stream().filter(x -> wanted.equalsIgnoreCase(x.getTrackingNumber())).findFirst()
+                .orElse(found.get(0));
         SelfDrsRules.Verdict v = judge(s, rider);
-        return new SelfDrsCheck(v.ok(), "Already on your DRS.".equals(v.reason()), s.getId(), s.getTrackingNumber(),
+        if (!v.ok() && !v.mine()) {
+            // Not his to take: no customer details of another branch's or rider's shipment.
+            return new SelfDrsCheck(false, false, null, s.getTrackingNumber(), null, null, null, null, v.reason());
+        }
+        return new SelfDrsCheck(v.ok(), v.mine(), s.getId(), s.getTrackingNumber(),
                 v.kind(), s.getReceiverName(), s.getDeliveryPincode(), s.getCodAmount(), v.reason());
     }
 
@@ -83,6 +89,7 @@ public class SelfDrsService {
         List<UUID> ids = List.copyOf(new LinkedHashSet<>(shipmentIds));
         Map<UUID, Shipment> byId = new java.util.HashMap<>();
         Map<UUID, String> rejected = new java.util.HashMap<>();
+        Map<UUID, String> alreadyMine = new java.util.HashMap<>();
         List<UUID> takeable = new ArrayList<>();
         for (UUID id : ids) {
             Shipment s = shipmentRepository.findByIdWithinCompany(id, rider.companyId()).orElse(null);
@@ -94,6 +101,10 @@ public class SelfDrsService {
             SelfDrsRules.Verdict v = judge(s, rider);
             if (v.ok()) {
                 takeable.add(id);
+            } else if (v.mine()) {
+                // Already went out on his DRS (a retry after a lost answer): done, not a failure.
+                alreadyMine.put(id, assignmentRepository.findByShipmentIdWithinCompany(id, rider.companyId())
+                        .map(a -> a.getDrsNumber()).orElse(null));
             } else {
                 rejected.put(id, v.reason());
             }
@@ -114,11 +125,18 @@ public class SelfDrsService {
                 rows.add(new SelfDrsResult.Row(id, tracking, false, rejected.get(id)));
                 continue;
             }
+            if (alreadyMine.containsKey(id)) {
+                rows.add(new SelfDrsResult.Row(id, tracking, true, null));
+                continue;
+            }
             MovementOutcome o = outcomes.get(s.getShipmentNumber());
             boolean ok = o != null && o.success();
             rows.add(new SelfDrsResult.Row(id, tracking, ok, ok ? null : (o == null ? "Not taken." : o.message())));
         }
         boolean anyTaken = rows.stream().anyMatch(SelfDrsResult.Row::ok);
+        if (drsNumber == null || outcomes.values().stream().noneMatch(MovementOutcome::success)) {
+            drsNumber = alreadyMine.values().stream().filter(java.util.Objects::nonNull).findFirst().orElse(null);
+        }
         return new SelfDrsResult(anyTaken ? drsNumber : null, rows);
     }
 

@@ -214,4 +214,32 @@ class SelfDrsServiceTest {
         assertThat(r.rows().get(0).ok()).isFalse();
         assertThat(r.rows().get(0).reason()).isEqualTo("No shipment with this number.");
     }
+
+    @Test
+    void checkHidesDetailsWhenNotTakeable() {
+        stored("AWB2", ShipmentStatus.IN_SCAN, BRANCH, OTHER_BRANCH);
+
+        SelfDrsService.SelfDrsCheck c = service.check("AWB2");
+
+        assertThat(c.ok()).isFalse();
+        assertThat(c.receiverName()).isNull();
+        assertThat(c.area()).isNull();
+        assertThat(c.codAmount()).isNull();
+        assertThat(c.shipmentId()).isNull();
+    }
+
+    @Test
+    void startCountsMineAsDone() {
+        Shipment s = stored("AWB1", ShipmentStatus.OUT_FOR_DELIVERY, OTHER_BRANCH, BRANCH);
+        DeliveryAssignment a = DeliveryAssignment.builder().build();
+        a.setDeliveryUserId(CALLER);
+        a.setDrsNumber("DRS-7");
+        when(assignments.findByShipmentIdWithinCompany(s.getId(), COMPANY)).thenReturn(Optional.of(a));
+
+        SelfDrsService.SelfDrsResult r = service.start(List.of(s.getId()), null);
+
+        verify(shipmentService, never()).startOwnDrs(anyCollection(), any(), any());
+        assertThat(r.rows().get(0).ok()).isTrue();
+        assertThat(r.drsNumber()).isEqualTo("DRS-7");
+    }
 }
