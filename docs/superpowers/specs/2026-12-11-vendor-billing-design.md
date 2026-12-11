@@ -105,8 +105,8 @@ the branch. GST type is `NONE` unless the branch has a GSTIN, then `FORWARD` at 
 - **Phase 2**: done; see "Phase 2: rate cards" below.
 - **Phase 3**: done; see "Phase 3: cost lines" below. Still to come from the original phase 3 plan: manifest seal, mode,
   close and hub inscan; API-courier (forwarding) lines.
-- **Phase 4**: `partner_statements` (extending PDP statements), `adjustment_notes`, `line_disputes`,
-  `partner_invoices`, `partner_payments`.
+- **Phase 4**: done; see "Phase 4: statements, notes, invoices and payments" below. PDP statements are separate and
+  untouched while both run.
 - **Phase 5**: RTO and reverse legs, `reverse_requests`, `partner_collections`, COD ledger with weekly remittance.
 - **Phase 6**: monthly fixed cards (`MONTHLY_FIXED` basis, `rate_fixed_customers`) and their generation. **Phase 7**: partner portal, APK, reports.
 
@@ -180,6 +180,51 @@ claimed once per (leg, segment, attempt) while live, so nothing is billed twice;
   `POST .../backfill?from=`.
 - **Web**: Vendor Billing → Cost Lines (totals by status, filters, unpriced reasons, a line's working and boxes, PDP
   amount and difference, price unpriced, price past work).
+
+## Phase 4: statements, notes, invoices and payments
+**Tables** (V256): `partner_statements` (one per partner and month, `STyyMM-NNNN`), `adjustment_notes` (`CNyyMM-` /
+`DNyyMM-`), `line_disputes` (one open dispute per line), `partner_invoices` (one per statement), `partner_payments`
+(one per statement, PAID or RECEIVED); `cost_lines.statement_id` now has its foreign key.
+- **Drafting**: on the 1st at 03:20 IST for the month before (`vendor-billing.statements.cron`), or by an admin for any
+  month that is over, for every partner or one. A statement takes the partner's priced lines up to the month's end not
+  yet on a statement and not under an open dispute, and the approved notes not yet billed. Drafting again is safe: a
+  partner who has the month already keeps it (spec test 15); work priced later goes on the next month. Unpriced lines
+  are left out and counted so the admin can price them.
+- **Money**: taxable = lines + notes (credit +, debit −). GST grouped by type and rate, rounded per group to paise;
+  only FORWARD GST is on the partner's invoice and paid to them, RCM is ours to pay. Net = invoice value − TDS −
+  collections (phase 5; 0 now) + brought forward. A negative net is receivable; the latest approved receivable is
+  carried into the partner's next statement (marked CARRIED) when the partner's carry-forward switch is on.
+- **TDS** (194C by default; values to be confirmed by the CA): none when exempt or nothing is taxable; none while this
+  statement is within the single threshold (₹30,000) and the financial year's taxable so far within the annual
+  (₹1,00,000). Otherwise on the taxable at the partner's own rate, else 20% without a PAN, 1% for an individual or HUF,
+  2% for others. When the year first passes the annual threshold, earlier untaxed amounts this year are added to the
+  base. Rounded to whole rupees. The working is saved as a sentence on the statement.
+- **Flow**: DRAFT → (send) SENT → (accept) ACCEPTED → invoice → MATCHED → (submit) PENDING_APPROVAL → APPROVED →
+  PAID (or SETTLED by a receipt; SETTLED at once for a zero net). Admins record the partner's accept and disputes for
+  them until the partner portal (phase 7). While DRAFT or SENT a line can be disputed: it leaves the statement, which
+  is worked out again (spec test 17), and waits under Notes and disputes. DRAFT or SENT can be withdrawn: lines and
+  notes are freed and a carried receivable goes back to APPROVED. After that the statement is read-only (service rule).
+- **Invoice**: needed only when forward GST > 0. It matches when taxable and GST are each within ₹1 of the statement
+  and the GSTIN equals the partner's (which must be on file). A mismatch is listed and the invoice can be replaced.
+  No file upload yet.
+- **Approval**: the configured chain for STATEMENT; due date = approval day + the partner's credit days. A rejection
+  sends it back to MATCHED (or ACCEPTED). Approvers who are not admins can open it from their inbox, read-only.
+- **Payment**: the amount must equal the net exactly, dated today or earlier; a reference for every mode but cash.
+  Bank modes need the partner's approved account, which is recorded with the payment. The bank upload file (CSV) lists
+  the chosen approved statements whose partner has an approved account; cells starting with = + - @ are quoted against
+  spreadsheet formulas.
+- **Notes**: credit (pay more) or debit (pay less), amount before GST, GST from the partner's settings for the role,
+  through the ADJUSTMENT_NOTE approval chain; approved notes go on the next statement. **Disputes** settle as: our
+  amount stands (the line goes on the next statement), a note (raised for approval; the line goes on as priced), or
+  withdrawn (the line is reversed and never billed).
+- **TDS register**: per financial year, statements approved or later with TDS, with PAN, section, rate, base; CSV.
+- **API**: `GET/POST /api/v1/statements` (search; `generate?period&partnerId`), `GET /api/v1/statements/{id}`, `POST
+  .../{id}/send|dispute|accept|invoice|submit|pay|receive`, `DELETE .../{id}` (withdraw), `GET .../to-pay`, `POST
+  .../bank-file`, `GET .../tds-register?fy=`, `GET/POST /api/v1/adjustment-notes`, `GET .../{id}`,
+  `GET /api/v1/line-disputes`, `POST .../{id}/resolve`. Company admins, except reading a statement or note, which its
+  approvers may also do.
+- **Web**: Vendor Billing → Statements (draft, list, To pay with the bank file, TDS register), a statement's page,
+  Notes and Disputes, and a read-only note page for approvers.
 
 ## Who may do what (phase 1)
 | Action | Who |
