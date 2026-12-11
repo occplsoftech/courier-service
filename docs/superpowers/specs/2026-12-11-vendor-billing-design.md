@@ -103,10 +103,8 @@ the branch. GST type is `NONE` unless the branch has a GSTIN, then `FORWARD` at 
 
 ### Later phases (plan)
 - **Phase 2**: done; see "Phase 2: rate cards" below.
-- **Phase 3**: `cost_lines` (partner, leg, unit ref, card + version + line, basis, inputs JSON, freight, add-ons JSON,
-  taxable, GST type and rate, status, event date, statement, replaces), `cost_line_boxes` (line, box, shipment, attempt,
-  billed kg, split amount); manifest additions (seal, mode, close, hub inscan); DRS pricing; API-courier lines; PDP
-  earnings migrated.
+- **Phase 3**: done; see "Phase 3: cost lines" below. Still to come from the original phase 3 plan: manifest seal, mode,
+  close and hub inscan; API-courier (forwarding) lines.
 - **Phase 4**: `partner_statements` (extending PDP statements), `adjustment_notes`, `line_disputes`,
   `partner_invoices`, `partner_payments`.
 - **Phase 5**: RTO and reverse legs, `reverse_requests`, `partner_collections`, COD ledger with weekly remittance.
@@ -145,6 +143,43 @@ parameters, fallback), `rate_slabs`, `rate_addons`, `rate_collection_shares`. On
   `POST /api/v1/rate-cards/copy-from-pdp`, `GET /api/v1/rate-cards/lane-lookup?pincode=` (city, district, zone, ODA).
 - **Web**: Vendor Billing → Rate Cards (list, copy from PDP, editor with lines, slabs, add-ons and shares, read-only
   when not a draft, simulator); Approvals links to the card.
+
+## Phase 3: cost lines
+**Tables** (V255): `cost_lines` (partner, role, vendor branch or co-loader, leg, source MANIFEST_DISPATCH / DELIVERY /
+PICKUP and its id, unit MANIFEST or SHIPMENT, unit ref, segment, attempt, event date, status PRICED / UNPRICED /
+REVERSED, reason, card + version + rate line, lane, basis, billed kg, boxes, freight, add-ons total and JSON, taxable,
+GST type, rate and amount, working, statement, priced / reversed at and by) and `cost_line_boxes` (line, box, shipment,
+leg, segment, attempt, billed kg, amount, `live` 1 or NULL). One line per (leg, unit, segment, attempt); a box is
+claimed once per (leg, segment, attempt) while live, so nothing is billed twice; a reversed line frees its boxes.
+- **When**: after the handover commits (listeners, AFTER_COMMIT, a new transaction; a failure is logged and never
+  undoes the handover):
+  - **Pickup** by a Pickup-Delivery Partner (not a self drop), once the shipment exists: first mile, vendor.
+  - **Manifest dispatched to a co-loader**: linehaul, co-loader. To the delivery branch's postal code, else the first
+    shipment's pincode (direct delivery); from the booking branch. Each manifest is its own segment, so a shipment
+    carried on two hops gets one charge per hop. A vendor branch on a manifest without a co-loader is not charged
+    linehaul: the vendor is paid for its delivery.
+  - **Delivery**: last mile, by the vendor branch or co-loader on the DRS, else the delivery branch when it is a
+    Pickup-Delivery Partner.
+  - **Cancellation** reverses open pickup and delivery lines; linehaul stays (the goods were carried).
+- **Pricing**: the partner's approved card for the event date (India). A card billed per manifest LR (and a co-loader
+  with no card) gives one line for the manifest; otherwise one line per shipment. Each shipment is a parcel and each
+  box a piece; unweighed boxes share the shipment's weight equally (noted in the working). GST = taxable × rate (0 for
+  NONE); payable to the partner is taxable + GST only when GST is charged forward (RCM is ours to pay). The taxable
+  amount is split over the boxes by billed kg, rounded to paise, the difference to the heaviest box.
+- **Frozen**: a priced line is never priced again; a new card applies to new handovers only.
+- **Unpriced**: no billing partner linked, no approved card covering the day, no lane, no weight. The line is written
+  with the reason and still claims its boxes. "Price unpriced" deletes those lines and writes the work again.
+- **Past work**: "price past work from" a day (at most 62 days back) runs pickups, co-loader manifests and deliveries
+  since then; work already written is skipped, so it can be run again.
+- **Parallel run**: PDP earnings are untouched and keep paying; each vendor pickup and delivery line shows the PDP
+  earning for the same work. Historic PDP earnings are not migrated. PDP billing is retired after a month of matching.
+- **Not yet**: API-courier forwarding (the provider is not a billing partner), manifest seal / close / hub inscan, RTO
+  and reverse legs (phase 5), re-attempt lines (attempt stays 1; failed attempts are an add-on on the delivery).
+- **API** (company admin): `GET /api/v1/cost-lines?partnerId&leg&status&from&to&q&page&size` (page and totals by
+  status; default this month), `GET /api/v1/cost-lines/{id}` (boxes and working), `POST .../price-unpriced`,
+  `POST .../backfill?from=`.
+- **Web**: Vendor Billing → Cost Lines (totals by status, filters, unpriced reasons, a line's working and boxes, PDP
+  amount and difference, price unpriced, price past work).
 
 ## Who may do what (phase 1)
 | Action | Who |
