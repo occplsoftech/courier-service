@@ -5,6 +5,8 @@ import com.courier.modules.international.domain.IntlEnums;
 import com.courier.modules.international.domain.IntlShipment;
 import com.courier.modules.international.domain.IntlShipmentRepository;
 import com.courier.modules.master.application.PaymentModeService;
+import com.courier.modules.master.application.PincodeGeography;
+import com.courier.modules.master.application.PincodeService;
 import com.courier.modules.master.domain.PaymentMode;
 import com.courier.modules.shipment.domain.DeliveryAssignment;
 import com.courier.modules.shipment.domain.DeliveryAssignmentRepository;
@@ -51,6 +53,7 @@ public class ShipmentUserActivityDirectory implements BranchUserActivityPort {
     private final DeliveryAssignmentRepository deliveryAssignmentRepository;
     private final PaymentModeService paymentModeService;
     private final IntlShipmentRepository intlShipmentRepository;
+    private final PincodeService pincodeService;
 
     @Override
     @Transactional(readOnly = true)
@@ -166,6 +169,31 @@ public class ShipmentUserActivityDirectory implements BranchUserActivityPort {
                     run == null ? s.getDeliveryBranchId() : run.getDeliveryBranchId()));
         }
         return owners;
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Map<String, Receiver> receiversOf(UUID companyId, Collection<String> shipmentNumbers) {
+        if (shipmentNumbers == null || shipmentNumbers.isEmpty()) {
+            return Map.of();
+        }
+        Map<String, java.util.Optional<PincodeGeography>> places = new HashMap<>();
+        Map<String, Receiver> receivers = new HashMap<>();
+        for (Shipment s : shipmentRepository
+                .findAllByCompanyIdAndTrackingNumberInOrShipmentNumberIn(companyId, shipmentNumbers)) {
+            if (!shipmentNumbers.contains(s.getShipmentNumber())) {
+                continue;
+            }
+            PincodeGeography place = s.getDeliveryPincode() == null ? null
+                    : places.computeIfAbsent(s.getDeliveryPincode() + "|" + s.getDestinationAreaId(),
+                            k -> pincodeService.geography(s.getDeliveryPincode(), s.getDestinationAreaId()))
+                    .orElse(null);
+            String city = s.getToCity() != null && !s.getToCity().isBlank() ? s.getToCity()
+                    : place == null ? null : place.cityName();
+            receivers.put(s.getShipmentNumber(), new Receiver(s.getShipmentNumber(), s.getReceiverName(),
+                    place == null ? null : place.areaName(), city));
+        }
+        return receivers;
     }
 
     static PaymentKind kindOf(PaymentMode mode) {
