@@ -14,6 +14,39 @@ All notable changes to this project. Format based on
 - `POST /shipment-movement/deliver`: `morePhotoUrls` (at most 9, each from `pod-upload`) besides `photoUrl`; each is
   kept as its own POD photo (blanks, repeats and the main photo skipped). Delivery Updation → Update DRS uploads
   several photos for the run and sends them with every delivered shipment.
+## 2026-12-12 — Attendance report: filter by a card and by each column
+
+### Added
+- `GET /attendance` and `/attendance/export`: `show` (PRESENT, ABSENT, LATE, EARLY, NOT_IN, NOT_MARKED_OUT) and column
+  filters `date`, `name` (or employee ID), `branch`, `department`, `status` narrow the rows. The totals stay those of
+  the whole report, so the cards keep their numbers.
+## 2026-12-12 — Self DRS: Verify & Print records who checked and printed it (V262)
+
+- `delivery_assignment.verified_by` / `verified_at` (V262), kept on every row of the run like `drs_number`.
+- `POST /api/v1/shipment-movement/drs/{drsNumber}/verify` (shipment writers): only a Self DRS (`self_made`);
+  the first verification stays, a reprint returns it unchanged; rows added to the run later get the same record.
+- DRS list and DRS detail return `verifiedBy`, `verifiedByName`, `verifiedAt`.
+- Migration order: V251–V261 are taken by the vendor-billing PRs (#295–#308) and international bookings (#306); this must merge after them,
+  or be renumbered.
+## 2026-12-12 — International bookings are shipments (V261)
+
+### Changed
+- An international booking is now saved in `shipments` (`booked_via = INTERNATIONAL`), not its own table, so tracking,
+  out-scan, manifests, DRS and POD see it like any shipment. The airway number is both its shipment and tracking number
+  (at most 30 characters). Box rows are `shipment_items`; charges are `shipment_charges` (other = destination + ESS +
+  transport + clearance + other, GST = CGST + SGST + IGST, net = grand total), with the split kept in new `intl_*`
+  columns. The cash / credit payment mode and the service and package type are the company's first active ones.
+- V261 copies every `intl_shipments` row (with its box rows, charges and BOOKED / CANCELLED history) into `shipments`
+  under the same id, then drops `intl_shipments` and `intl_shipment_packages`. An airway number that clashes with an
+  existing shipment number is copied as `INT<awb>`.
+- The International Shipments API keeps its response shape and adds `shipmentStatus`; cancelling goes through the normal
+  shipment cancel. The shipment response has an `international` block. A domestic Edit refuses an international booking.
+## 2026-12-11 — Branch wallet statement: receiver name, area and city of each shipment entry
+
+### Added
+- `GET /branch-wallet/transactions`: each entry of a shipment carries `receiverName`, `receiverArea` (the area picked
+  at booking, else the pincode's primary one) and `receiverCity` (the booked city, else the pincode's). One lookup per
+  page. Null on entries that are not a shipment's (recharge, manual, settlement…).
 
 ---
 

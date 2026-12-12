@@ -797,6 +797,42 @@ class OccplNetworkAdapterTest {
     }
 
     @Test
+    @DisplayName("a Shipment No entered on the bulk sheet is the shipment number; the customer's series is not used")
+    void sheetShipmentNoWinsOverSeries() {
+        pickupPincodeMapped(Optional.of(branch("PUN", "Pune HQ")));
+        customerCode("OCCPL0013");
+        PickupRequest p = pickup("PU-30");
+        var shipment = com.courier.modules.shipment.domain.Shipment.builder().shipmentNumber("ABC12345").trackingNumber("280").build();
+        shipment.setId(UUID.randomUUID());
+        when(shipmentService.createFromPortalBooking(any())).thenReturn(shipment);
+        var typed = portalBooking().withShipmentNumber("ABC12345");   // a portal booking (series on) with the sheet's own number
+
+        var outcome = adapter.book(typed);
+
+        assertThat(outcome.awbNumber()).isEqualTo("ABC12345");
+        var cmd = org.mockito.ArgumentCaptor.forClass(com.courier.modules.shipment.application.command.PortalShipmentCommand.class);
+        org.mockito.Mockito.verify(shipmentService).createFromPortalBooking(cmd.capture());
+        assertThat(cmd.getValue().shipmentNumber()).isEqualTo("ABC12345");
+        org.mockito.Mockito.verify(pickups).reserveShipmentNo(p.getId(), "ABC12345");
+        org.mockito.Mockito.verify(shipmentService, org.mockito.Mockito.never()).nextCustomerShipmentNumber(any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("an entered Shipment No with no branch yet stays reserved on the pickup; the series is still not used")
+    void sheetShipmentNoKeptOnPickupWithoutBranch() {
+        pickupPincodeMapped(Optional.empty());
+        homeBranch(null);
+        PickupRequest p = pickup("PU-31");
+
+        var outcome = adapter.book(portalBooking().withShipmentNumber("ABC12346"));
+
+        assertThat(outcome.awbNumber()).isNull();
+        assertThat(outcome.message()).contains("books it as shipment ABC12346");
+        org.mockito.Mockito.verify(pickups).reserveShipmentNo(p.getId(), "ABC12346");
+        org.mockito.Mockito.verify(shipmentService, org.mockito.Mockito.never()).nextCustomerShipmentNumber(any(), any(), any());
+    }
+
+    @Test
     @DisplayName("a staff-side request (customerSeries false) keeps the branch's own number")
     void staffRequestKeepsBranchNumber() {
         pickupPincodeMapped(Optional.of(branch("PUN", "Pune HQ")));

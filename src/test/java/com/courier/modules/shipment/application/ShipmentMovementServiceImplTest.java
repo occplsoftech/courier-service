@@ -391,9 +391,14 @@ class ShipmentMovementServiceImplTest {
         assertThat(result.failureCount()).isZero();
         assertThat(shipment.getStatus()).isEqualTo(ShipmentStatus.IN_SCAN);
         assertThat(shipment.getCurrentLocationId()).isEqualTo(BOOKING_BRANCH);
-        // No money event: only the status line's own record (for the partner API's status updates) is published.
+        // No money event: only the status line's own record (for the partner API's status updates) and the return's arrival
+        // (vendor billing confirms its RTO line) are published.
         org.mockito.Mockito.verify(eventPublisher, org.mockito.Mockito.never()).publishEvent(org.mockito.ArgumentMatchers.argThat(
-                (Object e) -> !(e instanceof com.courier.modules.shipment.application.event.ShipmentEvent.StatusRecorded)));
+                (Object e) -> !(e instanceof com.courier.modules.shipment.application.event.ShipmentEvent.StatusRecorded)
+                        && !(e instanceof com.courier.modules.shipment.application.event.ShipmentEvent.RtoReceived)));
+        org.mockito.Mockito.verify(eventPublisher).publishEvent(org.mockito.ArgumentMatchers.argThat(
+                (Object e) -> e instanceof com.courier.modules.shipment.application.event.ShipmentEvent.RtoReceived r
+                        && r.shipmentId().equals(shipment.getId())));
     }
 
     @Test

@@ -60,6 +60,19 @@ public class AttendanceService {
 
     public record Filter(LocalDate from, LocalDate to, UUID branchId, UUID departmentId, String search) { }
 
+    /**
+     * Narrows the report's lines after its totals are counted, so the cards keep their numbers: the card picked
+     * ({@code show}) and the column filters of the table, as in Excel. Every part optional; text matches anywhere,
+     * case ignored.
+     *
+     * @param show       PRESENT, ABSENT, LATE, EARLY (left early), NOT_IN (not In yet) or NOT_MARKED_OUT
+     * @param status     the Attendance column: PRESENT, ABSENT, WEEKLY_OFF or NONE (not In yet)
+     * @param name       the name or employee ID
+     */
+    public record Narrow(String show, LocalDate date, String name, String branch, String department, String status) {
+        public static final Narrow NONE = new Narrow(null, null, null, null, null, null);
+    }
+
     private final DutyService dutyService;
     private final DutySessionRepository sessions;
     private final AttendanceSettingsRepository settingsRepository;
@@ -110,11 +123,17 @@ public class AttendanceService {
                         seconds(days, Day::workedSeconds) / 60,
                         (int) days.stream().filter(d -> d.earlySeconds() != null).count(),
                         seconds(days, Day::overtimeSeconds) / 60),
-                days.stream().map(AttendanceService::toMyDay).toList());
+                days.stream().map(AttendanceService::toMyDay).toList(), clock.instant());
     }
 
     @Transactional(readOnly = true)
     public AttendanceReportResponse report(Filter filter, int page, int size) {
+        return report(filter, Narrow.NONE, page, size);
+    }
+
+    /** The report, its rows narrowed; the totals are those of the whole filter. */
+    @Transactional(readOnly = true)
+    public AttendanceReportResponse report(Filter filter, Narrow narrow, int page, int size) {
         List<Line> lines = lines(filter);
         LocalDate today = today();
         if (today.equals(filter.from()) && today.equals(filter.to())) {
@@ -124,6 +143,7 @@ public class AttendanceService {
                     .thenComparing(l -> l.person().name(), String.CASE_INSENSITIVE_ORDER)).toList();
         }
         List<Day> days = lines.stream().map(Line::day).toList();
+        lines = narrow(lines, narrow);
         PageRequest request = PageRequest.of(Math.max(0, page), Math.clamp(size, 1, MAX_PAGE));
         int start = (int) Math.min(request.getOffset(), lines.size());
         List<AttendanceReportResponse.Row> rows = lines.subList(start, Math.min(start + request.getPageSize(), lines.size()))
@@ -134,6 +154,46 @@ public class AttendanceService {
                         (int) days.stream().filter(Day::notMarkedOut).count(),
                         (int) days.stream().filter(d -> d.earlySeconds() != null).count()),
                 PageResponse.from(new PageImpl<>(rows, request, lines.size())));
+    }
+
+    /** The lines that pass {@code n}, in the same order. */
+    public static List<Line> narrow(List<Line> lines, Narrow n) {
+        if (n == null) {
+            return lines;
+        }
+        String show = upper(n.show());
+        String status = upper(n.status());
+        return lines.stream().filter(l -> {
+            Day d = l.day();
+            Person p = l.person();
+            boolean card = show == null || switch (show) {
+                case "PRESENT" -> d.status() == Status.PRESENT;
+                case "ABSENT" -> d.status() == Status.ABSENT;
+                case "LATE" -> d.lateSeconds() != null;
+                case "EARLY" -> d.earlySeconds() != null;
+                case "NOT_IN" -> d.status() == Status.NONE;
+                case "NOT_MARKED_OUT" -> d.notMarkedOut();
+                default -> true;
+            };
+            return card
+                    && (n.date() == null || n.date().equals(d.date()))
+                    && (status == null || d.status().name().equals(status))
+                    && (has(p.name(), n.name()) || has(p.employeeId(), n.name()))
+                    && has(p.placeName(), n.branch())
+                    && has(p.department(), n.department());
+        }).toList();
+    }
+
+    private static String upper(String s) {
+        return s == null || s.isBlank() ? null : s.trim().toUpperCase(java.util.Locale.ROOT);
+    }
+
+    /** True when {@code part} is blank or found in {@code value}, case ignored. */
+    private static boolean has(String value, String part) {
+        if (part == null || part.isBlank()) {
+            return true;
+        }
+        return value != null && value.toLowerCase(java.util.Locale.ROOT).contains(part.trim().toLowerCase(java.util.Locale.ROOT));
     }
 
     /** Every line of the filter the caller may see, by day, place and name. */

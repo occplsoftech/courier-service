@@ -124,6 +124,8 @@ class AttendanceServiceTest {
         assertThat(r.days().get(8).status()).isEqualTo("NONE");
         assertThat(r.days().get(7).lateMinutes()).isEqualTo(5);
         assertThat(r.open().inPlace()).isEqualTo("Shaniwar Peth");
+        // The web counts the open In from the server's clock, not the computer's.
+        assertThat(r.serverNow()).isEqualTo(NOW);
     }
 
     @Test
@@ -210,6 +212,33 @@ class AttendanceServiceTest {
         assertThat(r.rows().content()).extracting(AttendanceReportResponse.Row::name).containsExactly("Charu", "Bela");
         assertThat(r.rows().totalElements()).isEqualTo(3);
         assertThat(r.totals()).isEqualTo(new AttendanceReportResponse.Totals(2, 0, 1, 1, 0, 0));
+    }
+
+    @Test
+    void cardsAndColumnFiltersNarrowTheRowsNotTheTotals() {
+        UUID onTime = UUID.randomUUID();
+        UUID late = UUID.randomUUID();
+        when(staff.staff(COMPANY, PUNE)).thenReturn(List.of(person(onTime, "Anil", true, null), person(late, "Bela", true, null),
+                person(UUID.randomUUID(), "Charu", true, null)));
+        in(onTime, "2026-12-08T03:20:00Z", null, null);
+        in(late, "2026-12-08T05:00:00Z", null, null);
+        AttendanceService.Narrow none = AttendanceService.Narrow.NONE;
+
+        AttendanceReportResponse lateOnly = service.report(days(TODAY, TODAY),
+                new AttendanceService.Narrow("late", null, null, null, null, null), 0, 50);
+        assertThat(lateOnly.rows().content()).extracting(AttendanceReportResponse.Row::name).containsExactly("Bela");
+        assertThat(lateOnly.rows().totalElements()).isEqualTo(1);
+        assertThat(lateOnly.totals()).isEqualTo(new AttendanceReportResponse.Totals(2, 0, 1, 1, 0, 0));
+
+        assertThat(service.report(days(TODAY, TODAY), new AttendanceService.Narrow("NOT_IN", null, null, null, null, null), 0, 50)
+                .rows().content()).extracting(AttendanceReportResponse.Row::name).containsExactly("Charu");
+        assertThat(service.report(days(TODAY, TODAY), new AttendanceService.Narrow("PRESENT", null, "an", null, null, null), 0, 50)
+                .rows().content()).extracting(AttendanceReportResponse.Row::name).containsExactly("Anil");
+        assertThat(service.report(days(TODAY, TODAY), new AttendanceService.Narrow(null, null, null, null, null, "NONE"), 0, 50)
+                .rows().content()).extracting(AttendanceReportResponse.Row::name).containsExactly("Charu");
+        assertThat(service.report(days(TODAY, TODAY), new AttendanceService.Narrow(null, TODAY.minusDays(1), null, null, null, null), 0, 50)
+                .rows().content()).isEmpty();
+        assertThat(service.report(days(TODAY, TODAY), none, 0, 50).rows().totalElements()).isEqualTo(3);
     }
 
     @Test

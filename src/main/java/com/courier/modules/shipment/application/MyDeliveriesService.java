@@ -37,7 +37,7 @@ public class MyDeliveriesService {
     /** How far back Delivered and POD pending reach. */
     public static final Duration WINDOW = Duration.ofDays(7);
 
-    public record Item(UUID shipmentId, String trackingNumber, String drsNumber, String receiverName,
+    public record Item(UUID shipmentId, String trackingNumber, String shipmentNumber, String drsNumber, String receiverName,
                        String receiverAddress, String receiverContact, BigDecimal codAmount, Instant assignedAt,
                        Instant deliveredAt, String podState, String podReason) {
     }
@@ -118,7 +118,7 @@ public class MyDeliveriesService {
 
     private static Item item(DeliveryAssignment a, Shipment s, String podState, String podReason) {
         if (s == null) return null;
-        return new Item(s.getId(), s.getTrackingNumber(), a.getDrsNumber(), s.getReceiverName(),
+        return new Item(s.getId(), s.getTrackingNumber(), s.getShipmentNumber(), a.getDrsNumber(), s.getReceiverName(),
                 s.getReceiverAddress(), s.getReceiverContact(), s.getCodAmount(), a.getAssignedAt(),
                 a.getDeliveredAt(), podState, podReason);
     }

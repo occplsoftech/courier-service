@@ -839,6 +839,48 @@ public class ShipmentServiceImpl implements ShipmentService {
     }
 
     @Override
+    @Transactional
+    public Shipment createInternational(Shipment shipment, ShipmentCharge charge, List<ShipmentItem> items, boolean credit,
+                                        String historyRemarks) {
+        UUID companyId = requireCompany();
+        String number = shipment.getShipmentNumber();
+        if (shipmentRepository.existsByCompanyIdAndShipmentNumber(companyId, number)
+                || shipmentRepository.existsByCompanyIdAndTrackingNumber(companyId, number)) {
+            throw new com.courier.shared.exception.DuplicateResourceException(
+                    "Airway number " + number + " is already used by another shipment.");
+        }
+        PaymentMode paymentMode = portalPaymentMode(companyId, credit ? "CREDIT" : "PAID");
+        ServiceType serviceType = portalServiceType(companyId, null);
+        shipment.setTrackingNumber(number);
+        shipment.setServiceTypeId(serviceType.getId());
+        shipment.setPaymentModeId(paymentMode.getId());
+        shipment.setPackageTypeId(packageTypeRepository.findAll().stream()
+                .filter(p -> companyId.equals(p.getCompanyId()) && p.isActive())
+                .min(java.util.Comparator.comparing(com.courier.modules.master.domain.PackageType::isDocumentType)
+                        .thenComparing(p -> p.getCode() == null ? "" : p.getCode()))
+                .map(com.courier.modules.master.domain.PackageType::getId).orElse(null));
+        shipment.setCurrentLocationId(shipment.getBookingBranchId());
+        shipment.setFlowType(FlowType.STANDARD);
+        shipment.setDeliveryType(DeliveryType.DOOR);
+        shipment.setBookedVia(com.courier.modules.shipment.domain.BookedVia.INTERNATIONAL);
+        shipment.setStatus(ShipmentStatus.BOOKED);
+        shipment.applyInvariants();
+        Shipment saved = shipmentRepository.save(shipment);
+        persistItems(saved, companyId, items);
+        charge.setCompanyId(companyId);
+        charge.setShipmentId(saved.getId());
+        chargeRepository.save(charge);
+
+        appendHistory(saved, companyId, null, ShipmentStatus.BOOKED, historyRemarks);
+        auditService.record(AuditAction.SHIPMENT_BOOKED, ENTITY, saved.getId(),
+                Map.of("shipmentNumber", saved.getShipmentNumber(), "trackingNumber", saved.getTrackingNumber(),
+                        "netAmount", charge.getNetAmount().toPlainString(), "source", "INTERNATIONAL"));
+        log.info("International shipment {} booked at branch {}", saved.getShipmentNumber(), saved.getBookingBranchId());
+        eventPublisher.publishEvent(new ShipmentEvent.Booked(saved.getId(), companyId, Instant.now()));
+        return saved;
+    }
+
+    @Override
     @Transactional(readOnly = true)
     public java.util.Optional<String> portalBookingSetupProblem(String paymentKind, String serviceCode) {
         UUID companyId = requireCompany();
@@ -891,6 +933,10 @@ public class ShipmentServiceImpl implements ShipmentService {
         UUID companyId = requireCompany();
         Shipment shipment = loadOrThrow(id, companyId);
         requireCurrentVersion(shipment, command.expectedVersion());
+        if (shipment.isInternational()) {
+            throw new BusinessRuleException("Shipment %s is an international booking: it cannot be edited here. Cancel it in International Shipments and book it again."
+                    .formatted(shipment.getShipmentNumber()));
+        }
 
         boolean admin = SecurityUtils.requireCurrentUser().hasRole(Roles.COMPANY_ADMIN);
         // Anyone with edit rights edits a BOOKED shipment; the company admin may correct one at any
@@ -1235,6 +1281,10 @@ public class ShipmentServiceImpl implements ShipmentService {
     public com.courier.modules.shipment.api.dto.ShipmentEditFormResponse editForm(UUID id) {
         UUID companyId = requireCompany();
         Shipment shipment = loadOrThrow(id, companyId);
+        if (shipment.isInternational()) {
+            throw new BusinessRuleException("Shipment %s is an international booking: it cannot be edited here. Cancel it in International Shipments and book it again."
+                    .formatted(shipment.getShipmentNumber()));
+        }
         boolean admin = SecurityUtils.requireCurrentUser().hasRole(Roles.COMPANY_ADMIN);
         ShipmentCharge charge = chargeRepository.findByShipmentIdWithinCompany(id, companyId).orElse(null);
         ShipmentPayment payment = shipmentPaymentService.find(id, companyId).orElse(null);
@@ -2923,6 +2973,7 @@ public class ShipmentServiceImpl implements ShipmentService {
             recordAsset(saved.getId(), companyId, ShipmentAssetType.IN_SCAN, "PHOTO", photoUrl);
             auditService.record(AuditAction.SHIPMENT_IN_SCANNED, ENTITY, saved.getId(),
                     Map.of("shipmentNumber", saved.getShipmentNumber(), "rto", true));
+            eventPublisher.publishEvent(new ShipmentEvent.RtoReceived(saved.getId(), companyId, Instant.now()));
             return new MovementOutcome(trackingNumber, true, null);
         }
         if (finalDestination) {
@@ -4575,6 +4626,7 @@ public class ShipmentServiceImpl implements ShipmentService {
             rows = deliveryAssignmentRepository.findByCompanyAndAssignedAtBetween(companyId, start, end);
         }
 
+        Map<UUID, String> names = new java.util.HashMap<>();
         return rows.stream()
                 // One row per DRS number: two runs the same day with the same delivery boy stay apart. Rows from before
                 // DRS numbers existed (null) still group by delivery boy + branch + day.
@@ -4589,7 +4641,8 @@ public class ShipmentServiceImpl implements ShipmentService {
                             e.getKey().runDate(), representativeDrsNumber(e.getValue()), e.getValue().size(),
                             (int) delivered, e.getValue().size() - (int) delivered - failed, e.getKey().coLoaderId(),
                             failed, e.getKey().vendorBranchId(),
-                            e.getValue().stream().anyMatch(DeliveryAssignment::isSelfMade));
+                            e.getValue().stream().anyMatch(DeliveryAssignment::isSelfMade),
+                            verificationOf(e.getValue(), companyId, names));
                 })
                 .sorted(Comparator.comparing(DrsSummary::runDate)
                         .thenComparing(DrsSummary::drsNumber, Comparator.nullsFirst(Comparator.naturalOrder())).reversed())
@@ -4680,7 +4733,43 @@ public class ShipmentServiceImpl implements ShipmentService {
                 .toList();
         UUID vehicleId = assignments.stream().map(DeliveryAssignment::getVehicleId).filter(Objects::nonNull).findFirst().orElse(null);
         return new DrsDetail(deliveryUserId, deliveryBranchId, runDate, representativeDrsNumber(assignments), rows, vehicleId,
-                assignments.stream().anyMatch(DeliveryAssignment::isSelfMade));
+                assignments.stream().anyMatch(DeliveryAssignment::isSelfMade),
+                verificationOf(assignments, companyId, new java.util.HashMap<>()));
+    }
+
+    /** The run's "Verify & Print" record (V262), from whichever row carries it; null when not verified yet. */
+    private DrsVerification verificationOf(List<DeliveryAssignment> run, UUID companyId, Map<UUID, String> names) {
+        return run.stream().filter(a -> a.getVerifiedBy() != null && a.getVerifiedAt() != null)
+                .min(Comparator.comparing(DeliveryAssignment::getVerifiedAt))
+                .map(a -> new DrsVerification(a.getVerifiedBy(), names.computeIfAbsent(a.getVerifiedBy(),
+                        id -> userLookup.findUser(id, companyId).map(com.courier.modules.shipment.domain.UserLookupPort.UserRef::fullName).orElse(null)),
+                        a.getVerifiedAt()))
+                .orElse(null);
+    }
+
+    @Override
+    @Transactional
+    @PreAuthorize(WRITERS)
+    public DrsVerification verifyDrs(String drsNumber) {
+        UUID companyId = requireCompany();
+        String number = drsNumber == null ? "" : drsNumber.trim();
+        List<DeliveryAssignment> run = deliveryAssignmentRepository.findByDrsNumberWithinCompany(companyId, number);
+        if (run.isEmpty()) {
+            throw new ResourceNotFoundException("DRS", number);
+        }
+        if (run.stream().noneMatch(DeliveryAssignment::isSelfMade)) {
+            throw new BusinessRuleException("DRS %s was made at the branch, not by the delivery boy; just print it.".formatted(number));
+        }
+        UUID caller = SecurityUtils.requireCurrentUser().userId();
+        Map<UUID, String> names = new java.util.HashMap<>();
+        DrsVerification existing = verificationOf(run, companyId, names);
+        // Rows added to the run after it was verified carry the same record, so the run reads as one.
+        UUID by = existing != null ? existing.verifiedBy() : caller;
+        Instant at = existing != null ? existing.verifiedAt() : Instant.now();
+        List<DeliveryAssignment> changed = run.stream().filter(a -> a.getVerifiedBy() == null)
+                .peek(a -> { a.setVerifiedBy(by); a.setVerifiedAt(at); }).toList();
+        if (!changed.isEmpty()) deliveryAssignmentRepository.saveAll(changed);
+        return verificationOf(run, companyId, names);
     }
 
     /** The caller's user id when they are a delivery person (own work only), else null. */

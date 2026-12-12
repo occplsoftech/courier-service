@@ -92,6 +92,19 @@ public class ShipmentMovementController {
         return ApiResponse.success("OTP verified");
     }
 
+    public record VendorPickupOtpRequest(@jakarta.validation.constraints.NotNull UUID manifestId) {
+    }
+
+    @PostMapping("/dispatch-otp/vendor")
+    @Operation(summary = "Send the vendor pickup OTP",
+            description = "The manifest's vendor collects it from our office: an OTP goes to the vendor's manager (else its "
+                    + "oldest active user with a mobile). Verify the code the vendor reads out with dispatch-otp/verify for "
+                    + "the returned vendorUserId, then dispatch with vendorPickup = true.")
+    public ApiResponse<com.courier.modules.manifest.application.ManifestService.VendorPickupOtpIssued> requestVendorPickupOtp(
+            @Valid @RequestBody VendorPickupOtpRequest request) {
+        return ApiResponse.success(manifestService.requestVendorPickupOtp(request.manifestId()), "OTP sent to the vendor");
+    }
+
     @PostMapping("/dispatch")
     @Operation(summary = "Dispatch a manifest",
             description = "Manifest must have at least one MANIFEST_CREATED shipment. Assigns the "
@@ -101,7 +114,9 @@ public class ShipmentMovementController {
         Manifest manifest = manifestService.dispatch(request.manifestId(), request.vehicleId(),
                 request.driverUserId(), request.departureTime(),
                 request.fuelCost(), request.driverAdvance(), request.tollAmount(), request.otherAmount(),
-                request.coLoaderId(), request.forwardingNumber(), request.bagsCount(), request.forwarderNumbers());
+                request.coLoaderId(), request.forwardingNumber(), request.bagsCount(), request.forwarderNumbers(),
+                new com.courier.modules.manifest.application.ManifestService.Handover(request.sealNumber(), request.transportMode(),
+                        Boolean.TRUE.equals(request.vendorPickup())));
         // The shipments themselves are already DISPATCHED by the time this call returns —
         // count them by that status rather than MANIFEST_CREATED, which none of them are
         // anymore. A DIRECT_COMPANY_DELIVERY manifest's shipments go one hop further, to
@@ -394,6 +409,18 @@ public class ShipmentMovementController {
     @Operation(summary = "Add parcels to an existing DRS", description = "Pending Delivery parcels of the DRS's branch; same number, delivery boy, vehicle and day.")
     public ApiResponse<BulkMovementResponse> addToDrs(@PathVariable String drsNumber, @Valid @RequestBody DrsShipmentsRequest request) {
         return ApiResponse.success(shipmentMapper.toResponse(shipmentService.addToDrs(drsNumber, request.shipmentIds())));
+    }
+
+    public record DrsVerificationResponse(UUID verifiedBy, String verifiedByName, java.time.Instant verifiedAt) {
+    }
+
+    @PostMapping("/drs/{drsNumber}/verify")
+    @Operation(summary = "Verify & Print a Self DRS",
+            description = "Records the caller as the one who checked and printed a DRS the delivery boy made in the app. "
+                    + "The first verification stays; calling it again (a reprint) returns it unchanged.")
+    public ApiResponse<DrsVerificationResponse> verifyDrs(@PathVariable String drsNumber) {
+        var v = shipmentService.verifyDrs(drsNumber);
+        return ApiResponse.success(new DrsVerificationResponse(v.verifiedBy(), v.verifiedByName(), v.verifiedAt()));
     }
 
     @org.springframework.web.bind.annotation.DeleteMapping("/drs/{drsNumber}/shipments/{shipmentId}")

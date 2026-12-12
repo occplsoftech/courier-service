@@ -87,6 +87,13 @@ public class DeliveryAssignment extends CompanyOwnedEntity {
     @Column(name = "self_made", nullable = false)
     private boolean selfMade = false;
 
+    /** Self DRS "Verify & Print" (V262): the staff user who checked and printed this run, and when. Null until then. */
+    @Column(name = "verified_by", columnDefinition = "BINARY(16)")
+    private UUID verifiedBy;
+
+    @Column(name = "verified_at")
+    private Instant verifiedAt;
+
     /** Optional — the delivery boy's own vehicle for this run, not validated against
      *  {@code manifest.domain.Vehicle} here (the manifest module is the only one allowed
      *  to depend the other way; see {@code ManifestServiceImpl}'s class doc). The

@@ -135,7 +135,7 @@ public class BranchWalletController {
         UUID branchId = search == null ? null : search.branchId();
         Page<WalletTransaction> page =
                 service.searchTransactions(branchId, mapper.toCriteria(search), sanitise(pageable));
-        return ApiResponse.success(PageResponse.from(page, mapper::toResponse));
+        return ApiResponse.success(PageResponse.from(page, mapper.withReceivers(page.getContent())));
     }
 
     @GetMapping("/recharge-report")

@@ -54,8 +54,18 @@ public record ShipmentResponse(
         @Schema(description = "The co-loader's own number for this AWB, given at outscan") String forwarderNumber,
         @Schema(description = "U Code typed at booking (Delivery Challan DLC 2)") String ucode,
         @Schema(description = "Set when office staff delivered a delivery person's shipment without POD") PodOverrideInfo podOverride,
-        @Schema(description = "Installation the customer asked for (null when not booked with installation)") InstallationInfo installation
+        @Schema(description = "Installation the customer asked for (null when not booked with installation)") InstallationInfo installation,
+        @Schema(description = "Set only on an international booking (booked from International Booking): it cannot be edited on a domestic booking screen") InternationalInfo international
 ) {
+
+    /** An international export / import booking: direction, the courier it went with, the destination country and the consignee. */
+    @Schema(name = "ShipmentInternationalInfo")
+    public record InternationalInfo(@Schema(description = "EXPORT / IMPORT") String direction, String courierName,
+                                    String forwarder, String countryCode, String countryName, String consigneeCompany,
+                                    String consigneeEmail, String consigneeZipcode,
+                                    @Schema(description = "CASH / CREDIT") String billType,
+                                    @Schema(description = "CASH / UPI / CARD / BANK_TRANSFER / CREDIT") String payBy) {
+    }
     /** Installation at delivery (V218): status null until the delivery person records it; charge before GST, when installed. */
     @Schema(name = "ShipmentInstallationInfo")
     public record InstallationInfo(@Schema(description = "INSTALLED, NOT_INSTALLED, or null = not recorded yet") String status,

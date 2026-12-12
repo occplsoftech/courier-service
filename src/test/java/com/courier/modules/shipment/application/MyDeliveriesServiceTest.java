@@ -104,6 +104,7 @@ class MyDeliveriesServiceTest {
         assertThat(first.receiverContact()).isEqualTo("98B1");
         assertThat(first.codAmount()).isEqualByComparingTo("450");
         assertThat(first.drsNumber()).isEqualTo("DRS-1");
+        assertThat(first.shipmentNumber()).isEqualTo("S-B1");
         assertThat(first.podState()).isNull();
     }
 

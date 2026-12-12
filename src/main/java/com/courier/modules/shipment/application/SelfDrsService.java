@@ -46,13 +46,14 @@ public class SelfDrsService {
     private final ShipmentService shipmentService;
 
     /** One scanned or typed number. {@code mine} = already on the caller's DRS (counts as done after a lost answer). */
-    public record SelfDrsCheck(boolean ok, boolean mine, UUID shipmentId, String trackingNumber, SelfDrsRules.Kind kind,
+    public record SelfDrsCheck(boolean ok, boolean mine, UUID shipmentId, String trackingNumber, String shipmentNumber,
+                               SelfDrsRules.Kind kind,
                                String receiverName, String area, BigDecimal codAmount, String reason) {
     }
 
     /** {@code drsNumber} is null when nothing could be taken. Rows follow the request order. */
     public record SelfDrsResult(String drsNumber, List<Row> rows) {
-        public record Row(UUID shipmentId, String trackingNumber, boolean ok, String reason) {
+        public record Row(UUID shipmentId, String trackingNumber, String shipmentNumber, boolean ok, String reason) {
         }
     }
 
@@ -66,7 +67,7 @@ public class SelfDrsService {
         List<Shipment> found = wanted.isEmpty() ? List.of()
                 : shipmentRepository.findAllByCompanyIdAndTrackingNumberInOrShipmentNumberIn(rider.companyId(), List.of(wanted));
         if (found.isEmpty()) {
-            return new SelfDrsCheck(false, false, null, wanted, null, null, null, null, NOT_FOUND);
+            return new SelfDrsCheck(false, false, null, wanted, null, null, null, null, null, NOT_FOUND);
         }
         // A number can be one shipment's tracking number and another's shipment number: the tracking number wins.
         Shipment s = found.stream().filter(x -> wanted.equalsIgnoreCase(x.getTrackingNumber())).findFirst()
@@ -74,9 +75,10 @@ public class SelfDrsService {
         SelfDrsRules.Verdict v = judge(s, rider);
         if (!v.ok() && !v.mine()) {
             // Not his to take: no customer details of another branch's or rider's shipment.
-            return new SelfDrsCheck(false, false, null, s.getTrackingNumber(), null, null, null, null, v.reason());
+            return new SelfDrsCheck(false, false, null, s.getTrackingNumber(), s.getShipmentNumber(), null, null, null, null,
+                    v.reason());
         }
-        return new SelfDrsCheck(v.ok(), v.mine(), s.getId(), s.getTrackingNumber(),
+        return new SelfDrsCheck(v.ok(), v.mine(), s.getId(), s.getTrackingNumber(), s.getShipmentNumber(),
                 v.kind(), s.getReceiverName(), s.getDeliveryPincode(), s.getCodAmount(), v.reason());
     }
 
@@ -121,17 +123,18 @@ public class SelfDrsService {
         for (UUID id : ids) {
             Shipment s = byId.get(id);
             String tracking = s == null ? null : s.getTrackingNumber();
+            String number = s == null ? null : s.getShipmentNumber();
             if (rejected.containsKey(id)) {
-                rows.add(new SelfDrsResult.Row(id, tracking, false, rejected.get(id)));
+                rows.add(new SelfDrsResult.Row(id, tracking, number, false, rejected.get(id)));
                 continue;
             }
             if (alreadyMine.containsKey(id)) {
-                rows.add(new SelfDrsResult.Row(id, tracking, true, null));
+                rows.add(new SelfDrsResult.Row(id, tracking, number, true, null));
                 continue;
             }
             MovementOutcome o = outcomes.get(s.getShipmentNumber());
             boolean ok = o != null && o.success();
-            rows.add(new SelfDrsResult.Row(id, tracking, ok, ok ? null : (o == null ? "Not taken." : o.message())));
+            rows.add(new SelfDrsResult.Row(id, tracking, number, ok, ok ? null : (o == null ? "Not taken." : o.message())));
         }
         boolean anyTaken = rows.stream().anyMatch(SelfDrsResult.Row::ok);
         if (drsNumber == null || outcomes.values().stream().noneMatch(MovementOutcome::success)) {

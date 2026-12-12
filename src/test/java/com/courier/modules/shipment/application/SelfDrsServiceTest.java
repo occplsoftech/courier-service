@@ -92,6 +92,7 @@ class SelfDrsServiceTest {
         assertThat(c.receiverName()).isEqualTo("Asha");
         assertThat(c.area()).isEqualTo("411038");
         assertThat(c.codAmount()).isEqualByComparingTo("250");
+        assertThat(c.shipmentNumber()).isEqualTo("S-AWB1");
     }
 
     @Test
@@ -161,6 +162,8 @@ class SelfDrsServiceTest {
         assertThat(r.rows()).extracting(SelfDrsService.SelfDrsResult.Row::ok).containsExactly(true, false);
         assertThat(r.rows().get(1).reason()).isEqualTo("Not at your branch.");
         assertThat(r.rows().get(0).trackingNumber()).isEqualTo("AWB1");
+        assertThat(r.rows()).extracting(SelfDrsService.SelfDrsResult.Row::shipmentNumber)
+                .containsExactly("S-AWB1", "S-AWB2");
     }
 
     @Test
@@ -226,6 +229,7 @@ class SelfDrsServiceTest {
         assertThat(c.area()).isNull();
         assertThat(c.codAmount()).isNull();
         assertThat(c.shipmentId()).isNull();
+        assertThat(c.shipmentNumber()).as("his own scan: the number is no customer detail").isEqualTo("S-AWB2");
     }
 
     @Test
