@@ -71,6 +71,10 @@ class ManifestServiceImplTest {
     @Mock private com.courier.modules.manifest.domain.BranchDirectoryPort branchDirectory;
     @Mock private com.courier.modules.manifest.domain.HubOutScanCheckPort hubOutScanCheck;
 
+    @Mock
+    private com.courier.modules.manifest.domain.VendorContactPort vendorContacts;
+    @Mock
+    private com.courier.modules.manifest.domain.ManifestCloseCheckPort closeCheck;
     private ManifestServiceImpl service;
 
     @BeforeEach
@@ -78,7 +82,7 @@ class ManifestServiceImplTest {
         service = new ManifestServiceImpl(manifestRepository, shipmentService, vehicleService, coLoaderService,
                 userService, auditService, ewayBillService, companySettingsService,
                 communicationSettingService, smsProvider, passwordEncoder, objectMapper,
-                branchDirectory, hubOutScanCheck);
+                branchDirectory, hubOutScanCheck, vendorContacts, closeCheck);
         CompanyContext.setCompanyId(COMPANY);
         AuthenticatedUser principal = new AuthenticatedUser(
                 CALLER, COMPANY, "ops@test.com", Set.of(Roles.COMPANY_ADMIN), "jti");
@@ -559,6 +563,105 @@ class ManifestServiceImplTest {
                 .hasMessageContaining("active vendor");
         // The older call (no vendor argument) keeps the vendor already named.
         assertThat(service.updateDraft(draft.getId(), null, null, null, 3).getVendorBranchId()).isEqualTo(vendor);
+    }
+
+    @Test
+    @DisplayName("phase 8: dispatch is refused, parcels named (five at most), when a billing partner cannot be paid for them")
+    void dispatchRefusedByCloseCheck() {
+        Manifest manifest = existingManifest(ManifestStatus.CREATED);
+        UUID coLoader = UUID.randomUUID();
+        Shipment ready = mock(Shipment.class);
+        when(manifestRepository.findByIdWithinCompany(manifest.getId(), COMPANY)).thenReturn(Optional.of(manifest));
+        when(shipmentService.findManifestCreatedShipments(manifest.getId())).thenReturn(List.of(ready));
+        List<com.courier.modules.manifest.domain.ManifestCloseCheckPort.Problem> problems = new java.util.ArrayList<>();
+        for (int i = 1; i <= 7; i++) {
+            problems.add(new com.courier.modules.manifest.domain.ManifestCloseCheckPort.Problem("AWB" + i, "No rate for last mile to 41100" + i + "."));
+        }
+        when(closeCheck.problems(COMPANY, manifest.getId(), coLoader)).thenReturn(problems);
+
+        assertThatThrownBy(() -> service.dispatch(manifest.getId(), null, null, null, null, null, null, null, coLoader, "LR1", 1))
+                .isInstanceOf(BusinessRuleException.class)
+                .hasMessage("Manifest MFT-250101-1234 cannot leave: AWB1: No rate for last mile to 411001.; AWB2: No rate for last "
+                        + "mile to 411002.; AWB3: No rate for last mile to 411003.; AWB4: No rate for last mile to 411004.; AWB5: No "
+                        + "rate for last mile to 411005.; and 2 more.");
+        assertThat(manifest.getStatus()).isEqualTo(ManifestStatus.CREATED);
+        verify(shipmentService, never()).transitionToDispatched(any(), any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("phase 8: a vendor collecting from our office needs its verified OTP; seal and mode are kept")
+    void vendorPickupNeedsVerifiedOtp() {
+        Manifest manifest = existingManifest(ManifestStatus.CREATED);
+        UUID vendorBranch = UUID.randomUUID();
+        UUID vendorUser = UUID.randomUUID();
+        manifest.setVendorBranchId(vendorBranch);
+        Shipment ready = mock(Shipment.class);
+        when(manifestRepository.findByIdWithinCompany(manifest.getId(), COMPANY)).thenReturn(Optional.of(manifest));
+        when(shipmentService.findManifestCreatedShipments(manifest.getId())).thenReturn(List.of(ready));
+        ManifestService.Handover pickup = new ManifestService.Handover(" SEAL-9 ", com.courier.modules.manifest.domain.TransportMode.ROAD, true);
+
+        assertThatThrownBy(() -> service.dispatch(manifest.getId(), null, null, null, null, null, null, null, null, null, null, null, pickup))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("Send the pickup OTP");
+        assertThatThrownBy(() -> service.dispatch(manifest.getId(), null, null, null, null, null, null, null, UUID.randomUUID(), null,
+                null, null, pickup)).isInstanceOf(BusinessRuleException.class).hasMessageContaining("not a co-loader handover");
+
+        manifest.issueDispatchOtp(vendorUser, "hashed", java.time.Instant.now().plusSeconds(300));
+        when(vendorContacts.worksAt(COMPANY, vendorUser, vendorBranch)).thenReturn(true);
+        assertThatThrownBy(() -> service.dispatch(manifest.getId(), null, null, null, null, null, null, null, null, null, null, null, pickup))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("Send the pickup OTP"); // issued, not verified
+        manifest.registerOtpVerificationAttempt(vendorUser, true);
+
+        Manifest out = service.dispatch(manifest.getId(), null, null, null, null, null, null, null, null, null, null, null, pickup);
+        assertThat(out.getStatus()).isEqualTo(ManifestStatus.DISPATCHED);
+        assertThat(out.getVendorPickupUserId()).isEqualTo(vendorUser);
+        assertThat(out.getVendorPickupAt()).isNotNull();
+        assertThat(out.getSealNumber()).isEqualTo("SEAL-9");
+        assertThat(out.getTransportMode()).isEqualTo(com.courier.modules.manifest.domain.TransportMode.ROAD);
+        assertThat(out.stage()).isEqualTo("IN_TRANSIT");
+        com.courier.shared.activity.application.ActivityContext.clear();
+    }
+
+    @Test
+    @DisplayName("phase 8: the pickup OTP goes to the vendor's contact; refused with no vendor or no mobile")
+    void vendorPickupOtp() {
+        Manifest manifest = existingManifest(ManifestStatus.CREATED);
+        when(manifestRepository.findByIdWithinCompany(manifest.getId(), COMPANY)).thenReturn(Optional.of(manifest));
+        assertThatThrownBy(() -> service.requestVendorPickupOtp(manifest.getId()))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("Pick the vendor");
+
+        UUID vendorBranch = UUID.randomUUID();
+        manifest.setVendorBranchId(vendorBranch);
+        assertThatThrownBy(() -> service.requestVendorPickupOtp(manifest.getId()))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("mobile number");
+
+        UUID vendorUser = UUID.randomUUID();
+        when(vendorContacts.contactFor(COMPANY, vendorBranch))
+                .thenReturn(Optional.of(new com.courier.modules.manifest.domain.VendorContactPort.Contact(vendorUser, "Ravi", "9876543210")));
+        com.courier.modules.company.domain.CompanySettings settings = mock(com.courier.modules.company.domain.CompanySettings.class);
+        when(companySettingsService.get()).thenReturn(settings);
+        when(passwordEncoder.encode(any())).thenReturn("hashed");
+        when(communicationSettingService.findEnabled(any(), any())).thenReturn(Optional.empty());
+
+        ManifestService.VendorPickupOtpIssued issued = service.requestVendorPickupOtp(manifest.getId());
+        assertThat(issued.vendorUserId()).isEqualTo(vendorUser);
+        assertThat(issued.vendorName()).isEqualTo("Ravi");
+        assertThat(issued.maskedMobile()).doesNotContain("98765432");
+        assertThat(manifest.getDispatchOtpDriverId()).isEqualTo(vendorUser);
+    }
+
+    @Test
+    @DisplayName("phase 8: stages DRAFT, IN_TRANSIT, RECEIVED_AT_HUB, COMPLETED; hub check-in once, only after leaving")
+    void stages() {
+        Manifest m = existingManifest(ManifestStatus.CREATED);
+        assertThat(m.stage()).isEqualTo("DRAFT");
+        assertThatThrownBy(() -> m.markHubReceived(CALLER)).isInstanceOf(BusinessRuleException.class).hasMessageContaining("not left");
+        m.setStatus(ManifestStatus.DISPATCHED);
+        assertThat(m.stage()).isEqualTo("IN_TRANSIT");
+        m.markHubReceived(CALLER);
+        assertThat(m.stage()).isEqualTo("RECEIVED_AT_HUB");
+        assertThatThrownBy(() -> m.markHubReceived(CALLER)).isInstanceOf(BusinessRuleException.class).hasMessageContaining("already");
+        m.complete();
+        assertThat(m.stage()).isEqualTo("COMPLETED");
     }
 
     private Manifest existingManifest(ManifestStatus status) {

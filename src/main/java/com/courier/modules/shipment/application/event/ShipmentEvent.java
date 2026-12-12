@@ -216,6 +216,10 @@ public sealed interface ShipmentEvent {
     record RtoStarted(UUID shipmentId, UUID companyId, String shipmentNumber, Instant occurredAt) implements ShipmentEvent {
     }
 
+    /** A parcel being returned to its sender was scanned in back at its booking branch (vendor billing confirms its RTO line). */
+    record RtoReceived(UUID shipmentId, UUID companyId, Instant occurredAt) implements ShipmentEvent {
+    }
+
     record Dispatched(UUID shipmentId, UUID companyId, Instant occurredAt) implements ShipmentEvent {
     }
 

@@ -70,4 +70,7 @@ public interface BranchRepository extends JpaRepository<Branch, UUID>,
     long countByCodeIncludingDeleted(@Param("companyId") byte[] companyId,
                                      @Param("branchCode") String branchCode,
                                      @Param("excludeId") byte[] excludeId);
+
+    @Query("select b from Branch b where b.companyId = :companyId and b.branchType = :type order by b.branchName")
+    List<Branch> findAllOfType(@Param("companyId") UUID companyId, @Param("type") BranchType type);
 }

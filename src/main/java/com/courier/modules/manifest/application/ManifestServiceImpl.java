@@ -15,6 +15,8 @@ import com.courier.modules.manifest.application.command.CreateManifestCommand;
 import com.courier.modules.manifest.domain.BranchDirectoryPort;
 import com.courier.modules.manifest.domain.DeliveryMode;
 import com.courier.modules.manifest.domain.HubOutScanCheckPort;
+import com.courier.modules.manifest.domain.ManifestCloseCheckPort;
+import com.courier.modules.manifest.domain.VendorContactPort;
 import com.courier.modules.manifest.domain.Manifest;
 import com.courier.modules.manifest.domain.ManifestCriteria;
 import com.courier.modules.manifest.domain.ManifestNumberGenerator;
@@ -95,6 +97,8 @@ public class ManifestServiceImpl implements ManifestService {
     private final ObjectMapper objectMapper;
     private final BranchDirectoryPort branchDirectory;
     private final HubOutScanCheckPort hubOutScanCheck;
+    private final VendorContactPort vendorContacts;
+    private final ManifestCloseCheckPort closeCheck;
 
     @Override
     @Transactional
@@ -295,6 +299,17 @@ public class ManifestServiceImpl implements ManifestService {
     public Manifest dispatch(UUID id, UUID vehicleId, UUID driverUserId, Instant departureTime,
             BigDecimal fuelCost, BigDecimal driverAdvance, BigDecimal tollAmount, BigDecimal otherAmount,
             UUID coLoaderId, String forwardingNumber, Integer bagsCount, Map<UUID, String> forwarderNumbers) {
+        return dispatch(id, vehicleId, driverUserId, departureTime, fuelCost, driverAdvance, tollAmount, otherAmount,
+                coLoaderId, forwardingNumber, bagsCount, forwarderNumbers, Handover.NONE);
+    }
+
+    @Override
+    @Transactional
+    @PreAuthorize("hasAuthority('MANIFEST_DISPATCH')")
+    public Manifest dispatch(UUID id, UUID vehicleId, UUID driverUserId, Instant departureTime,
+            BigDecimal fuelCost, BigDecimal driverAdvance, BigDecimal tollAmount, BigDecimal otherAmount,
+            UUID coLoaderId, String forwardingNumber, Integer bagsCount, Map<UUID, String> forwarderNumbers, Handover handover) {
+        Handover h = handover == null ? Handover.NONE : handover;
         UUID companyId = requireCompany();
         Manifest manifest = loadOrThrow(id, companyId);
 
@@ -341,6 +356,26 @@ public class ManifestServiceImpl implements ManifestService {
         if (coLoaderId != null) {
             coLoaderService.requireActive(coLoaderId);
         }
+        if (h.vendorPickup()) {
+            if (manifest.getVendorBranchId() == null) {
+                throw new BusinessRuleException("Pick the vendor collecting manifest %s first.".formatted(manifest.getManifestNumber()));
+            }
+            if (coLoaderId != null) {
+                throw new BusinessRuleException("A vendor collecting from our office is not a co-loader handover: clear the co-loader.");
+            }
+            UUID vendorUser = manifest.getDispatchOtpDriverId();
+            if (vendorUser == null || !vendorContacts.worksAt(companyId, vendorUser, manifest.getVendorBranchId())) {
+                throw new BusinessRuleException("Send the pickup OTP to the vendor and enter the code they give you first.");
+            }
+            manifest.confirmVendorPickup(vendorUser);
+        }
+        // Close check (vendor billing phase 8): every parcel must be payable to the billing partners it is handed to.
+        List<ManifestCloseCheckPort.Problem> problems = closeCheck.problems(companyId, manifest.getId(), coLoaderId);
+        if (!problems.isEmpty()) {
+            throw new BusinessRuleException(closeRefusal(manifest.getManifestNumber(), problems));
+        }
+        manifest.setSealNumber(h.sealNumber() == null || h.sealNumber().isBlank() ? null : h.sealNumber().trim());
+        manifest.setTransportMode(h.transportMode());
         manifest.setCoLoaderId(coLoaderId);
         manifest.setForwardingNumber(forwardingNumber == null || forwardingNumber.isBlank() ? null : forwardingNumber.trim());
         manifest.setBagsCount(bagsCount);
@@ -423,6 +458,51 @@ public class ManifestServiceImpl implements ManifestService {
         return new DispatchOtpIssued(maskMobile(mobile), expiryMinutes);
     }
 
+    /** "Manifest M cannot leave: A: why; B: why; and 3 more parcels." At most five are named. */
+    static String closeRefusal(String manifestNumber, List<ManifestCloseCheckPort.Problem> problems) {
+        StringBuilder b = new StringBuilder("Manifest %s cannot leave: ".formatted(manifestNumber));
+        int shown = Math.min(5, problems.size());
+        for (int i = 0; i < shown; i++) {
+            if (i > 0) b.append("; ");
+            b.append(problems.get(i).ref()).append(": ").append(problems.get(i).reason());
+        }
+        if (problems.size() > shown) b.append("; and %d more".formatted(problems.size() - shown));
+        return b.append('.').toString().replace("..", ".");
+    }
+
+    @Override
+    @Transactional
+    @PreAuthorize("hasAuthority('MANIFEST_DISPATCH')")
+    public VendorPickupOtpIssued requestVendorPickupOtp(UUID manifestId) {
+        UUID companyId = requireCompany();
+        Manifest manifest = loadOrThrow(manifestId, companyId);
+        if (manifest.getVendorBranchId() == null) {
+            throw new BusinessRuleException("Pick the vendor collecting manifest %s first.".formatted(manifest.getManifestNumber()));
+        }
+        VendorContactPort.Contact to = vendorContacts.contactFor(companyId, manifest.getVendorBranchId())
+                .orElseThrow(() -> new BusinessRuleException(
+                        "Nobody at the vendor has a mobile number on file. Add one to the vendor's manager first."));
+        int expiryMinutes = Optional.ofNullable(companySettingsService.get().getOtpExpiryMinutes())
+                .orElse(DEFAULT_OTP_EXPIRY_MINUTES);
+        String otp = generateOtp();
+        manifest.issueDispatchOtp(to.userId(), passwordEncoder.encode(otp), Instant.now().plus(expiryMinutes, ChronoUnit.MINUTES));
+        manifestRepository.save(manifest);
+        sendSms(companyId, to.mobile(), "Your OTP to collect manifest %s from our office is %s. Valid for %d minute(s). Give it to our staff only at handover."
+                .formatted(manifest.getManifestNumber(), otp, expiryMinutes));
+        log.info("Vendor pickup OTP issued for manifest {} ({}) to user {} in company {} by {}",
+                manifest.getManifestNumber(), manifestId, to.userId(), companyId, currentActor());
+        return new VendorPickupOtpIssued(to.userId(), to.name(), maskMobile(to.mobile()), expiryMinutes);
+    }
+
+    @Override
+    @Transactional
+    public Manifest markHubReceived(UUID manifestId, UUID by) {
+        UUID companyId = requireCompany();
+        Manifest manifest = loadOrThrow(manifestId, companyId);
+        manifest.markHubReceived(by);
+        return manifestRepository.save(manifest);
+    }
+
     @Override
     @Transactional
     @PreAuthorize("hasAuthority('MANIFEST_DISPATCH')")
@@ -447,6 +527,11 @@ public class ManifestServiceImpl implements ManifestService {
      *  the same "log instead of a real send" gap every other unwired notification in this
      *  project already has. */
     private void sendOtpSms(UUID companyId, String mobile, String otp, int expiryMinutes) {
+        sendSms(companyId, mobile, "Your OTP to dispatch this trip is %s. Valid for %d minute(s). Do not share it with anyone."
+                .formatted(otp, expiryMinutes));
+    }
+
+    private void sendSms(UUID companyId, String mobile, String body) {
         Optional<CommunicationSetting> setting =
                 communicationSettingService.findEnabled(companyId, CommunicationChannel.SMS);
         SmsProvider.SmsCredentials credentials = setting.map(s -> {
@@ -455,8 +540,6 @@ public class ManifestServiceImpl implements ManifestService {
                     config.get("senderId"));
         }).orElseGet(() -> new SmsProvider.SmsCredentials(null, null, null, null));
 
-        String body = "Your OTP to dispatch this trip is %s. Valid for %d minute(s). Do not share it with anyone."
-                .formatted(otp, expiryMinutes);
         try {
             smsProvider.send(new SmsProvider.SmsMessage(mobile, body), credentials);
         } catch (ProviderSendException e) {

@@ -21,6 +21,14 @@ All notable changes to this project. Format based on
   existing shipment number is copied as `INT<awb>`.
 - The International Shipments API keeps its response shape and adds `shipmentStatus`; cancelling goes through the normal
   shipment cancel. The shipment response has an `international` block. A domestic Edit refuses an international booking.
+## 2026-12-11 — Branch wallet statement: receiver name, area and city of each shipment entry
+
+### Added
+- `GET /branch-wallet/transactions`: each entry of a shipment carries `receiverName`, `receiverArea` (the area picked
+  at booking, else the pincode's primary one) and `receiverCity` (the booked city, else the pincode's). One lookup per
+  page. Null on entries that are not a shipment's (recharge, manual, settlement…).
+
+---
 
 ## 2026-12-10 — Fuel Master import: "BY AIR" is Air, "Cargo" is Surface Cargo
 

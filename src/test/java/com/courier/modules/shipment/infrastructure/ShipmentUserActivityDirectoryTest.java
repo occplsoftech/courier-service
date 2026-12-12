@@ -34,6 +34,7 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyCollection;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -50,6 +51,7 @@ class ShipmentUserActivityDirectoryTest {
     @Mock private ShipmentChargeRepository charges;
     @Mock private DeliveryAssignmentRepository runs;
     @Mock private PaymentModeService paymentModes;
+    @Mock private com.courier.modules.master.application.PincodeService pincodes;
 
     private ShipmentUserActivityDirectory directory;
     private final PaymentMode paid = mode("Paid", true, false, false, false);
@@ -59,7 +61,7 @@ class ShipmentUserActivityDirectoryTest {
 
     @BeforeEach
     void setUp() {
-        directory = new ShipmentUserActivityDirectory(shipments, payments, charges, runs, paymentModes);
+        directory = new ShipmentUserActivityDirectory(shipments, payments, charges, runs, paymentModes, pincodes);
         for (PaymentMode m : List.of(paid, toPay, cod, credit)) {
             when(paymentModes.getById(m.getId())).thenReturn(m);
         }
@@ -135,6 +137,27 @@ class ShipmentUserActivityDirectoryTest {
         m.setCashOnDelivery(cod);
         m.setRequiresCreditAccount(credit);
         return m;
+    }
+
+    @Test
+    @DisplayName("receivers: name, the picked area of the pincode, the booked city (else the pincode's)")
+    void receivers() {
+        Shipment a = Shipment.builder().shipmentNumber("R1").receiverName("Asha Patil").deliveryPincode("411038")
+                .toCity("Pune").build();
+        Shipment b = Shipment.builder().shipmentNumber("R2").receiverName("Ravi").deliveryPincode("400001").build();
+        when(shipments.findAllByCompanyIdAndTrackingNumberInOrShipmentNumberIn(eq(COMPANY), any()))
+                .thenReturn(List.of(a, b));
+        when(pincodes.geography("411038", null)).thenReturn(java.util.Optional.of(
+                new com.courier.modules.master.application.PincodeGeography("411038", "Kothrud", "PUNE CITY", "Pune", "MH")));
+        when(pincodes.geography("400001", null)).thenReturn(java.util.Optional.of(
+                new com.courier.modules.master.application.PincodeGeography("400001", "Fort", "Mumbai", "Mumbai", "MH")));
+
+        var out = directory.receiversOf(COMPANY, List.of("R1", "R2"));
+
+        assertThat(out.get("R1")).isEqualTo(new com.courier.modules.finance.domain.BranchUserActivityPort.Receiver(
+                "R1", "Asha Patil", "Kothrud", "Pune"));
+        assertThat(out.get("R2")).isEqualTo(new com.courier.modules.finance.domain.BranchUserActivityPort.Receiver(
+                "R2", "Ravi", "Fort", "Mumbai"));
     }
 
     private static Shipment shipment(String number, PaymentMode mode, BigDecimal codAmount) {
