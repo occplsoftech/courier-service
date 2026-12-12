@@ -227,7 +227,7 @@ class CustomerServiceImplTest {
         UpdateCustomerCommand update = new UpdateCustomerCommand(
                 CustomerType.INDIVIDUAL, null, "Asha", null, "Shah",
                 "9876500000", null, null, null, null, null, true, true, true,
-                null, null, null, null, null, null, null, null, 1L);
+                null, null, null, null, null, null, null, null, 1L, null);
 
         assertThatThrownBy(() -> service.update(existing.getId(), update))
                 .isInstanceOf(ObjectOptimisticLockingFailureException.class);
@@ -243,12 +243,57 @@ class CustomerServiceImplTest {
         UpdateCustomerCommand update = new UpdateCustomerCommand(
                 CustomerType.INDIVIDUAL, null, "Asha", null, "Shah",
                 "9876500000", null, null, null, null, null, true, true, true,
-                null, null, null, null, null, null, null, null, 2L);
+                null, null, null, null, null, null, null, null, 2L, null);
 
         Customer updated = service.update(existing.getId(), update);
 
         assertThat(updated.getMobile()).isEqualTo("9876500000");
         verify(repository).isMobileTaken(COMPANY, "9876500000", existing.getId());
+    }
+
+    private static UpdateCustomerCommand updateWithCode(String code) {
+        return new UpdateCustomerCommand(
+                CustomerType.BUSINESS, "Acme", "Asha", null, "Shah",
+                "9876500000", null, null, "27AAPFU0939F1ZV", null, null, true, true, true,
+                null, null, null, null, null, null, null, null, 2L, code);
+    }
+
+    @Test
+    @DisplayName("update changes the customer code when a free one is given, normalised and checked")
+    void updateChangesCustomerCode() {
+        Customer existing = existing("OCCPL0013", "9876500000");
+        existing.setVersion(2L);
+        when(repository.findByIdWithinCompany(existing.getId(), COMPANY)).thenReturn(Optional.of(existing));
+
+        Customer updated = service.update(existing.getId(), updateWithCode(" acme 01 "));
+
+        assertThat(updated.getCustomerCode()).isEqualTo("ACME_01");
+        verify(repository).isCodeTaken(COMPANY, "ACME_01", existing.getId());
+    }
+
+    @Test
+    @DisplayName("update refuses a customer code another customer already has, even a deleted one")
+    void updateRejectsTakenCustomerCode() {
+        Customer existing = existing("OCCPL0013", "9876500000");
+        existing.setVersion(2L);
+        when(repository.findByIdWithinCompany(existing.getId(), COMPANY)).thenReturn(Optional.of(existing));
+        when(repository.isCodeTaken(COMPANY, "OCCPL0014", existing.getId())).thenReturn(true);
+
+        assertThatThrownBy(() -> service.update(existing.getId(), updateWithCode("OCCPL0014")))
+                .isInstanceOf(DuplicateResourceException.class);
+        assertThat(existing.getCustomerCode()).isEqualTo("OCCPL0013");
+    }
+
+    @Test
+    @DisplayName("a blank or unchanged customer code on update keeps the code and skips the check")
+    void updateKeepsCustomerCodeWhenBlankOrSame() {
+        Customer existing = existing("OCCPL0013", "9876500000");
+        existing.setVersion(2L);
+        when(repository.findByIdWithinCompany(existing.getId(), COMPANY)).thenReturn(Optional.of(existing));
+
+        assertThat(service.update(existing.getId(), updateWithCode("  ")).getCustomerCode()).isEqualTo("OCCPL0013");
+        assertThat(service.update(existing.getId(), updateWithCode("occpl0013")).getCustomerCode()).isEqualTo("OCCPL0013");
+        verify(repository, never()).isCodeTaken(any(), anyString(), any());
     }
 
     @Test
