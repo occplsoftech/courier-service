@@ -137,7 +137,7 @@ class MyWorkControllerTest {
     @Test
     void checkReturnsVerdict() {
         var verdict = new com.courier.modules.shipment.application.SelfDrsService.SelfDrsCheck(
-                true, false, UUID.randomUUID(), "AWB1", null, "Asha", "411038", null, null);
+                true, false, UUID.randomUUID(), "AWB1", "S-1", null, "Asha", "411038", null, null);
         when(selfDrs.check("AWB1")).thenReturn(verdict);
 
         assertThat(controller.checkSelfDrs("AWB1").data()).isSameAs(verdict);
@@ -148,7 +148,7 @@ class MyWorkControllerTest {
         UUID id = UUID.randomUUID();
         UUID vehicle = UUID.randomUUID();
         var result = new com.courier.modules.shipment.application.SelfDrsService.SelfDrsResult("DRS-9", List.of(
-                new com.courier.modules.shipment.application.SelfDrsService.SelfDrsResult.Row(id, "AWB1", true, null)));
+                new com.courier.modules.shipment.application.SelfDrsService.SelfDrsResult.Row(id, "AWB1", "S-1", true, null)));
         when(selfDrs.start(List.of(id), vehicle)).thenReturn(result);
 
         var out = controller.startSelfDrs(new com.courier.modules.shipment.api.dto.SelfDrsRequest(List.of(id), vehicle)).data();
