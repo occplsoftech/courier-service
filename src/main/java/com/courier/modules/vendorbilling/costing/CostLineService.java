@@ -70,11 +70,14 @@ public class CostLineService {
     private final ShipmentBoxService boxService;
     private final LaneDirectory lanes;
     private final ObjectMapper json;
+    private final CollectionShareService collections;
 
     /** Prices a handover; does nothing when it is not partner work or is already written. Returns the lines written now. */
     @Transactional
     public List<CostLine> record(CostSourceType type, UUID sourceId) {
-        return sources.load(type, sourceId).map(this::write).orElse(List.of());
+        List<CostLine> written = sources.load(type, sourceId).map(this::write).orElse(List.of());
+        written.forEach(collections::recordFor);
+        return written;
     }
 
     /** Prices again every unpriced line (e.g. after adding a partner or approving a card). Returns [priced, still unpriced]. */
@@ -94,7 +97,7 @@ public class CostLineService {
         for (Map.Entry<CostSourceType, Set<UUID>> e : todo.entrySet()) {
             for (UUID id : e.getValue()) {
                 for (CostLine l : record(e.getKey(), id)) {
-                    if (l.getStatus() == CostLineStatus.PRICED) priced++; else unpriced++;
+                    if (l.getStatus() != CostLineStatus.UNPRICED) priced++; else unpriced++;
                 }
             }
         }
@@ -126,6 +129,7 @@ public class CostLineService {
         run.accept(CostSourceType.PICKUP, lines.findPickupsSince(companyId, since));
         run.accept(CostSourceType.MANIFEST_DISPATCH, lines.findManifestsDispatchedSince(companyId, since));
         run.accept(CostSourceType.DELIVERY, lines.findShipmentsDeliveredSince(companyId, since));
+        run.accept(CostSourceType.RTO, lines.findRtoStartedSince(companyId, since));
         return new Backfill(n[0], n[1], n[2]);
     }
 
@@ -152,6 +156,7 @@ public class CostLineService {
         List<CostLineBox> bs = lineBoxes.findByLine(l.getCompanyId(), l.getId());
         bs.forEach(b -> b.setLive(null));
         lineBoxes.saveAll(bs);
+        collections.reverseFor(l);
     }
 
     // ---------------------------------------------------------------- writing
@@ -161,7 +166,7 @@ public class CostLineService {
         BillingPartner partner = (w.role() == PartnerRole.VENDOR
                 ? partners.findByVendorBranch(companyId, w.vendorBranchId())
                 : partners.findByCoLoader(companyId, w.coLoaderId())).orElse(null);
-        Optional<Loaded> card = partner == null ? Optional.empty() : rateCards.applicable(partner.getId(), w.role(), w.eventDate());
+        Optional<Loaded> card = partner == null ? Optional.empty() : rateCards.applicable(partner.getId(), w.role(), w.cardDate());
         boolean asOneLr = w.manifestId() != null && card.map(c -> c.card().getBillingUnit() == BillingUnit.MANIFEST_LR)
                 .orElse(w.role() == PartnerRole.CO_LOADER);
 
@@ -223,10 +228,12 @@ public class CostLineService {
                     : "No billing partner is linked to this co-loader. Add it under Billing Partners.";
         } else if (card.isEmpty()) {
             why = "%s has no approved %s rate card covering %s.".formatted(partner.getName(),
-                    w.role() == PartnerRole.VENDOR ? "vendor" : "co-loader", w.eventDate().format(DAY));
+                    w.role() == PartnerRole.VENDOR ? "vendor" : "co-loader", w.cardDate().format(DAY));
         } else {
             try {
-                r = RateEngine.price(RateCardMapper.terms(card.get()), unitOf(w, unit, boxes, notes));
+                RateTerms.Card terms = RateCardMapper.terms(card.get());
+                RateTerms.Unit u = unitOf(w, unit, boxes, notes);
+                r = RateEngine.price(terms, w.leg() == Leg.RTO ? withForwardFreight(terms, u, notes) : u);
             } catch (BusinessRuleException e) {
                 why = e.getMessage();
             }
@@ -239,7 +246,7 @@ public class CostLineService {
             shares = boxes.values().stream().flatMap(List::stream).map(b -> new CostSplit.BoxShare(b.getId(), null, null)).toList();
         } else {
             Loaded c = card.get();
-            l.setStatus(CostLineStatus.PRICED);
+            l.setStatus(w.provisional() ? CostLineStatus.PROVISIONAL : CostLineStatus.PRICED);
             l.setCardId(c.card().getId());
             l.setCardVersion(c.card().getCardVersion());
             l.setRateLineId(r.lineId());
@@ -259,6 +266,10 @@ public class CostLineService {
             l.setAddonsJson(toJson(r.addons()));
             List<String> steps = new ArrayList<>(notes);
             steps.addAll(r.steps());
+            if (w.leg() == Leg.RTO) {
+                steps.add(0, "Return started on %s; priced with the card in force that day.".formatted(w.cardDate().format(DAY)));
+                if (w.provisional()) steps.add("Provisional: billed once the booking branch scans the parcel in.");
+            }
             l.setWorking(String.join("\n", steps));
             l.setPricedAt(Instant.now());
             List<CostSplit.BoxIn> in = new ArrayList<>();
@@ -288,6 +299,54 @@ public class CostLineService {
             log.info("Cost line {} {} for {} unpriced: {}", w.leg(), saved.getUnitRef(), w.role(), saved.getReason());
         }
         return saved;
+    }
+
+    /**
+     * An RTO unit with each parcel's forward freight: what the same card would pay to deliver it (last mile, freight
+     * without add-ons), for a percentage-of-forward RTO rate. Unknown (the card has no last-mile lane for it) leaves the
+     * line's fallback rate to apply.
+     */
+    static RateTerms.Unit withForwardFreight(RateTerms.Card terms, RateTerms.Unit u, List<String> notes) {
+        List<RateTerms.Parcel> ps = new ArrayList<>();
+        for (RateTerms.Parcel p : u.parcels()) {
+            BigDecimal fwd = null;
+            try {
+                fwd = RateEngine.price(terms, new RateTerms.Unit(Leg.LAST_MILE, u.destination(), List.of(p), 1)).freight();
+                notes.add("%s: forward (last mile) freight on this card would be %s.".formatted(p.ref(), fwd.toPlainString()));
+            } catch (BusinessRuleException e) {
+                notes.add("%s: no forward (last mile) freight on this card: %s".formatted(p.ref(), e.getMessage()));
+            }
+            ps.add(new RateTerms.Parcel(p.ref(), p.pieces(), p.declaredValue(), p.oda(), p.attempts(), p.demurrageDays(),
+                    p.appointment(), p.officePickup(), fwd));
+        }
+        return new RateTerms.Unit(u.leg(), u.destination(), ps, u.trips());
+    }
+
+    /**
+     * The returning parcel is back at its booking branch: its provisional RTO line becomes billable in this month (an
+     * unpriced one moves to this day too). Writes the line first when there is none yet.
+     */
+    @Transactional
+    public void confirmRto(UUID shipmentId) {
+        UUID companyId = CompanyContext.requireCompanyId();
+        List<CostLine> existing = lines.findBySource(companyId, CostSourceType.RTO, shipmentId);
+        if (existing.isEmpty()) {
+            record(CostSourceType.RTO, shipmentId);
+            return;
+        }
+        Optional<CostWork> w = sources.load(CostSourceType.RTO, shipmentId);
+        if (w.isEmpty() || w.get().provisional()) return;
+        for (CostLine l : existing) {
+            if (l.getStatus() != CostLineStatus.PROVISIONAL && l.getStatus() != CostLineStatus.UNPRICED) continue;
+            l.setEventDate(w.get().eventDate());
+            if (l.getStatus() == CostLineStatus.PROVISIONAL) {
+                l.setStatus(CostLineStatus.PRICED);
+                String done = "Scanned in at the booking branch on %s: billable.".formatted(w.get().eventDate().format(DAY));
+                l.setWorking(l.getWorking() == null ? done
+                        : l.getWorking().replace("Provisional: billed once the booking branch scans the parcel in.", done));
+            }
+            lines.save(l);
+        }
     }
 
     /** The engine's unit: each shipment a parcel, each box a piece (unweighed boxes share the shipment's weight). */

@@ -87,6 +87,10 @@ public interface CostLineRepository extends JpaRepository<CostLine, UUID> {
             + "order by d.deliveredAt")
     List<UUID> findShipmentsDeliveredSince(@Param("companyId") UUID companyId, @Param("from") java.time.Instant from);
 
+    @Query("select s.id from Shipment s where s.companyId = :companyId and s.rto = true and s.rtoStartedAt >= :from "
+            + "order by s.rtoStartedAt")
+    List<UUID> findRtoStartedSince(@Param("companyId") UUID companyId, @Param("from") java.time.Instant from);
+
     @Query("select p.id from PickupRequest p where p.companyId = :companyId and p.pdpBranchId is not null and p.selfDrop = false "
             + "and p.shipmentId is not null and p.pickedUpAt >= :from order by p.pickedUpAt")
     List<UUID> findPickupsSince(@Param("companyId") UUID companyId, @Param("from") java.time.Instant from);

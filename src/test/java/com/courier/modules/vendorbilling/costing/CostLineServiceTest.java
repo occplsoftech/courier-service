@@ -44,6 +44,8 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class CostLineServiceTest {
@@ -58,6 +60,7 @@ class CostLineServiceTest {
     private final RateCardService rateCards = mock(RateCardService.class);
     private final ShipmentBoxService boxService = mock(ShipmentBoxService.class);
     private final LaneDirectory lanes = mock(LaneDirectory.class);
+    private final CollectionShareService collections = mock(CollectionShareService.class);
     private final List<CostLine> savedLines = new ArrayList<>();
     private final List<CostLineBox> savedBoxes = new ArrayList<>();
     private CostLineService service;
@@ -67,7 +70,7 @@ class CostLineServiceTest {
     @BeforeEach
     void setUp() {
         CompanyContext.setCompanyId(COMPANY);
-        service = new CostLineService(lines, lineBoxes, sources, partners, rateCards, boxService, lanes, new ObjectMapper());
+        service = new CostLineService(lines, lineBoxes, sources, partners, rateCards, boxService, lanes, new ObjectMapper(), collections);
         when(lines.save(any())).thenAnswer(i -> {
             CostLine l = i.getArgument(0);
             if (l.getId() == null) l.setId(UUID.randomUUID());
@@ -284,6 +287,115 @@ class CostLineServiceTest {
         assertThat(box.getLive()).isNull();
         assertThat(linehaul.getStatus()).isEqualTo(CostLineStatus.PRICED);
         assertThat(onStatement.getStatus()).isEqualTo(CostLineStatus.PRICED);
+    }
+
+    // ---------------------------------------------------------------- returns (phase 5)
+
+    private static final LocalDate STARTED = LocalDate.of(2026, 11, 28);
+
+    private CostWork rto(Shipment s, boolean provisional) {
+        return new CostWork(CostSourceType.RTO, s.getId(), Leg.RTO, PartnerRole.VENDOR, vendorBranch, null, DAY,
+                null, null, List.of(s), null, "400001", STARTED, provisional);
+    }
+
+    /** ₹10/kg last mile, and RTO at 50% of the forward freight (or ₹4/kg when that is not known). */
+    private Loaded rtoCard(boolean withLastMile) {
+        RateCard c = new RateCard();
+        c.setId(UUID.randomUUID());
+        c.setCardVersion(2);
+        c.setWeightType(WeightType.ACTUAL);
+        c.setBillingUnit(BillingUnit.SHIPMENT_LR);
+        c.setGstType(GstType.NONE);
+        c.setGstRate(BigDecimal.ZERO);
+        RateLine fwd = new RateLine();
+        fwd.setId(UUID.randomUUID());
+        fwd.setLeg(Leg.LAST_MILE);
+        fwd.setBasis(RateBasis.PER_KG);
+        fwd.setRate(new BigDecimal("10"));
+        RateLine ret = new RateLine();
+        ret.setId(UUID.randomUUID());
+        ret.setLeg(Leg.RTO);
+        ret.setBasis(RateBasis.PCT_OF_FORWARD);
+        ret.setPct(new BigDecimal("50"));
+        ret.setFallbackBasis(RateBasis.PER_KG);
+        ret.setFallbackRate(new BigDecimal("4"));
+        return new Loaded(c, withLastMile ? List.of(fwd, ret) : List.of(ret), Map.of(), List.of(), List.of());
+    }
+
+    @Test
+    void anRtoOnTheWayIsPricedProvisionallyAtHalfTheForwardFreightWithTheCardOfTheDayItStarted() {
+        BillingPartner p = partner();
+        when(partners.findByVendorBranch(COMPANY, vendorBranch)).thenReturn(Optional.of(p));
+        when(rateCards.applicable(p.getId(), PartnerRole.VENDOR, STARTED)).thenReturn(Optional.of(rtoCard(true)));
+
+        CostLine l = service.write(rto(shipment("AWB1", "10", "10"), true)).get(0);
+
+        assertThat(l.getStatus()).isEqualTo(CostLineStatus.PROVISIONAL);
+        assertThat(l.getTaxable()).isEqualByComparingTo("50");
+        assertThat(l.getWorking()).contains("Return started on 28 Nov 2026").contains("forward (last mile) freight on this card would be 100")
+                .contains("Provisional: billed once the booking branch scans the parcel in.");
+    }
+
+    @Test
+    void withoutALastMileLineTheRtoUsesTheFallbackRate() {
+        BillingPartner p = partner();
+        when(partners.findByVendorBranch(COMPANY, vendorBranch)).thenReturn(Optional.of(p));
+        when(rateCards.applicable(p.getId(), PartnerRole.VENDOR, STARTED)).thenReturn(Optional.of(rtoCard(false)));
+
+        CostLine l = service.write(rto(shipment("AWB1", "10", "10"), false)).get(0);
+
+        assertThat(l.getStatus()).isEqualTo(CostLineStatus.PRICED);
+        assertThat(l.getTaxable()).isEqualByComparingTo("40");
+        assertThat(l.getWorking()).contains("no forward (last mile) freight on this card");
+    }
+
+    @Test
+    void confirmingAnRtoBillsTheProvisionalLineOnTheDayItCameBack() {
+        Shipment s = shipment("AWB1", "10", "10");
+        CostLine l = line(Leg.RTO, null);
+        l.setStatus(CostLineStatus.PROVISIONAL);
+        l.setEventDate(STARTED);
+        l.setWorking("Return started on 28 Nov 2026.\nProvisional: billed once the booking branch scans the parcel in.");
+        when(lines.findBySource(COMPANY, CostSourceType.RTO, s.getId())).thenReturn(List.of(l));
+        when(sources.load(CostSourceType.RTO, s.getId())).thenReturn(Optional.of(rto(s, false)));
+
+        service.confirmRto(s.getId());
+
+        assertThat(l.getStatus()).isEqualTo(CostLineStatus.PRICED);
+        assertThat(l.getEventDate()).isEqualTo(DAY);
+        assertThat(l.getWorking()).contains("Scanned in at the booking branch on 1 Dec 2026: billable.").doesNotContain("Provisional");
+    }
+
+    @Test
+    void confirmingAnRtoStillOnItsWayChangesNothingAndAFirstEventWritesTheLine() {
+        Shipment s = shipment("AWB1", "10", "10");
+        CostLine l = line(Leg.RTO, null);
+        l.setStatus(CostLineStatus.PROVISIONAL);
+        l.setEventDate(STARTED);
+        when(lines.findBySource(COMPANY, CostSourceType.RTO, s.getId())).thenReturn(List.of(l));
+        when(sources.load(CostSourceType.RTO, s.getId())).thenReturn(Optional.of(rto(s, true)));
+        service.confirmRto(s.getId());
+        assertThat(l.getStatus()).isEqualTo(CostLineStatus.PROVISIONAL);
+        assertThat(l.getEventDate()).isEqualTo(STARTED);
+
+        Shipment fresh = shipment("AWB2", "10", "10");
+        when(lines.findBySource(COMPANY, CostSourceType.RTO, fresh.getId())).thenReturn(List.of());
+        when(sources.load(CostSourceType.RTO, fresh.getId())).thenReturn(Optional.of(rto(fresh, true)));
+        service.confirmRto(fresh.getId());
+        assertThat(savedLines).singleElement().satisfies(x -> assertThat(x.getLeg()).isEqualTo(Leg.RTO));
+    }
+
+    @Test
+    void recordingADeliveryRecordsItsCollectionSharesAndReversingReleasesThem() {
+        Shipment s = shipment("AWB1", "10", "10");
+        when(sources.load(CostSourceType.DELIVERY, s.getId())).thenReturn(Optional.of(delivery(s)));
+        List<CostLine> out = service.record(CostSourceType.DELIVERY, s.getId());
+        verify(collections).recordFor(out.get(0));
+
+        CostLine l = line(Leg.LAST_MILE, null);
+        service.reverse(l, "Wrong partner");
+        verify(collections).reverseFor(l);
+        verify(collections, never()).recordFor(l);
     }
 
     private static CostLine line(Leg leg, UUID statementId) {

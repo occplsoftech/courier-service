@@ -9,7 +9,9 @@ import com.courier.modules.vendorbilling.domain.BillingPartner;
 import com.courier.modules.vendorbilling.domain.BillingPartnerBank;
 import com.courier.modules.vendorbilling.domain.BillingPartnerBankRepository;
 import com.courier.modules.vendorbilling.domain.BillingPartnerRepository;
+import com.courier.modules.vendorbilling.domain.CollectionComponent;
 import com.courier.modules.vendorbilling.domain.CostLine;
+import com.courier.modules.vendorbilling.domain.PartnerCollectionRepository;
 import com.courier.modules.vendorbilling.domain.CostLineRepository;
 import com.courier.modules.vendorbilling.domain.DisputeStatus;
 import com.courier.modules.vendorbilling.domain.GstType;
@@ -75,6 +77,7 @@ public class StatementQueryService {
     private final ApprovalService approvals;
     private final AuditService audit;
     private final ObjectMapper json;
+    private final PartnerCollectionRepository collections;
 
     public record StatementRow(UUID id, String statementNo, UUID partnerId, String partnerName, String period, StatementStatus status,
                                int lineCount, BigDecimal taxable, BigDecimal forwardGst, BigDecimal rcmGst, BigDecimal invoiceValue,
@@ -111,7 +114,13 @@ public class StatementQueryService {
                          List<GstGroupView> gst, String tdsSection, BigDecimal tdsRate, BigDecimal tdsBase, String tdsWorking,
                          BigDecimal collections, String broughtFromNo, List<LineRow> lines, List<NoteRow> notes,
                          List<DisputeRow> disputes, InvoiceView invoice, PaymentView payment, UUID approvalId,
-                         BigDecimal linesTaxable, BigDecimal notesTaxable) {
+                         BigDecimal linesTaxable, BigDecimal notesTaxable, BigDecimal sharesTaxable, BigDecimal collected,
+                         List<ShareRow> shares) {
+    }
+
+    /** A to-pay or COD amount the partner collected on a line on the statement, with its share (earned, not deducted). */
+    public record ShareRow(UUID costLineId, String shipmentRef, CollectionComponent component, BigDecimal amount, BigDecimal sharePct,
+                           BigDecimal shareAmount, GstType gstType, BigDecimal gstRate) {
     }
 
     // ---------------------------------------------------------------- statements
@@ -130,7 +139,12 @@ public class StatementQueryService {
         UUID companyId = s.getCompanyId();
         BillingPartner p = partners.findWithinCompany(s.getPartnerId(), companyId).orElseThrow();
         Map<UUID, String> names = Map.of(p.getId(), p.getName());
-        List<LineRow> ls = lines.findOnStatement(companyId, s.getId()).stream().map(StatementQueryService::lineRow).toList();
+        List<CostLine> onStatement = lines.findOnStatement(companyId, s.getId());
+        List<LineRow> ls = onStatement.stream().map(StatementQueryService::lineRow).toList();
+        List<ShareRow> sh = onStatement.isEmpty() ? List.of()
+                : collections.findActiveForLines(companyId, onStatement.stream().map(CostLine::getId).toList()).stream()
+                        .map(c -> new ShareRow(c.getCostLineId(), c.getShipmentRef(), c.getComponent(), c.getAmount(), c.getSharePct(),
+                                c.getShareAmount(), c.getGstType(), c.getGstRate())).toList();
         List<NoteRow> ns = notes.findOnStatement(companyId, s.getId()).stream().map(n -> noteRow(n, names, Map.of(s.getId(), s.getStatementNo()))).toList();
         List<DisputeRow> ds = disputeRows(disputes.findByStatement(companyId, s.getId()), Map.of(s.getId(), s.getStatementNo()), names);
         InvoiceView inv = invoices.findByStatement(companyId, s.getId()).map(StatementQueryService::invoiceView).orElse(null);
@@ -141,7 +155,7 @@ public class StatementQueryService {
         UUID approvalId = approvals.pendingFor(ApprovalSubjectType.STATEMENT, s.getId()).map(ApprovalRequest::getId).orElse(null);
         return new Detail(row(s, names), p.getGstin(), p.getPan(), hasBank, gstGroups(s.getGstJson()), s.getTdsSection(), s.getTdsRate(),
                 s.getTdsBase(), s.getTdsWorking(), s.getCollections(), fromNo, ls, ns, ds, inv, pay, approvalId,
-                s.getLinesTaxable(), s.getNotesTaxable());
+                s.getLinesTaxable(), s.getNotesTaxable(), s.getSharesTaxable(), s.getCollected(), sh);
     }
 
     // ---------------------------------------------------------------- notes and disputes

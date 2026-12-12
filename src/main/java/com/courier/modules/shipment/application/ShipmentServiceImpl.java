@@ -2923,6 +2923,7 @@ public class ShipmentServiceImpl implements ShipmentService {
             recordAsset(saved.getId(), companyId, ShipmentAssetType.IN_SCAN, "PHOTO", photoUrl);
             auditService.record(AuditAction.SHIPMENT_IN_SCANNED, ENTITY, saved.getId(),
                     Map.of("shipmentNumber", saved.getShipmentNumber(), "rto", true));
+            eventPublisher.publishEvent(new ShipmentEvent.RtoReceived(saved.getId(), companyId, Instant.now()));
             return new MovementOutcome(trackingNumber, true, null);
         }
         if (finalDestination) {
