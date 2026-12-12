@@ -110,7 +110,7 @@ public class AttendanceService {
                         seconds(days, Day::workedSeconds) / 60,
                         (int) days.stream().filter(d -> d.earlySeconds() != null).count(),
                         seconds(days, Day::overtimeSeconds) / 60),
-                days.stream().map(AttendanceService::toMyDay).toList());
+                days.stream().map(AttendanceService::toMyDay).toList(), clock.instant());
     }
 
     @Transactional(readOnly = true)

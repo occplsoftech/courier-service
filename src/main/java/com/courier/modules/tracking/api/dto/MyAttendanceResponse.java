@@ -15,10 +15,14 @@ import java.util.UUID;
  * @param open        the session they are In on, of any day; absent when Out
  * @param viaDuty     In and Out are their duty in the app, which needs the phone's location
  * @param canSeeStaff whether the staff list and the report are open to them
+ * @param serverNow   the server's clock at reading time
  */
 public record MyAttendanceResponse(YearMonth month, LocalDate today, @JsonFormat(pattern = "HH:mm") LocalTime shiftStart,
                                    @JsonFormat(pattern = "HH:mm") LocalTime shiftEnd,
-                                   boolean viaDuty, boolean canSeeStaff, OpenSession open, Totals totals, List<Day> days) {
+                                   boolean viaDuty, boolean canSeeStaff, OpenSession open, Totals totals, List<Day> days,
+                                   /** The server's time when this was read: the web counts the open In from it, not from the
+                                    *  computer's own clock, which may be wrong (owner, 2026-12-12: "In · 0 m" 2 h after Mark In). */
+                                   Instant serverNow) {
 
     /** How late the person was is on the day's row: this may be a second In, after a break. */
     public record OpenSession(UUID id, Instant in, String inPlace) { }
