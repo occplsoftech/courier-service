@@ -1,0 +1,70 @@
+package com.courier.modules.vendorbilling.domain;
+
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+
+import java.time.LocalDate;
+import java.util.Collection;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+
+public interface CostLineRepository extends JpaRepository<CostLine, UUID> {
+
+    @Query("select l from CostLine l where l.companyId = :companyId and l.id = :id")
+    Optional<CostLine> findWithinCompany(@Param("id") UUID id, @Param("companyId") UUID companyId);
+
+    @Query("select l from CostLine l where l.companyId = :companyId and l.sourceType = :type and l.sourceId = :sourceId")
+    List<CostLine> findBySource(@Param("companyId") UUID companyId, @Param("type") CostSourceType type,
+                                @Param("sourceId") UUID sourceId);
+
+    @Query("select l from CostLine l where l.companyId = :companyId and l.leg = :leg and l.unitType = :type and l.unitId = :unitId "
+            + "and l.segmentId = :segmentId and l.attempt = :attempt")
+    Optional<CostLine> findUnit(@Param("companyId") UUID companyId, @Param("leg") Leg leg, @Param("type") CostUnitType type,
+                                @Param("unitId") UUID unitId, @Param("segmentId") UUID segmentId, @Param("attempt") int attempt);
+
+    /** Lines that cover one shipment directly (not through a manifest LR). */
+    @Query("select l from CostLine l where l.companyId = :companyId and l.unitType = com.courier.modules.vendorbilling.domain.CostUnitType.SHIPMENT "
+            + "and l.unitId = :shipmentId")
+    List<CostLine> findForShipment(@Param("companyId") UUID companyId, @Param("shipmentId") UUID shipmentId);
+
+    @Query("select l from CostLine l where l.companyId = :companyId and l.status = com.courier.modules.vendorbilling.domain.CostLineStatus.UNPRICED "
+            + "order by l.eventDate, l.createdAt")
+    List<CostLine> findUnpriced(@Param("companyId") UUID companyId);
+
+    @Query("select l from CostLine l where l.companyId = :companyId "
+            + "and (:partnerId is null or l.partnerId = :partnerId) and (:leg is null or l.leg = :leg) "
+            + "and (:status is null or l.status = :status) and l.eventDate between :from and :to "
+            + "and (:q is null or lower(l.unitRef) like :q) order by l.eventDate desc, l.createdAt desc")
+    Page<CostLine> search(@Param("companyId") UUID companyId, @Param("partnerId") UUID partnerId, @Param("leg") Leg leg,
+                          @Param("status") CostLineStatus status, @Param("from") LocalDate from, @Param("to") LocalDate to,
+                          @Param("q") String q, Pageable page);
+
+    /** Count and sums for the same filter: [status, count, taxable, gst]. */
+    @Query("select l.status, count(l), coalesce(sum(l.taxable), 0), coalesce(sum(l.gstAmount), 0) from CostLine l "
+            + "where l.companyId = :companyId and (:partnerId is null or l.partnerId = :partnerId) "
+            + "and (:leg is null or l.leg = :leg) and l.eventDate between :from and :to "
+            + "and (:q is null or lower(l.unitRef) like :q) group by l.status")
+    List<Object[]> totals(@Param("companyId") UUID companyId, @Param("partnerId") UUID partnerId, @Param("leg") Leg leg,
+                          @Param("from") LocalDate from, @Param("to") LocalDate to, @Param("q") String q);
+
+    @Query("select l from CostLine l where l.companyId = :companyId and l.id in :ids")
+    List<CostLine> findAllWithin(@Param("companyId") UUID companyId, @Param("ids") Collection<UUID> ids);
+
+    // ---- past work, for pricing from a chosen day (parallel run)
+
+    @Query("select m.id from Manifest m where m.companyId = :companyId and m.coLoaderId is not null and m.dispatchedAt >= :from "
+            + "order by m.dispatchedAt")
+    List<UUID> findManifestsDispatchedSince(@Param("companyId") UUID companyId, @Param("from") java.time.Instant from);
+
+    @Query("select d.shipmentId from DeliveryAssignment d where d.companyId = :companyId and d.deliveredAt >= :from "
+            + "order by d.deliveredAt")
+    List<UUID> findShipmentsDeliveredSince(@Param("companyId") UUID companyId, @Param("from") java.time.Instant from);
+
+    @Query("select p.id from PickupRequest p where p.companyId = :companyId and p.pdpBranchId is not null and p.selfDrop = false "
+            + "and p.shipmentId is not null and p.pickedUpAt >= :from order by p.pickedUpAt")
+    List<UUID> findPickupsSince(@Param("companyId") UUID companyId, @Param("from") java.time.Instant from);
+}

@@ -230,6 +230,14 @@ public class ApprovalService {
         return requests.findPending(CompanyContext.requireCompanyId(), ApprovalRequest.pendingKeyOf(type, subjectId));
     }
 
+    /** True when the current user may decide the open request about this subject now (lets an approver read it). */
+    @Transactional(readOnly = true)
+    public boolean canDecideNow(ApprovalSubjectType type, UUID subjectId) {
+        AuthenticatedUser me = SecurityUtils.requireCurrentUser();
+        return pendingFor(type, subjectId).map(r -> refusal(r, decisions.findForRequests(r.getCompanyId(), List.of(r.getId())),
+                me.userId(), me.roles(), me.impersonated()) == null).orElse(false);
+    }
+
     // ---- policies ----
 
     @Transactional(readOnly = true)

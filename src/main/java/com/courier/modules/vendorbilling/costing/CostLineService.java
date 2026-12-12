@@ -1,0 +1,349 @@
+package com.courier.modules.vendorbilling.costing;
+
+import com.courier.modules.shipment.application.ShipmentBoxService;
+import com.courier.modules.shipment.domain.Shipment;
+import com.courier.modules.shipment.domain.ShipmentBox;
+import com.courier.modules.shipment.domain.ShipmentBoxStatus;
+import com.courier.modules.vendorbilling.application.LaneDirectory;
+import com.courier.modules.vendorbilling.application.LaneDirectory.PlaceRef;
+import com.courier.modules.vendorbilling.application.RateCardMapper;
+import com.courier.modules.vendorbilling.application.RateCardService;
+import com.courier.modules.vendorbilling.application.RateCardService.Loaded;
+import com.courier.modules.vendorbilling.domain.BillingPartner;
+import com.courier.modules.vendorbilling.domain.BillingPartnerRepository;
+import com.courier.modules.vendorbilling.domain.BillingUnit;
+import com.courier.modules.vendorbilling.domain.CostLine;
+import com.courier.modules.vendorbilling.domain.CostLineBox;
+import com.courier.modules.vendorbilling.domain.CostLineBoxRepository;
+import com.courier.modules.vendorbilling.domain.CostLineRepository;
+import com.courier.modules.vendorbilling.domain.CostLineStatus;
+import com.courier.modules.vendorbilling.domain.CostSourceType;
+import com.courier.modules.vendorbilling.domain.CostUnitType;
+import com.courier.modules.vendorbilling.domain.GstType;
+import com.courier.modules.vendorbilling.domain.Leg;
+import com.courier.modules.vendorbilling.domain.PartnerRole;
+import com.courier.modules.vendorbilling.rating.RateEngine;
+import com.courier.modules.vendorbilling.rating.RateTerms;
+import com.courier.modules.vendorbilling.rating.RatingResult;
+import com.courier.shared.company.CompanyContext;
+import com.courier.shared.exception.BusinessRuleException;
+import com.courier.shared.security.SecurityUtils;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.Instant;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+import java.util.stream.Collectors;
+
+/**
+ * Writes the cost lines for one handover and keeps them frozen. A line is priced with the partner's approved card for
+ * the event date; when it can't be (no partner record, no card, no lane, no weight) it is written UNPRICED with the
+ * reason and its boxes are still claimed, so nothing is billed twice while it waits. Pricing unpriced lines again
+ * deletes them and writes the work afresh; a priced line is never priced again.
+ */
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class CostLineService {
+
+    private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH);
+
+    private final CostLineRepository lines;
+    private final CostLineBoxRepository lineBoxes;
+    private final CostSources sources;
+    private final BillingPartnerRepository partners;
+    private final RateCardService rateCards;
+    private final ShipmentBoxService boxService;
+    private final LaneDirectory lanes;
+    private final ObjectMapper json;
+
+    /** Prices a handover; does nothing when it is not partner work or is already written. Returns the lines written now. */
+    @Transactional
+    public List<CostLine> record(CostSourceType type, UUID sourceId) {
+        return sources.load(type, sourceId).map(this::write).orElse(List.of());
+    }
+
+    /** Prices again every unpriced line (e.g. after adding a partner or approving a card). Returns [priced, still unpriced]. */
+    @Transactional
+    public int[] priceUnpriced() {
+        UUID companyId = CompanyContext.requireCompanyId();
+        Map<CostSourceType, Set<UUID>> todo = new HashMap<>();
+        for (CostLine l : lines.findUnpriced(companyId)) {
+            todo.computeIfAbsent(l.getSourceType(), k -> new java.util.LinkedHashSet<>()).add(l.getSourceId());
+            lineBoxes.deleteAll(lineBoxes.findByLine(companyId, l.getId()));
+            lines.delete(l);
+        }
+        lineBoxes.flush();
+        lines.flush();
+        int priced = 0;
+        int unpriced = 0;
+        for (Map.Entry<CostSourceType, Set<UUID>> e : todo.entrySet()) {
+            for (UUID id : e.getValue()) {
+                for (CostLine l : record(e.getKey(), id)) {
+                    if (l.getStatus() == CostLineStatus.PRICED) priced++; else unpriced++;
+                }
+            }
+        }
+        return new int[] {priced, unpriced};
+    }
+
+    /** What {@link #backfill} did: lines written (priced / unpriced) and handovers looked at. */
+    public record Backfill(int priced, int unpriced, int handovers) {
+    }
+
+    /**
+     * Prices past handovers from {@code from} (India) to now, for a parallel run that starts on a chosen day. Work
+     * already written is skipped, so it is safe to run again. At most 62 days back.
+     */
+    @Transactional
+    public Backfill backfill(java.time.LocalDate from) {
+        java.time.LocalDate today = java.time.LocalDate.now(CostSources.INDIA);
+        if (from == null || from.isAfter(today)) throw new BusinessRuleException("Choose a day up to today.");
+        if (from.isBefore(today.minusDays(62))) throw new BusinessRuleException("Price at most 62 days back at a time.");
+        UUID companyId = CompanyContext.requireCompanyId();
+        Instant since = from.atStartOfDay(CostSources.INDIA).toInstant();
+        int[] n = new int[3];
+        java.util.function.BiConsumer<CostSourceType, List<UUID>> run = (type, ids) -> {
+            for (UUID id : ids) {
+                n[2]++;
+                for (CostLine l : record(type, id)) n[l.getStatus() == CostLineStatus.PRICED ? 0 : 1]++;
+            }
+        };
+        run.accept(CostSourceType.PICKUP, lines.findPickupsSince(companyId, since));
+        run.accept(CostSourceType.MANIFEST_DISPATCH, lines.findManifestsDispatchedSince(companyId, since));
+        run.accept(CostSourceType.DELIVERY, lines.findShipmentsDeliveredSince(companyId, since));
+        return new Backfill(n[0], n[1], n[2]);
+    }
+
+    /** A cancelled shipment: its open pickup and delivery lines are no longer owed. Linehaul stays (it was carried). */
+    @Transactional
+    public int reverseForShipment(UUID shipmentId, String reason) {
+        UUID companyId = CompanyContext.requireCompanyId();
+        int n = 0;
+        for (CostLine l : lines.findForShipment(companyId, shipmentId)) {
+            if (!l.isOpen() || (l.getLeg() != Leg.FIRST_MILE && l.getLeg() != Leg.LAST_MILE)) continue;
+            reverse(l, reason);
+            n++;
+        }
+        return n;
+    }
+
+    void reverse(CostLine l, String reason) {
+        l.setStatus(CostLineStatus.REVERSED);
+        l.setReason(reason);
+        l.setReversedAt(Instant.now());
+        l.setReversedBy(SecurityUtils.getCurrentUserId().orElse(null));
+        lines.save(l);
+        List<CostLineBox> bs = lineBoxes.findByLine(l.getCompanyId(), l.getId());
+        bs.forEach(b -> b.setLive(null));
+        lineBoxes.saveAll(bs);
+    }
+
+    // ---------------------------------------------------------------- writing
+
+    List<CostLine> write(CostWork w) {
+        UUID companyId = CompanyContext.requireCompanyId();
+        BillingPartner partner = (w.role() == PartnerRole.VENDOR
+                ? partners.findByVendorBranch(companyId, w.vendorBranchId())
+                : partners.findByCoLoader(companyId, w.coLoaderId())).orElse(null);
+        Optional<Loaded> card = partner == null ? Optional.empty() : rateCards.applicable(partner.getId(), w.role(), w.eventDate());
+        boolean asOneLr = w.manifestId() != null && card.map(c -> c.card().getBillingUnit() == BillingUnit.MANIFEST_LR)
+                .orElse(w.role() == PartnerRole.CO_LOADER);
+
+        List<List<Shipment>> units = asOneLr ? List.of(w.shipments()) : w.shipments().stream().map(List::of).toList();
+        List<CostLine> out = new ArrayList<>();
+        for (List<Shipment> unit : units) {
+            CostUnitType unitType = asOneLr ? CostUnitType.MANIFEST : CostUnitType.SHIPMENT;
+            UUID unitId = asOneLr ? w.manifestId() : unit.get(0).getId();
+            UUID segment = w.manifestId() != null ? w.manifestId() : unit.get(0).getId();
+            if (exists(companyId, w.leg(), unitType, unitId, segment)) continue;
+
+            Map<UUID, List<ShipmentBox>> boxes = new java.util.LinkedHashMap<>();
+            List<UUID> all = new ArrayList<>();
+            for (Shipment s : unit) {
+                List<ShipmentBox> active = boxService.ensure(s.getId()).stream().filter(b -> b.getStatus() == ShipmentBoxStatus.ACTIVE).toList();
+                boxes.put(s.getId(), active);
+                active.forEach(b -> all.add(b.getId()));
+            }
+            Set<UUID> taken = all.isEmpty() ? Set.of() : lineBoxes.findLive(companyId, w.leg(), segment, 1, all).stream()
+                    .map(CostLineBox::getBoxId).collect(Collectors.toSet());
+            boxes.replaceAll((sid, list) -> list.stream().filter(b -> !taken.contains(b.getId())).toList());
+            List<Shipment> billable = unit.stream().filter(s -> !boxes.get(s.getId()).isEmpty()).toList();
+            if (billable.isEmpty()) {
+                log.info("Cost line skipped: every box of {} is already billed on {}", unitRef(w, unit), w.leg());
+                continue;
+            }
+            out.add(writeLine(w, partner, card, unitType, unitId, segment, billable, boxes));
+        }
+        return out;
+    }
+
+    private boolean exists(UUID companyId, Leg leg, CostUnitType type, UUID unitId, UUID segment) {
+        return lines.findUnit(companyId, leg, type, unitId, segment, 1).isPresent();
+    }
+
+    private CostLine writeLine(CostWork w, BillingPartner partner, Optional<Loaded> card, CostUnitType unitType, UUID unitId,
+                               UUID segment, List<Shipment> unit, Map<UUID, List<ShipmentBox>> boxes) {
+        CostLine l = new CostLine();
+        l.setPartnerId(partner == null ? null : partner.getId());
+        l.setPartnerRole(w.role());
+        l.setVendorBranchId(w.vendorBranchId());
+        l.setCoLoaderId(w.coLoaderId());
+        l.setLeg(w.leg());
+        l.setSourceType(w.source());
+        l.setSourceId(w.sourceId());
+        l.setUnitType(unitType);
+        l.setUnitId(unitId);
+        l.setUnitRef(truncate(unitType == CostUnitType.MANIFEST ? w.manifestRef() : unitRef(w, unit), 60));
+        l.setSegmentId(segment);
+        l.setAttempt(1);
+        l.setEventDate(w.eventDate());
+
+        List<String> notes = new ArrayList<>();
+        RatingResult r = null;
+        String why = null;
+        if (partner == null) {
+            why = w.role() == PartnerRole.VENDOR
+                    ? "No billing partner is linked to this Pickup-Delivery Partner branch. Add it under Billing Partners."
+                    : "No billing partner is linked to this co-loader. Add it under Billing Partners.";
+        } else if (card.isEmpty()) {
+            why = "%s has no approved %s rate card covering %s.".formatted(partner.getName(),
+                    w.role() == PartnerRole.VENDOR ? "vendor" : "co-loader", w.eventDate().format(DAY));
+        } else {
+            try {
+                r = RateEngine.price(RateCardMapper.terms(card.get()), unitOf(w, unit, boxes, notes));
+            } catch (BusinessRuleException e) {
+                why = e.getMessage();
+            }
+        }
+
+        List<CostSplit.BoxShare> shares;
+        if (r == null) {
+            l.setStatus(CostLineStatus.UNPRICED);
+            l.setReason(truncate(why, 500));
+            shares = boxes.values().stream().flatMap(List::stream).map(b -> new CostSplit.BoxShare(b.getId(), null, null)).toList();
+        } else {
+            Loaded c = card.get();
+            l.setStatus(CostLineStatus.PRICED);
+            l.setCardId(c.card().getId());
+            l.setCardVersion(c.card().getCardVersion());
+            l.setRateLineId(r.lineId());
+            l.setLaneLabel(truncate(r.laneLabel(), 255));
+            l.setBasis(r.basis());
+            l.setBilledKg(r.billedKg());
+            l.setBoxes(r.boxes());
+            l.setFreight(r.freight());
+            BigDecimal addons = r.addons().stream().map(RatingResult.AddonAmount::amount).reduce(BigDecimal.ZERO, BigDecimal::add);
+            l.setAddonsTotal(addons);
+            l.setTaxable(r.total());
+            GstType gst = c.card().getGstType() == null ? GstType.NONE : c.card().getGstType();
+            BigDecimal rate = gst == GstType.NONE || c.card().getGstRate() == null ? BigDecimal.ZERO : c.card().getGstRate();
+            l.setGstType(gst);
+            l.setGstRate(rate);
+            l.setGstAmount(r.total().multiply(rate).divide(BigDecimal.valueOf(100), 2, RoundingMode.HALF_UP));
+            l.setAddonsJson(toJson(r.addons()));
+            List<String> steps = new ArrayList<>(notes);
+            steps.addAll(r.steps());
+            l.setWorking(String.join("\n", steps));
+            l.setPricedAt(Instant.now());
+            List<CostSplit.BoxIn> in = new ArrayList<>();
+            for (Shipment s : unit) {
+                for (ShipmentBox b : boxes.get(s.getId())) in.add(new CostSplit.BoxIn(b.getId(), ref(s), b.getActualKg()));
+            }
+            shares = CostSplit.split(r.total(), r.billedKgByParcel(), in);
+        }
+        CostLine saved = lines.save(l);
+
+        Map<UUID, UUID> shipmentOfBox = new HashMap<>();
+        boxes.forEach((sid, list) -> list.forEach(b -> shipmentOfBox.put(b.getId(), sid)));
+        for (CostSplit.BoxShare sh : shares) {
+            CostLineBox b = new CostLineBox();
+            b.setCostLineId(saved.getId());
+            b.setBoxId(sh.boxId());
+            b.setShipmentId(shipmentOfBox.get(sh.boxId()));
+            b.setLeg(w.leg());
+            b.setSegmentId(segment);
+            b.setAttempt(1);
+            b.setBilledKg(sh.billedKg());
+            b.setAmount(sh.amount());
+            b.setLive(1);
+            lineBoxes.save(b);
+        }
+        if (saved.getStatus() == CostLineStatus.UNPRICED) {
+            log.info("Cost line {} {} for {} unpriced: {}", w.leg(), saved.getUnitRef(), w.role(), saved.getReason());
+        }
+        return saved;
+    }
+
+    /** The engine's unit: each shipment a parcel, each box a piece (unweighed boxes share the shipment's weight). */
+    RateTerms.Unit unitOf(CostWork w, List<Shipment> unit, Map<UUID, List<ShipmentBox>> boxes, List<String> notes) {
+        Shipment first = unit.get(0);
+        String destPin = w.destPincode() != null ? w.destPincode() : first.getDeliveryPincode();
+        PlaceRef dest = destPin == null ? null : lanes.place(destPin).orElse(null);
+        PlaceRef origin = w.originPincode() == null ? null : lanes.place(w.originPincode()).orElse(null);
+        RateTerms.Destination d = new RateTerms.Destination(destPin == null ? null : destPin.trim(),
+                origin == null ? null : origin.cityId(), dest == null ? null : dest.cityId(), dest == null ? null : dest.districtId(),
+                dest == null ? null : dest.zone());
+
+        List<RateTerms.Parcel> parcels = new ArrayList<>();
+        for (Shipment s : unit) {
+            List<ShipmentBox> bs = boxes.get(s.getId());
+            BigDecimal shipmentKg = s.getActualWeight() != null && s.getActualWeight().signum() > 0 ? s.getActualWeight()
+                    : s.getChargeableWeight() != null && s.getChargeableWeight().signum() > 0 ? s.getChargeableWeight() : null;
+            int total = Math.max(1, s.getNumberOfPackages() == null ? bs.size() : s.getNumberOfPackages());
+            boolean anyUnweighed = bs.stream().anyMatch(b -> b.getActualKg() == null || b.getActualKg().signum() <= 0);
+            if (anyUnweighed && shipmentKg == null) {
+                throw new BusinessRuleException("Shipment %s has no weight: weigh its boxes or enter its weight.".formatted(ref(s)));
+            }
+            if (anyUnweighed) {
+                notes.add("%s: box weights not captured, so its %s kg is shared equally by its %d box(es).".formatted(ref(s),
+                        shipmentKg.stripTrailingZeros().toPlainString(), total));
+            }
+            List<RateTerms.Piece> pieces = bs.stream().map(b -> {
+                boolean weighed = b.getActualKg() != null && b.getActualKg().signum() > 0;
+                BigDecimal kg = weighed ? b.getActualKg() : shipmentKg.divide(BigDecimal.valueOf(total), 3, RoundingMode.HALF_UP);
+                return new RateTerms.Piece(kg, b.getLengthCm(), b.getWidthCm(), b.getHeightCm());
+            }).toList();
+            PlaceRef own = s.getDeliveryPincode() == null ? null : lanes.place(s.getDeliveryPincode()).orElse(null);
+            boolean lastMile = w.leg() == Leg.LAST_MILE;
+            parcels.add(new RateTerms.Parcel(ref(s), pieces, s.getDeclaredValue(), own != null && own.oda(),
+                    lastMile ? Math.max(0, s.getFailedAttempts()) : 0, 0, lastMile && s.isAppointmentDelivery(), false, null));
+        }
+        return new RateTerms.Unit(w.leg(), d, parcels, 1);
+    }
+
+    private static String ref(Shipment s) {
+        return s.getShipmentNumber() != null ? s.getShipmentNumber() : s.getId().toString();
+    }
+
+    private static String unitRef(CostWork w, List<Shipment> unit) {
+        if (w.manifestRef() != null) return ref(unit.get(0)) + " · " + w.manifestRef();
+        return ref(unit.get(0));
+    }
+
+    private String toJson(Object o) {
+        try {
+            return json.writeValueAsString(o);
+        } catch (JsonProcessingException e) {
+            return null;
+        }
+    }
+
+    private static String truncate(String s, int max) {
+        return s == null || s.length() <= max ? s : s.substring(0, max);
+    }
+}

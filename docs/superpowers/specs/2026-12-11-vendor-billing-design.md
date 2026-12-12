@@ -53,7 +53,7 @@ handover events, never from typed amounts. Corrections are credit or debit notes
 10. **Invoice match** tolerance is ±1 rupee (paise rounding), shown as a round-off.
 11. The spec's "Ops head" approval step is a configurable step, not a fixed role.
 12. Multi-company: every table carries `company_id` (`CompanyOwnedEntity`).
-13. `PdpEarningService.reprice` breaks "never recalculated" and is replaced by notes when PDP is migrated (phase 2).
+13. `PdpEarningService.reprice` breaks "never recalculated" and is replaced by notes when PDP earnings move to cost lines (phase 3).
 
 ## Data model
 Money `DECIMAL(12,2)`, weights `DECIMAL(10,3)`, ids `BINARY(16)`, every table `CompanyOwnedEntity` (audit columns, soft
@@ -102,18 +102,84 @@ same name (ignoring case and spaces) in one company become one partner with both
 the branch. GST type is `NONE` unless the branch has a GSTIN, then `FORWARD` at the branch's GST %; the CA reviews.
 
 ### Later phases (plan)
-- **Phase 2**: `rate_cards` (partner, role, version, valid from/to, billing unit, weight type, divisor/CFT, compare
-  level, rounding step, GST copied from the partner role, status, maker, approver), `rate_lines` (leg, lane fields,
-  basis and its parameters, fallback), `rate_slabs`, `rate_addons`, `rate_collection_shares`, `rate_fixed_customers`;
-  the pure pricing engine and simulator; PDP rate cards migrated.
-- **Phase 3**: `cost_lines` (partner, leg, unit ref, card + version + line, basis, inputs JSON, freight, add-ons JSON,
-  taxable, GST type and rate, status, event date, statement, replaces), `cost_line_boxes` (line, box, shipment, attempt,
-  billed kg, split amount); manifest additions (seal, mode, close, hub inscan); DRS pricing; API-courier lines; PDP
-  earnings migrated.
+- **Phase 2**: done; see "Phase 2: rate cards" below.
+- **Phase 3**: done; see "Phase 3: cost lines" below. Still to come from the original phase 3 plan: manifest seal, mode,
+  close and hub inscan; API-courier (forwarding) lines.
 - **Phase 4**: `partner_statements` (extending PDP statements), `adjustment_notes`, `line_disputes`,
   `partner_invoices`, `partner_payments`.
 - **Phase 5**: RTO and reverse legs, `reverse_requests`, `partner_collections`, COD ledger with weekly remittance.
-- **Phase 6**: monthly fixed generation. **Phase 7**: partner portal, APK, reports.
+- **Phase 6**: monthly fixed cards (`MONTHLY_FIXED` basis, `rate_fixed_customers`) and their generation. **Phase 7**: partner portal, APK, reports.
+
+## Phase 2: rate cards
+**Tables** (V254): `rate_cards` (partner, role, version, valid from/to, billing unit, weight type, divisor or CFT
+factor, compare level, rounding step, GST type and rate, status DRAFT / PENDING_APPROVAL / APPROVED / RETIRED, source
+MANUAL / NEW_VERSION / PDP_COPY, previous card, submitted and approved by/at), `rate_lines` (leg, lane, basis and its
+parameters, fallback), `rate_slabs`, `rate_addons`, `rate_collection_shares`. One version number per partner and role.
+- **Legs**: FIRST_MILE, LINEHAUL, LAST_MILE, RTO, REVERSE_PICKUP (first mile added for PDP pickup rates).
+- **Lanes**, most specific first: pincode group (`dest_pincodes`, a comma list on the line), city from an origin city,
+  city, district (added for PDP district cards), zone, default. Two lines for the same leg and lane can't be approved.
+- **Bases**: PER_KG, SLAB_KG (whole weight at the slab it falls in; slabs start at 0, follow on, half-open), BASE_PLUS_KG,
+  PER_BOX, BOX_MIN_PLUS_KG, PER_LR, PER_TRIP, PCT_OF_VALUE, PCT_OF_FORWARD (RTO and reverse only, with a per kg / box /
+  LR fallback when forward freight is unknown), FREE. `MONTHLY_FIXED` moves to phase 6.
+- **Add-ons**: per leg or every leg; percentages first, then flat amounts; ODA, appointment and office pickup only on
+  the parcels they concern; each with its own minimum. Collection shares are stored now and used from phase 5.
+- **Engine** (`rating/RateEngine`): pure, no database; weights box by box or per LR, volumetric by divisor or CFT,
+  rounded up to the step; amounts HALF_UP to paise; each result carries its working steps. Golden tests hold the spec's
+  examples to the rupee.
+- **Life cycle**: a draft is edited freely; sending it checks it (all problems at once) and raises a RATE_CARD
+  approval. On approval the approved version it replaces ends the day before it starts; rejected or withdrawn, it goes
+  back to draft. A card must start after every approved version's start; only one draft or waiting version at a time.
+  An approved card is never edited (the service refuses; no database trigger): "new version" copies it into a draft
+  starting tomorrow at the earliest.
+- **Readers**: company admins; an approver may open and simulate a card waiting for them.
+- **Copy from PDP rates**: makes one DRAFT vendor card per partner with current PDP rates and no vendor card yet (it is
+  not a migration: each draft is checked and approved like any card). Delivery cards become last-mile SLAB_KG lines
+  (minimum chargeable weight as minimum kg), pickup cards first-mile lines, a return fee an RTO per-LR line; district
+  cards become district lanes, the default card the default lane; mathadi, ODA and failed-attempt fees become add-ons
+  from the default card. Actual weight, no rounding, as PDP billing. What the rules would refuse (e.g. slabs not from
+  0 kg) is reported per partner. PDP billing keeps using the PDP rates until phase 3.
+- **API**: `GET/POST /api/v1/rate-cards`, `GET/PUT/DELETE /api/v1/rate-cards/{id}` (delete: drafts only),
+  `POST .../{id}/submit`, `POST .../{id}/new-version`, `POST .../{id}/simulate` (nothing saved),
+  `POST /api/v1/rate-cards/copy-from-pdp`, `GET /api/v1/rate-cards/lane-lookup?pincode=` (city, district, zone, ODA).
+- **Web**: Vendor Billing → Rate Cards (list, copy from PDP, editor with lines, slabs, add-ons and shares, read-only
+  when not a draft, simulator); Approvals links to the card.
+
+## Phase 3: cost lines
+**Tables** (V255): `cost_lines` (partner, role, vendor branch or co-loader, leg, source MANIFEST_DISPATCH / DELIVERY /
+PICKUP and its id, unit MANIFEST or SHIPMENT, unit ref, segment, attempt, event date, status PRICED / UNPRICED /
+REVERSED, reason, card + version + rate line, lane, basis, billed kg, boxes, freight, add-ons total and JSON, taxable,
+GST type, rate and amount, working, statement, priced / reversed at and by) and `cost_line_boxes` (line, box, shipment,
+leg, segment, attempt, billed kg, amount, `live` 1 or NULL). One line per (leg, unit, segment, attempt); a box is
+claimed once per (leg, segment, attempt) while live, so nothing is billed twice; a reversed line frees its boxes.
+- **When**: after the handover commits (listeners, AFTER_COMMIT, a new transaction; a failure is logged and never
+  undoes the handover):
+  - **Pickup** by a Pickup-Delivery Partner (not a self drop), once the shipment exists: first mile, vendor.
+  - **Manifest dispatched to a co-loader**: linehaul, co-loader. To the delivery branch's postal code, else the first
+    shipment's pincode (direct delivery); from the booking branch. Each manifest is its own segment, so a shipment
+    carried on two hops gets one charge per hop. A vendor branch on a manifest without a co-loader is not charged
+    linehaul: the vendor is paid for its delivery.
+  - **Delivery**: last mile, by the vendor branch or co-loader on the DRS, else the delivery branch when it is a
+    Pickup-Delivery Partner.
+  - **Cancellation** reverses open pickup and delivery lines; linehaul stays (the goods were carried).
+- **Pricing**: the partner's approved card for the event date (India). A card billed per manifest LR (and a co-loader
+  with no card) gives one line for the manifest; otherwise one line per shipment. Each shipment is a parcel and each
+  box a piece; unweighed boxes share the shipment's weight equally (noted in the working). GST = taxable × rate (0 for
+  NONE); payable to the partner is taxable + GST only when GST is charged forward (RCM is ours to pay). The taxable
+  amount is split over the boxes by billed kg, rounded to paise, the difference to the heaviest box.
+- **Frozen**: a priced line is never priced again; a new card applies to new handovers only.
+- **Unpriced**: no billing partner linked, no approved card covering the day, no lane, no weight. The line is written
+  with the reason and still claims its boxes. "Price unpriced" deletes those lines and writes the work again.
+- **Past work**: "price past work from" a day (at most 62 days back) runs pickups, co-loader manifests and deliveries
+  since then; work already written is skipped, so it can be run again.
+- **Parallel run**: PDP earnings are untouched and keep paying; each vendor pickup and delivery line shows the PDP
+  earning for the same work. Historic PDP earnings are not migrated. PDP billing is retired after a month of matching.
+- **Not yet**: API-courier forwarding (the provider is not a billing partner), manifest seal / close / hub inscan, RTO
+  and reverse legs (phase 5), re-attempt lines (attempt stays 1; failed attempts are an add-on on the delivery).
+- **API** (company admin): `GET /api/v1/cost-lines?partnerId&leg&status&from&to&q&page&size` (page and totals by
+  status; default this month), `GET /api/v1/cost-lines/{id}` (boxes and working), `POST .../price-unpriced`,
+  `POST .../backfill?from=`.
+- **Web**: Vendor Billing → Cost Lines (totals by status, filters, unpriced reasons, a line's working and boxes, PDP
+  amount and difference, price unpriced, price past work).
 
 ## Who may do what (phase 1)
 | Action | Who |
@@ -137,8 +203,8 @@ company-admin screens.
 ## Excel import (partners)
 One sheet, header names matched ignoring case and spaces: Name*, Role* (`Vendor`, `Co-loader`, `Both`), Vendor branch
 code (required for the vendor role), Contact person, Mobile, Email, City, Pickup from office (Yes/No), Credit days,
-GSTIN, GST type and rate per role, PAN, Constitution, TDS rate, TDS exempt (Yes/No), Notes. Rate lines (spec sheet 2)
-come with phase 2.
+GSTIN, GST type and rate per role, PAN, Constitution, TDS rate, TDS exempt (Yes/No), Notes. Importing rate lines
+(spec sheet 2) is not built yet; cards are entered on screen or copied from PDP rates (phase 2).
 - A vendor must be an existing PDP branch (by code): creating a vendor branch stays in the PDP onboarding screen. A
   co-loader that doesn't exist yet is created.
 - Preview validates every row (required fields, duplicate name or mobile in the file or the company, unknown branch
@@ -157,4 +223,6 @@ come with phase 2.
 Every phase ships with exact-rupee golden tests (the spec's acceptance tests plus the corrections above) and runs both
 full suites. Phase 1: box ensure (create, grow, shrink, idempotent, concurrent), partner rules (roles, uniqueness, tax
 defaults, deactivate), seeding SQL against MySQL, bank change approval end to end, approval rules (maker, distinct
-deciders, roles, admin override, policy snapshot), import preview and apply.
+deciders, roles, admin override, policy snapshot), import preview and apply. Phase 2: engine golden tests, card rules (dates, slabs, lanes, ties, add-ons, shares), versioning
+and approval (previous version closed the day before), the PDP copy mapping (and that a copied card prices as PDP
+billing did), V254 against MySQL.
