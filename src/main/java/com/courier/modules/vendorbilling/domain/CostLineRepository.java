@@ -54,6 +54,29 @@ public interface CostLineRepository extends JpaRepository<CostLine, UUID> {
     @Query("select l from CostLine l where l.companyId = :companyId and l.id in :ids")
     List<CostLine> findAllWithin(@Param("companyId") UUID companyId, @Param("ids") Collection<UUID> ids);
 
+    // ---- statements (phase 4)
+
+    /** Priced lines not yet billed, with an event date up to {@code upTo}, and not under an open dispute. */
+    @Query("select l from CostLine l where l.companyId = :companyId and l.partnerId = :partnerId "
+            + "and l.status = com.courier.modules.vendorbilling.domain.CostLineStatus.PRICED and l.statementId is null "
+            + "and l.eventDate <= :upTo and not exists (select d.id from LineDispute d where d.companyId = :companyId "
+            + "and d.openLineId = l.id) order by l.eventDate, l.unitRef")
+    List<CostLine> findBillable(@Param("companyId") UUID companyId, @Param("partnerId") UUID partnerId,
+                                @Param("upTo") LocalDate upTo);
+
+    @Query("select distinct l.partnerId from CostLine l where l.companyId = :companyId "
+            + "and l.status = com.courier.modules.vendorbilling.domain.CostLineStatus.PRICED and l.statementId is null "
+            + "and l.eventDate <= :upTo and l.partnerId is not null")
+    List<UUID> partnersWithBillable(@Param("companyId") UUID companyId, @Param("upTo") LocalDate upTo);
+
+    @Query("select l from CostLine l where l.companyId = :companyId and l.statementId = :statementId "
+            + "order by l.leg, l.eventDate, l.unitRef")
+    List<CostLine> findOnStatement(@Param("companyId") UUID companyId, @Param("statementId") UUID statementId);
+
+    @Query("select count(l) from CostLine l where l.companyId = :companyId "
+            + "and l.status = com.courier.modules.vendorbilling.domain.CostLineStatus.UNPRICED and l.eventDate <= :upTo")
+    long countUnpricedUpTo(@Param("companyId") UUID companyId, @Param("upTo") LocalDate upTo);
+
     // ---- past work, for pricing from a chosen day (parallel run)
 
     @Query("select m.id from Manifest m where m.companyId = :companyId and m.coLoaderId is not null and m.dispatchedAt >= :from "

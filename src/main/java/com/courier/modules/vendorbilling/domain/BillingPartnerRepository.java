@@ -27,4 +27,8 @@ public interface BillingPartnerRepository extends JpaRepository<BillingPartner, 
 
     @Query("select p from BillingPartner p where p.companyId = :companyId and p.mobile = :mobile")
     List<BillingPartner> findByMobile(@Param("companyId") UUID companyId, @Param("mobile") String mobile);
+
+    /** Companies with any billing partner (for the monthly statement run; not company-scoped on purpose). */
+    @Query("select distinct p.companyId from BillingPartner p")
+    List<UUID> findCompaniesWithPartners();
 }

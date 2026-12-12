@@ -142,7 +142,8 @@ public class CostLineService {
         return n;
     }
 
-    void reverse(CostLine l, String reason) {
+    /** Reverses one open line (a cancelled shipment, or a line withdrawn after a dispute); its boxes may be billed again. */
+    public void reverse(CostLine l, String reason) {
         l.setStatus(CostLineStatus.REVERSED);
         l.setReason(reason);
         l.setReversedAt(Instant.now());
