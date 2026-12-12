@@ -8,6 +8,15 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-12 — Attendance report: filter by a card and by each column
+
+### Added
+- `GET /attendance` and `/attendance/export`: `show` (PRESENT, ABSENT, LATE, EARLY, NOT_IN, NOT_MARKED_OUT) and column
+  filters `date`, `name` (or employee ID), `branch`, `department`, `status` narrow the rows. The totals stay those of
+  the whole report, so the cards keep their numbers.
+
+---
+
 ## 2026-12-10 — Fuel Master import: "BY AIR" is Air, "Cargo" is Surface Cargo
 
 ### Changed

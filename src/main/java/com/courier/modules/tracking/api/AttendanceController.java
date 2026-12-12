@@ -40,15 +40,22 @@ public class AttendanceController {
     private final AttendanceService attendance;
 
     @GetMapping
-    @Operation(summary = "Attendance report", description = "At most 31 days. For today alone, people not In yet come first.")
+    @Operation(summary = "Attendance report", description = "At most 31 days. For today alone, people not In yet come first. "
+            + "show (a card: PRESENT, ABSENT, LATE, EARLY, NOT_IN, NOT_MARKED_OUT) and the column filters date, name, branch, "
+            + "department, status narrow the rows; the totals stay those of the whole report.")
     public ApiResponse<AttendanceReportResponse> report(
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
             @RequestParam(required = false) UUID branchId, @RequestParam(required = false) UUID departmentId,
             @RequestParam(required = false) String search,
+            @RequestParam(required = false) String show,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date,
+            @RequestParam(required = false) String name, @RequestParam(required = false) String branch,
+            @RequestParam(required = false) String department, @RequestParam(required = false) String status,
             @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "50") int size) {
         return ApiResponse.success(attendance.report(
-                new AttendanceService.Filter(from, to, branchId, departmentId, search), page, size));
+                new AttendanceService.Filter(from, to, branchId, departmentId, search),
+                new AttendanceService.Narrow(show, date, name, branch, department, status), page, size));
     }
 
     @GetMapping("/export")
@@ -57,9 +64,14 @@ public class AttendanceController {
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
             @RequestParam(required = false) UUID branchId, @RequestParam(required = false) UUID departmentId,
-            @RequestParam(required = false) String search) {
-        byte[] file = AttendanceExcel.write(attendance.companyName(), attendance.lines(
-                new AttendanceService.Filter(from, to, branchId, departmentId, search)));
+            @RequestParam(required = false) String search,
+            @RequestParam(required = false) String show,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date,
+            @RequestParam(required = false) String name, @RequestParam(required = false) String branch,
+            @RequestParam(required = false) String department, @RequestParam(required = false) String status) {
+        byte[] file = AttendanceExcel.write(attendance.companyName(), AttendanceService.narrow(attendance.lines(
+                new AttendanceService.Filter(from, to, branchId, departmentId, search)),
+                new AttendanceService.Narrow(show, date, name, branch, department, status)));
         return ResponseEntity.ok()
                 .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment()
                         .filename(AttendanceExcel.fileName(from, to)).build().toString())
