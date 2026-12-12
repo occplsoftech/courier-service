@@ -179,6 +179,28 @@ class PortalBookingServiceTest {
     }
 
     @Test
+    @DisplayName("a bulk row's Shipment No (stored on its quote) reaches the courier as the booking's own number")
+    void aSheetShipmentNoIsPassedOn() {
+        PortalBooking b = booking(PortalBooking.Status.SUBMITTING, PortalBookingService.hash(quoteId + ":" + optionId));
+        RateQuote q = quote();
+        Map<String, Object> request = new LinkedHashMap<>(q.getRequest());
+        @SuppressWarnings("unchecked")
+        Map<String, Object> pkg = new LinkedHashMap<>((Map<String, Object>) request.get("package"));
+        pkg.put("shipmentNumber", "ABC12345");
+        request.put("package", pkg);
+        request.put("bulk", true);
+        q.setRequest(request);
+        startsNew(b, q, null);
+        when(store.finish(eq(ACTING), eq(b.getId()), any(), any())).thenAnswer(i -> { b.setStatus(PortalBooking.Status.BOOKED); return b; });
+        java.util.concurrent.atomic.AtomicReference<BookingRequest> sent = new java.util.concurrent.atomic.AtomicReference<>();
+        PortalBookingService svc = service(adapter(true, r -> { sent.set(r); return BookingOutcome.booked("PU-1", "ABC12345", null, "ok"); }));
+
+        svc.book(quoteId, optionId, KEY);
+
+        org.assertj.core.api.Assertions.assertThat(sent.get().shipmentNumber()).isEqualTo("ABC12345");
+    }
+
+    @Test
     @DisplayName("a booking made for an inbox order marks that order booked (13.3)")
     void marksOrderBooked() {
         PortalBooking b = booking(PortalBooking.Status.SUBMITTING, PortalBookingService.hash(quoteId + ":" + optionId));
