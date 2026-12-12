@@ -8,6 +8,15 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-12 — Self DRS: Verify & Print records who checked and printed it (V259)
+
+- `delivery_assignment.verified_by` / `verified_at` (V259), kept on every row of the run like `drs_number`.
+- `POST /api/v1/shipment-movement/drs/{drsNumber}/verify` (shipment writers): only a Self DRS (`self_made`);
+  the first verification stays, a reprint returns it unchanged; rows added to the run later get the same record.
+- DRS list and DRS detail return `verifiedBy`, `verifiedByName`, `verifiedAt`.
+- Migration order: V251–V258 are taken by the open vendor-billing PRs (#295–#300); this must merge after them,
+  or be renumbered.
+
 ## 2026-12-10 — Fuel Master import: "BY AIR" is Air, "Cargo" is Surface Cargo
 
 ### Changed

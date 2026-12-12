@@ -404,13 +404,19 @@ public class ShipmentMapper {
         return new com.courier.modules.shipment.api.dto.DrsSummaryResponse(
                 s.deliveryUserId(), s.deliveryBranchId(), s.runDate(), s.drsNumber(),
                 s.shipmentCount(), s.deliveredCount(), s.pendingCount(), s.coLoaderId(), s.failedCount(),
-                s.vendorBranchId(), s.selfMade());
+                s.vendorBranchId(), s.selfMade(),
+                s.verification() == null ? null : s.verification().verifiedBy(),
+                s.verification() == null ? null : s.verification().verifiedByName(),
+                s.verification() == null ? null : s.verification().verifiedAt());
     }
 
     public com.courier.modules.shipment.api.dto.DrsDetailResponse toResponse(ShipmentService.DrsDetail d) {
         return new com.courier.modules.shipment.api.dto.DrsDetailResponse(
                 d.deliveryUserId(), d.deliveryBranchId(), d.runDate(), d.drsNumber(),
-                d.shipments().stream().map(this::toResponse).toList(), d.vehicleId(), d.selfMade());
+                d.shipments().stream().map(this::toResponse).toList(), d.vehicleId(), d.selfMade(),
+                d.verification() == null ? null : d.verification().verifiedBy(),
+                d.verification() == null ? null : d.verification().verifiedByName(),
+                d.verification() == null ? null : d.verification().verifiedAt());
     }
 
     private com.courier.modules.shipment.api.dto.DrsShipmentRowResponse toResponse(

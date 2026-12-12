@@ -4569,6 +4569,7 @@ public class ShipmentServiceImpl implements ShipmentService {
             rows = deliveryAssignmentRepository.findByCompanyAndAssignedAtBetween(companyId, start, end);
         }
 
+        Map<UUID, String> names = new java.util.HashMap<>();
         return rows.stream()
                 // One row per DRS number: two runs the same day with the same delivery boy stay apart. Rows from before
                 // DRS numbers existed (null) still group by delivery boy + branch + day.
@@ -4583,7 +4584,8 @@ public class ShipmentServiceImpl implements ShipmentService {
                             e.getKey().runDate(), representativeDrsNumber(e.getValue()), e.getValue().size(),
                             (int) delivered, e.getValue().size() - (int) delivered - failed, e.getKey().coLoaderId(),
                             failed, e.getKey().vendorBranchId(),
-                            e.getValue().stream().anyMatch(DeliveryAssignment::isSelfMade));
+                            e.getValue().stream().anyMatch(DeliveryAssignment::isSelfMade),
+                            verificationOf(e.getValue(), companyId, names));
                 })
                 .sorted(Comparator.comparing(DrsSummary::runDate)
                         .thenComparing(DrsSummary::drsNumber, Comparator.nullsFirst(Comparator.naturalOrder())).reversed())
@@ -4674,7 +4676,43 @@ public class ShipmentServiceImpl implements ShipmentService {
                 .toList();
         UUID vehicleId = assignments.stream().map(DeliveryAssignment::getVehicleId).filter(Objects::nonNull).findFirst().orElse(null);
         return new DrsDetail(deliveryUserId, deliveryBranchId, runDate, representativeDrsNumber(assignments), rows, vehicleId,
-                assignments.stream().anyMatch(DeliveryAssignment::isSelfMade));
+                assignments.stream().anyMatch(DeliveryAssignment::isSelfMade),
+                verificationOf(assignments, companyId, new java.util.HashMap<>()));
+    }
+
+    /** The run's "Verify & Print" record (V259), from whichever row carries it; null when not verified yet. */
+    private DrsVerification verificationOf(List<DeliveryAssignment> run, UUID companyId, Map<UUID, String> names) {
+        return run.stream().filter(a -> a.getVerifiedBy() != null && a.getVerifiedAt() != null)
+                .min(Comparator.comparing(DeliveryAssignment::getVerifiedAt))
+                .map(a -> new DrsVerification(a.getVerifiedBy(), names.computeIfAbsent(a.getVerifiedBy(),
+                        id -> userLookup.findUser(id, companyId).map(com.courier.modules.shipment.domain.UserLookupPort.UserRef::fullName).orElse(null)),
+                        a.getVerifiedAt()))
+                .orElse(null);
+    }
+
+    @Override
+    @Transactional
+    @PreAuthorize(WRITERS)
+    public DrsVerification verifyDrs(String drsNumber) {
+        UUID companyId = requireCompany();
+        String number = drsNumber == null ? "" : drsNumber.trim();
+        List<DeliveryAssignment> run = deliveryAssignmentRepository.findByDrsNumberWithinCompany(companyId, number);
+        if (run.isEmpty()) {
+            throw new ResourceNotFoundException("DRS", number);
+        }
+        if (run.stream().noneMatch(DeliveryAssignment::isSelfMade)) {
+            throw new BusinessRuleException("DRS %s was made at the branch, not by the delivery boy; just print it.".formatted(number));
+        }
+        UUID caller = SecurityUtils.requireCurrentUser().userId();
+        Map<UUID, String> names = new java.util.HashMap<>();
+        DrsVerification existing = verificationOf(run, companyId, names);
+        // Rows added to the run after it was verified carry the same record, so the run reads as one.
+        UUID by = existing != null ? existing.verifiedBy() : caller;
+        Instant at = existing != null ? existing.verifiedAt() : Instant.now();
+        List<DeliveryAssignment> changed = run.stream().filter(a -> a.getVerifiedBy() == null)
+                .peek(a -> { a.setVerifiedBy(by); a.setVerifiedAt(at); }).toList();
+        if (!changed.isEmpty()) deliveryAssignmentRepository.saveAll(changed);
+        return verificationOf(run, companyId, names);
     }
 
     /** The caller's user id when they are a delivery person (own work only), else null. */

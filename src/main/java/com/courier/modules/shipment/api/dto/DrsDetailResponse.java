@@ -10,6 +10,8 @@ public record DrsDetailResponse(
         /** The run's vehicle, when one was given at DRS time. */
         UUID vehicleId,
         /** The delivery boy made this DRS himself in the app (Make my DRS): staff show it as "Self DRS". */
-        boolean selfMade
+        boolean selfMade,
+        /** Self DRS "Verify & Print" (V259): the staff user who checked and printed it, their name, and when; null until then. */
+        UUID verifiedBy, String verifiedByName, java.time.Instant verifiedAt
 ) {
 }
