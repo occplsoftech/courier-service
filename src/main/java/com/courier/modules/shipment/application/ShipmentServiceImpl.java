@@ -3581,6 +3581,12 @@ public class ShipmentServiceImpl implements ShipmentService {
         deliveryAssignmentRepository.save(assignment);
         recordAsset(shipmentId, companyId, ShipmentAssetType.POD, "SIGNATURE", command.signatureUrl());
         recordAsset(shipmentId, companyId, ShipmentAssetType.POD, "PHOTO", command.photoUrl());
+        if (command.morePhotoUrls() != null) {
+            command.morePhotoUrls().stream().filter(java.util.Objects::nonNull).map(String::trim)
+                    .filter(u -> !u.isEmpty() && !u.equals(command.photoUrl() == null ? null : command.photoUrl().trim()))
+                    .distinct()
+                    .forEach(u -> recordAsset(shipmentId, companyId, ShipmentAssetType.POD, "PHOTO", u));
+        }
 
         ShipmentStatus previous = shipment.getStatus();
         shipment.transitionTo(ShipmentStatus.DELIVERED);
