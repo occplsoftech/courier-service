@@ -111,7 +111,8 @@ the branch. GST type is `NONE` unless the branch has a GSTIN, then `FORWARD` at 
 - **Phase 5**: done; see "Phase 5: returns and collection shares" below. Dropped by the owner: `reverse_requests` and the
   COD ledger with weekly remittance (the branch wallet keeps settling collections).
 - **Phase 6**: done; see "Phase 6: monthly fixed charges" below.
-- **Phase 7**: partner portal, APK, reports.
+- **Phase 7**: done (partner portal and reports); see "Phase 7: partner portal and reports" below. The Android APK
+  comes after the portal (owner's choice); co-loaders have no logins and admins keep acting for them.
 
 ## Phase 2: rate cards
 **Tables** (V254): `rate_cards` (partner, role, version, valid from/to, billing unit, weight type, divisor or CFT
@@ -285,6 +286,35 @@ from/to, pro-rata, cap and rate above cap; unique per line and customer); `cost_
 - **Web**: the rate card editor offers "Monthly fixed (ticked customers)": the lane inputs give way to the mode, the
   group's fields and a list of ticked business customers with their own fields. Cost lines and statements show a fixed
   line's LRs and days ("14 LRs · 30 days") and a covered shipment as "covered by the monthly charge".
+
+## Phase 7: partner portal and reports
+**Tables** (V259): `line_disputes` adds `evidence_url` and `raised_by_partner`; `partner_invoices` adds `file_url` and
+`sent_by_partner`.
+- **Who is a partner**: a BRANCH_MANAGER (not a company admin, not platform staff) whose branch is a
+  PICKUP_DELIVERY_PARTNER branch linked to a billing partner (`billing_partners.vendor_branch_id`). Vendors only;
+  co-loaders have no logins. `PartnerPortalAccess` (a Spring bean used in `@PreAuthorize`) decides; the admin flows are
+  unchanged.
+- **What the partner sees** (`/api/v1/partner-portal/**`, web PDP Management → My Billing): what waits for them (SENT
+  statements to review; ACCEPTED or not-matching statements with forward GST to invoice), its own cost lines with their
+  working (PDP amounts hidden) and totals, and its statements once sent (never a DRAFT). A statement is read through
+  `GET /statements/{id}`, which lets the owning partner in.
+- **What the partner does**: while SENT, accept, or dispute a line with a reason, the amount they expect (not negative)
+  and an optional photo or PDF; once accepted with forward GST, send the GST invoice with its copy (required). The same
+  state rules and invoice matching as the admin's apply. Files: PDF, JPEG or PNG by their bytes, at most 5 MB, checked
+  before anything changes and stored (S3 via `FileStoragePort`) under `vendor-billing/<company>/<statement>/` after the
+  change, so a storage failure rolls it back. Links are presigned for 10 minutes, for the admin or the owning partner
+  (`GET /statements/{id}/invoice-file`, `GET /line-disputes/{id}/evidence`). The admin statement page shows the links and
+  marks what the partner raised or sent.
+- **Reports** (admins, `/api/v1/vendor-billing/reports/**`, web Vendor Billing → Billing Reports; at most 92 days; each
+  downloads as Excel):
+  - *Margin*: shipments booked in the period (not cancelled); revenue = charges net of GST; cost = live box amounts on
+    cost lines + ACTIVE collection shares + the monthly fixed charges of the period's months spread evenly (to the paisa,
+    the last shipment taking the remainder) over the shipments each covered (its ₹0 lines, by customer unless GROUP).
+    Totals, by lane, by customer (largest revenue first) and the 200 lowest-margin shipments.
+  - *Partner scorecard*: lines and priced cost, deliveries and average booking-to-delivery days, returns and RTO %
+    (of delivered + returned), linehaul LRs, shipments handled that were reported DAMAGED, disputes and how many went the
+    partner's way (NOTE or WITHDRAWN).
+  - *Fixed deals*: each month's fixed charge with its LRs, cost per LR and how much of the cap was used.
 
 ## Who may do what (phase 1)
 | Action | Who |

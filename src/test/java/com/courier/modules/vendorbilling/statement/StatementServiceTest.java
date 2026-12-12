@@ -91,7 +91,8 @@ class StatementServiceTest {
     void setUp() {
         CompanyContext.setCompanyId(COMPANY);
         service = new StatementService(statements, lines, notes, disputes, invoices, payments, partners, banks, approvals, costLines,
-                noteService, mock(AuditService.class), new ObjectMapper(), shares, fixedCharges);
+                noteService, mock(AuditService.class), new ObjectMapper(), shares, fixedCharges,
+                mock(com.courier.modules.vendorbilling.portal.PartnerPortalAccess.class));
         partner = new BillingPartner();
         partner.setName("Pune Express");
         partner.setCompanyId(COMPANY);

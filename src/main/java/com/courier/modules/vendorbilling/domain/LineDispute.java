@@ -46,6 +46,13 @@ public class LineDispute extends CompanyOwnedEntity {
     @Column(name = "partner_amount", updatable = false, precision = 12, scale = 2)
     private BigDecimal partnerAmount;
 
+    /** Phase 7: a photo or PDF the partner attached in the portal. */
+    @Column(name = "evidence_url", length = 500)
+    private String evidenceUrl;
+
+    @Column(name = "raised_by_partner", nullable = false)
+    private boolean raisedByPartner;
+
     @Enumerated(EnumType.STRING)
     @Column(name = "status", nullable = false, length = 10)
     private DisputeStatus status = DisputeStatus.OPEN;
