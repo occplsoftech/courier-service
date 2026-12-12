@@ -176,4 +176,35 @@ public class ShipmentCharge extends CompanyOwnedEntity {
     /** Rate/KG fixed by a company admin after booking (see V101); null = follows the slab. */
     @Column(name = "rate_per_kg_override", precision = 19, scale = 4)
     private BigDecimal ratePerKgOverride;
+
+    // ---------------------------------------------------------------- international split (V251)
+    // Set only on an international booking. other_charges holds destination + ESS + transport + clearance + other and
+    // gst_amount CGST + SGST + IGST, so totals over shipment_charges stay right; these keep the split for the bill.
+
+    @Column(name = "intl_destination_charge", precision = 12, scale = 2)
+    private BigDecimal intlDestinationCharge;
+
+    @Column(name = "intl_ess_charge", precision = 12, scale = 2)
+    private BigDecimal intlEssCharge;
+
+    @Column(name = "intl_transport_charge", precision = 12, scale = 2)
+    private BigDecimal intlTransportCharge;
+
+    @Column(name = "intl_clearance_charge", precision = 12, scale = 2)
+    private BigDecimal intlClearanceCharge;
+
+    @Column(name = "intl_other_charge", precision = 12, scale = 2)
+    private BigDecimal intlOtherCharge;
+
+    @Column(name = "intl_fuel_percent", precision = 5, scale = 2)
+    private BigDecimal intlFuelPercent;
+
+    @Column(name = "intl_cgst_amount", precision = 12, scale = 2)
+    private BigDecimal intlCgstAmount;
+
+    @Column(name = "intl_sgst_amount", precision = 12, scale = 2)
+    private BigDecimal intlSgstAmount;
+
+    @Column(name = "intl_igst_amount", precision = 12, scale = 2)
+    private BigDecimal intlIgstAmount;
 }

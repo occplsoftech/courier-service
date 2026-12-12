@@ -1,9 +1,6 @@
 package com.courier.modules.shipment.infrastructure;
 
 import com.courier.modules.finance.domain.BranchUserActivityPort;
-import com.courier.modules.international.domain.IntlEnums;
-import com.courier.modules.international.domain.IntlShipment;
-import com.courier.modules.international.domain.IntlShipmentRepository;
 import com.courier.modules.master.application.PaymentModeService;
 import com.courier.modules.master.domain.PaymentMode;
 import com.courier.modules.shipment.domain.DeliveryAssignment;
@@ -50,28 +47,11 @@ public class ShipmentUserActivityDirectory implements BranchUserActivityPort {
     private final ShipmentChargeRepository chargeRepository;
     private final DeliveryAssignmentRepository deliveryAssignmentRepository;
     private final PaymentModeService paymentModeService;
-    private final IntlShipmentRepository intlShipmentRepository;
 
     @Override
     @Transactional(readOnly = true)
     public List<Booking> bookings(UUID companyId, UUID branchId, LocalDate from, LocalDate to) {
-        List<Booking> all = new ArrayList<>(domesticBookings(companyId, branchId, from, to));
-        intlShipmentRepository.findAllByCompanyIdAndBranchIdAndBookingDateBetween(companyId, branchId, from, to)
-                .forEach(s -> all.add(intlBooking(s)));
-        return all;
-    }
-
-    /**
-     * An international booking (V249) as a booking of its user: a cash bill is paid at the counter by its pay-by, so
-     * one paid in cash adds its grand total to the user's cash in hand, as a domestic cash booking does.
-     */
-    static Booking intlBooking(IntlShipment s) {
-        boolean credit = s.getBillType() == IntlEnums.BillType.CREDIT;
-        PaymentKind kind = credit ? PaymentKind.CREDIT : PaymentKind.PAID;
-        String mode = "International · " + (credit ? "Credit" : "Cash bill");
-        return new Booking(s.getId(), s.getAwbNo(), s.getBookingDate(), s.getCreatedAt(), s.getCreatedBy(),
-                s.getStatus().name(), s.isCancelled(), mode, kind, s.getGrandTotal(), s.getChargeableWeight(),
-                credit ? null : s.getPayBy().name(), !credit, credit ? BigDecimal.ZERO : s.getGrandTotal());
+        return domesticBookings(companyId, branchId, from, to);
     }
 
     private List<Booking> domesticBookings(UUID companyId, UUID branchId, LocalDate from, LocalDate to) {
@@ -95,7 +75,12 @@ public class ShipmentUserActivityDirectory implements BranchUserActivityPort {
             BigDecimal taken = BigDecimal.ZERO;
             if (kind == PaymentKind.PAID) {
                 ShipmentPayment p = payments.get(s.getId());
-                if (p == null) {
+                if (p == null && s.getIntlPayBy() != null) {
+                    // An international cash bill (V251) is paid at the counter by its pay-by: all of it is in hand.
+                    method = s.getIntlPayBy();
+                    paid = true;
+                    taken = amount;
+                } else if (p == null) {
                     // Booked before counter payments were recorded (shipment_payments): those were cash at the counter.
                     method = ShipmentPayment.Method.CASH.name();
                     paid = true;

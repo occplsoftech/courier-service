@@ -3,9 +3,12 @@ package com.courier.modules.international.api;
 import com.courier.modules.international.application.InternationalBookingService;
 import com.courier.modules.international.application.InternationalBookingService.BookCommand;
 import com.courier.modules.international.application.InternationalBookingService.CourierCommand;
+import com.courier.modules.international.application.InternationalBookingService.Booked;
+import com.courier.modules.international.application.InternationalBookingService.Box;
 import com.courier.modules.international.domain.IntlCourier;
-import com.courier.modules.international.domain.IntlShipment;
-import com.courier.modules.international.domain.IntlShipmentPackage;
+import com.courier.modules.shipment.domain.Shipment;
+import com.courier.modules.shipment.domain.ShipmentCharge;
+import com.courier.modules.shipment.domain.ShipmentStatus;
 import com.courier.shared.api.ApiResponse;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
@@ -47,12 +50,16 @@ public class InternationalBookingController {
 
     public record PackageResponse(int lineNo, int boxes, BigDecimal weightPerBox, BigDecimal actualWeight,
                                   BigDecimal lengthCm, BigDecimal widthCm, BigDecimal heightCm, BigDecimal chargeableWeight) {
-        static PackageResponse of(IntlShipmentPackage p) {
-            return new PackageResponse(p.getLineNo(), p.getBoxes(), p.getWeightPerBox(), p.getActualWeight(),
-                    p.getLengthCm(), p.getWidthCm(), p.getHeightCm(), p.getChargeableWeight());
+        static PackageResponse of(Box p) {
+            return new PackageResponse(p.lineNo(), p.boxes(), p.weightPerBox(), p.actualWeight(),
+                    p.lengthCm(), p.widthCm(), p.heightCm(), p.chargeableWeight());
         }
     }
 
+    /**
+     * An international booking, as before V251 (the web's international screens read this shape). {@code id} is the
+     * shipment's id, so the shipment page, tracking, out-scan and DRS find the same row.
+     */
     public record ShipmentResponse(UUID id, UUID branchId, LocalDate bookingDate, String direction, String billType,
                                    String product, UUID courierId, String courierName, String forwarder, String awbNo,
                                    String forwardNo, String description, UUID customerId,
@@ -67,23 +74,53 @@ public class InternationalBookingController {
                                    BigDecimal clearance, BigDecimal other, BigDecimal total, BigDecimal fuelPercent,
                                    BigDecimal fuelAmount, BigDecimal subTotal, BigDecimal cgst, BigDecimal sgst,
                                    BigDecimal igst, BigDecimal grandTotal, String payBy, String refNo, String status,
-                                   String cancelReason, Instant createdAt, UUID createdBy,
+                                   String shipmentStatus, String cancelReason, Instant createdAt, UUID createdBy,
                                    List<PackageResponse> packages) {
-        static ShipmentResponse of(IntlShipment s, List<IntlShipmentPackage> packages) {
-            return new ShipmentResponse(s.getId(), s.getBranchId(), s.getBookingDate(), s.getDirection().name(),
-                    s.getBillType().name(), s.getProduct().name(), s.getCourierId(), s.getCourierName(), s.getForwarder(),
-                    s.getAwbNo(), s.getForwardNo(), s.getDescription(), s.getCustomerId(),
-                    s.getConsignerName(), s.getConsignerContact(), s.getConsignerAddress(), s.getConsignerPincode(),
-                    s.getConsignerState(), s.getConsignerCity(), s.getKycType() == null ? null : s.getKycType().name(),
-                    s.getKycNumber(), s.getConsigneeName(), s.getConsigneeCompany(), s.getConsigneeAddress(),
-                    s.getConsigneeCity(), s.getConsigneeZipcode(), s.getCountryCode(), s.getCountryName(),
-                    s.getConsigneeContact(), s.getConsigneeEmail(), s.getTotalBoxes(), s.getActualWeight(),
-                    s.getChargeableWeight(), s.getFreightCharge(), s.getDestinationCharge(), s.getEssCharge(),
-                    s.getTransportCharge(), s.getClearanceCharge(), s.getOtherCharge(), s.getTotalCharge(),
-                    s.getFuelPercent(), s.getFuelAmount(), s.getSubTotal(), s.getCgstAmount(), s.getSgstAmount(),
-                    s.getIgstAmount(), s.getGrandTotal(), s.getPayBy().name(), s.getRefNo(), s.getStatus().name(),
-                    s.getCancelReason(), s.getCreatedAt(), s.getCreatedBy(),
-                    packages == null ? null : packages.stream().map(PackageResponse::of).toList());
+        static ShipmentResponse of(Booked b) {
+            Shipment s = b.shipment();
+            ShipmentCharge c = b.charge();
+            BigDecimal freight = c == null ? zero() : nz(c.getFreight());
+            BigDecimal destination = c == null ? zero() : nz(c.getIntlDestinationCharge());
+            BigDecimal ess = c == null ? zero() : nz(c.getIntlEssCharge());
+            BigDecimal transport = c == null ? zero() : nz(c.getIntlTransportCharge());
+            BigDecimal clearance = c == null ? zero() : nz(c.getIntlClearanceCharge());
+            BigDecimal other = c == null ? zero() : nz(c.getIntlOtherCharge());
+            BigDecimal total = freight.add(destination).add(ess).add(transport).add(clearance).add(other);
+            BigDecimal fuel = c == null ? zero() : nz(c.getFuelCharge());
+            String consigneeCity = s.getToCity();
+            String countryName = s.getDestinationCountryName();
+            if (consigneeCity != null && countryName != null) {
+                consigneeCity = consigneeCity.equals(countryName) ? null
+                        : consigneeCity.endsWith(", " + countryName)
+                        ? consigneeCity.substring(0, consigneeCity.length() - countryName.length() - 2) : consigneeCity;
+            }
+            boolean cancelled = s.getStatus() == ShipmentStatus.CANCELLED;
+            return new ShipmentResponse(s.getId(), s.getBookingBranchId(), s.getBookingDate(), s.getIntlDirection(),
+                    s.getIntlBillType(), s.getShipmentType() == null ? null : s.getShipmentType().name(),
+                    s.getIntlCourierId(), s.getIntlCourierName(), s.getIntlForwarder(),
+                    s.getShipmentNumber(), s.getForwarderNumber(), s.getRemarks(), s.getBusinessCustomerId(),
+                    s.getSenderName(), s.getSenderContact(), s.getSenderAddress(),
+                    InternationalBookingService.NO_PINCODE.equals(s.getPickupPincode()) ? null : s.getPickupPincode(),
+                    s.getSenderState(), s.getFromCity(), s.getKycType(), s.getKycNumber(),
+                    s.getReceiverName(), s.getReceiverCompany(), s.getReceiverAddress(), consigneeCity,
+                    s.getReceiverZipcode(), s.getDestinationCountryCode(), countryName,
+                    s.getReceiverContact(), s.getReceiverEmail(),
+                    s.getNumberOfPackages() == null ? 0 : s.getNumberOfPackages(), s.getActualWeight(),
+                    s.getChargeableWeight(), freight, destination, ess, transport, clearance, other, total,
+                    c == null ? zero() : nz(c.getIntlFuelPercent()), fuel, total.add(fuel),
+                    c == null ? zero() : nz(c.getIntlCgstAmount()), c == null ? zero() : nz(c.getIntlSgstAmount()),
+                    c == null ? zero() : nz(c.getIntlIgstAmount()), c == null ? zero() : nz(c.getNetAmount()),
+                    s.getIntlPayBy(), s.getIntlRefNo(), cancelled ? "CANCELLED" : "BOOKED", s.getStatus().name(),
+                    null, s.getCreatedAt(), s.getCreatedBy(),
+                    b.boxes() == null ? null : b.boxes().stream().map(PackageResponse::of).toList());
+        }
+
+        private static BigDecimal zero() {
+            return BigDecimal.ZERO.setScale(2);
+        }
+
+        private static BigDecimal nz(BigDecimal v) {
+            return v == null ? zero() : v.setScale(2, java.math.RoundingMode.HALF_UP);
         }
     }
 
@@ -126,9 +163,8 @@ public class InternationalBookingController {
                     + "(unique). Charges and GST are typed; total, fuel (courier's %), sub total and grand total are "
                     + "worked out again by the server. A cash bill adds its grand total to the booking user's petty cash.")
     public ResponseEntity<ApiResponse<ShipmentResponse>> book(@RequestBody BookCommand request) {
-        var b = service.book(request);
         return ResponseEntity.status(HttpStatus.CREATED)
-                .body(ApiResponse.success(ShipmentResponse.of(b.shipment(), b.packages()), "Shipment booked"));
+                .body(ApiResponse.success(ShipmentResponse.of(service.book(request)), "Shipment booked"));
     }
 
     @GetMapping("/shipments")
@@ -140,22 +176,20 @@ public class InternationalBookingController {
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
             @RequestParam(required = false) String q) {
-        return ApiResponse.success(service.search(branchId, from, to, q).stream()
-                .map(s -> ShipmentResponse.of(s, null)).toList());
+        return ApiResponse.success(service.search(branchId, from, to, q).stream().map(ShipmentResponse::of).toList());
     }
 
     @GetMapping("/shipments/{id}")
     @Operation(summary = "One international booking with its box rows")
     public ApiResponse<ShipmentResponse> get(@PathVariable UUID id) {
-        var b = service.get(id);
-        return ApiResponse.success(ShipmentResponse.of(b.shipment(), b.packages()));
+        return ApiResponse.success(ShipmentResponse.of(service.get(id)));
     }
 
     @PostMapping("/shipments/{id}/cancel")
     @Operation(summary = "Cancel an international booking", description = "A reason is required. A cancelled cash booking "
             + "leaves the booking user's petty cash.")
     public ApiResponse<ShipmentResponse> cancel(@PathVariable UUID id, @RequestBody(required = false) CancelRequest request) {
-        return ApiResponse.success(ShipmentResponse.of(service.cancel(id, request == null ? null : request.reason()), null),
+        return ApiResponse.success(ShipmentResponse.of(service.cancel(id, request == null ? null : request.reason())),
                 "Booking cancelled");
     }
 }

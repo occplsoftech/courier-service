@@ -839,6 +839,48 @@ public class ShipmentServiceImpl implements ShipmentService {
     }
 
     @Override
+    @Transactional
+    public Shipment createInternational(Shipment shipment, ShipmentCharge charge, List<ShipmentItem> items, boolean credit,
+                                        String historyRemarks) {
+        UUID companyId = requireCompany();
+        String number = shipment.getShipmentNumber();
+        if (shipmentRepository.existsByCompanyIdAndShipmentNumber(companyId, number)
+                || shipmentRepository.existsByCompanyIdAndTrackingNumber(companyId, number)) {
+            throw new com.courier.shared.exception.DuplicateResourceException(
+                    "Airway number " + number + " is already used by another shipment.");
+        }
+        PaymentMode paymentMode = portalPaymentMode(companyId, credit ? "CREDIT" : "PAID");
+        ServiceType serviceType = portalServiceType(companyId, null);
+        shipment.setTrackingNumber(number);
+        shipment.setServiceTypeId(serviceType.getId());
+        shipment.setPaymentModeId(paymentMode.getId());
+        shipment.setPackageTypeId(packageTypeRepository.findAll().stream()
+                .filter(p -> companyId.equals(p.getCompanyId()) && p.isActive())
+                .min(java.util.Comparator.comparing(com.courier.modules.master.domain.PackageType::isDocumentType)
+                        .thenComparing(p -> p.getCode() == null ? "" : p.getCode()))
+                .map(com.courier.modules.master.domain.PackageType::getId).orElse(null));
+        shipment.setCurrentLocationId(shipment.getBookingBranchId());
+        shipment.setFlowType(FlowType.STANDARD);
+        shipment.setDeliveryType(DeliveryType.DOOR);
+        shipment.setBookedVia(com.courier.modules.shipment.domain.BookedVia.INTERNATIONAL);
+        shipment.setStatus(ShipmentStatus.BOOKED);
+        shipment.applyInvariants();
+        Shipment saved = shipmentRepository.save(shipment);
+        persistItems(saved, companyId, items);
+        charge.setCompanyId(companyId);
+        charge.setShipmentId(saved.getId());
+        chargeRepository.save(charge);
+
+        appendHistory(saved, companyId, null, ShipmentStatus.BOOKED, historyRemarks);
+        auditService.record(AuditAction.SHIPMENT_BOOKED, ENTITY, saved.getId(),
+                Map.of("shipmentNumber", saved.getShipmentNumber(), "trackingNumber", saved.getTrackingNumber(),
+                        "netAmount", charge.getNetAmount().toPlainString(), "source", "INTERNATIONAL"));
+        log.info("International shipment {} booked at branch {}", saved.getShipmentNumber(), saved.getBookingBranchId());
+        eventPublisher.publishEvent(new ShipmentEvent.Booked(saved.getId(), companyId, Instant.now()));
+        return saved;
+    }
+
+    @Override
     @Transactional(readOnly = true)
     public java.util.Optional<String> portalBookingSetupProblem(String paymentKind, String serviceCode) {
         UUID companyId = requireCompany();
@@ -891,6 +933,10 @@ public class ShipmentServiceImpl implements ShipmentService {
         UUID companyId = requireCompany();
         Shipment shipment = loadOrThrow(id, companyId);
         requireCurrentVersion(shipment, command.expectedVersion());
+        if (shipment.isInternational()) {
+            throw new BusinessRuleException("Shipment %s is an international booking: it cannot be edited here. Cancel it in International Shipments and book it again."
+                    .formatted(shipment.getShipmentNumber()));
+        }
 
         boolean admin = SecurityUtils.requireCurrentUser().hasRole(Roles.COMPANY_ADMIN);
         // Anyone with edit rights edits a BOOKED shipment; the company admin may correct one at any
@@ -1235,6 +1281,10 @@ public class ShipmentServiceImpl implements ShipmentService {
     public com.courier.modules.shipment.api.dto.ShipmentEditFormResponse editForm(UUID id) {
         UUID companyId = requireCompany();
         Shipment shipment = loadOrThrow(id, companyId);
+        if (shipment.isInternational()) {
+            throw new BusinessRuleException("Shipment %s is an international booking: it cannot be edited here. Cancel it in International Shipments and book it again."
+                    .formatted(shipment.getShipmentNumber()));
+        }
         boolean admin = SecurityUtils.requireCurrentUser().hasRole(Roles.COMPANY_ADMIN);
         ShipmentCharge charge = chargeRepository.findByShipmentIdWithinCompany(id, companyId).orElse(null);
         ShipmentPayment payment = shipmentPaymentService.find(id, companyId).orElse(null);
