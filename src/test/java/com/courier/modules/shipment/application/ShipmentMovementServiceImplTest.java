@@ -1472,6 +1472,33 @@ class ShipmentMovementServiceImplTest {
         assertThat(captor.getAllValues()).allMatch(a -> a.getAssetType() == ShipmentAssetType.POD);
     }
 
+    @Test
+    @DisplayName("deliver keeps every extra POD photo as its own row, once each, skipping blanks and the main photo")
+    void deliverRecordsMorePhotos() {
+        Shipment shipment = shipment(ShipmentStatus.OUT_FOR_DELIVERY);
+        when(shipmentRepository.findByIdWithinCompany(shipment.getId(), COMPANY))
+                .thenReturn(Optional.of(shipment));
+        DeliveryAssignment assignment = DeliveryAssignment.builder()
+                .shipmentId(shipment.getId()).status(DeliveryAssignmentStatus.ASSIGNED).build();
+        when(deliveryAssignmentRepository.findByShipmentIdWithinCompany(shipment.getId(), COMPANY))
+                .thenReturn(Optional.of(assignment));
+        when(deliveryAssignmentRepository.save(any(DeliveryAssignment.class)))
+                .thenAnswer(inv -> inv.getArgument(0));
+        when(paymentModeService.getById(shipment.getPaymentModeId())).thenReturn(paymentMode(true));
+        when(branchService.getById(shipment.getDeliveryBranchId()))
+                .thenReturn(Branch.builder().branchCode("PUNE").build());
+
+        service.deliver(shipment.getId(), new ShipmentService.DeliverCommand("Rahul Verma", null, null, null,
+                "https://x/1.png", null, null, null, null, null, null,
+                java.util.Arrays.asList("https://x/2.png", " ", null, "https://x/1.png", "https://x/3.png", "https://x/2.png")));
+
+        var captor = org.mockito.ArgumentCaptor.forClass(ShipmentAsset.class);
+        verify(shipmentAssetRepository, org.mockito.Mockito.times(3)).save(captor.capture());
+        assertThat(captor.getAllValues()).extracting(ShipmentAsset::getAssetUrl)
+                .containsExactly("https://x/1.png", "https://x/2.png", "https://x/3.png");
+        assertThat(captor.getAllValues()).allMatch(a -> "PHOTO".equals(a.getKind()) && a.getAssetType() == ShipmentAssetType.POD);
+    }
+
     // -------------------------------------------------------------------- POD upload
 
     @Test

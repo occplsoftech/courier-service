@@ -216,7 +216,7 @@ public class ShipmentMovementController {
                 new ShipmentService.DeliverCommand(request.receiverName(), request.remarks(),
                         request.otp(), request.signatureUrl(), request.photoUrl(), request.receiverRelation(),
                         request.proofType(), request.deliveredOn(), request.overrideReason(), request.overrideNote(),
-                        request.installed()));
+                        request.installed(), request.morePhotoUrls()));
         return ApiResponse.success(
                 shipmentMapper.toResponse(delivered, shipmentService.getItems(delivered.getId()),
                         shipmentService.getDeliveryAssignment(delivered.getId()),

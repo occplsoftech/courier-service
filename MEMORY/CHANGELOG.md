@@ -8,6 +8,12 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-12 — Several POD photos for one delivery
+
+### Added
+- `POST /shipment-movement/deliver`: `morePhotoUrls` (at most 9, each from `pod-upload`) besides `photoUrl`; each is
+  kept as its own POD photo (blanks, repeats and the main photo skipped). Delivery Updation → Update DRS uploads
+  several photos for the run and sends them with every delivered shipment.
 ## 2026-12-12 — Attendance report: filter by a card and by each column
 
 ### Added

@@ -23,6 +23,9 @@ public record DeliverRequest(
         @Size(max = 255) String overrideNote,
         @io.swagger.v3.oas.annotations.media.Schema(description = "For a shipment booked with installation: true = installed (the "
                 + "Installation Charges are added), false = not installed. Omit to record it later (POST /shipments/{id}/installation).")
-        Boolean installed
+        Boolean installed,
+        @io.swagger.v3.oas.annotations.media.Schema(description = "More POD photos besides photoUrl (from pod-upload), "
+                + "each kept as its own photo. At most 9.")
+        @Size(max = 9) java.util.List<@Size(max = 1000) String> morePhotoUrls
 ) {
 }
