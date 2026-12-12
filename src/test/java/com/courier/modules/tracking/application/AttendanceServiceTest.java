@@ -124,6 +124,8 @@ class AttendanceServiceTest {
         assertThat(r.days().get(8).status()).isEqualTo("NONE");
         assertThat(r.days().get(7).lateMinutes()).isEqualTo(5);
         assertThat(r.open().inPlace()).isEqualTo("Shaniwar Peth");
+        // The web counts the open In from the server's clock, not the computer's.
+        assertThat(r.serverNow()).isEqualTo(NOW);
     }
 
     @Test
