@@ -44,7 +44,7 @@ public class CustomerMapper {
                 r.whatsappEnabled(), r.smsEnabled(), r.emailEnabled(),
                 r.contactPerson(), r.defaultPaymentMode(), r.billingFrequency(),
                 r.billingAddressLine1(), r.billingAddressLine2(), r.billingCity(),
-                r.billingState(), r.billingPincode(), r.version());
+                r.billingState(), r.billingPincode(), r.version(), r.customerCode());
     }
 
     public CustomerCriteria toCriteria(CustomerSearchRequest r) {

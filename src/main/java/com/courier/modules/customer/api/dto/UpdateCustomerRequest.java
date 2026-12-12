@@ -13,13 +13,19 @@ import jakarta.validation.constraints.Size;
 
 /**
  * Body of {@code PUT /api/v1/customers/{id}}. Full replacement of the editable fields.
- * {@code customerCode} is immutable; {@code status} has its own endpoints.
+ * {@code customerCode} is optional: blank keeps the current code; {@code status} has its own endpoints.
  * {@code version} is required.
  */
 @Schema(name = "UpdateCustomerRequest", description = "Full replacement of a customer's editable fields")
 public record UpdateCustomerRequest(
 
         @NotNull CustomerType customerType,
+
+        @Size(max = 50)
+        @Pattern(regexp = "^$|^[A-Za-z0-9][A-Za-z0-9_ -]{1,48}[A-Za-z0-9]$",
+                message = "3-50 chars of letters, digits, space, hyphen or underscore")
+        @Schema(description = "New customer code; blank or omitted keeps the current one", example = "OCCPL0191")
+        String customerCode,
         @Size(max = 150) String companyName,
 
         @NotBlank @Size(max = 100) String firstName,

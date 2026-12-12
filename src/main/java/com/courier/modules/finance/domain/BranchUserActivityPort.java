@@ -61,4 +61,13 @@ public interface BranchUserActivityPort {
 
     /** Booker and deliverer of each shipment number given; unknown numbers are left out. */
     Map<String, ShipmentOwners> ownersOf(UUID companyId, Collection<String> shipmentNumbers);
+
+    /** Where a shipment goes: its receiver's name and the destination area and city, for the wallet statement. */
+    record Receiver(String shipmentNumber, String name, String area, String city) {
+    }
+
+    /** Receiver and destination of each shipment number given; unknown numbers are left out. */
+    default Map<String, Receiver> receiversOf(UUID companyId, Collection<String> shipmentNumbers) {
+        return Map.of();
+    }
 }
