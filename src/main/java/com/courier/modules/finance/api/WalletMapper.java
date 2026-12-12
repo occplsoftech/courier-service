@@ -14,6 +14,8 @@ import com.courier.modules.finance.application.command.DebitCommand;
 import com.courier.modules.finance.application.command.RechargeCommand;
 import com.courier.modules.finance.application.payment.PaymentGatewayPort;
 import com.courier.modules.finance.domain.BranchDirectoryPort;
+import com.courier.modules.finance.domain.BranchUserActivityPort;
+import com.courier.modules.finance.domain.ReferenceType;
 import com.courier.modules.finance.domain.Wallet;
 import com.courier.modules.finance.domain.WalletRepository;
 import com.courier.modules.finance.domain.WalletTransaction;
@@ -24,7 +26,10 @@ import org.springframework.stereotype.Component;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
+import java.util.Collection;
+import java.util.Map;
 import java.util.UUID;
+import java.util.function.Function;
 
 /** Wire contract ↔ application/domain types for branch wallets. */
 @Component
@@ -33,6 +38,7 @@ public class WalletMapper {
 
     private final BranchDirectoryPort branchDirectory;
     private final WalletRepository walletRepository;
+    private final BranchUserActivityPort shipmentActivity;
 
     // ------------------------------------------------------------------ inbound
 
@@ -123,7 +129,25 @@ public class WalletMapper {
     }
 
     public WalletTransactionResponse toResponse(WalletTransaction t) {
-        return toResponse(t, null, null, null);
+        return toResponse(t, null, null, null, null);
+    }
+
+    /**
+     * The statement rows of one page, each shipment entry with its receiver's name and destination area and city:
+     * one lookup for the whole page.
+     */
+    public Function<WalletTransaction, WalletTransactionResponse> withReceivers(Collection<WalletTransaction> page) {
+        Map<UUID, java.util.List<String>> numbersByCompany = page.stream()
+                .filter(t -> t.getReferenceType() == ReferenceType.SHIPMENT && t.getReferenceId() != null)
+                .collect(java.util.stream.Collectors.groupingBy(WalletTransaction::getCompanyId,
+                        java.util.stream.Collectors.mapping(WalletTransaction::getReferenceId,
+                                java.util.stream.Collectors.toList())));
+        Map<String, BranchUserActivityPort.Receiver> receivers = new java.util.HashMap<>();
+        numbersByCompany.forEach((companyId, numbers) ->
+                receivers.putAll(shipmentActivity.receiversOf(companyId, numbers.stream().distinct().toList())));
+        return t -> toResponse(t, null, null, null,
+                t.getReferenceType() == ReferenceType.SHIPMENT && t.getReferenceId() != null
+                        ? receivers.get(t.getReferenceId()) : null);
     }
 
     /**
@@ -139,11 +163,12 @@ public class WalletMapper {
                 : branchDirectory.findBranch(wallet.getBranchId(), t.getCompanyId()).orElse(null);
         return toResponse(t, wallet == null ? null : wallet.getBranchId(),
                 branch == null ? null : branch.branchCode(),
-                branch == null ? null : branch.branchName());
+                branch == null ? null : branch.branchName(), null);
     }
 
     private WalletTransactionResponse toResponse(WalletTransaction t, UUID branchId,
-                                                  String branchCode, String branchName) {
+                                                  String branchCode, String branchName,
+                                                  BranchUserActivityPort.Receiver receiver) {
         String createdByName = branchDirectory.findUser(t.getCreatedBy(), t.getCompanyId())
                 .map(BranchDirectoryPort.UserRef::displayName).orElse(null);
         return new WalletTransactionResponse(
@@ -156,7 +181,10 @@ public class WalletMapper {
                 t.getAmount(), t.getBalanceBefore(), t.getBalanceAfter(),
                 t.getReferenceType(), t.getReferenceId(), t.getRemarks(),
                 t.getPaymentGateway(), t.getPaymentReference(),
-                t.getCreatedBy(), createdByName, t.getCreatedAt());
+                t.getCreatedBy(), createdByName, t.getCreatedAt(),
+                receiver == null ? null : receiver.name(),
+                receiver == null ? null : receiver.area(),
+                receiver == null ? null : receiver.city());
     }
 
     public RechargeOrderResponse toResponse(PaymentGatewayPort.GatewayOrder order,
