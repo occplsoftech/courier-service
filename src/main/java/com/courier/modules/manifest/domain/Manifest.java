@@ -114,6 +114,30 @@ public class Manifest extends CompanyOwnedEntity {
     @Column(name = "bags_count")
     private Integer bagsCount;
 
+    /** Seal on the co-loader's vehicle or bag, entered at handover (phase 8). */
+    @Column(name = "seal_number", length = 40)
+    private String sealNumber;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "transport_mode", length = 10)
+    private TransportMode transportMode;
+
+    /** The vendor's user whose OTP confirmed it collected the manifest from our office, and when. */
+    @JdbcTypeCode(SqlTypes.BINARY)
+    @Column(name = "vendor_pickup_user_id", columnDefinition = "BINARY(16)")
+    private UUID vendorPickupUserId;
+
+    @Column(name = "vendor_pickup_at")
+    private Instant vendorPickupAt;
+
+    /** The vendor hub checked the boxes in (short and excess boxes are recorded as exceptions). */
+    @Column(name = "hub_received_at")
+    private Instant hubReceivedAt;
+
+    @JdbcTypeCode(SqlTypes.BINARY)
+    @Column(name = "hub_received_by", columnDefinition = "BINARY(16)")
+    private UUID hubReceivedBy;
+
     @Enumerated(EnumType.STRING)
     @Column(name = "status", nullable = false, length = 20)
     @Builder.Default
@@ -179,6 +203,43 @@ public class Manifest extends CompanyOwnedEntity {
 
     public boolean isDispatched() {
         return status != ManifestStatus.CREATED;
+    }
+
+    /**
+     * Where a forwarding manifest is (phase 8): DRAFT until it leaves (it is closed and priced as it leaves),
+     * IN_TRANSIT, RECEIVED_AT_HUB once the vendor hub checked its boxes in, COMPLETED once every shipment is received.
+     */
+    public String stage() {
+        if (status == ManifestStatus.CREATED) return "DRAFT";
+        if (status == ManifestStatus.COMPLETED) return "COMPLETED";
+        return hubReceivedAt != null ? "RECEIVED_AT_HUB" : "IN_TRANSIT";
+    }
+
+    /**
+     * The vendor collecting this manifest from our office proved it with the OTP sent to them: their user must be the
+     * one the OTP was issued to, verified and not expired. Called just before {@link #dispatch}, which clears the OTP.
+     */
+    public void confirmVendorPickup(UUID vendorUserId) {
+        if (vendorUserId == null || !vendorUserId.equals(dispatchOtpDriverId) || dispatchOtpVerifiedAt == null) {
+            throw new BusinessRuleException("Send the pickup OTP to the vendor and enter the code they give you first.");
+        }
+        if (dispatchOtpExpiresAt == null || Instant.now().isAfter(dispatchOtpExpiresAt)) {
+            throw new BusinessRuleException("The vendor's pickup OTP has expired. Send a new one.");
+        }
+        this.vendorPickupUserId = vendorUserId;
+        this.vendorPickupAt = Instant.now();
+    }
+
+    /** The vendor hub checked the boxes in. Once only, and only after the manifest left. */
+    public void markHubReceived(UUID by) {
+        if (status == ManifestStatus.CREATED) {
+            throw new BusinessRuleException("Manifest %s has not left yet.".formatted(manifestNumber));
+        }
+        if (hubReceivedAt != null) {
+            throw new BusinessRuleException("Manifest %s was already checked in at the hub.".formatted(manifestNumber));
+        }
+        this.hubReceivedAt = Instant.now();
+        this.hubReceivedBy = by;
     }
 
     /** Every shipment on it has been received off the road: the manifest is closed (shown as "Received"). */

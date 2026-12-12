@@ -464,6 +464,9 @@ public enum AuditAction {
     ADJUSTMENT_NOTE_RAISED,
     ADJUSTMENT_NOTE_APPROVED,
     ADJUSTMENT_NOTE_REJECTED,
+    MANIFEST_HUB_RECEIVED,
+    MANIFEST_BOX_EXCEPTION_RESOLVED,
+    SHIPMENT_BOX_WEIGHED,
 
     // --- generic CRUD, for modules that need nothing more specific
     CREATED,

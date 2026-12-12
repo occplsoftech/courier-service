@@ -104,8 +104,8 @@ the branch. GST type is `NONE` unless the branch has a GSTIN, then `FORWARD` at 
 
 ### Later phases (plan)
 - **Phase 2**: done; see "Phase 2: rate cards" below.
-- **Phase 3**: done; see "Phase 3: cost lines" below. Still to come from the original phase 3 plan: manifest seal, mode,
-  close and hub inscan; API-courier (forwarding) lines.
+- **Phase 3**: done; see "Phase 3: cost lines" below. Manifest seal, mode, close and hub check-in came in phase 8.
+  Still to come: API-courier (forwarding) lines.
 - **Phase 4**: done; see "Phase 4: statements, notes, invoices and payments" below. PDP statements are separate and
   untouched while both run.
 - **Phase 5**: done; see "Phase 5: returns and collection shares" below. Dropped by the owner: `reverse_requests` and the
@@ -113,6 +113,7 @@ the branch. GST type is `NONE` unless the branch has a GSTIN, then `FORWARD` at 
 - **Phase 6**: done; see "Phase 6: monthly fixed charges" below.
 - **Phase 7**: done (partner portal and reports); see "Phase 7: partner portal and reports" below. The Android APK
   comes after the portal (owner's choice); co-loaders have no logins and admins keep acting for them.
+- **Phase 8**: done (forwarding manifest); see "Phase 8: forwarding manifest" below.
 
 ## Phase 2: rate cards
 **Tables** (V254): `rate_cards` (partner, role, version, valid from/to, billing unit, weight type, divisor or CFT
@@ -315,6 +316,31 @@ from/to, pro-rata, cap and rate above cap; unique per line and customer); `cost_
     (of delivered + returned), linehaul LRs, shipments handled that were reported DAMAGED, disputes and how many went the
     partner's way (NOTE or WITHDRAWN).
   - *Fixed deals*: each month's fixed charge with its LRs, cost per LR and how much of the cap was used.
+
+## Phase 8: forwarding manifest
+Additive: the load sheet → THC → In Scan flow stays as it was.
+**Tables** (V260): `manifests` adds `seal_number`, `transport_mode` (ROAD/RAIL/AIR), `vendor_pickup_user_id`,
+`vendor_pickup_at`, `hub_received_at`, `hub_received_by`; `shipment_boxes` adds `weigh_source` (SCALE/MANUAL) and
+`weigh_photo_url`; new `manifest_box_exceptions` (SHORT/EXCESS per manifest and label, with who resolved it and how).
+- **Stage**: `ManifestStatus` is unchanged; the response carries a computed stage: DRAFT, IN_TRANSIT, RECEIVED_AT_HUB,
+  COMPLETED. Close and pricing happen as the manifest leaves, so there is no separate CLOSED step.
+- **Close check**: before dispatch the manifest is priced dry (`ManifestCostCheck`, nothing saved): the co-loader's
+  linehaul and each shipment's last mile for the vendor (or the PDP delivery branch). Dispatch is refused, naming up to
+  five parcels, only when that partner is a billing partner and a parcel cannot be priced. An unexpected error in the
+  check is logged and does not block. The THC dialog shows the estimate per leg
+  (`GET /manifests/{id}/cost-estimate`, MANIFEST_DISPATCH) and disables DISPATCH while blocked.
+- **Seal and mode** are entered on the THC dialog and saved at dispatch.
+- **Vendor pickup**: when a vendor (no co-loader) collects the manifest, staff send an OTP to the vendor's contact (the
+  branch manager, else an active branch user with a mobile) and enter the code the vendor gives them. It reuses the
+  dispatch OTP fields with the vendor's user; dispatch with vendor pickup needs that OTP verified and unexpired.
+- **Box weighing** (Movement → Weigh Boxes): scan a box label (or a single-box AWB); SCALE weights need no photo, MANUAL
+  (typed) weights need a JPEG or PNG photo of the reading (at most 5 MB, checked by its bytes, presigned for 10 minutes).
+  The three sizes go together or not at all.
+- **Hub check-in** (vendor: PDP Management → Receive Manifests; admin: Vendor Billing → Short and Extra Boxes): scan the
+  box labels of a manifest that has left. Expected boxes not scanned are SHORT; labels not on the manifest are EXCESS.
+  Both are kept for the office, which resolves each with a note. Check-in changes no shipment status and no money: the
+  usual In Scan still moves shipments, and linehaul stays priced at dispatch.
+- **Not done**: part-shipment forwarding, API-courier lines, partner app POD/RTO photos and reverse pickup capture.
 
 ## Who may do what (phase 1)
 | Action | Who |

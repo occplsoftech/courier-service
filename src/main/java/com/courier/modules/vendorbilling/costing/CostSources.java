@@ -77,14 +77,45 @@ public class CostSources {
         UUID companyId = CompanyContext.requireCompanyId();
         Manifest m = manifests.findByIdWithinCompany(id, companyId).orElse(null);
         if (m == null || m.getCoLoaderId() == null || m.getDispatchedAt() == null) return Optional.empty();
-        List<Shipment> on = shipments.findAllByCompanyIdAndManifestIdIn(companyId, List.of(id)).stream()
-                .sorted(Comparator.comparing(Shipment::getShipmentNumber, Comparator.nullsLast(Comparator.naturalOrder()))).toList();
-        if (on.isEmpty()) return Optional.empty();
-        String dest = postalCode(m.getDeliveryBranchId()).orElse(on.get(0).getDeliveryPincode());
+        return linehaul(m, m.getCoLoaderId(), day(m.getDispatchedAt()));
+    }
+
+    private Optional<CostWork> linehaul(Manifest m, UUID coLoaderId, LocalDate on) {
+        List<Shipment> carried = onManifest(m);
+        if (carried.isEmpty()) return Optional.empty();
+        String dest = postalCode(m.getDeliveryBranchId()).orElse(carried.get(0).getDeliveryPincode());
         String ref = m.getForwardingNumber() == null || m.getForwardingNumber().isBlank()
                 ? m.getManifestNumber() : m.getManifestNumber() + " / LR " + m.getForwardingNumber().trim();
-        return Optional.of(new CostWork(CostSourceType.MANIFEST_DISPATCH, id, Leg.LINEHAUL, PartnerRole.CO_LOADER, null,
-                m.getCoLoaderId(), day(m.getDispatchedAt()), id, ref, on, dest, postalCode(m.getBookingBranchId()).orElse(null)));
+        return Optional.of(new CostWork(CostSourceType.MANIFEST_DISPATCH, m.getId(), Leg.LINEHAUL, PartnerRole.CO_LOADER, null,
+                coLoaderId, on, m.getId(), ref, carried, dest, postalCode(m.getBookingBranchId()).orElse(null)));
+    }
+
+    private List<Shipment> onManifest(Manifest m) {
+        return shipments.findAllByCompanyIdAndManifestIdIn(CompanyContext.requireCompanyId(), List.of(m.getId())).stream()
+                .sorted(Comparator.comparing(Shipment::getShipmentNumber, Comparator.nullsLast(Comparator.naturalOrder()))).toList();
+    }
+
+    /**
+     * The work a manifest about to leave would make (phase 8: its estimate and close check), priced as of {@code on}:
+     * the co-loader's linehaul when it goes with one, and the last mile of each shipment for the manifest's vendor (else
+     * its delivery branch when that is a Pickup-Delivery Partner). Empty for an unknown manifest.
+     */
+    public List<CostWork> forwardingWork(UUID manifestId, UUID coLoaderId, LocalDate on) {
+        UUID companyId = CompanyContext.requireCompanyId();
+        Manifest m = manifests.findByIdWithinCompany(manifestId, companyId).orElse(null);
+        if (m == null) return List.of();
+        List<CostWork> work = new java.util.ArrayList<>();
+        if (coLoaderId != null) linehaul(m, coLoaderId, on).ifPresent(work::add);
+        UUID vendor = m.getVendorBranchId() != null ? m.getVendorBranchId()
+                : isPdp(m.getDeliveryBranchId()) ? m.getDeliveryBranchId() : null;
+        if (vendor != null) {
+            for (Shipment s : onManifest(m)) {
+                String origin = s.getPickupPincode() != null ? s.getPickupPincode() : postalCode(s.getBookingBranchId()).orElse(null);
+                work.add(new CostWork(CostSourceType.DELIVERY, s.getId(), Leg.LAST_MILE, PartnerRole.VENDOR, vendor, null, on,
+                        null, null, List.of(s), null, origin));
+            }
+        }
+        return work;
     }
 
     private Optional<CostWork> delivery(UUID shipmentId) {

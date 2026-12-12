@@ -293,25 +293,10 @@ public class CostLineService {
         l.setAttempt(1);
         l.setEventDate(w.eventDate());
 
-        List<String> notes = new ArrayList<>();
-        RatingResult r = null;
-        String why = null;
-        if (partner == null) {
-            why = w.role() == PartnerRole.VENDOR
-                    ? "No billing partner is linked to this Pickup-Delivery Partner branch. Add it under Billing Partners."
-                    : "No billing partner is linked to this co-loader. Add it under Billing Partners.";
-        } else if (card.isEmpty()) {
-            why = "%s has no approved %s rate card covering %s.".formatted(partner.getName(),
-                    w.role() == PartnerRole.VENDOR ? "vendor" : "co-loader", w.cardDate().format(DAY));
-        } else {
-            try {
-                RateTerms.Card terms = RateCardMapper.terms(card.get());
-                RateTerms.Unit u = unitOf(w, unit, boxes, notes);
-                r = RateEngine.price(terms, w.leg() == Leg.RTO ? withForwardFreight(terms, u, notes) : u);
-            } catch (BusinessRuleException e) {
-                why = e.getMessage();
-            }
-        }
+        Rated rated = rate(w, partner, card, unit, boxes);
+        List<String> notes = rated.notes();
+        RatingResult r = rated.result();
+        String why = rated.why();
 
         List<CostSplit.BoxShare> shares;
         if (r == null) {
@@ -373,6 +358,86 @@ public class CostLineService {
             log.info("Cost line {} {} for {} unpriced: {}", w.leg(), saved.getUnitRef(), w.role(), saved.getReason());
         }
         return saved;
+    }
+
+    /** A unit's rating: the result, or why it could not be priced; and the notes made on the way. */
+    record Rated(RatingResult result, String why, List<String> notes) {
+    }
+
+    private Rated rate(CostWork w, BillingPartner partner, Optional<Loaded> card, List<Shipment> unit,
+                       Map<UUID, List<ShipmentBox>> boxes) {
+        List<String> notes = new ArrayList<>();
+        if (partner == null) {
+            return new Rated(null, w.role() == PartnerRole.VENDOR
+                    ? "No billing partner is linked to this Pickup-Delivery Partner branch. Add it under Billing Partners."
+                    : "No billing partner is linked to this co-loader. Add it under Billing Partners.", notes);
+        }
+        if (card.isEmpty()) {
+            return new Rated(null, "%s has no approved %s rate card covering %s.".formatted(partner.getName(),
+                    w.role() == PartnerRole.VENDOR ? "vendor" : "co-loader", w.cardDate().format(DAY)), notes);
+        }
+        try {
+            RateTerms.Card terms = RateCardMapper.terms(card.get());
+            RateTerms.Unit u = unitOf(w, unit, boxes, notes);
+            return new Rated(RateEngine.price(terms, w.leg() == Leg.RTO ? withForwardFreight(terms, u, notes) : u), null, notes);
+        } catch (BusinessRuleException e) {
+            return new Rated(null, e.getMessage(), notes);
+        }
+    }
+
+    // ---------------------------------------------------------------- quoting (nothing is written)
+
+    /**
+     * What a handover would cost, unit by unit, without writing anything (phase 8: the forwarding manifest's estimate and
+     * close check). Same partner, card, fixed-customer and pricing rules as {@link #write}.
+     *
+     * @param partnerId null when no billing partner is linked (then every quote says so and nothing is payable)
+     * @param problem   why it cannot be priced; null when priced
+     */
+    public record Quote(Leg leg, PartnerRole role, UUID partnerId, String partnerName, String ref, BigDecimal taxable,
+                        BigDecimal gst, String problem, boolean fixed) {
+    }
+
+    List<Quote> quote(CostWork w) {
+        UUID companyId = CompanyContext.requireCompanyId();
+        BillingPartner partner = (w.role() == PartnerRole.VENDOR
+                ? partners.findByVendorBranch(companyId, w.vendorBranchId())
+                : partners.findByCoLoader(companyId, w.coLoaderId())).orElse(null);
+        Optional<Loaded> card = partner == null ? Optional.empty() : rateCards.applicable(partner.getId(), w.role(), w.cardDate());
+        boolean asOneLr = w.manifestId() != null && card.map(c -> c.card().getBillingUnit() == BillingUnit.MANIFEST_LR)
+                .orElse(w.role() == PartnerRole.CO_LOADER);
+        UUID pid = partner == null ? null : partner.getId();
+        String pname = partner == null ? null : partner.getName();
+
+        List<Quote> out = new ArrayList<>();
+        List<Shipment> priced = w.shipments();
+        if (card.isPresent() && !card.get().fixedLines(w.leg()).isEmpty()) {
+            priced = new ArrayList<>();
+            for (Shipment s : w.shipments()) {
+                if (card.get().fixedFor(w.leg(), s.getBusinessCustomerId(), w.cardDate()).isEmpty()) priced.add(s);
+                else out.add(new Quote(w.leg(), w.role(), pid, pname, ref(s), BigDecimal.ZERO, BigDecimal.ZERO, null, true));
+            }
+        }
+        if (priced.isEmpty()) return out;
+        List<List<Shipment>> units = asOneLr ? List.of(priced) : priced.stream().map(List::of).toList();
+        for (List<Shipment> unit : units) {
+            Map<UUID, List<ShipmentBox>> boxes = new java.util.LinkedHashMap<>();
+            for (Shipment s : unit) {
+                boxes.put(s.getId(), boxService.ensure(s.getId()).stream().filter(b -> b.getStatus() == ShipmentBoxStatus.ACTIVE).toList());
+            }
+            Rated r = rate(w, partner, card, unit, boxes);
+            String ref = asOneLr ? w.manifestRef() : unitRef(w, unit);
+            if (r.result() == null) {
+                out.add(new Quote(w.leg(), w.role(), pid, pname, ref, null, null, r.why(), false));
+            } else {
+                GstType gst = card.get().card().getGstType() == null ? GstType.NONE : card.get().card().getGstType();
+                BigDecimal rate = gst == GstType.NONE || card.get().card().getGstRate() == null ? BigDecimal.ZERO : card.get().card().getGstRate();
+                BigDecimal total = r.result().total();
+                out.add(new Quote(w.leg(), w.role(), pid, pname, ref, total,
+                        total.multiply(rate).divide(BigDecimal.valueOf(100), 2, RoundingMode.HALF_UP), null, false));
+            }
+        }
+        return out;
     }
 
     /**
