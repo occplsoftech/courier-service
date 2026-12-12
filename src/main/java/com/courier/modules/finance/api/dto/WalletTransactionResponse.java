@@ -55,6 +55,13 @@ public record WalletTransactionResponse(
 
         UUID createdBy,
         String createdByName,
-        Instant createdAt
+        Instant createdAt,
+
+        @Schema(description = "For an entry of a shipment: its receiver's name; null otherwise")
+        String receiverName,
+        @Schema(description = "For an entry of a shipment: the destination area; null otherwise")
+        String receiverArea,
+        @Schema(description = "For an entry of a shipment: the destination city; null otherwise")
+        String receiverCity
 ) {
 }

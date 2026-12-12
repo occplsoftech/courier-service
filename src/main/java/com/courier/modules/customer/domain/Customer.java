@@ -23,7 +23,8 @@ import org.hibernate.annotations.SQLRestriction;
  * for why the two never join at read or write time).
  *
  * <p>Company-owned. {@code customerCode} is unique within the company (including against
- * soft-deleted rows — a shipment may quote it) and immutable once assigned; {@code mobile}
+ * soft-deleted rows — a shipment may quote it). Staff may change it; shipments already numbered
+ * from the old code keep their numbers; {@code mobile}
  * is unique within the company too, but is <b>not</b> reserved past a soft delete, since a
  * deleted customer's number is not a code anything else refers to and re-registering the
  * same person later must not be blocked by their own removed record.
@@ -50,7 +51,7 @@ import org.hibernate.annotations.SQLRestriction;
 @SQLRestriction("deleted = false")
 public class Customer extends CompanyOwnedEntity {
 
-    @Column(name = "customer_code", nullable = false, updatable = false, length = 50)
+    @Column(name = "customer_code", nullable = false, length = 50)
     private String customerCode;
 
     @Enumerated(EnumType.STRING)

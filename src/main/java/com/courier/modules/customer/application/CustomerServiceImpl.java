@@ -176,6 +176,12 @@ public class CustomerServiceImpl implements CustomerService {
 
         Map<String, Object> before = snapshot(customer);
 
+        String code = Customer.normaliseCode(command.customerCode());
+        if (code != null && !code.equals(customer.getCustomerCode())) {
+            requireCodeAvailable(companyId, code, id);
+            customer.setCustomerCode(code);
+        }
+
         customer.setCustomerType(command.customerType());
         customer.setCompanyName(command.companyName());
         customer.setFirstName(command.firstName());
@@ -398,6 +404,7 @@ public class CustomerServiceImpl implements CustomerService {
 
     private Map<String, Object> snapshot(Customer c) {
         Map<String, Object> v = new LinkedHashMap<>();
+        v.put("customerCode", c.getCustomerCode());
         v.put("customerType", c.getCustomerType() == null ? null : c.getCustomerType().name());
         v.put("companyName", c.getCompanyName());
         v.put("firstName", c.getFirstName());
