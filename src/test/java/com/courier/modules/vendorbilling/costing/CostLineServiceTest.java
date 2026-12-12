@@ -17,7 +17,9 @@ import com.courier.modules.vendorbilling.domain.CostLineRepository;
 import com.courier.modules.vendorbilling.domain.CostLineStatus;
 import com.courier.modules.vendorbilling.domain.CostSourceType;
 import com.courier.modules.vendorbilling.domain.CostUnitType;
+import com.courier.modules.vendorbilling.domain.FixedMode;
 import com.courier.modules.vendorbilling.domain.GstType;
+import com.courier.modules.vendorbilling.domain.RateFixedCustomer;
 import com.courier.modules.vendorbilling.domain.Leg;
 import com.courier.modules.vendorbilling.domain.PartnerRole;
 import com.courier.modules.vendorbilling.domain.RateBasis;
@@ -396,6 +398,89 @@ class CostLineServiceTest {
         service.reverse(l, "Wrong partner");
         verify(collections).reverseFor(l);
         verify(collections, never()).recordFor(l);
+    }
+
+    // ---------------------------------------------------------------- monthly fixed (phase 6)
+
+    /** ₹10/kg on {@code leg}, and a monthly fixed line on it covering {@code customer} from 1 Nov 2026. */
+    private Loaded fixedCard(Leg leg, BillingUnit unit, UUID customer) {
+        Loaded base = card(leg, unit, GstType.NONE, "0");
+        RateLine fixed = new RateLine();
+        fixed.setId(UUID.randomUUID());
+        fixed.setLeg(leg);
+        fixed.setBasis(RateBasis.MONTHLY_FIXED);
+        fixed.setFixedMode(FixedMode.PER_CUSTOMER);
+        RateFixedCustomer f = new RateFixedCustomer();
+        f.setLineId(fixed.getId());
+        f.setCustomerId(customer);
+        f.setMonthlyAmount(new BigDecimal("15000"));
+        f.setCoveredFrom(LocalDate.of(2026, 11, 1));
+        return new Loaded(base.card(), List.of(base.lines().get(0), fixed), Map.of(), List.of(), List.of(), Map.of(fixed.getId(), List.of(f)));
+    }
+
+    @Test
+    void aCoveredCustomersDeliveryIsAZeroLineThatClaimsItsBoxes() {
+        BillingPartner p = partner();
+        when(partners.findByVendorBranch(COMPANY, vendorBranch)).thenReturn(Optional.of(p));
+        UUID apex = UUID.randomUUID();
+        when(rateCards.applicable(p.getId(), PartnerRole.VENDOR, DAY)).thenReturn(Optional.of(fixedCard(Leg.LAST_MILE, BillingUnit.SHIPMENT_LR, apex)));
+        Shipment covered = shipment("AWB1", "10", "4", "6");
+        covered.setBusinessCustomerId(apex);
+        Shipment other = shipment("AWB2", "10", "10");
+        other.setBusinessCustomerId(UUID.randomUUID());
+
+        CostLine z = service.write(delivery(covered)).get(0);
+        assertThat(z.getStatus()).isEqualTo(CostLineStatus.PRICED);
+        assertThat(z.getBasis()).isEqualTo(RateBasis.MONTHLY_FIXED);
+        assertThat(z.getTaxable()).isEqualByComparingTo("0");
+        assertThat(z.getBoxes()).isEqualTo(2);
+        assertThat(z.getWorking()).contains("covered by a monthly fixed charge on card v3 from 1 Nov 2026");
+        assertThat(savedBoxes).hasSize(2).allSatisfy(b -> {
+            assertThat(b.getAmount()).isEqualByComparingTo("0");
+            assertThat(b.getLive()).isEqualTo(1);
+        });
+
+        CostLine priced = service.write(delivery(other)).get(0);
+        assertThat(priced.getBasis()).isEqualTo(RateBasis.PER_KG);
+        assertThat(priced.getTaxable()).isEqualByComparingTo("100");
+    }
+
+    @Test
+    void aCoLoaderManifestLrIsPricedOnTheUncoveredShipmentsOnly() {
+        BillingPartner p = partner();
+        when(partners.findByCoLoader(COMPANY, coLoader)).thenReturn(Optional.of(p));
+        UUID apex = UUID.randomUUID();
+        when(rateCards.applicable(p.getId(), PartnerRole.CO_LOADER, DAY)).thenReturn(Optional.of(fixedCard(Leg.LINEHAUL, BillingUnit.MANIFEST_LR, apex)));
+        Shipment a = shipment("AWB1", "10", "10");
+        a.setBusinessCustomerId(apex);
+        Shipment b = shipment("AWB2", "5", "5");
+        UUID manifest = UUID.randomUUID();
+        CostWork w = new CostWork(CostSourceType.MANIFEST_DISPATCH, manifest, Leg.LINEHAUL, PartnerRole.CO_LOADER, null, coLoader,
+                DAY, manifest, "M-9 / LR 77", List.of(a, b), "411001", "400001");
+
+        List<CostLine> out = service.write(w);
+
+        assertThat(out).hasSize(2);
+        assertThat(out.get(0).getUnitType()).isEqualTo(CostUnitType.SHIPMENT);
+        assertThat(out.get(0).getSegmentId()).isEqualTo(manifest);
+        assertThat(out.get(0).getTaxable()).isEqualByComparingTo("0");
+        assertThat(out.get(1).getUnitType()).isEqualTo(CostUnitType.MANIFEST);
+        assertThat(out.get(1).getBilledKg()).isEqualByComparingTo("5");
+        assertThat(out.get(1).getTaxable()).isEqualByComparingTo("50");
+    }
+
+    @Test
+    void whenEveryShipmentIsCoveredThereIsNoManifestLine() {
+        BillingPartner p = partner();
+        when(partners.findByCoLoader(COMPANY, coLoader)).thenReturn(Optional.of(p));
+        UUID apex = UUID.randomUUID();
+        when(rateCards.applicable(p.getId(), PartnerRole.CO_LOADER, DAY)).thenReturn(Optional.of(fixedCard(Leg.LINEHAUL, BillingUnit.MANIFEST_LR, apex)));
+        Shipment a = shipment("AWB1", "10", "10");
+        a.setBusinessCustomerId(apex);
+        UUID manifest = UUID.randomUUID();
+        CostWork w = new CostWork(CostSourceType.MANIFEST_DISPATCH, manifest, Leg.LINEHAUL, PartnerRole.CO_LOADER, null, coLoader,
+                DAY, manifest, "M-9 / LR 77", List.of(a), "411001", "400001");
+        assertThat(service.write(w)).singleElement().satisfies(x -> assertThat(x.getUnitType()).isEqualTo(CostUnitType.SHIPMENT));
     }
 
     private static CostLine line(Leg leg, UUID statementId) {

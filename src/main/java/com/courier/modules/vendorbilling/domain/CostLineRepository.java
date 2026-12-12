@@ -94,4 +94,13 @@ public interface CostLineRepository extends JpaRepository<CostLine, UUID> {
     @Query("select p.id from PickupRequest p where p.companyId = :companyId and p.pdpBranchId is not null and p.selfDrop = false "
             + "and p.shipmentId is not null and p.pickedUpAt >= :from order by p.pickedUpAt")
     List<UUID> findPickupsSince(@Param("companyId") UUID companyId, @Param("from") java.time.Instant from);
+
+    /** Shipments of a business customer counted on a monthly fixed line (their 0 lines) between two days. */
+    @Query("select count(distinct l.unitId) from CostLine l, com.courier.modules.shipment.domain.Shipment s "
+            + "where l.companyId = :companyId and s.id = l.unitId and l.rateLineId = :lineId "
+            + "and l.unitType = com.courier.modules.vendorbilling.domain.CostUnitType.SHIPMENT "
+            + "and l.status <> com.courier.modules.vendorbilling.domain.CostLineStatus.REVERSED "
+            + "and s.businessCustomerId = :customerId and l.eventDate between :from and :to")
+    long countFixedLrs(@Param("companyId") UUID companyId, @Param("lineId") UUID lineId, @Param("customerId") UUID customerId,
+                       @Param("from") LocalDate from, @Param("to") LocalDate to);
 }

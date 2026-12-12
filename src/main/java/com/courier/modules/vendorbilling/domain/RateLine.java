@@ -98,4 +98,20 @@ public class RateLine extends CompanyOwnedEntity {
 
     @Column(name = "fallback_rate")
     private BigDecimal fallbackRate;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "fixed_mode", length = 15)
+    private FixedMode fixedMode;
+
+    @Column(name = "group_amount")
+    private BigDecimal groupAmount;
+
+    @Column(name = "group_prorate")
+    private Boolean groupProrate;
+
+    @Column(name = "group_lr_cap")
+    private Integer groupLrCap;
+
+    @Column(name = "group_over_cap_rate")
+    private BigDecimal groupOverCapRate;
 }

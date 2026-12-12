@@ -65,7 +65,8 @@ public class CostLineQueryService {
                            String unitType, String unitRef, LocalDate eventDate, CostLineStatus status, String reason,
                            Integer cardVersion, UUID cardId, String laneLabel, String basis, BigDecimal billedKg, Integer boxes,
                            BigDecimal freight, BigDecimal addonsTotal, BigDecimal taxable, String gstType, BigDecimal gstRate,
-                           BigDecimal gstAmount, BigDecimal payable, BigDecimal pdpAmount, String pdpStatus, boolean open) {
+                           BigDecimal gstAmount, BigDecimal payable, BigDecimal pdpAmount, String pdpStatus, boolean open,
+                           Integer fixedLrs, Integer fixedDays) {
     }
 
     public record StatusTotal(CostLineStatus status, long lines, BigDecimal taxable, BigDecimal gst) {
@@ -147,7 +148,8 @@ public class CostLineQueryService {
                 l.getEventDate(), l.getStatus(), l.getReason(), l.getCardVersion(), l.getCardId(), l.getLaneLabel(),
                 name(l.getBasis()), l.getBilledKg(), l.getBoxes(), l.getFreight(), l.getAddonsTotal(), l.getTaxable(),
                 name(l.getGstType()), l.getGstRate(), l.getGstAmount(), payable,
-                pdp.map(PdpEarning::getTotalAmount).orElse(null), pdp.map(e -> e.getStatus().name()).orElse(null), l.isOpen());
+                pdp.map(PdpEarning::getTotalAmount).orElse(null), pdp.map(e -> e.getStatus().name()).orElse(null), l.isOpen(),
+                l.getFixedLrs(), l.getFixedDays());
     }
 
     /** The PDP earning for the same pickup or delivery, while both run side by side. */

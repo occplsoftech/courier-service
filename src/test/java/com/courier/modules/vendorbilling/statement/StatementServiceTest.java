@@ -11,6 +11,7 @@ import com.courier.modules.vendorbilling.domain.BillingPartnerBank;
 import com.courier.modules.vendorbilling.domain.BillingPartnerBankRepository;
 import com.courier.modules.vendorbilling.domain.BillingPartnerRepository;
 import com.courier.modules.vendorbilling.domain.Constitution;
+import com.courier.modules.vendorbilling.costing.FixedChargeService;
 import com.courier.modules.vendorbilling.domain.CostLine;
 import com.courier.modules.vendorbilling.domain.PartnerCollectionRepository;
 import com.courier.modules.vendorbilling.domain.PartnerCollection;
@@ -80,6 +81,7 @@ class StatementServiceTest {
     private final CostLineService costLines = mock(CostLineService.class);
     private final AdjustmentNoteService noteService = mock(AdjustmentNoteService.class);
     private final PartnerCollectionRepository shares = mock(PartnerCollectionRepository.class);
+    private final FixedChargeService fixedCharges = mock(FixedChargeService.class);
     private final Map<UUID, PartnerStatement> saved = new HashMap<>();
     private final List<CostLine> pool = new ArrayList<>();
     private StatementService service;
@@ -89,7 +91,7 @@ class StatementServiceTest {
     void setUp() {
         CompanyContext.setCompanyId(COMPANY);
         service = new StatementService(statements, lines, notes, disputes, invoices, payments, partners, banks, approvals, costLines,
-                noteService, mock(AuditService.class), new ObjectMapper(), shares);
+                noteService, mock(AuditService.class), new ObjectMapper(), shares, fixedCharges);
         partner = new BillingPartner();
         partner.setName("Pune Express");
         partner.setCompanyId(COMPANY);
@@ -169,6 +171,7 @@ class StatementServiceTest {
         assertThat(s.getTdsAmount()).isEqualByComparingTo("51");
         assertThat(s.getNet()).isEqualByComparingTo("5967");
         assertThat(pool).allSatisfy(l -> assertThat(l.getStatementId()).isEqualTo(s.getId()));
+        verify(fixedCharges).generate(LAST, null);
     }
 
     @Test

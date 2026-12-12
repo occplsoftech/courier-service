@@ -1,12 +1,14 @@
 package com.courier.modules.vendorbilling.application;
 
 import com.courier.modules.vendorbilling.application.RateCardCommand.AddonCmd;
+import com.courier.modules.vendorbilling.application.RateCardCommand.FixedCustomerCmd;
 import com.courier.modules.vendorbilling.application.RateCardCommand.LineCmd;
 import com.courier.modules.vendorbilling.application.RateCardCommand.ShareCmd;
 import com.courier.modules.vendorbilling.application.RateCardCommand.SlabCmd;
 import com.courier.modules.vendorbilling.domain.AddonCalc;
 import com.courier.modules.vendorbilling.domain.AddonCode;
 import com.courier.modules.vendorbilling.domain.CollectionComponent;
+import com.courier.modules.vendorbilling.domain.FixedMode;
 import com.courier.modules.vendorbilling.domain.Leg;
 import com.courier.modules.vendorbilling.domain.PartnerRole;
 import com.courier.modules.vendorbilling.domain.RateBasis;
@@ -115,5 +117,52 @@ class RateCardRulesTest {
     @Test
     void pincodesAreCleanedAndDeduplicated() {
         assertThat(RateCardRules.pincodes(" 411001, 411002 411001;x ")).containsExactly("411001", "411002");
+    }
+
+    static LineCmd fixed(Leg leg, FixedMode mode, BigDecimal groupAmount, Integer cap, BigDecimal overCap, List<FixedCustomerCmd> ticked) {
+        return new LineCmd(leg, null, null, null, null, null, RateBasis.MONTHLY_FIXED, null, null, null, null, null, null, null,
+                null, null, null, null, List.of(), mode, groupAmount, true, cap, overCap, ticked);
+    }
+
+    private static FixedCustomerCmd ticked(UUID id, String amount, LocalDate from, LocalDate to) {
+        return new FixedCustomerCmd(id, amount == null ? null : d(amount), from, to, true, null, null);
+    }
+
+    @Test
+    void monthlyFixedLines() {
+        UUID apex = UUID.randomUUID();
+        LocalDate jan = LocalDate.of(2027, 1, 1);
+        LineCmd perCustomer = fixed(Leg.LAST_MILE, FixedMode.PER_CUSTOMER, null, null, null, List.of(ticked(apex, "15000", jan, null)));
+        assertThat(RateCardRules.problems(card(List.of(perCustomer, perKg(Leg.LAST_MILE, null, d("10"))), List.of(), List.of()))).isEmpty();
+
+        assertThat(RateCardRules.lineProblems(fixed(Leg.LAST_MILE, null, null, null, null, List.of()))).containsExactly(
+                "choose an amount per customer or one amount for the group.", "tick at least one customer.");
+        assertThat(RateCardRules.lineProblems(fixed(Leg.LAST_MILE, FixedMode.PER_CUSTOMER, null, null, null,
+                List.of(ticked(apex, null, jan, jan.minusDays(1)), new FixedCustomerCmd(apex, d("1"), jan, null, true, 10, null)))))
+                .containsExactly("a customer is ticked twice.",
+                        "give each customer the date it is covered from (and to, if it ends), the end not before the start.",
+                        "enter each customer's monthly amount.",
+                        "give a customer's LR cap and its rate above the cap together (cap 0 or more).");
+        assertThat(RateCardRules.lineProblems(fixed(Leg.LAST_MILE, FixedMode.GROUP, null, 15, null, List.of(ticked(apex, null, jan, null)))))
+                .containsExactly("enter the group's monthly amount.",
+                        "give the group's LR cap and its rate above the cap together (cap 0 or more).");
+        LineCmd withLane = new LineCmd(Leg.LAST_MILE, "411001", null, null, null, null, RateBasis.MONTHLY_FIXED, null, null, null, null,
+                null, null, null, null, null, null, null, List.of(), FixedMode.GROUP, d("25000"), true, null, null,
+                List.of(ticked(apex, null, jan, null)));
+        assertThat(RateCardRules.lineProblems(withLane))
+                .containsExactly("a monthly fixed line has no destination: it covers the ticked customers wherever they go.");
+    }
+
+    @Test
+    void aCustomerOnTwoFixedLinesOfOneLegAtOnceIsRefused() {
+        UUID apex = UUID.randomUUID();
+        LocalDate jan = LocalDate.of(2027, 1, 1);
+        LineCmd a = fixed(Leg.LAST_MILE, FixedMode.PER_CUSTOMER, null, null, null, List.of(ticked(apex, "15000", jan, LocalDate.of(2027, 3, 31))));
+        LineCmd b = fixed(Leg.LAST_MILE, FixedMode.GROUP, d("25000"), null, null, List.of(ticked(apex, null, LocalDate.of(2027, 3, 1), null)));
+        LineCmd later = fixed(Leg.LAST_MILE, FixedMode.GROUP, d("25000"), null, null, List.of(ticked(apex, null, LocalDate.of(2027, 4, 1), null)));
+        LineCmd otherLeg = fixed(Leg.FIRST_MILE, FixedMode.GROUP, d("25000"), null, null, List.of(ticked(apex, null, jan, null)));
+        assertThat(RateCardRules.problems(card(List.of(a, b), List.of(), List.of())))
+                .containsExactly("A customer is ticked on two monthly fixed lines for last mile at the same time; keep one.");
+        assertThat(RateCardRules.problems(card(List.of(a, later, otherLeg), List.of(), List.of()))).isEmpty();
     }
 }

@@ -1,5 +1,13 @@
 package com.courier.modules.vendorbilling.application;
 
+import com.courier.modules.customer.domain.Customer;
+import com.courier.modules.customer.domain.CustomerRepository;
+import com.courier.modules.customer.domain.CustomerType;
+import com.courier.modules.vendorbilling.application.RateCardCommand.LineCmd;
+import com.courier.modules.vendorbilling.domain.FixedMode;
+import com.courier.modules.vendorbilling.domain.RateBasis;
+import com.courier.modules.vendorbilling.domain.RateFixedCustomer;
+import com.courier.modules.vendorbilling.domain.RateFixedCustomerRepository;
 import com.courier.modules.approval.application.ApprovalService;
 import com.courier.modules.approval.domain.ApprovalRequest;
 import com.courier.modules.approval.domain.ApprovalSubjectType;
@@ -52,6 +60,9 @@ class RateCardServiceTest {
     private final BillingPartnerRepository partners = mock(BillingPartnerRepository.class);
     private final ApprovalService approvals = mock(ApprovalService.class);
     private final LaneDirectory lanes = mock(LaneDirectory.class);
+    private final RateFixedCustomerRepository fixedCustomers = mock(RateFixedCustomerRepository.class);
+    private final CustomerRepository customers = mock(CustomerRepository.class);
+    private final List<RateFixedCustomer> savedFixed = new ArrayList<>();
     private final List<RateLine> savedLines = new ArrayList<>();
     private RateCardService service;
     private BillingPartner partner;
@@ -60,7 +71,7 @@ class RateCardServiceTest {
     void setUp() {
         CompanyContext.setCompanyId(COMPANY);
         service = new RateCardService(cards, lines, mock(RateSlabRepository.class), mock(RateAddonRepository.class),
-                mock(RateCollectionShareRepository.class), partners, approvals, lanes, mock(AuditService.class));
+                mock(RateCollectionShareRepository.class), fixedCustomers, customers, partners, approvals, lanes, mock(AuditService.class));
         partner = new BillingPartner();
         partner.setId(UUID.randomUUID());
         partner.setName("Pune Express");
@@ -81,6 +92,10 @@ class RateCardServiceTest {
             return l;
         });
         when(lanes.cityName(any())).thenReturn("Pune");
+        when(fixedCustomers.save(any())).thenAnswer(i -> {
+            savedFixed.add(i.getArgument(0));
+            return i.getArgument(0);
+        });
         when(lanes.districtName(any())).thenReturn("Pune");
     }
 
@@ -121,6 +136,62 @@ class RateCardServiceTest {
             assertThat(l.getDestPincodes()).isEqualTo("411001,411002");
             assertThat(l.getSortNo()).isEqualTo(1);
         });
+    }
+
+    private Customer customer(CustomerType type, String name) {
+        Customer c = new Customer();
+        c.setId(UUID.randomUUID());
+        c.setCustomerType(type);
+        c.setCompanyName(name);
+        c.setFirstName(name);
+        when(customers.findByIdWithinCompany(c.getId(), COMPANY)).thenReturn(Optional.of(c));
+        return c;
+    }
+
+    private RateCardCommand fixedCmd(FixedMode mode, RateCardCommand.FixedCustomerCmd... ticked) {
+        LineCmd fixed = new LineCmd(Leg.LAST_MILE, null, null, null, null, null, RateBasis.MONTHLY_FIXED, null, null, null, null, null,
+                null, null, null, null, null, null, List.of(), mode, mode == FixedMode.GROUP ? new BigDecimal("25000") : null, true,
+                mode == FixedMode.GROUP ? 15 : null, mode == FixedMode.GROUP ? new BigDecimal("120") : null, List.of(ticked));
+        return new RateCardCommand(partner.getId(), PartnerRole.VENDOR, LocalDate.of(2027, 1, 1), null, null, WeightType.ACTUAL, null,
+                null, null, BigDecimal.ONE, null, null, null, List.of(fixed), List.of(), List.of());
+    }
+
+    @Test
+    void aMonthlyFixedLineKeepsItsBusinessCustomersAndHasNoLane() {
+        Customer apex = customer(CustomerType.BUSINESS, "Apex Pharma");
+        service.create(fixedCmd(FixedMode.PER_CUSTOMER, new RateCardCommand.FixedCustomerCmd(apex.getId(), new BigDecimal("15000"),
+                LocalDate.of(2027, 1, 1), null, false, 10, new BigDecimal("120"))));
+        assertThat(savedLines).singleElement().satisfies(l -> {
+            assertThat(l.getBasis()).isEqualTo(RateBasis.MONTHLY_FIXED);
+            assertThat(l.getFixedMode()).isEqualTo(FixedMode.PER_CUSTOMER);
+            assertThat(l.getLaneLabel()).isEqualTo("Monthly fixed");
+        });
+        assertThat(savedFixed).singleElement().satisfies(f -> {
+            assertThat(f.getCustomerId()).isEqualTo(apex.getId());
+            assertThat(f.getMonthlyAmount()).isEqualByComparingTo("15000");
+            assertThat(f.isProrate()).isFalse();
+            assertThat(f.getLrCap()).isEqualTo(10);
+        });
+    }
+
+    @Test
+    void aGroupLineDropsPerCustomerAmountsAndOnlyBusinessCustomersCanBeTicked() {
+        Customer apex = customer(CustomerType.BUSINESS, "Apex Pharma");
+        service.create(fixedCmd(FixedMode.GROUP, new RateCardCommand.FixedCustomerCmd(apex.getId(), new BigDecimal("15000"),
+                null, null, null, 10, new BigDecimal("120"))));
+        assertThat(savedFixed).singleElement().satisfies(f -> {
+            assertThat(f.getMonthlyAmount()).isNull();
+            assertThat(f.getLrCap()).isNull();
+            assertThat(f.getCoveredFrom()).isEqualTo(LocalDate.of(2027, 1, 1));
+            assertThat(f.isProrate()).isTrue();
+        });
+        assertThat(savedLines.get(0).getGroupAmount()).isEqualByComparingTo("25000");
+
+        Customer person = customer(CustomerType.INDIVIDUAL, "Ravi");
+        when(cards.findVersionsForUpdate(any(), any(), any())).thenReturn(List.of());
+        assertThatThrownBy(() -> service.create(fixedCmd(FixedMode.GROUP, new RateCardCommand.FixedCustomerCmd(person.getId(), null,
+                LocalDate.of(2027, 1, 1), null, null, null, null))))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("is not a business customer");
     }
 
     @Test
