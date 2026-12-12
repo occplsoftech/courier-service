@@ -183,7 +183,16 @@ public class ShipmentMapper {
                 s.getForwardState() == null ? null : new ShipmentResponse.ForwardInfo(s.getForwardProvider(), s.getForwardService(),
                         s.getForwardState(), s.getForwardAwb(), s.getForwardLabelUrl(), s.getForwardCost(), s.getForwardedAt(), s.getForwardNote()),
                 undelivered(s), s.getCodAmount(), s.getCodCollectedAt(), rto(s), s.isReturnPickup(), s.getForwarderNumber(), s.getUcode(),
-                podOverride(pod), installation(s));
+                podOverride(pod), installation(s), international(s));
+    }
+
+    static ShipmentResponse.InternationalInfo international(Shipment s) {
+        if (!s.isInternational()) {
+            return null;
+        }
+        return new ShipmentResponse.InternationalInfo(s.getIntlDirection(), s.getIntlCourierName(), s.getIntlForwarder(),
+                s.getDestinationCountryCode(), s.getDestinationCountryName(), s.getReceiverCompany(), s.getReceiverEmail(),
+                s.getReceiverZipcode(), s.getIntlBillType(), s.getIntlPayBy());
     }
 
     private static ShipmentResponse.InstallationInfo installation(Shipment s) {
@@ -404,13 +413,19 @@ public class ShipmentMapper {
         return new com.courier.modules.shipment.api.dto.DrsSummaryResponse(
                 s.deliveryUserId(), s.deliveryBranchId(), s.runDate(), s.drsNumber(),
                 s.shipmentCount(), s.deliveredCount(), s.pendingCount(), s.coLoaderId(), s.failedCount(),
-                s.vendorBranchId(), s.selfMade());
+                s.vendorBranchId(), s.selfMade(),
+                s.verification() == null ? null : s.verification().verifiedBy(),
+                s.verification() == null ? null : s.verification().verifiedByName(),
+                s.verification() == null ? null : s.verification().verifiedAt());
     }
 
     public com.courier.modules.shipment.api.dto.DrsDetailResponse toResponse(ShipmentService.DrsDetail d) {
         return new com.courier.modules.shipment.api.dto.DrsDetailResponse(
                 d.deliveryUserId(), d.deliveryBranchId(), d.runDate(), d.drsNumber(),
-                d.shipments().stream().map(this::toResponse).toList(), d.vehicleId(), d.selfMade());
+                d.shipments().stream().map(this::toResponse).toList(), d.vehicleId(), d.selfMade(),
+                d.verification() == null ? null : d.verification().verifiedBy(),
+                d.verification() == null ? null : d.verification().verifiedByName(),
+                d.verification() == null ? null : d.verification().verifiedAt());
     }
 
     private com.courier.modules.shipment.api.dto.DrsShipmentRowResponse toResponse(

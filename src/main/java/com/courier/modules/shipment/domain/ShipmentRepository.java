@@ -78,6 +78,22 @@ public interface ShipmentRepository extends JpaRepository<Shipment, UUID>,
 
     boolean existsByCompanyIdAndShipmentNumber(UUID companyId, String shipmentNumber);
 
+    boolean existsByCompanyIdAndTrackingNumber(UUID companyId, String trackingNumber);
+
+    /** International bookings (V261) of a period, newest first; branch null = every branch; q matches AWB, forward no or a name. */
+    @Query("""
+            select s from Shipment s
+            where s.companyId = :companyId and s.bookedVia = com.courier.modules.shipment.domain.BookedVia.INTERNATIONAL
+              and (:branchId is null or s.bookingBranchId = :branchId)
+              and s.bookingDate between :from and :to
+              and (:q is null or upper(s.shipmentNumber) like :q or upper(s.forwarderNumber) like :q
+                   or upper(s.senderName) like :q or upper(s.receiverName) like :q)
+            order by s.bookingDate desc, s.createdAt desc
+            """)
+    List<Shipment> searchInternational(@Param("companyId") UUID companyId, @Param("branchId") UUID branchId,
+                                       @Param("from") java.time.LocalDate from, @Param("to") java.time.LocalDate to,
+                                       @Param("q") String q);
+
     List<Shipment> findAllByCompanyIdAndIdIn(UUID companyId, Collection<UUID> ids);
 
     List<Shipment> findAllByCompanyIdAndManifestIdIn(UUID companyId, Collection<UUID> manifestIds);

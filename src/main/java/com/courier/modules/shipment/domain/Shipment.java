@@ -482,6 +482,64 @@ public class Shipment extends CompanyOwnedEntity {
         return legacyOrderId != null || bookedVia != null && bookedVia.keepsPrice();
     }
 
+    // ---------------------------------------------------------------- international (V261)
+    // Set only when bookedVia is INTERNATIONAL: the airway number is the shipment and tracking number, the rest of the
+    // booking is what a domestic shipment has no column for.
+
+    /** EXPORT / IMPORT. */
+    @Column(name = "intl_direction", length = 10)
+    private String intlDirection;
+
+    /** CASH / CREDIT. */
+    @Column(name = "intl_bill_type", length = 10)
+    private String intlBillType;
+
+    /** CASH / UPI / CARD / BANK_TRANSFER / CREDIT. */
+    @Column(name = "intl_pay_by", length = 20)
+    private String intlPayBy;
+
+    @org.hibernate.annotations.JdbcTypeCode(org.hibernate.type.SqlTypes.BINARY)
+    @Column(name = "intl_courier_id", columnDefinition = "BINARY(16)")
+    private UUID intlCourierId;
+
+    @Column(name = "intl_courier_name", length = 100)
+    private String intlCourierName;
+
+    @Column(name = "intl_forwarder", length = 100)
+    private String intlForwarder;
+
+    @Column(name = "intl_ref_no", length = 60)
+    private String intlRefNo;
+
+    @Column(name = "destination_country_code", length = 3)
+    private String destinationCountryCode;
+
+    @Column(name = "destination_country_name", length = 100)
+    private String destinationCountryName;
+
+    @Column(name = "receiver_company", length = 150)
+    private String receiverCompany;
+
+    @Column(name = "receiver_email", length = 150)
+    private String receiverEmail;
+
+    @Column(name = "receiver_zipcode", length = 20)
+    private String receiverZipcode;
+
+    @Column(name = "sender_state", length = 100)
+    private String senderState;
+
+    /** GSTIN / AADHAAR / PAN / PASSPORT / IEC. */
+    @Column(name = "kyc_type", length = 20)
+    private String kycType;
+
+    @Column(name = "kyc_number", length = 40)
+    private String kycNumber;
+
+    public boolean isInternational() {
+        return bookedVia == BookedVia.INTERNATIONAL;
+    }
+
     // ---------------------------------------------------------------- behaviour
 
     public boolean isEditable() {

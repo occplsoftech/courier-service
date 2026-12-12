@@ -27,4 +27,17 @@ public interface ManifestRepository extends JpaRepository<Manifest, UUID>,
     /** A delivery person's own load sheets: the manifests they were dispatched as driver on, newest first. */
     List<Manifest> findByCompanyIdAndDriverUserIdAndStatusOrderByCreatedAtDesc(
             UUID companyId, UUID driverUserId, ManifestStatus status);
+
+    /**
+     * Manifests a vendor hub receives (vendor billing phase 8): the branch is the manifest's vendor or its delivery
+     * branch, it has left, and it is not checked in yet or was checked in since {@code since}. Newest first.
+     */
+    @Query("select m from Manifest m where m.companyId = :companyId "
+            + "and (m.vendorBranchId = :branchId or m.deliveryBranchId = :branchId) "
+            + "and m.status <> com.courier.modules.manifest.domain.ManifestStatus.CREATED "
+            + "and (m.hubReceivedAt is null or m.hubReceivedAt >= :since) "
+            + "and m.dispatchedAt >= :leftSince order by m.dispatchedAt desc")
+    List<Manifest> findForVendorHub(@Param("companyId") UUID companyId, @Param("branchId") UUID branchId,
+                                    @Param("since") java.time.Instant since, @Param("leftSince") java.time.Instant leftSince,
+                                    org.springframework.data.domain.Pageable page);
 }
