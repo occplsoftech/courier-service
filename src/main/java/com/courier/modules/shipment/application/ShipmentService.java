@@ -792,6 +792,16 @@ public interface ShipmentService {
     /** Scan → DRS → Edit: more parcels on an existing DRS (same number, delivery boy / co-loader, vehicle and day). */
     BulkMovementResult addToDrs(String drsNumber, java.util.Collection<UUID> shipmentIds);
 
+    /** Self DRS "Verify & Print" (V262): who at the branch checked and printed a DRS, and when. */
+    record DrsVerification(UUID verifiedBy, String verifiedByName, java.time.Instant verifiedAt) {
+    }
+
+    /**
+     * Scan → DRS → Verify & Print on a Self DRS: records the caller as the one who checked and printed it. The first
+     * verification stays (a reprint returns it unchanged). Only a DRS the delivery boy made himself can be verified.
+     */
+    DrsVerification verifyDrs(String drsNumber);
+
     /** Scan → DRS → Edit: an undelivered parcel comes off the DRS and goes back to Pending Delivery (IN_SCAN). */
     void removeFromDrs(String drsNumber, UUID shipmentId);
 
@@ -810,7 +820,16 @@ public interface ShipmentService {
                       String drsNumber, int shipmentCount, int deliveredCount, int pendingCount, UUID coLoaderId,
                       int failedCount, UUID vendorBranchId,
                       /** The delivery boy made this DRS himself in the app (Make my DRS). */
-                      boolean selfMade) {
+                      boolean selfMade,
+                      /** Self DRS "Verify & Print" (V262): who checked and printed it, and when; null until then. */
+                      DrsVerification verification) {
+        public DrsSummary(UUID deliveryUserId, UUID deliveryBranchId, java.time.LocalDate runDate,
+                          String drsNumber, int shipmentCount, int deliveredCount, int pendingCount, UUID coLoaderId,
+                          int failedCount, UUID vendorBranchId, boolean selfMade) {
+            this(deliveryUserId, deliveryBranchId, runDate, drsNumber, shipmentCount, deliveredCount, pendingCount,
+                    coLoaderId, failedCount, vendorBranchId, selfMade, null);
+        }
+
         public DrsSummary(UUID deliveryUserId, UUID deliveryBranchId, java.time.LocalDate runDate,
                           String drsNumber, int shipmentCount, int deliveredCount, int pendingCount, UUID coLoaderId,
                           int failedCount, UUID vendorBranchId) {
@@ -843,7 +862,14 @@ public interface ShipmentService {
     record DrsDetail(UUID deliveryUserId, UUID deliveryBranchId, java.time.LocalDate runDate,
                      String drsNumber, List<DrsShipmentRow> shipments, UUID vehicleId,
                      /** The delivery boy made this DRS himself in the app (Make my DRS). */
-                     boolean selfMade) {
+                     boolean selfMade,
+                     /** Self DRS "Verify & Print" (V262): who checked and printed it, and when; null until then. */
+                     DrsVerification verification) {
+        public DrsDetail(UUID deliveryUserId, UUID deliveryBranchId, java.time.LocalDate runDate,
+                         String drsNumber, List<DrsShipmentRow> shipments, UUID vehicleId, boolean selfMade) {
+            this(deliveryUserId, deliveryBranchId, runDate, drsNumber, shipments, vehicleId, selfMade, null);
+        }
+
         public DrsDetail(UUID deliveryUserId, UUID deliveryBranchId, java.time.LocalDate runDate,
                          String drsNumber, List<DrsShipmentRow> shipments, UUID vehicleId) {
             this(deliveryUserId, deliveryBranchId, runDate, drsNumber, shipments, vehicleId, false);

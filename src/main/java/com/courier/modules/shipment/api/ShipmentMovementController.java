@@ -411,6 +411,18 @@ public class ShipmentMovementController {
         return ApiResponse.success(shipmentMapper.toResponse(shipmentService.addToDrs(drsNumber, request.shipmentIds())));
     }
 
+    public record DrsVerificationResponse(UUID verifiedBy, String verifiedByName, java.time.Instant verifiedAt) {
+    }
+
+    @PostMapping("/drs/{drsNumber}/verify")
+    @Operation(summary = "Verify & Print a Self DRS",
+            description = "Records the caller as the one who checked and printed a DRS the delivery boy made in the app. "
+                    + "The first verification stays; calling it again (a reprint) returns it unchanged.")
+    public ApiResponse<DrsVerificationResponse> verifyDrs(@PathVariable String drsNumber) {
+        var v = shipmentService.verifyDrs(drsNumber);
+        return ApiResponse.success(new DrsVerificationResponse(v.verifiedBy(), v.verifiedByName(), v.verifiedAt()));
+    }
+
     @org.springframework.web.bind.annotation.DeleteMapping("/drs/{drsNumber}/shipments/{shipmentId}")
     @Operation(summary = "Take an undelivered parcel off a DRS", description = "It goes back to Pending Delivery (IN_SCAN).")
     public ApiResponse<Void> removeFromDrs(@PathVariable String drsNumber, @PathVariable UUID shipmentId) {

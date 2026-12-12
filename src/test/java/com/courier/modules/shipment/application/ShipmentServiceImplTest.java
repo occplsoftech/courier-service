@@ -985,6 +985,53 @@ class ShipmentServiceImplTest {
     }
 
     @Test
+    @DisplayName("verifyDrs: a Self DRS records who verified and printed it, once; the list and detail show it; an office DRS is refused")
+    void verifyDrsRecordsVerifierOnce() {
+        signedIn(Roles.COMPANY_ADMIN);
+        UUID boy = UUID.randomUUID();
+        java.time.Instant now = java.time.Instant.now();
+        java.util.function.BiFunction<String, Boolean, com.courier.modules.shipment.domain.DeliveryAssignment> da = (no, self) ->
+                com.courier.modules.shipment.domain.DeliveryAssignment.builder().shipmentId(UUID.randomUUID())
+                        .deliveryBranchId(DELIVERY_BRANCH).deliveryUserId(boy).assignedAt(now).drsNumber(no).selfMade(self).build();
+        var a = da.apply("DRS000008", true);
+        var b = da.apply("DRS000008", true);
+        when(deliveryAssignmentRepository.findByDrsNumberWithinCompany(COMPANY, "DRS000008")).thenReturn(List.of(a, b));
+        when(userLookup.findUser(CALLER, COMPANY)).thenReturn(java.util.Optional.of(
+                new com.courier.modules.shipment.domain.UserLookupPort.UserRef(CALLER, "Priya Desk")));
+
+        var v = service.verifyDrs(" DRS000008 ");
+
+        assertThat(v.verifiedBy()).isEqualTo(CALLER);
+        assertThat(v.verifiedByName()).isEqualTo("Priya Desk");
+        assertThat(a.getVerifiedBy()).isEqualTo(CALLER);
+        assertThat(b.getVerifiedAt()).isEqualTo(v.verifiedAt());
+        verify(deliveryAssignmentRepository).saveAll(List.of(a, b));
+
+        // A reprint by someone else keeps the first verification; a parcel added later gets the same record.
+        var added = da.apply("DRS000008", false);
+        when(deliveryAssignmentRepository.findByDrsNumberWithinCompany(COMPANY, "DRS000008")).thenReturn(List.of(a, b, added));
+        UUID other = UUID.randomUUID();
+        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(
+                new AuthenticatedUser(other, COMPANY, "x@legacy.test", Set.of(Roles.COMPANY_ADMIN), "j2"), null,
+                new AuthenticatedUser(other, COMPANY, "x@legacy.test", Set.of(Roles.COMPANY_ADMIN), "j2").authorities()));
+        var again = service.verifyDrs("DRS000008");
+        assertThat(again.verifiedBy()).isEqualTo(CALLER);
+        assertThat(again.verifiedAt()).isEqualTo(v.verifiedAt());
+        assertThat(added.getVerifiedBy()).isEqualTo(CALLER);
+
+        when(deliveryAssignmentRepository.findByBranchAndAssignedAtBetween(org.mockito.ArgumentMatchers.eq(COMPANY), org.mockito.ArgumentMatchers.eq(DELIVERY_BRANCH), any(), any()))
+                .thenReturn(List.of(a, b, da.apply("DRS000007", false)));
+        var runs = service.listDrs(null, null, DELIVERY_BRANCH);
+        assertThat(runs.get(0).verification().verifiedByName()).isEqualTo("Priya Desk");
+        assertThat(runs.get(1).verification()).isNull();
+
+        when(deliveryAssignmentRepository.findByDrsNumberWithinCompany(COMPANY, "DRS000007")).thenReturn(List.of(da.apply("DRS000007", false)));
+        assertThatThrownBy(() -> service.verifyDrs("DRS000007")).isInstanceOf(BusinessRuleException.class);
+        when(deliveryAssignmentRepository.findByDrsNumberWithinCompany(COMPANY, "NOPE")).thenReturn(List.of());
+        assertThatThrownBy(() -> service.verifyDrs("NOPE")).isInstanceOf(com.courier.shared.exception.ResourceNotFoundException.class);
+    }
+
+    @Test
     @DisplayName("listDrs: a run the delivery boy made himself is marked self DRS; an office run is not")
     void listDrsSelfMade() {
         UUID boy = UUID.randomUUID();
