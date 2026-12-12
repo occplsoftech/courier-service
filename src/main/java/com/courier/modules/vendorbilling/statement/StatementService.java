@@ -5,6 +5,8 @@ import com.courier.modules.approval.domain.ApprovalRequest;
 import com.courier.modules.approval.domain.ApprovalSubjectType;
 import com.courier.modules.vendorbilling.costing.CostLineService;
 import com.courier.modules.vendorbilling.domain.AdjustmentNote;
+import com.courier.modules.vendorbilling.domain.PartnerCollection;
+import com.courier.modules.vendorbilling.domain.PartnerCollectionRepository;
 import com.courier.modules.vendorbilling.domain.AdjustmentNoteRepository;
 import com.courier.modules.vendorbilling.domain.BillingPartner;
 import com.courier.modules.vendorbilling.domain.BillingPartnerBank;
@@ -86,6 +88,7 @@ public class StatementService {
     private final AdjustmentNoteService noteService;
     private final AuditService audit;
     private final ObjectMapper json;
+    private final PartnerCollectionRepository shares;
 
     public static LocalDate today() {
         return LocalDate.now(INDIA);
@@ -176,6 +179,15 @@ public class StatementService {
             items.add(new StatementMath.Taxed(l.getGstType(), l.getGstRate(), l.getTaxable()));
             linesTaxable = linesTaxable.add(l.getTaxable());
         }
+        BigDecimal sharesTaxable = BigDecimal.ZERO;
+        BigDecimal collected = BigDecimal.ZERO;
+        List<PartnerCollection> cs = ls.isEmpty() ? List.of()
+                : shares.findActiveForLines(s.getCompanyId(), ls.stream().map(CostLine::getId).toList());
+        for (PartnerCollection c : cs) {
+            items.add(new StatementMath.Taxed(c.getGstType(), c.getGstRate(), c.getShareAmount()));
+            sharesTaxable = sharesTaxable.add(c.getShareAmount());
+            collected = collected.add(c.getAmount());
+        }
         BigDecimal notesTaxable = BigDecimal.ZERO;
         for (AdjustmentNote n : ns) {
             items.add(new StatementMath.Taxed(n.getGstType(), n.getGstRate(), n.signedAmount()));
@@ -184,6 +196,8 @@ public class StatementService {
         StatementMath.Totals t = StatementMath.totals(items);
         s.setLineCount(ls.size());
         s.setLinesTaxable(linesTaxable);
+        s.setSharesTaxable(sharesTaxable);
+        s.setCollected(collected);
         s.setNotesTaxable(notesTaxable);
         s.setTaxable(t.taxable());
         s.setForwardGst(t.forwardGst());

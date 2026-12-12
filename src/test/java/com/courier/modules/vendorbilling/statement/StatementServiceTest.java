@@ -12,6 +12,9 @@ import com.courier.modules.vendorbilling.domain.BillingPartnerBankRepository;
 import com.courier.modules.vendorbilling.domain.BillingPartnerRepository;
 import com.courier.modules.vendorbilling.domain.Constitution;
 import com.courier.modules.vendorbilling.domain.CostLine;
+import com.courier.modules.vendorbilling.domain.PartnerCollectionRepository;
+import com.courier.modules.vendorbilling.domain.PartnerCollection;
+import com.courier.modules.vendorbilling.domain.CollectionComponent;
 import com.courier.modules.vendorbilling.domain.CostLineRepository;
 import com.courier.modules.vendorbilling.domain.CostLineStatus;
 import com.courier.modules.vendorbilling.domain.DisputeOutcome;
@@ -76,6 +79,7 @@ class StatementServiceTest {
     private final ApprovalService approvals = mock(ApprovalService.class);
     private final CostLineService costLines = mock(CostLineService.class);
     private final AdjustmentNoteService noteService = mock(AdjustmentNoteService.class);
+    private final PartnerCollectionRepository shares = mock(PartnerCollectionRepository.class);
     private final Map<UUID, PartnerStatement> saved = new HashMap<>();
     private final List<CostLine> pool = new ArrayList<>();
     private StatementService service;
@@ -85,7 +89,7 @@ class StatementServiceTest {
     void setUp() {
         CompanyContext.setCompanyId(COMPANY);
         service = new StatementService(statements, lines, notes, disputes, invoices, payments, partners, banks, approvals, costLines,
-                noteService, mock(AuditService.class), new ObjectMapper());
+                noteService, mock(AuditService.class), new ObjectMapper(), shares);
         partner = new BillingPartner();
         partner.setName("Pune Express");
         partner.setCompanyId(COMPANY);
@@ -112,6 +116,7 @@ class StatementServiceTest {
         when(lines.findOnStatement(any(), any())).thenAnswer(i -> pool.stream().filter(l -> i.getArgument(1).equals(l.getStatementId())).toList());
         when(lines.findWithinCompany(any(), eq(COMPANY))).thenAnswer(i -> pool.stream().filter(l -> l.getId().equals(i.getArgument(0))).findFirst());
         when(notes.partnersWithBillable(any(), any())).thenReturn(List.of());
+        when(shares.findActiveForLines(any(), any())).thenReturn(List.of());
         when(notes.findBillable(any(), any(), any())).thenReturn(List.of());
         when(notes.findOnStatement(any(), any())).thenReturn(List.of());
         when(disputes.save(any())).thenAnswer(i -> i.getArgument(0));
@@ -164,6 +169,38 @@ class StatementServiceTest {
         assertThat(s.getTdsAmount()).isEqualByComparingTo("51");
         assertThat(s.getNet()).isEqualByComparingTo("5967");
         assertThat(pool).allSatisfy(l -> assertThat(l.getStatementId()).isEqualTo(s.getId()));
+    }
+
+    @Test
+    void collectionSharesAreEarnedLikeTheirLineAndCollectionsAreShownButNotDeducted() {
+        CostLine l = line("AWB1", "3000", GstType.FORWARD, "18");
+        PartnerCollection charge = share(l, CollectionComponent.TOPAY_CHARGE, "100", "50");
+        PartnerCollection docket = share(l, CollectionComponent.DOCKET, "100", "50");
+        PartnerCollection freight = share(l, CollectionComponent.TOPAY_FREIGHT, "1000", "0");
+        when(shares.findActiveForLines(eq(COMPANY), any())).thenAnswer(i -> ((java.util.Collection<?>) i.getArgument(1)).contains(l.getId())
+                ? List.of(freight, charge, docket) : List.of());
+
+        PartnerStatement s = generateOne();
+
+        assertThat(s.getLinesTaxable()).isEqualByComparingTo("3000");
+        assertThat(s.getSharesTaxable()).isEqualByComparingTo("100");
+        assertThat(s.getCollected()).isEqualByComparingTo("1200");
+        assertThat(s.getTaxable()).isEqualByComparingTo("3100");
+        assertThat(s.getForwardGst()).isEqualByComparingTo("558");
+        assertThat(s.getTdsAmount()).isEqualByComparingTo("31");
+        assertThat(s.getNet()).isEqualByComparingTo("3627");
+    }
+
+    private static PartnerCollection share(CostLine l, CollectionComponent c, String amount, String pct) {
+        PartnerCollection p = new PartnerCollection();
+        p.setCostLineId(l.getId());
+        p.setComponent(c);
+        p.setAmount(new BigDecimal(amount));
+        p.setSharePct(new BigDecimal(pct));
+        p.setShareAmount(new BigDecimal(amount).multiply(new BigDecimal(pct)).movePointLeft(2));
+        p.setGstType(l.getGstType());
+        p.setGstRate(l.getGstRate());
+        return p;
     }
 
     @Test

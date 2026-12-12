@@ -11,6 +11,11 @@ import com.courier.modules.shipment.domain.DeliveryAssignment;
 import com.courier.modules.shipment.domain.DeliveryAssignmentRepository;
 import com.courier.modules.shipment.domain.Shipment;
 import com.courier.modules.shipment.domain.ShipmentRepository;
+import com.courier.modules.shipment.domain.ShipmentStatus;
+import com.courier.modules.shipment.domain.ShipmentStatusHistory;
+import com.courier.modules.shipment.domain.ShipmentStatusHistoryRepository;
+import com.courier.modules.customerportal.rates.domain.PortalBooking;
+import com.courier.modules.customerportal.rates.domain.PortalBookingRepository;
 import com.courier.modules.vendorbilling.domain.CostSourceType;
 import com.courier.modules.vendorbilling.domain.Leg;
 import com.courier.modules.vendorbilling.domain.PartnerRole;
@@ -41,13 +46,17 @@ class CostSourcesTest {
     private final DeliveryAssignmentRepository assignments = mock(DeliveryAssignmentRepository.class);
     private final PickupRequestRepository pickups = mock(PickupRequestRepository.class);
     private final BranchRepository branches = mock(BranchRepository.class);
-    private final CostSources sources = new CostSources(manifests, shipments, assignments, pickups, branches);
+    private final ShipmentStatusHistoryRepository history = mock(ShipmentStatusHistoryRepository.class);
+    private final PortalBookingRepository portalBookings = mock(PortalBookingRepository.class);
+    private final CostSources sources = new CostSources(manifests, shipments, assignments, pickups, branches, history, portalBookings);
 
     @BeforeEach
     void setUp() {
         CompanyContext.setCompanyId(COMPANY);
         when(branches.findByIdWithinCompany(any(), any())).thenReturn(Optional.empty());
         when(assignments.findByShipmentIdWithinCompany(any(), any())).thenReturn(Optional.empty());
+        when(history.findAllByShipmentIdWithinCompany(any(), any())).thenReturn(List.of());
+        when(portalBookings.findByProviderRef(any(), any(), any())).thenReturn(Optional.empty());
     }
 
     @AfterEach
@@ -173,5 +182,104 @@ class CostSourcesTest {
 
         p.setSelfDrop(true);
         assertThat(sources.load(CostSourceType.PICKUP, p.getId())).isEmpty();
+    }
+
+    @Test
+    void aReturnPickupIsTheReverseLegWhetherFlaggedOnTheShipmentOrFoundThroughThePortal() {
+        Shipment s = shipment("AWB1");
+        PickupRequest p = new PickupRequest();
+        p.setId(UUID.randomUUID());
+        p.setPdpBranchId(UUID.randomUUID());
+        p.setShipmentId(s.getId());
+        p.setPincode("400050");
+        p.setPickupNo("PK-1");
+        p.setPickedUpAt(LATE);
+        when(pickups.findByIdWithinCompany(p.getId(), COMPANY)).thenReturn(Optional.of(p));
+
+        PortalBooking ret = new PortalBooking();
+        ret.setReturnOfBookingId(UUID.randomUUID());
+        when(portalBookings.findByProviderRef(COMPANY, "OCCPL_NETWORK", "PK-1")).thenReturn(Optional.of(ret));
+        assertThat(sources.load(CostSourceType.PICKUP, p.getId()).orElseThrow().leg()).isEqualTo(Leg.REVERSE_PICKUP);
+
+        when(portalBookings.findByProviderRef(COMPANY, "OCCPL_NETWORK", "PK-1")).thenReturn(Optional.empty());
+        assertThat(sources.load(CostSourceType.PICKUP, p.getId()).orElseThrow().leg()).isEqualTo(Leg.FIRST_MILE);
+        s.setReturnPickup(true);
+        assertThat(sources.load(CostSourceType.PICKUP, p.getId()).orElseThrow().leg()).isEqualTo(Leg.REVERSE_PICKUP);
+    }
+
+    private ShipmentStatusHistory row(UUID branch, ShipmentStatus status, Instant at, String remarks) {
+        ShipmentStatusHistory h = new ShipmentStatusHistory();
+        h.setBranchId(branch);
+        h.setStatus(status);
+        h.setChangedAt(at);
+        h.setRemarks(remarks);
+        return h;
+    }
+
+    private Shipment returning(Branch booking) {
+        Shipment s = shipment("AWB7");
+        s.setRto(true);
+        s.setRtoStartedAt(LATE);
+        s.setBookingBranchId(booking.getId());
+        s.setPickupPincode("400002");
+        return s;
+    }
+
+    @Test
+    void anRtoStartedAtAPdpIsProvisionalVendorWorkOnTheDayItStarted() {
+        Branch booking = branch("400001", BranchType.BRANCH);
+        Branch pdp = branch("411001", BranchType.PICKUP_DELIVERY_PARTNER);
+        Shipment s = returning(booking);
+        when(history.findAllByShipmentIdWithinCompany(s.getId(), COMPANY)).thenReturn(List.of(
+                row(pdp.getId(), ShipmentStatus.READY_FOR_MANIFEST, LATE, "Return to sender started: refused")));
+
+        CostWork w = sources.load(CostSourceType.RTO, s.getId()).orElseThrow();
+
+        assertThat(w.leg()).isEqualTo(Leg.RTO);
+        assertThat(w.role()).isEqualTo(PartnerRole.VENDOR);
+        assertThat(w.vendorBranchId()).isEqualTo(pdp.getId());
+        assertThat(w.provisional()).isTrue();
+        assertThat(w.cardDate()).isEqualTo(LocalDate.of(2026, 12, 1));
+        assertThat(w.eventDate()).isEqualTo(LocalDate.of(2026, 12, 1));
+        assertThat(w.originPincode()).isEqualTo("400002");
+    }
+
+    @Test
+    void anRtoBecomesBillableOnTheDayTheBookingBranchScansItIn() {
+        Branch booking = branch("400001", BranchType.BRANCH);
+        Branch pdp = branch("411001", BranchType.PICKUP_DELIVERY_PARTNER);
+        Shipment s = returning(booking);
+        Instant back = Instant.parse("2026-12-04T06:00:00Z");
+        when(history.findAllByShipmentIdWithinCompany(s.getId(), COMPANY)).thenReturn(List.of(
+                row(booking.getId(), ShipmentStatus.IN_SCAN, LATE.minusSeconds(86400 * 3), "Booked here"),
+                row(pdp.getId(), ShipmentStatus.READY_FOR_MANIFEST, LATE, "Return to sender started"),
+                row(booking.getId(), ShipmentStatus.IN_SCAN, back, "Back at the booking branch, to be handed to the sender")));
+
+        CostWork w = sources.load(CostSourceType.RTO, s.getId()).orElseThrow();
+
+        assertThat(w.provisional()).isFalse();
+        assertThat(w.eventDate()).isEqualTo(LocalDate.of(2026, 12, 4));
+        assertThat(w.cardDate()).isEqualTo(LocalDate.of(2026, 12, 1));
+    }
+
+    @Test
+    void anRtoOnACoLoadersDrsIsTheCoLoadersAndOneStartedAtOurOwnBranchIsNobodys() {
+        Branch booking = branch("400001", BranchType.BRANCH);
+        Shipment s = returning(booking);
+        DeliveryAssignment a = new DeliveryAssignment();
+        a.setCoLoaderId(UUID.randomUUID());
+        when(assignments.findByShipmentIdWithinCompany(s.getId(), COMPANY)).thenReturn(Optional.of(a));
+        CostWork w = sources.load(CostSourceType.RTO, s.getId()).orElseThrow();
+        assertThat(w.role()).isEqualTo(PartnerRole.CO_LOADER);
+        assertThat(w.coLoaderId()).isEqualTo(a.getCoLoaderId());
+
+        Shipment own = returning(booking);
+        Branch ours = branch("411001", BranchType.BRANCH);
+        when(history.findAllByShipmentIdWithinCompany(own.getId(), COMPANY)).thenReturn(List.of(
+                row(ours.getId(), ShipmentStatus.READY_FOR_MANIFEST, LATE, "Return to sender started")));
+        assertThat(sources.load(CostSourceType.RTO, own.getId())).isEmpty();
+
+        Shipment notReturning = shipment("AWB9");
+        assertThat(sources.load(CostSourceType.RTO, notReturning.getId())).isEmpty();
     }
 }

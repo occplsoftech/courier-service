@@ -58,6 +58,10 @@ public class PartnerStatement extends CompanyOwnedEntity {
     @Column(name = "notes_taxable", nullable = false, precision = 12, scale = 2)
     private BigDecimal notesTaxable = BigDecimal.ZERO;
 
+    /** The partner's share of to-pay and COD amounts it collected on lines on this statement (earned, taxed like the line). */
+    @Column(name = "shares_taxable", nullable = false, precision = 12, scale = 2)
+    private BigDecimal sharesTaxable = BigDecimal.ZERO;
+
     @Column(name = "taxable", nullable = false, precision = 12, scale = 2)
     private BigDecimal taxable = BigDecimal.ZERO;
 
@@ -90,6 +94,10 @@ public class PartnerStatement extends CompanyOwnedEntity {
 
     @Column(name = "collections", nullable = false, precision = 12, scale = 2)
     private BigDecimal collections = BigDecimal.ZERO;
+
+    /** What the partner collected on lines on this statement; for information only, settled through the branch wallet. */
+    @Column(name = "collected", nullable = false, precision = 12, scale = 2)
+    private BigDecimal collected = BigDecimal.ZERO;
 
     @Column(name = "brought_forward", nullable = false, precision = 12, scale = 2)
     private BigDecimal broughtForward = BigDecimal.ZERO;

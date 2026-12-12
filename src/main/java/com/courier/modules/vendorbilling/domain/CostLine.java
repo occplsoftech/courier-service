@@ -79,7 +79,7 @@ public class CostLine extends CompanyOwnedEntity {
     private LocalDate eventDate;
 
     @Enumerated(EnumType.STRING)
-    @Column(name = "status", nullable = false, length = 10)
+    @Column(name = "status", nullable = false, length = 12)
     private CostLineStatus status;
 
     @Column(name = "reason", length = 500)

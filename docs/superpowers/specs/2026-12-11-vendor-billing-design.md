@@ -12,7 +12,8 @@ handover events, never from typed amounts. Corrections are credit or debit notes
 | Topic | Decision |
 |---|---|
 | Parcel level | Box level from the start. Each box of a shipment is a row, scanned by its `<AWB>-NNN` label; part of a shipment may be forwarded. |
-| COD | The vendor remits COD weekly into a separate COD ledger. The monthly statement deducts only COD still unremitted. |
+| COD | The vendor remits COD weekly into a separate COD ledger. The monthly statement deducts only COD still unremitted. **Changed 2026-12-12 (phase 5)**: the branch wallet stays the record of what a vendor owes; statements show collections for information and deduct nothing. |
+| Reverse | **2026-12-12 (phase 5)**: price today's return-to-sender flow (RTO leg) and today's portal return pickups (reverse-pickup leg); no new request module. |
 | Apps | Responsive web first (partner portal, ops scanning), wrapped as an Android APK later. |
 | Splitting a manifest-LR cost | By billed kg: shipment share = its billed kg / LR billed kg x LR cost, stored at pricing time. |
 | GST | Per partner and role: `NONE` (default; most partners are unregistered), `RCM` or `FORWARD`. RCM GST is shown on the statement for OCCPL's own liability but is never paid to the partner. |
@@ -107,7 +108,8 @@ the branch. GST type is `NONE` unless the branch has a GSTIN, then `FORWARD` at 
   close and hub inscan; API-courier (forwarding) lines.
 - **Phase 4**: done; see "Phase 4: statements, notes, invoices and payments" below. PDP statements are separate and
   untouched while both run.
-- **Phase 5**: RTO and reverse legs, `reverse_requests`, `partner_collections`, COD ledger with weekly remittance.
+- **Phase 5**: done; see "Phase 5: returns and collection shares" below. Dropped by the owner: `reverse_requests` and the
+  COD ledger with weekly remittance (the branch wallet keeps settling collections).
 - **Phase 6**: monthly fixed cards (`MONTHLY_FIXED` basis, `rate_fixed_customers`) and their generation. **Phase 7**: partner portal, APK, reports.
 
 ## Phase 2: rate cards
@@ -192,7 +194,7 @@ claimed once per (leg, segment, attempt) while live, so nothing is billed twice;
   are left out and counted so the admin can price them.
 - **Money**: taxable = lines + notes (credit +, debit −). GST grouped by type and rate, rounded per group to paise;
   only FORWARD GST is on the partner's invoice and paid to them, RCM is ours to pay. Net = invoice value − TDS −
-  collections (phase 5; 0 now) + brought forward. A negative net is receivable; the latest approved receivable is
+  collections (0: see phase 5) + brought forward. A negative net is receivable; the latest approved receivable is
   carried into the partner's next statement (marked CARRIED) when the partner's carry-forward switch is on.
 - **TDS** (194C by default; values to be confirmed by the CA): none when exempt or nothing is taxable; none while this
   statement is within the single threshold (₹30,000) and the financial year's taxable so far within the annual
@@ -225,6 +227,34 @@ claimed once per (leg, segment, attempt) while live, so nothing is billed twice;
   approvers may also do.
 - **Web**: Vendor Billing → Statements (draft, list, To pay with the bank file, TDS register), a statement's page,
   Notes and Disputes, and a read-only note page for approvers.
+
+## Phase 5: returns and collection shares
+**Tables** (V257): `cost_lines.status` adds `PROVISIONAL` (widened to 12), `source_type` adds `RTO`;
+`partner_collections` (one row per delivery line and component); `partner_statements.shares_taxable` and `collected`.
+- **RTO leg**: the parcel's return to the sender is priced for whoever held it when it started: the vendor or
+  co-loader on its delivery run sheet, else the Pickup-Delivery Partner branch where the return was started (our own
+  branches cost nothing). Written when the return starts (`RtoStarted`) with the card in force that day, as
+  PROVISIONAL, which is never billed. When the booking branch scans it in (new `RtoReceived` event) or it is handed
+  back (`Returned`), the line becomes PRICED with that day as its date, so it is billed in the month the parcel came
+  back. A PCT_OF_FORWARD line is worked out on the same card's last-mile freight for the parcel; when the card has no
+  last-mile line the line's fallback rate applies. The backfill includes returns started in its window.
+- **Return manifests** to a co-loader stay LINEHAUL lines (each hop is its own segment), not an RTO linehaul.
+- **Reverse pickup leg**: a pickup is priced on REVERSE_PICKUP instead of FIRST_MILE when its shipment is flagged as a
+  return pickup or its portal booking is the return of another booking (checked both ways because the flag is set by
+  a listener on the same event).
+- **Collection shares**: when a last-mile line for one shipment is priced and the shipment's payment mode collects at
+  delivery, what the partner collected is recorded: portal COD → COD amount and COD fee; otherwise to-pay freight,
+  to-pay charge, docket (AWB booking charges) and COD fee, each before GST and only when above zero. Each row carries
+  the card's share % (0 when the card has none) and amount = collected × % / 100, rounded half up to paise, and the
+  line's GST type and rate. Shares follow their line: a statement takes the active shares of the lines it bills, so a
+  dispute or withdrawal needs nothing extra, and reversing the line reverses its shares. Spec example: freight 1,000,
+  to-pay charge 100, docket 100 at 50% → collected 1,200, share 100.
+- **Money**: taxable = lines + shares + notes. `collected` is shown on the statement for information; the cash is
+  settled through the branch wallet as today (to-pay at in-scan, COD at delivery), so nothing is deducted
+  (`collections` stays 0).
+- **Web**: cost lines show "On its way back" (PROVISIONAL) as its own tile and status and "Returned to sender" as the
+  source; a statement shows the share of collections in its summary and in its own table, and the amount collected as
+  a note.
 
 ## Who may do what (phase 1)
 | Action | Who |
