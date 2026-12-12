@@ -193,6 +193,37 @@ class CostLineServiceTest {
     }
 
     @Test
+    void quotePricesLikeWritingButWritesNothing() {
+        BillingPartner p = partner();
+        when(partners.findByVendorBranch(COMPANY, vendorBranch)).thenReturn(Optional.of(p));
+        when(rateCards.applicable(p.getId(), PartnerRole.VENDOR, DAY)).thenReturn(Optional.of(card(BillingUnit.SHIPMENT_LR, GstType.FORWARD, "18")));
+
+        List<CostLineService.Quote> q = service.quote(delivery(shipment("AWB1", "10", "4", "6")));
+
+        assertThat(q).hasSize(1);
+        assertThat(q.get(0).partnerId()).isEqualTo(p.getId());
+        assertThat(q.get(0).ref()).isEqualTo("AWB1");
+        assertThat(q.get(0).taxable()).isEqualByComparingTo("100");
+        assertThat(q.get(0).gst()).isEqualByComparingTo("18.00");
+        assertThat(q.get(0).problem()).isNull();
+        assertThat(savedLines).isEmpty();
+        assertThat(savedBoxes).isEmpty();
+    }
+
+    @Test
+    void quoteSaysWhyWhenItCannotPrice() {
+        List<CostLineService.Quote> none = service.quote(delivery(shipment("AWB1", "10", "10")));
+        assertThat(none.get(0).partnerId()).isNull();
+        assertThat(none.get(0).problem()).contains("No billing partner");
+
+        when(partners.findByVendorBranch(COMPANY, vendorBranch)).thenReturn(Optional.of(partner()));
+        List<CostLineService.Quote> noCard = service.quote(delivery(shipment("AWB2", "10", "10")));
+        assertThat(noCard.get(0).partnerId()).isNotNull();
+        assertThat(noCard.get(0).problem()).contains("Pune Express has no approved vendor rate card");
+        assertThat(savedLines).isEmpty();
+    }
+
+    @Test
     void unweighedBoxesShareTheShipmentWeightWithANote() {
         BillingPartner p = partner();
         when(partners.findByVendorBranch(COMPANY, vendorBranch)).thenReturn(Optional.of(p));

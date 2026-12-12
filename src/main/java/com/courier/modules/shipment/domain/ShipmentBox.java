@@ -63,6 +63,14 @@ public class ShipmentBox extends CompanyOwnedEntity {
     @Column(name = "weighed_by", columnDefinition = "BINARY(16)")
     private UUID weighedBy;
 
+    /** Phase 8 (vendor billing): a scale reading or typed in; typed weights keep a photo of the reading. */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "weigh_source", length = 10)
+    private WeighSource weighSource;
+
+    @Column(name = "weigh_photo_url", length = 500)
+    private String weighPhotoUrl;
+
     @Enumerated(EnumType.STRING)
     @Column(name = "status", nullable = false, length = 10)
     private ShipmentBoxStatus status = ShipmentBoxStatus.ACTIVE;

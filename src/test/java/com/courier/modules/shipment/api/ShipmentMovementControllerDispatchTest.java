@@ -37,7 +37,7 @@ class ShipmentMovementControllerDispatchTest {
     void dispatchCountsWithoutSearch() {
         Manifest manifest = Manifest.builder().build();
         manifest.setId(UUID.randomUUID());
-        when(manifestService.dispatch(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()))
+        when(manifestService.dispatch(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()))
                 .thenReturn(manifest);
         when(shipmentService.countOnManifest(manifest.getId(), Set.of(ShipmentStatus.DISPATCHED, ShipmentStatus.IN_SCAN)))
                 .thenReturn(3L);
