@@ -4680,7 +4680,7 @@ public class ShipmentServiceImpl implements ShipmentService {
                 verificationOf(assignments, companyId, new java.util.HashMap<>()));
     }
 
-    /** The run's "Verify & Print" record (V259), from whichever row carries it; null when not verified yet. */
+    /** The run's "Verify & Print" record (V262), from whichever row carries it; null when not verified yet. */
     private DrsVerification verificationOf(List<DeliveryAssignment> run, UUID companyId, Map<UUID, String> names) {
         return run.stream().filter(a -> a.getVerifiedBy() != null && a.getVerifiedAt() != null)
                 .min(Comparator.comparing(DeliveryAssignment::getVerifiedAt))

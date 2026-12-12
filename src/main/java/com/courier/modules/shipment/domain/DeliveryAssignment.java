@@ -87,7 +87,7 @@ public class DeliveryAssignment extends CompanyOwnedEntity {
     @Column(name = "self_made", nullable = false)
     private boolean selfMade = false;
 
-    /** Self DRS "Verify & Print" (V259): the staff user who checked and printed this run, and when. Null until then. */
+    /** Self DRS "Verify & Print" (V262): the staff user who checked and printed this run, and when. Null until then. */
     @Column(name = "verified_by", columnDefinition = "BINARY(16)")
     private UUID verifiedBy;
 

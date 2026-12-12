@@ -780,7 +780,7 @@ public interface ShipmentService {
     /** Scan → DRS → Edit: more parcels on an existing DRS (same number, delivery boy / co-loader, vehicle and day). */
     BulkMovementResult addToDrs(String drsNumber, java.util.Collection<UUID> shipmentIds);
 
-    /** Self DRS "Verify & Print" (V259): who at the branch checked and printed a DRS, and when. */
+    /** Self DRS "Verify & Print" (V262): who at the branch checked and printed a DRS, and when. */
     record DrsVerification(UUID verifiedBy, String verifiedByName, java.time.Instant verifiedAt) {
     }
 
@@ -809,7 +809,7 @@ public interface ShipmentService {
                       int failedCount, UUID vendorBranchId,
                       /** The delivery boy made this DRS himself in the app (Make my DRS). */
                       boolean selfMade,
-                      /** Self DRS "Verify & Print" (V259): who checked and printed it, and when; null until then. */
+                      /** Self DRS "Verify & Print" (V262): who checked and printed it, and when; null until then. */
                       DrsVerification verification) {
         public DrsSummary(UUID deliveryUserId, UUID deliveryBranchId, java.time.LocalDate runDate,
                           String drsNumber, int shipmentCount, int deliveredCount, int pendingCount, UUID coLoaderId,
@@ -851,7 +851,7 @@ public interface ShipmentService {
                      String drsNumber, List<DrsShipmentRow> shipments, UUID vehicleId,
                      /** The delivery boy made this DRS himself in the app (Make my DRS). */
                      boolean selfMade,
-                     /** Self DRS "Verify & Print" (V259): who checked and printed it, and when; null until then. */
+                     /** Self DRS "Verify & Print" (V262): who checked and printed it, and when; null until then. */
                      DrsVerification verification) {
         public DrsDetail(UUID deliveryUserId, UUID deliveryBranchId, java.time.LocalDate runDate,
                          String drsNumber, List<DrsShipmentRow> shipments, UUID vehicleId, boolean selfMade) {
