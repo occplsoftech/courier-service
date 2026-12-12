@@ -4,7 +4,7 @@ import com.courier.modules.customer.domain.BillingFrequency;
 import com.courier.modules.customer.domain.CustomerPaymentMode;
 import com.courier.modules.customer.domain.CustomerType;
 
-/** Full replacement of the editable fields. {@code customerCode} is immutable. */
+/** Full replacement of the editable fields. A blank {@code customerCode} keeps the current code. */
 public record UpdateCustomerCommand(
         CustomerType customerType,
         String companyName,
@@ -28,6 +28,7 @@ public record UpdateCustomerCommand(
         String billingCity,
         String billingState,
         String billingPincode,
-        Long expectedVersion
+        Long expectedVersion,
+        String customerCode
 ) {
 }
