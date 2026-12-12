@@ -73,7 +73,7 @@ public interface ShipmentService {
     Shipment createFromPortalBooking(com.courier.modules.shipment.application.command.PortalShipmentCommand command);
 
     /**
-     * Saves an international booking (V251) as a shipment, already checked by the international booking screen: the airway
+     * Saves an international booking (V261) as a shipment, already checked by the international booking screen: the airway
      * number as its shipment and tracking number, {@code bookedVia} INTERNATIONAL, its box rows and charges as given. Picks
      * the company's cash (or, with {@code credit}, credit-account) payment mode and its first active service and package
      * type, writes the BOOKED history entry and publishes {@code Booked}, so tracking, out-scan and delivery see it as any

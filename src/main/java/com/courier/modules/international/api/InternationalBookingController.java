@@ -57,7 +57,7 @@ public class InternationalBookingController {
     }
 
     /**
-     * An international booking, as before V251 (the web's international screens read this shape). {@code id} is the
+     * An international booking, as before V261 (the web's international screens read this shape). {@code id} is the
      * shipment's id, so the shipment page, tracking, out-scan and DRS find the same row.
      */
     public record ShipmentResponse(UUID id, UUID branchId, LocalDate bookingDate, String direction, String billType,

@@ -76,7 +76,7 @@ public class ShipmentUserActivityDirectory implements BranchUserActivityPort {
             if (kind == PaymentKind.PAID) {
                 ShipmentPayment p = payments.get(s.getId());
                 if (p == null && s.getIntlPayBy() != null) {
-                    // An international cash bill (V251) is paid at the counter by its pay-by: all of it is in hand.
+                    // An international cash bill (V261) is paid at the counter by its pay-by: all of it is in hand.
                     method = s.getIntlPayBy();
                     paid = true;
                     taken = amount;

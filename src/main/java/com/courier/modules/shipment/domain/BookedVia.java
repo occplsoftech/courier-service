@@ -11,7 +11,7 @@ public enum BookedVia {
     QUICK(true),
     CASH(true),
     CREDIT(true),
-    /** International export / import booking (V251), from its own screen: the airway number is the shipment number. Not
+    /** International export / import booking (V261), from its own screen: the airway number is the shipment number. Not
      *  editable on a domestic booking screen, and no domestic booking may claim it. */
     INTERNATIONAL(false),
     BULK(false),

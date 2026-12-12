@@ -80,7 +80,7 @@ public interface ShipmentRepository extends JpaRepository<Shipment, UUID>,
 
     boolean existsByCompanyIdAndTrackingNumber(UUID companyId, String trackingNumber);
 
-    /** International bookings (V251) of a period, newest first; branch null = every branch; q matches AWB, forward no or a name. */
+    /** International bookings (V261) of a period, newest first; branch null = every branch; q matches AWB, forward no or a name. */
     @Query("""
             select s from Shipment s
             where s.companyId = :companyId and s.bookedVia = com.courier.modules.shipment.domain.BookedVia.INTERNATIONAL

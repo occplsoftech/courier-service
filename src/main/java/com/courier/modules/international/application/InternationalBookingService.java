@@ -42,7 +42,7 @@ import java.util.UUID;
 import java.util.regex.Pattern;
 
 /**
- * International export / import booking (V249), as the old software's international form. Since V251 a booking is a
+ * International export / import booking (V249), as the old software's international form. Since V261 a booking is a
  * shipment like any other ({@code bookedVia} INTERNATIONAL), so tracking, out-scan, manifests and DRS see it; the courier's
  * airway number is its shipment and tracking number. Charges and GST are typed by hand; the server adds them up again so a total can
  * never disagree with its parts. The fuel % comes from the courier master and is copied onto the booking.

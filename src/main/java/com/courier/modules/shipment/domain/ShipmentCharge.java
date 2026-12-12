@@ -177,7 +177,7 @@ public class ShipmentCharge extends CompanyOwnedEntity {
     @Column(name = "rate_per_kg_override", precision = 19, scale = 4)
     private BigDecimal ratePerKgOverride;
 
-    // ---------------------------------------------------------------- international split (V251)
+    // ---------------------------------------------------------------- international split (V261)
     // Set only on an international booking. other_charges holds destination + ESS + transport + clearance + other and
     // gst_amount CGST + SGST + IGST, so totals over shipment_charges stay right; these keep the split for the bill.
 

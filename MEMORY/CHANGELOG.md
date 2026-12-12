@@ -8,7 +8,7 @@ All notable changes to this project. Format based on
 
 ---
 
-## 2026-12-12 — International bookings are shipments (V251)
+## 2026-12-12 — International bookings are shipments (V261)
 
 ### Changed
 - An international booking is now saved in `shipments` (`booked_via = INTERNATIONAL`), not its own table, so tracking,
@@ -16,7 +16,7 @@ All notable changes to this project. Format based on
   (at most 30 characters). Box rows are `shipment_items`; charges are `shipment_charges` (other = destination + ESS +
   transport + clearance + other, GST = CGST + SGST + IGST, net = grand total), with the split kept in new `intl_*`
   columns. The cash / credit payment mode and the service and package type are the company's first active ones.
-- V251 copies every `intl_shipments` row (with its box rows, charges and BOOKED / CANCELLED history) into `shipments`
+- V261 copies every `intl_shipments` row (with its box rows, charges and BOOKED / CANCELLED history) into `shipments`
   under the same id, then drops `intl_shipments` and `intl_shipment_packages`. An airway number that clashes with an
   existing shipment number is copied as `INT<awb>`.
 - The International Shipments API keeps its response shape and adds `shipmentStatus`; cancelling goes through the normal

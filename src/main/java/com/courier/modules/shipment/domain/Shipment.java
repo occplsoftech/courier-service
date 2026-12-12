@@ -482,7 +482,7 @@ public class Shipment extends CompanyOwnedEntity {
         return legacyOrderId != null || bookedVia != null && bookedVia.keepsPrice();
     }
 
-    // ---------------------------------------------------------------- international (V251)
+    // ---------------------------------------------------------------- international (V261)
     // Set only when bookedVia is INTERNATIONAL: the airway number is the shipment and tracking number, the rest of the
     // booking is what a domestic shipment has no column for.
 
