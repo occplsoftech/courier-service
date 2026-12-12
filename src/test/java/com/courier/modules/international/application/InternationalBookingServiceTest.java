@@ -14,11 +14,16 @@ import com.courier.modules.international.domain.IntlEnums.Direction;
 import com.courier.modules.international.domain.IntlEnums.KycType;
 import com.courier.modules.international.domain.IntlEnums.PayBy;
 import com.courier.modules.international.domain.IntlEnums.Product;
-import com.courier.modules.international.domain.IntlEnums.Status;
-import com.courier.modules.international.domain.IntlShipment;
-import com.courier.modules.international.domain.IntlShipmentPackage;
-import com.courier.modules.international.domain.IntlShipmentPackageRepository;
-import com.courier.modules.international.domain.IntlShipmentRepository;
+import com.courier.modules.shipment.application.ShipmentService;
+import com.courier.modules.shipment.domain.BookedVia;
+import com.courier.modules.shipment.domain.Shipment;
+import com.courier.modules.shipment.domain.ShipmentCharge;
+import com.courier.modules.shipment.domain.ShipmentChargeRepository;
+import com.courier.modules.shipment.domain.ShipmentItem;
+import com.courier.modules.shipment.domain.ShipmentItemRepository;
+import com.courier.modules.shipment.domain.ShipmentRepository;
+import com.courier.modules.shipment.domain.ShipmentStatus;
+import com.courier.modules.shipment.domain.ShipmentType;
 import com.courier.shared.company.CompanyContext;
 import com.courier.shared.exception.BusinessRuleException;
 import com.courier.shared.exception.DuplicateResourceException;
@@ -49,6 +54,7 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
@@ -69,8 +75,10 @@ class InternationalBookingServiceTest {
     private static final LocalDate TODAY = LocalDate.of(2026, 12, 10);
 
     @Mock private IntlCourierRepository couriers;
-    @Mock private IntlShipmentRepository shipments;
-    @Mock private IntlShipmentPackageRepository packages;
+    @Mock private ShipmentService shipmentService;
+    @Mock private ShipmentRepository shipments;
+    @Mock private ShipmentChargeRepository charges;
+    @Mock private ShipmentItemRepository items;
     @Mock private CustomerRepository customers;
     @Mock private BranchDirectoryPort branchDirectory;
 
@@ -79,7 +87,7 @@ class InternationalBookingServiceTest {
 
     @BeforeEach
     void setUp() {
-        service = new InternationalBookingService(couriers, shipments, packages, customers,
+        service = new InternationalBookingService(couriers, shipmentService, shipments, charges, items, customers,
                 new FinanceBranchScope(branchDirectory), CLOCK);
         CompanyContext.setCompanyId(COMPANY);
         when(branchDirectory.branchOfUser(OPERATOR, COMPANY)).thenReturn(Optional.of(BRANCH));
@@ -88,8 +96,14 @@ class InternationalBookingServiceTest {
         dhl = IntlCourier.builder().name("DHL").forwarder("DHL Express").fuelSurchargePercent(new BigDecimal("18.50")).active(true).build();
         dhl.setCompanyId(COMPANY);
         when(couriers.findById(dhl.getId())).thenReturn(Optional.of(dhl));
-        when(shipments.save(any(IntlShipment.class))).thenAnswer(i -> i.getArgument(0));
-        when(packages.saveAll(anyList())).thenAnswer(i -> i.getArgument(0));
+        when(shipmentService.createInternational(any(), any(), anyList(), anyBoolean(), any())).thenAnswer(i -> i.getArgument(0));
+        when(shipmentService.cancel(any(), any())).thenAnswer(i -> {
+            Shipment s = shipments.findByIdWithinCompany(i.getArgument(0), COMPANY).orElseThrow();
+            s.setStatus(ShipmentStatus.CANCELLED);
+            return s;
+        });
+        when(items.findAllByShipmentIdWithinCompany(any(), any())).thenReturn(List.of());
+        when(charges.findByShipmentIdWithinCompany(any(), any())).thenReturn(Optional.empty());
         when(couriers.save(any(IntlCourier.class))).thenAnswer(i -> i.getArgument(0));
         signedInAs(OPERATOR, "BOOKING_OPERATOR");
     }
@@ -120,7 +134,7 @@ class InternationalBookingServiceTest {
     }
 
     @Test
-    @DisplayName("book: totals, fuel from the courier master, weights and the operator's branch")
+    @DisplayName("book: a shipment booked via INTERNATIONAL with totals, fuel from the courier master, weights and the operator's branch")
     void books() {
         List<PackageLine> lines = List.of(
                 new PackageLine(2, new BigDecimal("3.5"), null, null, null, null),
@@ -128,45 +142,65 @@ class InternationalBookingServiceTest {
 
         var b = service.book(command(" awb 123 ", BillType.CASH, PayBy.CASH, null, lines, charges("1000", "200", "126.66", "126.66", null)));
 
-        IntlShipment s = b.shipment();
-        assertThat(s.getAwbNo()).isEqualTo("AWB123");
-        assertThat(s.getBranchId()).isEqualTo(BRANCH);
+        Shipment s = b.shipment();
+        assertThat(s.getShipmentNumber()).isEqualTo("AWB123");
+        assertThat(s.getBookingBranchId()).isEqualTo(BRANCH);
         assertThat(s.getBookingDate()).isEqualTo(TODAY);
-        assertThat(s.getCourierName()).isEqualTo("DHL");
-        assertThat(s.getForwarder()).isEqualTo("DHL Express");
-        assertThat(s.getTotalCharge()).isEqualByComparingTo("1200.00");
-        assertThat(s.getFuelPercent()).isEqualByComparingTo("18.50");
-        assertThat(s.getFuelAmount()).isEqualByComparingTo("222.00");
-        assertThat(s.getSubTotal()).isEqualByComparingTo("1422.00");
-        assertThat(s.getGrandTotal()).isEqualByComparingTo("1675.32");
-        assertThat(s.getTotalBoxes()).isEqualTo(3);
+        assertThat(s.getIntlCourierName()).isEqualTo("DHL");
+        assertThat(s.getIntlForwarder()).isEqualTo("DHL Express");
+        assertThat(s.getIntlDirection()).isEqualTo("EXPORT");
+        assertThat(s.getIntlPayBy()).isEqualTo("CASH");
+        assertThat(s.getShipmentType()).isEqualTo(ShipmentType.NON_DOCUMENT);
+        assertThat(s.getForwarderNumber()).isEqualTo("FW1");
+        assertThat(s.getPickupPincode()).isEqualTo("411001");
+        assertThat(s.getDeliveryPincode()).isEqualTo("SW1A 1AA");
+        assertThat(s.getToCity()).isEqualTo("London, United Kingdom");
+        assertThat(s.getDestinationCountryCode()).isEqualTo("GB");
+        ShipmentCharge c = b.charge();
+        assertThat(c.getFreight()).isEqualByComparingTo("1000.00");
+        assertThat(c.getOtherCharges()).isEqualByComparingTo("200.00");
+        assertThat(c.getIntlFuelPercent()).isEqualByComparingTo("18.50");
+        assertThat(c.getFuelCharge()).isEqualByComparingTo("222.00");
+        assertThat(c.getGstAmount()).isEqualByComparingTo("253.32");
+        assertThat(c.getNetAmount()).isEqualByComparingTo("1675.32");
+        assertThat(s.getDeclaredValue()).isEqualByComparingTo("1675.32");
+        assertThat(s.getNumberOfPackages()).isEqualTo(3);
         assertThat(s.getActualWeight()).isEqualByComparingTo("8.000");
         // row 2: 40x30x20/5000 = 4.8 kg volumetric > 1 kg actual
         assertThat(s.getChargeableWeight()).isEqualByComparingTo("11.800");
-        assertThat(s.getStatus()).isEqualTo(Status.BOOKED);
         assertThat(s.getKycNumber()).isEqualTo("1234 5678 9012");
-        assertThat(b.packages()).extracting(IntlShipmentPackage::getLineNo).containsExactly(1, 2);
-        assertThat(b.packages()).allMatch(p -> s.getId().equals(p.getIntlShipmentId()));
+        assertThat(b.boxes()).extracting(InternationalBookingService.Box::lineNo).containsExactly(1, 2);
+
+        @SuppressWarnings("unchecked")
+        org.mockito.ArgumentCaptor<List<ShipmentItem>> rows = org.mockito.ArgumentCaptor.forClass(List.class);
+        verify(shipmentService).createInternational(eq(s), eq(c), rows.capture(), eq(false), any());
+        assertThat(rows.getValue()).extracting(ShipmentItem::getQuantity).containsExactly(2, 1);
+        assertThat(rows.getValue()).extracting(ShipmentItem::getWeight).usingElementComparator(BigDecimal::compareTo)
+                .containsExactly(new BigDecimal("7.000"), new BigDecimal("1.000"));
     }
 
     @Test
-    @DisplayName("book: a typed chargeable weight above the actual is kept")
+    @DisplayName("book: a typed chargeable weight above the actual is kept; a credit bill asks for the credit payment mode")
     void typedChargeable() {
-        var b = service.book(command("AWB9", BillType.CASH, PayBy.UPI, null,
+        UUID customer = UUID.randomUUID();
+        when(customers.findByIdWithinCompany(customer, COMPANY)).thenReturn(Optional.of(org.mockito.Mockito.mock(
+                com.courier.modules.customer.domain.Customer.class)));
+        var b = service.book(command("AWB9", BillType.CREDIT, PayBy.CREDIT, customer,
                 List.of(new PackageLine(1, new BigDecimal("0.3"), null, null, null, new BigDecimal("0.5"))),
                 charges("900", null, null, null, "162")));
         assertThat(b.shipment().getChargeableWeight()).isEqualByComparingTo("0.500");
-        assertThat(b.shipment().getGrandTotal()).isEqualByComparingTo("1228.50");
+        assertThat(b.charge().getNetAmount()).isEqualByComparingTo("1228.50");
+        verify(shipmentService).createInternational(any(), any(), anyList(), eq(true), any());
     }
 
     @Test
-    @DisplayName("book: the airway number must be new")
+    @DisplayName("book: the airway number must not be any shipment's number")
     void duplicateAwb() {
-        when(shipments.awbTaken(COMPANY, "AWB123")).thenReturn(true);
+        when(shipments.existsByCompanyIdAndTrackingNumber(COMPANY, "AWB123")).thenReturn(true);
         assertThatThrownBy(() -> service.book(command("AWB123", BillType.CASH, PayBy.CASH, null,
                 List.of(new PackageLine(1, BigDecimal.ONE, null, null, null, null)), charges("100", null, null, null, null))))
                 .isInstanceOf(DuplicateResourceException.class);
-        verify(shipments, never()).save(any());
+        verify(shipmentService, never()).createInternational(any(), any(), anyList(), anyBoolean(), any());
     }
 
     @Test
@@ -226,29 +260,34 @@ class InternationalBookingServiceTest {
                 c.packages(), c.charges(), PayBy.CASH, null);
         assertThatThrownBy(() -> service.book(other)).isInstanceOf(ResourceNotFoundException.class);
 
-        IntlShipment theirs = new IntlShipment();
-        theirs.setCompanyId(COMPANY);
-        theirs.setBranchId(OTHER_BRANCH);
-        when(shipments.findWithinCompany(COMPANY, theirs.getId())).thenReturn(Optional.of(theirs));
+        Shipment theirs = intlShipment(OTHER_BRANCH);
         assertThatThrownBy(() -> service.get(theirs.getId())).isInstanceOf(ResourceNotFoundException.class);
 
         signedInAs(ADMIN, "COMPANY_ADMIN");
         assertThat(service.get(theirs.getId()).shipment()).isSameAs(theirs);
+
+        Shipment domestic = intlShipment(BRANCH);
+        domestic.setBookedVia(BookedVia.CASH);
+        assertThatThrownBy(() -> service.get(domestic.getId())).isInstanceOf(ResourceNotFoundException.class);
     }
 
     @Test
-    @DisplayName("cancel needs a reason and only once")
+    @DisplayName("cancel needs a reason and only once; it cancels the shipment")
     void cancel() {
-        IntlShipment s = new IntlShipment();
-        s.setCompanyId(COMPANY);
-        s.setBranchId(BRANCH);
-        s.setStatus(Status.BOOKED);
-        when(shipments.findWithinCompany(COMPANY, s.getId())).thenReturn(Optional.of(s));
+        Shipment s = intlShipment(BRANCH);
         assertThatThrownBy(() -> service.cancel(s.getId(), " ")).hasMessageContaining("reason");
         service.cancel(s.getId(), "Customer changed mind");
-        assertThat(s.getStatus()).isEqualTo(Status.CANCELLED);
-        assertThat(s.getCancelledBy()).isEqualTo(OPERATOR);
+        verify(shipmentService).cancel(s.getId(), "Customer changed mind");
+        assertThat(s.getStatus()).isEqualTo(ShipmentStatus.CANCELLED);
         assertThatThrownBy(() -> service.cancel(s.getId(), "again")).hasMessageContaining("already");
+    }
+
+    private Shipment intlShipment(UUID branch) {
+        Shipment s = Shipment.builder().shipmentNumber("AWB" + branch.hashCode()).bookingBranchId(branch)
+                .bookedVia(BookedVia.INTERNATIONAL).status(ShipmentStatus.BOOKED).build();
+        s.setCompanyId(COMPANY);
+        when(shipments.findByIdWithinCompany(s.getId(), COMPANY)).thenReturn(Optional.of(s));
+        return s;
     }
 
     @Test
