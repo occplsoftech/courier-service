@@ -4,6 +4,7 @@ import com.courier.modules.approval.application.ApprovalService;
 import com.courier.modules.approval.domain.ApprovalRequest;
 import com.courier.modules.approval.domain.ApprovalSubjectType;
 import com.courier.modules.vendorbilling.costing.CostLineService;
+import com.courier.modules.vendorbilling.costing.FixedChargeService;
 import com.courier.modules.vendorbilling.domain.AdjustmentNote;
 import com.courier.modules.vendorbilling.domain.PartnerCollection;
 import com.courier.modules.vendorbilling.domain.PartnerCollectionRepository;
@@ -89,6 +90,7 @@ public class StatementService {
     private final AuditService audit;
     private final ObjectMapper json;
     private final PartnerCollectionRepository shares;
+    private final FixedChargeService fixedCharges;
 
     public static LocalDate today() {
         return LocalDate.now(INDIA);
@@ -118,6 +120,7 @@ public class StatementService {
             throw new BusinessRuleException("A month can be billed once it is over: %s ends on %s."
                     .formatted(period.format(MONTH), end.format(DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH))));
         }
+        fixedCharges.generate(period, onlyPartner);
         Instant notesBefore = end.plusDays(1).atStartOfDay(INDIA).toInstant();
         Set<UUID> who = new LinkedHashSet<>();
         if (onlyPartner != null) {

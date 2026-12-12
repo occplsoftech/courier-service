@@ -89,7 +89,7 @@ public class StatementQueryService {
 
     public record LineRow(UUID id, Leg leg, PartnerRole role, String source, String unitRef, LocalDate eventDate, String laneLabel,
                           String basis, BigDecimal billedKg, Integer boxes, Integer cardVersion, GstType gstType, BigDecimal gstRate,
-                          BigDecimal taxable) {
+                          BigDecimal taxable, Integer fixedLrs, Integer fixedDays) {
     }
 
     public record NoteRow(UUID id, String noteNo, UUID partnerId, String partnerName, PartnerRole role, NoteType type,
@@ -261,7 +261,7 @@ public class StatementQueryService {
     private static LineRow lineRow(CostLine l) {
         return new LineRow(l.getId(), l.getLeg(), l.getPartnerRole(), l.getSourceType().name(), l.getUnitRef(), l.getEventDate(),
                 l.getLaneLabel(), l.getBasis() == null ? null : l.getBasis().name(), l.getBilledKg(), l.getBoxes(), l.getCardVersion(),
-                l.getGstType(), l.getGstRate(), l.getTaxable());
+                l.getGstType(), l.getGstRate(), l.getTaxable(), l.getFixedLrs(), l.getFixedDays());
     }
 
     private static NoteRow noteRow(AdjustmentNote n, Map<UUID, String> names, Map<UUID, String> statementNos) {

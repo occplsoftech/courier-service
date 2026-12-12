@@ -4,7 +4,11 @@ import com.courier.modules.approval.application.ApprovalService;
 import com.courier.modules.approval.domain.ApprovalRequest;
 import com.courier.modules.approval.domain.ApprovalSubjectType;
 import com.courier.modules.vendorbilling.application.LaneDirectory.PlaceRef;
+import com.courier.modules.customer.domain.Customer;
+import com.courier.modules.customer.domain.CustomerRepository;
+import com.courier.modules.customer.domain.CustomerType;
 import com.courier.modules.vendorbilling.application.RateCardCommand.AddonCmd;
+import com.courier.modules.vendorbilling.application.RateCardCommand.FixedCustomerCmd;
 import com.courier.modules.vendorbilling.application.RateCardCommand.LineCmd;
 import com.courier.modules.vendorbilling.application.RateCardCommand.ShareCmd;
 import com.courier.modules.vendorbilling.application.RateCardCommand.SlabCmd;
@@ -12,6 +16,7 @@ import com.courier.modules.vendorbilling.domain.BillingPartner;
 import com.courier.modules.vendorbilling.domain.BillingPartnerRepository;
 import com.courier.modules.vendorbilling.domain.BillingUnit;
 import com.courier.modules.vendorbilling.domain.CompareLevel;
+import com.courier.modules.vendorbilling.domain.FixedMode;
 import com.courier.modules.vendorbilling.domain.GstType;
 import com.courier.modules.vendorbilling.domain.Leg;
 import com.courier.modules.vendorbilling.domain.PartnerRole;
@@ -22,6 +27,9 @@ import com.courier.modules.vendorbilling.domain.RateCardRepository;
 import com.courier.modules.vendorbilling.domain.RateCardStatus;
 import com.courier.modules.vendorbilling.domain.RateCollectionShare;
 import com.courier.modules.vendorbilling.domain.RateCollectionShareRepository;
+import com.courier.modules.vendorbilling.domain.RateBasis;
+import com.courier.modules.vendorbilling.domain.RateFixedCustomer;
+import com.courier.modules.vendorbilling.domain.RateFixedCustomerRepository;
 import com.courier.modules.vendorbilling.domain.RateLine;
 import com.courier.modules.vendorbilling.domain.RateLineRepository;
 import com.courier.modules.vendorbilling.domain.RateSlab;
@@ -54,6 +62,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -68,6 +77,7 @@ import java.util.stream.Collectors;
 public class RateCardService {
 
     static final String ADMIN = BillingPartnerService.ADMIN;
+    static final int MAX_FIXED_CUSTOMERS = 200;
     private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH);
 
     private final RateCardRepository cards;
@@ -75,6 +85,8 @@ public class RateCardService {
     private final RateSlabRepository slabs;
     private final RateAddonRepository addons;
     private final RateCollectionShareRepository shares;
+    private final RateFixedCustomerRepository fixedCustomers;
+    private final CustomerRepository customers;
     private final BillingPartnerRepository partners;
     private final ApprovalService approvals;
     private final LaneDirectory lanes;
@@ -82,7 +94,33 @@ public class RateCardService {
 
     /** A card with everything it holds. */
     public record Loaded(RateCard card, List<RateLine> lines, Map<UUID, List<RateSlab>> slabsByLine, List<RateAddon> addons,
-                         List<RateCollectionShare> shares) {
+                         List<RateCollectionShare> shares, Map<UUID, List<RateFixedCustomer>> fixedByLine) {
+
+        public Loaded {
+            fixedByLine = fixedByLine == null ? Map.of() : fixedByLine;
+        }
+
+        /** A card without monthly fixed customers. */
+        public Loaded(RateCard card, List<RateLine> lines, Map<UUID, List<RateSlab>> slabsByLine, List<RateAddon> addons,
+                      List<RateCollectionShare> shares) {
+            this(card, lines, slabsByLine, addons, shares, Map.of());
+        }
+
+        /** The monthly fixed lines for {@code leg}. */
+        public List<RateLine> fixedLines(Leg leg) {
+            return lines.stream().filter(l -> l.getBasis() == RateBasis.MONTHLY_FIXED && l.getLeg() == leg).toList();
+        }
+
+        /** The monthly fixed line of {@code leg} covering {@code customerId} on {@code date}, with that customer's terms. */
+        public Optional<Map.Entry<RateLine, RateFixedCustomer>> fixedFor(Leg leg, UUID customerId, LocalDate date) {
+            if (customerId == null) return Optional.empty();
+            for (RateLine l : fixedLines(leg)) {
+                for (RateFixedCustomer f : fixedByLine.getOrDefault(l.getId(), List.of())) {
+                    if (customerId.equals(f.getCustomerId()) && f.covers(date)) return Optional.of(Map.entry(l, f));
+                }
+            }
+            return Optional.empty();
+        }
     }
 
     // ---------------------------------------------------------------- reading
@@ -348,7 +386,7 @@ public class RateCardService {
             l.setDestDistrictId(lc.destDistrictId());
             l.setDestZone(lc.destZone() == null || lc.destZone().isBlank() ? null : lc.destZone().trim().toUpperCase(Locale.ROOT));
             l.setLaneLabel(RateCardRules.laneLabel(lc, lanes::cityName, lanes::districtName));
-            l.setBasis(lc.basis() != null ? lc.basis() : com.courier.modules.vendorbilling.domain.RateBasis.PER_KG);
+            l.setBasis(lc.basis() != null ? lc.basis() : RateBasis.PER_KG);
             l.setRate(lc.rate());
             l.setBoxRate(lc.boxRate());
             l.setMinKg(lc.minKg());
@@ -360,7 +398,17 @@ public class RateCardService {
             l.setPct(lc.pct());
             l.setFallbackBasis(lc.fallbackBasis());
             l.setFallbackRate(lc.fallbackRate());
+            boolean fixed = l.getBasis() == RateBasis.MONTHLY_FIXED;
+            if (fixed) {
+                l.setLaneLabel("Monthly fixed");
+                l.setFixedMode(lc.fixedMode());
+                l.setGroupAmount(lc.groupAmount());
+                l.setGroupProrate(lc.groupProrate());
+                l.setGroupLrCap(lc.groupLrCap());
+                l.setGroupOverCapRate(lc.groupOverCapRate());
+            }
             RateLine saved = lines.save(l);
+            if (fixed) saveFixedCustomers(c, saved, lc, no);
             for (SlabCmd sc : lc.slabs()) {
                 if (sc.fromKg() == null || sc.rate() == null) continue;
                 RateSlab s = new RateSlab();
@@ -392,8 +440,38 @@ public class RateCardService {
         }
     }
 
+    /** The ticked customers of a monthly fixed line: each must be one of the company's business customers. */
+    private void saveFixedCustomers(RateCard c, RateLine line, LineCmd lc, int no) {
+        UUID companyId = CompanyContext.requireCompanyId();
+        if (lc.customers().size() > MAX_FIXED_CUSTOMERS) {
+            throw new BusinessRuleException("Line %d: at most %d customers on one fixed line.".formatted(no, MAX_FIXED_CUSTOMERS));
+        }
+        Set<UUID> seen = new java.util.HashSet<>();
+        for (FixedCustomerCmd fc : lc.customers()) {
+            if (fc.customerId() == null || !seen.add(fc.customerId())) continue;
+            Customer cu = customers.findByIdWithinCompany(fc.customerId(), companyId)
+                    .orElseThrow(() -> new BusinessRuleException("Line %d: a ticked customer was not found.".formatted(no)));
+            if (cu.getCustomerType() != CustomerType.BUSINESS) {
+                throw new BusinessRuleException("Line %d: %s is not a business customer.".formatted(no, cu.displayName()));
+            }
+            RateFixedCustomer f = new RateFixedCustomer();
+            f.setCardId(c.getId());
+            f.setLineId(line.getId());
+            f.setCustomerId(fc.customerId());
+            f.setMonthlyAmount(lc.fixedMode() == FixedMode.GROUP ? null : fc.monthlyAmount());
+            f.setCoveredFrom(fc.coveredFrom() != null ? fc.coveredFrom() : c.getValidFrom());
+            f.setCoveredTo(fc.coveredTo());
+            f.setProrate(fc.prorate() == null || fc.prorate());
+            f.setLrCap(lc.fixedMode() == FixedMode.GROUP ? null : fc.lrCap());
+            f.setOverCapRate(lc.fixedMode() == FixedMode.GROUP ? null : fc.overCapRate());
+            fixedCustomers.save(f);
+        }
+    }
+
     private void clearContents(RateCard c) {
         UUID companyId = c.getCompanyId() != null ? c.getCompanyId() : CompanyContext.requireCompanyId();
+        fixedCustomers.deleteAll(fixedCustomers.findByCard(companyId, c.getId()));
+        fixedCustomers.flush();
         List<RateLine> old = lines.findByCard(companyId, c.getId());
         if (!old.isEmpty()) {
             slabs.deleteAll(slabs.findByLines(companyId, old.stream().map(RateLine::getId).toList()));
@@ -405,13 +483,15 @@ public class RateCardService {
         shares.flush();
     }
 
-    Loaded loaded(RateCard c) {
+    public Loaded loaded(RateCard c) {
         UUID companyId = c.getCompanyId();
         List<RateLine> ls = lines.findByCard(companyId, c.getId());
         Map<UUID, List<RateSlab>> byLine = ls.isEmpty() ? Map.of()
                 : slabs.findByLines(companyId, ls.stream().map(RateLine::getId).toList()).stream()
                 .collect(Collectors.groupingBy(RateSlab::getLineId));
-        return new Loaded(c, ls, byLine, addons.findByCard(companyId, c.getId()), shares.findByCard(companyId, c.getId()));
+        Map<UUID, List<RateFixedCustomer>> fixed = fixedCustomers.findByCard(companyId, c.getId()).stream()
+                .collect(Collectors.groupingBy(RateFixedCustomer::getLineId));
+        return new Loaded(c, ls, byLine, addons.findByCard(companyId, c.getId()), shares.findByCard(companyId, c.getId()), fixed);
     }
 
     static RateCardCommand toCommand(Loaded l) {
@@ -420,7 +500,11 @@ public class RateCardService {
                 x.getDestCityId(), x.getDestDistrictId(), x.getDestZone(), x.getBasis(), x.getRate(), x.getBoxRate(), x.getMinKg(),
                 x.getMinCharge(), x.getExcessRate(), x.getBaseAmount(), x.getBaseKg(), x.getExtraKgStep(), x.getPct(),
                 x.getFallbackBasis(), x.getFallbackRate(), l.slabsByLine().getOrDefault(x.getId(), List.of()).stream()
-                .map(s -> new SlabCmd(s.getFromKg(), s.getToKg(), s.getRate())).toList())).toList();
+                .map(s -> new SlabCmd(s.getFromKg(), s.getToKg(), s.getRate())).toList(), x.getFixedMode(), x.getGroupAmount(),
+                x.getGroupProrate(), x.getGroupLrCap(), x.getGroupOverCapRate(),
+                l.fixedByLine().getOrDefault(x.getId(), List.of()).stream().map(f -> new FixedCustomerCmd(f.getCustomerId(),
+                        f.getMonthlyAmount(), f.getCoveredFrom(), f.getCoveredTo(), f.isProrate(), f.getLrCap(), f.getOverCapRate()))
+                        .toList())).toList();
         List<AddonCmd> as = l.addons().stream().map(a -> new AddonCmd(a.getLeg(), a.getCode(), a.getCalc(), a.getValue(), a.getMinValue())).toList();
         List<ShareCmd> ss = l.shares().stream().map(s -> new ShareCmd(s.getComponent(), s.getVendorSharePct())).toList();
         return new RateCardCommand(c.getPartnerId(), c.getPartnerRole(), c.getValidFrom(), c.getValidTo(), c.getBillingUnit(),
@@ -484,6 +568,15 @@ public class RateCardService {
 
     /** City and district names for a card's lines (for the editor). */
     @Transactional(readOnly = true)
+    /** The names of the business customers ticked on the card's monthly fixed lines. */
+    public Map<UUID, String> customerNames(Loaded l) {
+        UUID companyId = l.card().getCompanyId();
+        Map<UUID, String> out = new HashMap<>();
+        l.fixedByLine().values().stream().flatMap(List::stream).map(RateFixedCustomer::getCustomerId).distinct()
+                .forEach(id -> customers.findByIdWithinCompany(id, companyId).ifPresent(c -> out.put(id, c.displayName())));
+        return out;
+    }
+
     public Map<UUID, String> placeNames(Loaded l) {
         Map<UUID, String> out = new HashMap<>();
         Function<UUID, String> city = lanes::cityName;

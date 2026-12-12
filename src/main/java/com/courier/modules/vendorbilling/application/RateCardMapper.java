@@ -2,6 +2,7 @@ package com.courier.modules.vendorbilling.application;
 
 import com.courier.modules.vendorbilling.application.RateCardService.Loaded;
 import com.courier.modules.vendorbilling.domain.RateCard;
+import com.courier.modules.vendorbilling.domain.RateBasis;
 import com.courier.modules.vendorbilling.domain.RateLine;
 import com.courier.modules.vendorbilling.rating.RateTerms;
 
@@ -15,7 +16,8 @@ public final class RateCardMapper {
 
     public static RateTerms.Card terms(Loaded l) {
         RateCard c = l.card();
-        List<RateTerms.Line> ls = l.lines().stream().map(x -> line(x, l)).toList();
+        // Monthly fixed lines are not lane prices: the cost line writer applies them before the engine (phase 6).
+        List<RateTerms.Line> ls = l.lines().stream().filter(x -> x.getBasis() != RateBasis.MONTHLY_FIXED).map(x -> line(x, l)).toList();
         List<RateTerms.Addon> as = l.addons().stream()
                 .map(a -> new RateTerms.Addon(a.getLeg(), a.getCode(), a.getCalc(), a.getValue(), a.getMinValue())).toList();
         return new RateTerms.Card(c.getWeightType(), c.getVolumetricDivisor(), c.getCftFactor(), c.getCompareLevel(),

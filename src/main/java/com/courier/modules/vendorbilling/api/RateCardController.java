@@ -13,6 +13,7 @@ import com.courier.modules.vendorbilling.domain.BillingUnit;
 import com.courier.modules.vendorbilling.domain.CollectionComponent;
 import com.courier.modules.vendorbilling.domain.CompareLevel;
 import com.courier.modules.vendorbilling.domain.GstType;
+import com.courier.modules.vendorbilling.domain.FixedMode;
 import com.courier.modules.vendorbilling.domain.Leg;
 import com.courier.modules.vendorbilling.domain.PartnerRole;
 import com.courier.modules.vendorbilling.domain.RateBasis;
@@ -73,7 +74,13 @@ public class RateCardController {
                            String destZone, String laneLabel, RateBasis basis, BigDecimal rate, BigDecimal boxRate,
                            BigDecimal minKg, BigDecimal minCharge, BigDecimal excessRate, BigDecimal baseAmount,
                            BigDecimal baseKg, BigDecimal extraKgStep, BigDecimal pct, RateBasis fallbackBasis,
-                           BigDecimal fallbackRate, List<SlabView> slabs) {
+                           BigDecimal fallbackRate, List<SlabView> slabs, FixedMode fixedMode, BigDecimal groupAmount,
+                           Boolean groupProrate, Integer groupLrCap, BigDecimal groupOverCapRate, List<FixedCustomerView> customers) {
+    }
+
+    /** A business customer ticked on a monthly fixed line. */
+    public record FixedCustomerView(UUID customerId, String customerName, BigDecimal monthlyAmount, LocalDate coveredFrom,
+                                    LocalDate coveredTo, boolean prorate, Integer lrCap, BigDecimal overCapRate) {
     }
 
     public record AddonView(Leg leg, AddonCode code, AddonCalc calc, BigDecimal value, BigDecimal minValue) {
@@ -174,7 +181,8 @@ public class RateCardController {
         Map<UUID, String> names = service.partnerNames(List.of(c.getPartnerId()));
         Map<UUID, String> places = service.placeNames(l);
         boolean admin = SecurityUtils.requireCurrentUser().hasRole(Roles.COMPANY_ADMIN);
-        List<LineView> lines = l.lines().stream().map(x -> line(x, l, places)).toList();
+        Map<UUID, String> customers = service.customerNames(l);
+        List<LineView> lines = l.lines().stream().map(x -> line(x, l, places, customers)).toList();
         return new CardView(summary(c, names), c.getWeightType(), c.getVolumetricDivisor(), c.getCftFactor(),
                 c.getCompareLevel(), c.getRoundingStep(), c.getNotes(), c.getPreviousCardId(), c.getSubmittedAt(),
                 c.getApprovedAt(), admin && c.isEditable(), lines,
@@ -182,13 +190,16 @@ public class RateCardController {
                 l.shares().stream().map(s -> new ShareView(s.getComponent(), s.getVendorSharePct())).toList());
     }
 
-    private static LineView line(RateLine x, Loaded l, Map<UUID, String> places) {
+    private static LineView line(RateLine x, Loaded l, Map<UUID, String> places, Map<UUID, String> customers) {
         List<SlabView> slabs = l.slabsByLine().getOrDefault(x.getId(), List.of()).stream()
                 .map(s -> new SlabView(s.getFromKg(), s.getToKg(), s.getRate())).toList();
         return new LineView(x.getId(), x.getLeg(), x.getDestPincodes(), x.getOriginCityId(), places.get(x.getOriginCityId()),
                 x.getDestCityId(), places.get(x.getDestCityId()), x.getDestDistrictId(), places.get(x.getDestDistrictId()),
                 x.getDestZone(), x.getLaneLabel(), x.getBasis(), x.getRate(), x.getBoxRate(), x.getMinKg(), x.getMinCharge(),
                 x.getExcessRate(), x.getBaseAmount(), x.getBaseKg(), x.getExtraKgStep(), x.getPct(), x.getFallbackBasis(),
-                x.getFallbackRate(), slabs);
+                x.getFallbackRate(), slabs, x.getFixedMode(), x.getGroupAmount(), x.getGroupProrate(), x.getGroupLrCap(),
+                x.getGroupOverCapRate(), l.fixedByLine().getOrDefault(x.getId(), List.of()).stream()
+                .map(f -> new FixedCustomerView(f.getCustomerId(), customers.get(f.getCustomerId()), f.getMonthlyAmount(),
+                        f.getCoveredFrom(), f.getCoveredTo(), f.isProrate(), f.getLrCap(), f.getOverCapRate())).toList());
     }
 }

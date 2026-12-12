@@ -13,6 +13,9 @@ import com.courier.modules.vendorbilling.domain.BillingPartner;
 import com.courier.modules.vendorbilling.domain.BillingPartnerRepository;
 import com.courier.modules.vendorbilling.domain.BillingUnit;
 import com.courier.modules.vendorbilling.domain.CostLine;
+import com.courier.modules.vendorbilling.domain.RateBasis;
+import com.courier.modules.vendorbilling.domain.RateFixedCustomer;
+import com.courier.modules.vendorbilling.domain.RateLine;
 import com.courier.modules.vendorbilling.domain.CostLineBox;
 import com.courier.modules.vendorbilling.domain.CostLineBoxRepository;
 import com.courier.modules.vendorbilling.domain.CostLineRepository;
@@ -170,8 +173,20 @@ public class CostLineService {
         boolean asOneLr = w.manifestId() != null && card.map(c -> c.card().getBillingUnit() == BillingUnit.MANIFEST_LR)
                 .orElse(w.role() == PartnerRole.CO_LOADER);
 
-        List<List<Shipment>> units = asOneLr ? List.of(w.shipments()) : w.shipments().stream().map(List::of).toList();
+        // 1. A monthly fixed line covering the shipment's customer wins: the shipment gets a 0 line so its volume counts,
+        //    and is left out of what is priced here (a co-loader manifest LR is priced on the other shipments' weight).
         List<CostLine> out = new ArrayList<>();
+        List<Shipment> priced = w.shipments();
+        if (card.isPresent() && !card.get().fixedLines(w.leg()).isEmpty()) {
+            priced = new ArrayList<>();
+            for (Shipment s : w.shipments()) {
+                Optional<Map.Entry<RateLine, RateFixedCustomer>> f = card.get().fixedFor(w.leg(), s.getBusinessCustomerId(), w.cardDate());
+                if (f.isEmpty()) priced.add(s);
+                else writeFixedZero(companyId, w, partner, card.get(), f.get().getKey(), f.get().getValue(), s).ifPresent(out::add);
+            }
+            if (priced.isEmpty()) return out;
+        }
+        List<List<Shipment>> units = asOneLr ? List.of(priced) : priced.stream().map(List::of).toList();
         for (List<Shipment> unit : units) {
             CostUnitType unitType = asOneLr ? CostUnitType.MANIFEST : CostUnitType.SHIPMENT;
             UUID unitId = asOneLr ? w.manifestId() : unit.get(0).getId();
@@ -196,6 +211,65 @@ public class CostLineService {
             out.add(writeLine(w, partner, card, unitType, unitId, segment, billable, boxes));
         }
         return out;
+    }
+
+    /** A covered customer's shipment: a 0 line marked MONTHLY_FIXED, which claims its boxes on the leg and counts its LR. */
+    private Optional<CostLine> writeFixedZero(UUID companyId, CostWork w, BillingPartner partner, Loaded card, RateLine line,
+                                              RateFixedCustomer f, Shipment s) {
+        UUID segment = w.manifestId() != null ? w.manifestId() : s.getId();
+        if (exists(companyId, w.leg(), CostUnitType.SHIPMENT, s.getId(), segment)) return Optional.empty();
+        List<ShipmentBox> active = boxService.ensure(s.getId()).stream().filter(b -> b.getStatus() == ShipmentBoxStatus.ACTIVE).toList();
+        List<UUID> ids = active.stream().map(ShipmentBox::getId).toList();
+        Set<UUID> taken = ids.isEmpty() ? Set.of() : lineBoxes.findLive(companyId, w.leg(), segment, 1, ids).stream()
+                .map(CostLineBox::getBoxId).collect(Collectors.toSet());
+        List<ShipmentBox> free = active.stream().filter(b -> !taken.contains(b.getId())).toList();
+        if (free.isEmpty()) return Optional.empty();
+
+        CostLine l = new CostLine();
+        l.setPartnerId(partner.getId());
+        l.setPartnerRole(w.role());
+        l.setVendorBranchId(w.vendorBranchId());
+        l.setCoLoaderId(w.coLoaderId());
+        l.setLeg(w.leg());
+        l.setSourceType(w.source());
+        l.setSourceId(w.sourceId());
+        l.setUnitType(CostUnitType.SHIPMENT);
+        l.setUnitId(s.getId());
+        l.setUnitRef(truncate(ref(s), 60));
+        l.setSegmentId(segment);
+        l.setAttempt(1);
+        l.setEventDate(w.eventDate());
+        l.setStatus(w.provisional() ? CostLineStatus.PROVISIONAL : CostLineStatus.PRICED);
+        l.setCardId(card.card().getId());
+        l.setCardVersion(card.card().getCardVersion());
+        l.setRateLineId(line.getId());
+        l.setLaneLabel("Monthly fixed");
+        l.setBasis(RateBasis.MONTHLY_FIXED);
+        l.setBoxes(free.size());
+        l.setFreight(BigDecimal.ZERO);
+        l.setAddonsTotal(BigDecimal.ZERO);
+        l.setTaxable(BigDecimal.ZERO);
+        GstType gst = card.card().getGstType() == null ? GstType.NONE : card.card().getGstType();
+        l.setGstType(gst);
+        l.setGstRate(gst == GstType.NONE || card.card().getGstRate() == null ? BigDecimal.ZERO : card.card().getGstRate());
+        l.setGstAmount(BigDecimal.ZERO);
+        l.setWorking(("The customer is covered by a monthly fixed charge on card v%d from %s: this shipment is counted in the "
+                + "month's fixed line, not priced on its own.").formatted(card.card().getCardVersion(), f.getCoveredFrom().format(DAY)));
+        l.setPricedAt(Instant.now());
+        CostLine saved = lines.save(l);
+        for (ShipmentBox b : free) {
+            CostLineBox x = new CostLineBox();
+            x.setCostLineId(saved.getId());
+            x.setBoxId(b.getId());
+            x.setShipmentId(s.getId());
+            x.setLeg(w.leg());
+            x.setSegmentId(segment);
+            x.setAttempt(1);
+            x.setAmount(BigDecimal.ZERO);
+            x.setLive(1);
+            lineBoxes.save(x);
+        }
+        return Optional.of(saved);
     }
 
     private boolean exists(UUID companyId, Leg leg, CostUnitType type, UUID unitId, UUID segment) {

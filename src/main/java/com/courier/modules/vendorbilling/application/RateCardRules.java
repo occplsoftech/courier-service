@@ -1,11 +1,13 @@
 package com.courier.modules.vendorbilling.application;
 
 import com.courier.modules.vendorbilling.application.RateCardCommand.AddonCmd;
+import com.courier.modules.vendorbilling.application.RateCardCommand.FixedCustomerCmd;
 import com.courier.modules.vendorbilling.application.RateCardCommand.LineCmd;
 import com.courier.modules.vendorbilling.application.RateCardCommand.ShareCmd;
 import com.courier.modules.vendorbilling.application.RateCardCommand.SlabCmd;
 import com.courier.modules.vendorbilling.domain.AddonCalc;
 import com.courier.modules.vendorbilling.domain.GstType;
+import com.courier.modules.vendorbilling.domain.FixedMode;
 import com.courier.modules.vendorbilling.domain.Leg;
 import com.courier.modules.vendorbilling.domain.RateBasis;
 import com.courier.modules.vendorbilling.domain.WeightType;
@@ -65,6 +67,7 @@ public final class RateCardRules {
             for (String p : lineProblems(c.lines().get(i))) out.add("Line " + (i + 1) + ": " + p);
         }
         out.addAll(ties(c.lines()));
+        out.addAll(fixedOverlaps(c.lines()));
         Set<String> addonKeys = new HashSet<>();
         for (AddonCmd a : c.addons()) {
             String name = a.code() == null ? "An add-on" : label(a.code().name());
@@ -89,6 +92,7 @@ public final class RateCardRules {
         List<String> out = new ArrayList<>();
         if (l.leg() == null) out.add("choose the leg.");
         if (l.basis() == null) { out.add("choose how it is priced."); return out; }
+        if (l.basis() == RateBasis.MONTHLY_FIXED) return fixedProblems(l);
         int laneKinds = (pincodes(l.destPincodes()).isEmpty() ? 0 : 1) + (l.destCityId() == null ? 0 : 1)
                 + (l.destDistrictId() == null ? 0 : 1) + (blank(l.destZone()) ? 0 : 1);
         if (laneKinds > 1) out.add("give one destination only: pincodes, a city, a district or a zone.");
@@ -127,6 +131,69 @@ public final class RateCardRules {
         return out;
     }
 
+    /** A monthly fixed line: no lane; the ticked customers, their dates and the amounts for the mode. */
+    static List<String> fixedProblems(LineCmd l) {
+        List<String> out = new ArrayList<>();
+        boolean lane = !blank(l.destPincodes()) || l.originCityId() != null
+                || l.destCityId() != null || l.destDistrictId() != null || !blank(l.destZone());
+        if (lane) out.add("a monthly fixed line has no destination: it covers the ticked customers wherever they go.");
+        if (l.fixedMode() == null) out.add("choose an amount per customer or one amount for the group.");
+        if (l.customers().isEmpty()) { out.add("tick at least one customer."); return out; }
+        Set<UUID> seen = new HashSet<>();
+        boolean dates = false;
+        boolean amounts = false;
+        boolean caps = false;
+        for (FixedCustomerCmd f : l.customers()) {
+            if (f.customerId() == null) { out.add("choose each ticked customer."); continue; }
+            if (!seen.add(f.customerId())) out.add("a customer is ticked twice.");
+            if (f.coveredFrom() == null || (f.coveredTo() != null && f.coveredTo().isBefore(f.coveredFrom()))) dates = true;
+            if (l.fixedMode() == FixedMode.PER_CUSTOMER) {
+                if (!positive(f.monthlyAmount())) amounts = true;
+                if (badCap(f.lrCap(), f.overCapRate())) caps = true;
+            }
+        }
+        if (dates) out.add("give each customer the date it is covered from (and to, if it ends), the end not before the start.");
+        if (amounts) out.add("enter each customer's monthly amount.");
+        if (caps) out.add("give a customer's LR cap and its rate above the cap together (cap 0 or more).");
+        if (l.fixedMode() == FixedMode.GROUP) {
+            if (!positive(l.groupAmount())) out.add("enter the group's monthly amount.");
+            if (badCap(l.groupLrCap(), l.groupOverCapRate())) out.add("give the group's LR cap and its rate above the cap together (cap 0 or more).");
+        }
+        return out;
+    }
+
+    private static boolean badCap(Integer cap, BigDecimal rate) {
+        if (cap == null && rate == null) return false;
+        return cap == null || rate == null || cap < 0 || rate.signum() < 0;
+    }
+
+    /** A customer on two monthly fixed lines of the same leg at the same time would be charged twice. */
+    static List<String> fixedOverlaps(List<LineCmd> lines) {
+        Set<String> out = new LinkedHashSet<>();
+        List<LineCmd> fixed = lines.stream().filter(l -> l.basis() == RateBasis.MONTHLY_FIXED && l.leg() != null).toList();
+        for (int i = 0; i < fixed.size(); i++) {
+            for (int j = i + 1; j < fixed.size(); j++) {
+                if (fixed.get(i).leg() != fixed.get(j).leg()) continue;
+                for (FixedCustomerCmd a : fixed.get(i).customers()) {
+                    for (FixedCustomerCmd b : fixed.get(j).customers()) {
+                        if (a.customerId() != null && a.customerId().equals(b.customerId()) && overlap(a, b)) {
+                            out.add("A customer is ticked on two monthly fixed lines for %s at the same time; keep one."
+                                    .formatted(legLabel(fixed.get(i).leg())));
+                        }
+                    }
+                }
+            }
+        }
+        return new ArrayList<>(out);
+    }
+
+    private static boolean overlap(FixedCustomerCmd a, FixedCustomerCmd b) {
+        if (a.coveredFrom() == null || b.coveredFrom() == null) return true;
+        boolean aEndsBefore = a.coveredTo() != null && a.coveredTo().isBefore(b.coveredFrom());
+        boolean bEndsBefore = b.coveredTo() != null && b.coveredTo().isBefore(a.coveredFrom());
+        return !aEndsBefore && !bEndsBefore;
+    }
+
     static List<String> slabProblems(List<SlabCmd> slabs) {
         if (slabs.isEmpty()) return List.of("add the weight slabs.");
         List<SlabCmd> sorted = slabs.stream()
@@ -155,7 +222,7 @@ public final class RateCardRules {
         Set<String> seen = new HashSet<>();
         Set<String> reported = new LinkedHashSet<>();
         for (LineCmd l : lines) {
-            if (l.leg() == null || l.basis() == null) continue;
+            if (l.leg() == null || l.basis() == null || l.basis() == RateBasis.MONTHLY_FIXED) continue;
             String base = l.leg() + "|" + l.originCityId() + "|";
             List<String> keys;
             Set<String> pins = pincodes(l.destPincodes());

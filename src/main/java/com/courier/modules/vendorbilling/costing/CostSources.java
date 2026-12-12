@@ -69,6 +69,7 @@ public class CostSources {
             case DELIVERY -> delivery(sourceId);
             case PICKUP -> pickup(sourceId);
             case RTO -> rto(sourceId);
+            case MONTHLY_FIXED -> Optional.empty(); // written monthly by FixedChargeService, not from a handover
         };
     }
 

@@ -110,7 +110,8 @@ the branch. GST type is `NONE` unless the branch has a GSTIN, then `FORWARD` at 
   untouched while both run.
 - **Phase 5**: done; see "Phase 5: returns and collection shares" below. Dropped by the owner: `reverse_requests` and the
   COD ledger with weekly remittance (the branch wallet keeps settling collections).
-- **Phase 6**: monthly fixed cards (`MONTHLY_FIXED` basis, `rate_fixed_customers`) and their generation. **Phase 7**: partner portal, APK, reports.
+- **Phase 6**: done; see "Phase 6: monthly fixed charges" below.
+- **Phase 7**: partner portal, APK, reports.
 
 ## Phase 2: rate cards
 **Tables** (V254): `rate_cards` (partner, role, version, valid from/to, billing unit, weight type, divisor or CFT
@@ -255,6 +256,35 @@ claimed once per (leg, segment, attempt) while live, so nothing is billed twice;
 - **Web**: cost lines show "On its way back" (PROVISIONAL) as its own tile and status and "Returned to sender" as the
   source; a statement shows the share of collections in its summary and in its own table, and the amount collected as
   a note.
+
+## Phase 6: monthly fixed charges
+**Tables** (V258): `rate_lines` adds `fixed_mode` (PER_CUSTOMER or GROUP) and the group's amount, pro-rata, LR cap and
+rate above the cap; `rate_fixed_customers` (one row per ticked business customer on a line: its amount, covered
+from/to, pro-rata, cap and rate above cap; unique per line and customer); `cost_lines.source_type` adds
+`MONTHLY_FIXED`, `unit_type` adds `CUSTOMER` and `GROUP`, and `fixed_lrs` / `fixed_days` are added.
+- **Card**: a MONTHLY_FIXED line has no destination (it covers the ticked customers wherever they go) and no per-kg
+  fields. Only active BUSINESS customers can be ticked; covered-from defaults to the card's start. PER_CUSTOMER needs
+  each customer's amount; GROUP needs the group's amount and drops per-customer amounts and caps. A cap and its rate
+  above the cap are given together. A customer may not be on two fixed lines of the same leg on one card at once.
+  Fixed lines are left out of the rating engine (and the simulator).
+- **Fixed wins**: when a shipment's business customer is covered on the work's date by a fixed line of the card in
+  force for that partner and leg, the shipment gets a ₹0 PRICED line (basis MONTHLY_FIXED, "Monthly fixed") that
+  claims its boxes, so its volume is counted and it is never priced again. In a co-loader manifest the covered
+  shipments are left out and the manifest LR is priced on the rest (no manifest line when every shipment is covered).
+- **Month's charge**: written when the month's statements are drafted (the monthly job and the admin's draft both go
+  through it), before the statement is built, once per line, customer (or group) and month (the segment is a name UUID
+  of line, unit and month, so it is never written twice). Per customer: amount × covered days ÷ days in month when
+  pro-rata (else the full amount), plus (LRs − cap) × rate above the cap; LRs are the distinct shipments with a ₹0 fixed
+  line on that rate line in the month. A month with no shipments is still charged and shows 0 LRs. A group writes one
+  line ("Group of N customer(s)") for the days at least one customer was covered, its LRs summed. The covered days are
+  clipped to the card's validity, so when a card is replaced mid-month each version charges its own days; a full-month
+  (not pro-rata) charge falls to the version in force at the end of the customer's covered days. The line's date is the
+  last covered day, its GST the card's, freight = fixed amount, add-ons = above-cap amount.
+- **Spec examples** (Nov 2026, in tests): Apex ₹15,000 full month, 14 LRs; Kiran ₹8,000 from 16 Nov → ₹4,000; Vardhan
+  ₹10,000 with 0 LRs; cap 10 at ₹120 adds ₹480 for Apex; group ₹25,000, cap 15 at ₹120 with 14 + 6 + 0 LRs → ₹25,600.
+- **Web**: the rate card editor offers "Monthly fixed (ticked customers)": the lane inputs give way to the mode, the
+  group's fields and a list of ticked business customers with their own fields. Cost lines and statements show a fixed
+  line's LRs and days ("14 LRs · 30 days") and a covered shipment as "covered by the monthly charge".
 
 ## Who may do what (phase 1)
 | Action | Who |

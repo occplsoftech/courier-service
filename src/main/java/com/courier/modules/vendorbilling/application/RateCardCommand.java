@@ -6,6 +6,7 @@ import com.courier.modules.vendorbilling.domain.BillingUnit;
 import com.courier.modules.vendorbilling.domain.CollectionComponent;
 import com.courier.modules.vendorbilling.domain.CompareLevel;
 import com.courier.modules.vendorbilling.domain.GstType;
+import com.courier.modules.vendorbilling.domain.FixedMode;
 import com.courier.modules.vendorbilling.domain.Leg;
 import com.courier.modules.vendorbilling.domain.PartnerRole;
 import com.courier.modules.vendorbilling.domain.RateBasis;
@@ -37,11 +38,32 @@ public record RateCardCommand(UUID partnerId, PartnerRole partnerRole, LocalDate
                           String destZone, RateBasis basis, BigDecimal rate, BigDecimal boxRate, BigDecimal minKg,
                           BigDecimal minCharge, BigDecimal excessRate, BigDecimal baseAmount, BigDecimal baseKg,
                           BigDecimal extraKgStep, BigDecimal pct, RateBasis fallbackBasis, BigDecimal fallbackRate,
-                          List<SlabCmd> slabs) {
+                          List<SlabCmd> slabs, FixedMode fixedMode, BigDecimal groupAmount, Boolean groupProrate,
+                          Integer groupLrCap, BigDecimal groupOverCapRate, List<FixedCustomerCmd> customers) {
 
         public LineCmd {
             slabs = slabs == null ? List.of() : List.copyOf(slabs);
+            customers = customers == null ? List.of() : List.copyOf(customers);
         }
+
+        /** A lane line (no monthly fixed terms). */
+        public LineCmd(Leg leg, String destPincodes, UUID originCityId, UUID destCityId, UUID destDistrictId,
+                       String destZone, RateBasis basis, BigDecimal rate, BigDecimal boxRate, BigDecimal minKg,
+                       BigDecimal minCharge, BigDecimal excessRate, BigDecimal baseAmount, BigDecimal baseKg,
+                       BigDecimal extraKgStep, BigDecimal pct, RateBasis fallbackBasis, BigDecimal fallbackRate,
+                       List<SlabCmd> slabs) {
+            this(leg, destPincodes, originCityId, destCityId, destDistrictId, destZone, basis, rate, boxRate, minKg, minCharge,
+                    excessRate, baseAmount, baseKg, extraKgStep, pct, fallbackBasis, fallbackRate, slabs, null, null, null, null,
+                    null, null);
+        }
+    }
+
+    /**
+     * A business customer ticked on a MONTHLY_FIXED line. {@code monthlyAmount}, {@code prorate}, {@code lrCap} and
+     * {@code overCapRate} are for per-customer mode; in group mode the line's group terms apply.
+     */
+    public record FixedCustomerCmd(UUID customerId, BigDecimal monthlyAmount, LocalDate coveredFrom, LocalDate coveredTo,
+                                   Boolean prorate, Integer lrCap, BigDecimal overCapRate) {
     }
 
     public record SlabCmd(BigDecimal fromKg, BigDecimal toKg, BigDecimal rate) {

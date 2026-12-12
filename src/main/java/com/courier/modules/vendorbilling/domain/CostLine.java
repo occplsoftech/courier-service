@@ -118,6 +118,14 @@ public class CostLine extends CompanyOwnedEntity {
     @Column(name = "boxes")
     private Integer boxes;
 
+    /** Monthly fixed line: LRs of the covered customer(s) in the month. */
+    @Column(name = "fixed_lrs")
+    private Integer fixedLrs;
+
+    /** Monthly fixed line: days covered in the month. */
+    @Column(name = "fixed_days")
+    private Integer fixedDays;
+
     @Enumerated(EnumType.STRING)
     @Column(name = "gst_type", length = 10)
     private GstType gstType;
