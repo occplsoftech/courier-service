@@ -72,6 +72,18 @@ public interface ShipmentService {
 
     Shipment createFromPortalBooking(com.courier.modules.shipment.application.command.PortalShipmentCommand command);
 
+    /**
+     * Saves an international booking (V261) as a shipment, already checked by the international booking screen: the airway
+     * number as its shipment and tracking number, {@code bookedVia} INTERNATIONAL, its box rows and charges as given. Picks
+     * the company's cash (or, with {@code credit}, credit-account) payment mode and its first active service and package
+     * type, writes the BOOKED history entry and publishes {@code Booked}, so tracking, out-scan and delivery see it as any
+     * other shipment. The branch wallet is not touched.
+     */
+    Shipment createInternational(com.courier.modules.shipment.domain.Shipment shipment,
+                                 com.courier.modules.shipment.domain.ShipmentCharge charge,
+                                 List<com.courier.modules.shipment.domain.ShipmentItem> items, boolean credit,
+                                 String historyRemarks);
+
     /** Whether a shipment of the company already has this shipment number. No {@code @PreAuthorize}: the portal checks a customer's own. */
     boolean isShipmentNumberInUse(UUID companyId, String shipmentNumber);
 

@@ -68,6 +68,37 @@ public interface ManifestService {
                       java.util.Map<UUID, String> forwarderNumbers);
 
     /**
+     * Handover details of a forwarding manifest (vendor billing phase 8): the seal and how it travels, and whether the
+     * manifest's vendor collects it from our office (then the OTP sent to the vendor must have been verified).
+     */
+    record Handover(String sealNumber, com.courier.modules.manifest.domain.TransportMode transportMode, boolean vendorPickup) {
+        public static final Handover NONE = new Handover(null, null, false);
+    }
+
+    /**
+     * As above, with the handover details. Closing is part of leaving: every parcel must be payable to the billing
+     * partners it is handed to (the co-loader's linehaul and the vendor's last mile), else nothing leaves and the parcels
+     * are named.
+     */
+    Manifest dispatch(UUID id, UUID vehicleId, UUID driverUserId, Instant departureTime, BigDecimal fuelCost, BigDecimal driverAdvance,
+                      BigDecimal tollAmount, BigDecimal otherAmount, UUID coLoaderId, String forwardingNumber, Integer bagsCount,
+                      java.util.Map<UUID, String> forwarderNumbers, Handover handover);
+
+    /** A vendor-pickup OTP went to the vendor's user: who (so the operator can verify for them), masked mobile, minutes. */
+    record VendorPickupOtpIssued(UUID vendorUserId, String vendorName, String maskedMobile, int expiresInMinutes) {
+    }
+
+    /**
+     * The manifest's vendor collects it from our office: sends an OTP to the vendor branch's manager (else its oldest
+     * active user with a mobile). The vendor reads it out; the operator verifies it with {@link #verifyDispatchOtp} for
+     * {@code vendorUserId}, then dispatches with {@link Handover#vendorPickup()}.
+     */
+    VendorPickupOtpIssued requestVendorPickupOtp(UUID manifestId);
+
+    /** The vendor hub checked the boxes in (vendor billing phase 8); called by the vendor billing module. */
+    Manifest markHubReceived(UUID manifestId, UUID by);
+
+    /**
      * Removes one shipment from a still-{@code CREATED} manifest, reverting it to
      * {@code BOOKED} (via {@code ShipmentService.detachFromManifest}) so it can be picked
      * up by a future manifest. Refuses a manifest already dispatched, or a shipment that

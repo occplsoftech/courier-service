@@ -183,7 +183,16 @@ public class ShipmentMapper {
                 s.getForwardState() == null ? null : new ShipmentResponse.ForwardInfo(s.getForwardProvider(), s.getForwardService(),
                         s.getForwardState(), s.getForwardAwb(), s.getForwardLabelUrl(), s.getForwardCost(), s.getForwardedAt(), s.getForwardNote()),
                 undelivered(s), s.getCodAmount(), s.getCodCollectedAt(), rto(s), s.isReturnPickup(), s.getForwarderNumber(), s.getUcode(),
-                podOverride(pod), installation(s));
+                podOverride(pod), installation(s), international(s));
+    }
+
+    static ShipmentResponse.InternationalInfo international(Shipment s) {
+        if (!s.isInternational()) {
+            return null;
+        }
+        return new ShipmentResponse.InternationalInfo(s.getIntlDirection(), s.getIntlCourierName(), s.getIntlForwarder(),
+                s.getDestinationCountryCode(), s.getDestinationCountryName(), s.getReceiverCompany(), s.getReceiverEmail(),
+                s.getReceiverZipcode(), s.getIntlBillType(), s.getIntlPayBy());
     }
 
     private static ShipmentResponse.InstallationInfo installation(Shipment s) {

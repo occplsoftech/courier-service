@@ -3,9 +3,6 @@ package com.courier.modules.shipment.infrastructure;
 import com.courier.modules.finance.domain.BranchUserActivityPort.Booking;
 import com.courier.modules.finance.domain.BranchUserActivityPort.Delivery;
 import com.courier.modules.finance.domain.BranchUserActivityPort.PaymentKind;
-import com.courier.modules.international.domain.IntlEnums;
-import com.courier.modules.international.domain.IntlShipment;
-import com.courier.modules.international.domain.IntlShipmentRepository;
 import com.courier.modules.master.application.PaymentModeService;
 import com.courier.modules.master.domain.PaymentMode;
 import com.courier.modules.shipment.domain.DeliveryAssignment;
@@ -37,6 +34,7 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyCollection;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -53,7 +51,7 @@ class ShipmentUserActivityDirectoryTest {
     @Mock private ShipmentChargeRepository charges;
     @Mock private DeliveryAssignmentRepository runs;
     @Mock private PaymentModeService paymentModes;
-    @Mock private IntlShipmentRepository intlShipments;
+    @Mock private com.courier.modules.master.application.PincodeService pincodes;
 
     private ShipmentUserActivityDirectory directory;
     private final PaymentMode paid = mode("Paid", true, false, false, false);
@@ -63,7 +61,7 @@ class ShipmentUserActivityDirectoryTest {
 
     @BeforeEach
     void setUp() {
-        directory = new ShipmentUserActivityDirectory(shipments, payments, charges, runs, paymentModes, intlShipments);
+        directory = new ShipmentUserActivityDirectory(shipments, payments, charges, runs, paymentModes, pincodes);
         for (PaymentMode m : List.of(paid, toPay, cod, credit)) {
             when(paymentModes.getById(m.getId())).thenReturn(m);
         }
@@ -141,6 +139,27 @@ class ShipmentUserActivityDirectoryTest {
         return m;
     }
 
+    @Test
+    @DisplayName("receivers: name, the picked area of the pincode, the booked city (else the pincode's)")
+    void receivers() {
+        Shipment a = Shipment.builder().shipmentNumber("R1").receiverName("Asha Patil").deliveryPincode("411038")
+                .toCity("Pune").build();
+        Shipment b = Shipment.builder().shipmentNumber("R2").receiverName("Ravi").deliveryPincode("400001").build();
+        when(shipments.findAllByCompanyIdAndTrackingNumberInOrShipmentNumberIn(eq(COMPANY), any()))
+                .thenReturn(List.of(a, b));
+        when(pincodes.geography("411038", null)).thenReturn(java.util.Optional.of(
+                new com.courier.modules.master.application.PincodeGeography("411038", "Kothrud", "PUNE CITY", "Pune", "MH")));
+        when(pincodes.geography("400001", null)).thenReturn(java.util.Optional.of(
+                new com.courier.modules.master.application.PincodeGeography("400001", "Fort", "Mumbai", "Mumbai", "MH")));
+
+        var out = directory.receiversOf(COMPANY, List.of("R1", "R2"));
+
+        assertThat(out.get("R1")).isEqualTo(new com.courier.modules.finance.domain.BranchUserActivityPort.Receiver(
+                "R1", "Asha Patil", "Kothrud", "Pune"));
+        assertThat(out.get("R2")).isEqualTo(new com.courier.modules.finance.domain.BranchUserActivityPort.Receiver(
+                "R2", "Ravi", "Fort", "Mumbai"));
+    }
+
     private static Shipment shipment(String number, PaymentMode mode, BigDecimal codAmount) {
         Shipment s = Shipment.builder().shipmentNumber(number).bookingBranchId(BRANCH).bookingDate(DAY)
                 .paymentModeId(mode.getId()).status(ShipmentStatus.BOOKED).codAmount(codAmount).build();
@@ -173,40 +192,36 @@ class ShipmentUserActivityDirectoryTest {
     }
 
     @Test
-    @DisplayName("international bookings: a cash bill paid in cash is counter cash; a credit bill is credit")
+    @DisplayName("international bookings (shipments booked via INTERNATIONAL): a cash bill is in hand by its pay-by; a credit bill is credit")
     void internationalBookings() {
-        IntlShipment cash = intl(IntlEnums.BillType.CASH, IntlEnums.PayBy.CASH, "AWB100", "1180.00");
-        IntlShipment upi = intl(IntlEnums.BillType.CASH, IntlEnums.PayBy.UPI, "AWB101", "500.00");
-        IntlShipment credit = intl(IntlEnums.BillType.CREDIT, IntlEnums.PayBy.CREDIT, "AWB102", "900.00");
-        when(intlShipments.findAllByCompanyIdAndBranchIdAndBookingDateBetween(COMPANY, BRANCH, DAY, DAY))
-                .thenReturn(List.of(cash, upi, credit));
+        Shipment cash = intl("AWB100", paid, "CASH");
+        Shipment upi = intl("AWB101", paid, "UPI");
+        Shipment billed = intl("AWB102", credit, "CREDIT");
+        when(shipments.findAllByCompanyIdAndBookingBranchIdAndBookingDateBetween(COMPANY, BRANCH, DAY, DAY))
+                .thenReturn(List.of(cash, upi, billed));
+        when(charges.findByShipmentIdIn(anyCollection())).thenReturn(List.of(
+                charge(cash, "1180.00"), charge(upi, "500.00"), charge(billed, "900.00")));
+        when(payments.findAllByShipmentIdIn(anyCollection())).thenReturn(List.of());
 
-        List<Booking> out = directory.bookings(COMPANY, BRANCH, DAY, DAY);
+        Map<String, Booking> byNumber = directory.bookings(COMPANY, BRANCH, DAY, DAY).stream()
+                .collect(java.util.stream.Collectors.toMap(Booking::shipmentNumber, b -> b));
 
-        assertThat(out).hasSize(3);
-        Booking a = out.get(0);
-        assertThat(a.shipmentNumber()).isEqualTo("AWB100");
+        Booking a = byNumber.get("AWB100");
         assertThat(a.kind()).isEqualTo(PaymentKind.PAID);
         assertThat(a.counterMethod()).isEqualTo("CASH");
         assertThat(a.counterPaid()).isTrue();
         assertThat(a.counterAmount()).isEqualByComparingTo("1180.00");
         assertThat(a.bookedBy()).isEqualTo(USER);
-        assertThat(out.get(1).counterMethod()).isEqualTo("UPI");
-        assertThat(out.get(2).kind()).isEqualTo(PaymentKind.CREDIT);
-        assertThat(out.get(2).counterMethod()).isNull();
-        assertThat(out.get(2).counterAmount()).isEqualByComparingTo("0");
+        assertThat(byNumber.get("AWB101").counterMethod()).isEqualTo("UPI");
+        assertThat(byNumber.get("AWB102").kind()).isEqualTo(PaymentKind.CREDIT);
+        assertThat(byNumber.get("AWB102").counterMethod()).isNull();
+        assertThat(byNumber.get("AWB102").counterAmount()).isEqualByComparingTo("0");
     }
 
-    private static IntlShipment intl(IntlEnums.BillType bill, IntlEnums.PayBy payBy, String awb, String grand) {
-        IntlShipment s = new IntlShipment();
-        s.setBillType(bill);
-        s.setPayBy(payBy);
-        s.setAwbNo(awb);
-        s.setBookingDate(DAY);
-        s.setCreatedBy(USER);
-        s.setStatus(IntlEnums.Status.BOOKED);
-        s.setGrandTotal(new BigDecimal(grand));
-        s.setChargeableWeight(new BigDecimal("2.000"));
+    private static Shipment intl(String awb, PaymentMode mode, String payBy) {
+        Shipment s = shipment(awb, mode, null);
+        s.setBookedVia(com.courier.modules.shipment.domain.BookedVia.INTERNATIONAL);
+        s.setIntlPayBy(payBy);
         return s;
     }
 }
