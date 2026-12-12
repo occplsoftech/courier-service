@@ -1,5 +1,5 @@
 -- =============================================================================
--- V251 — International bookings live in shipments (owner, 2026-12-12).
+-- V261 — International bookings live in shipments (owner, 2026-12-12).
 --
 -- V249 kept international bookings in their own table (intl_shipments), so tracking, out-scan, manifests, DRS and POD
 -- never saw them. From now on an international booking is a shipment like any other: shipments.booked_via =
