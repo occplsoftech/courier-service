@@ -27,6 +27,11 @@ public interface PartnerStatementRepository extends JpaRepository<PartnerStateme
     Page<PartnerStatement> search(@Param("companyId") UUID companyId, @Param("period") String period,
                                   @Param("status") StatementStatus status, @Param("partnerId") UUID partnerId, Pageable page);
 
+    /** Phase 7: what the partner sees in its portal, every statement but drafts. */
+    @Query("select s from PartnerStatement s where s.companyId = :companyId and s.partnerId = :partnerId "
+            + "and s.status <> com.courier.modules.vendorbilling.domain.StatementStatus.DRAFT order by s.period desc, s.statementNo desc")
+    Page<PartnerStatement> findSentToPartner(@Param("companyId") UUID companyId, @Param("partnerId") UUID partnerId, Pageable page);
+
     @Query("select count(s) from PartnerStatement s where s.companyId = :companyId and s.statementNo like :prefix")
     long countNumbered(@Param("companyId") UUID companyId, @Param("prefix") String prefix);
 

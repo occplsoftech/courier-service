@@ -56,6 +56,7 @@ public class CostLineQueryService {
     private final BranchRepository branches;
     private final CoLoaderRepository coLoaders;
     private final PdpEarningRepository pdpEarnings;
+    private final com.courier.modules.vendorbilling.portal.PartnerPortalAccess portal;
 
     public record Filter(UUID partnerId, Leg leg, CostLineStatus status, LocalDate from, LocalDate to, String q) {
     }
@@ -113,6 +114,34 @@ public class CostLineQueryService {
         }).sorted(Comparator.comparing(BoxView::label)).toList();
         List<String> working = l.getWorking() == null ? List.of() : Arrays.asList(l.getWorking().split("\n"));
         return new Detail(view(l, names(List.of(l))), working, l.getAddonsJson(), bv);
+    }
+
+    // ---------------------------------------------------------------- partner portal (phase 7)
+
+    /** The caller's own partner's lines, without our PDP figures. */
+    @Transactional(readOnly = true)
+    @PreAuthorize("isAuthenticated()")
+    public SearchResult searchForPartner(Filter f, Pageable page) {
+        UUID partnerId = portal.requirePartner().getId();
+        SearchResult r = search(new Filter(partnerId, f.leg(), f.status(), f.from(), f.to(), f.q()), page);
+        return new SearchResult(r.page().map(CostLineQueryService::forPartner), r.totals());
+    }
+
+    /** One of the caller's own partner's lines, with its working. */
+    @Transactional(readOnly = true)
+    @PreAuthorize("isAuthenticated()")
+    public Detail getForPartner(UUID id) {
+        UUID partnerId = portal.requirePartner().getId();
+        Detail d = get(id);
+        if (!partnerId.equals(d.line().partnerId())) throw new ResourceNotFoundException("CostLine", id);
+        return new Detail(forPartner(d.line()), d.working(), d.addonsJson(), d.boxes());
+    }
+
+    private static LineView forPartner(LineView v) {
+        return new LineView(v.id(), v.partnerId(), v.partnerName(), v.doneBy(), v.role(), v.leg(), v.source(), v.unitType(),
+                v.unitRef(), v.eventDate(), v.status(), v.reason(), v.cardVersion(), v.cardId(), v.laneLabel(), v.basis(),
+                v.billedKg(), v.boxes(), v.freight(), v.addonsTotal(), v.taxable(), v.gstType(), v.gstRate(), v.gstAmount(),
+                v.payable(), null, null, v.open(), v.fixedLrs(), v.fixedDays());
     }
 
     // ----------------------------------------------------------------

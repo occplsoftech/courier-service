@@ -78,6 +78,7 @@ public class StatementQueryService {
     private final AuditService audit;
     private final ObjectMapper json;
     private final PartnerCollectionRepository collections;
+    private final com.courier.modules.vendorbilling.portal.PartnerPortalAccess portal;
 
     public record StatementRow(UUID id, String statementNo, UUID partnerId, String partnerName, String period, StatementStatus status,
                                int lineCount, BigDecimal taxable, BigDecimal forwardGst, BigDecimal rcmGst, BigDecimal invoiceValue,
@@ -99,11 +100,12 @@ public class StatementQueryService {
 
     public record DisputeRow(UUID id, UUID costLineId, String lineRef, Leg leg, BigDecimal lineAmount, String reason,
                              BigDecimal partnerAmount, DisputeStatus status, String outcome, String resolution, String noteNo,
-                             Instant createdAt, UUID statementId, String statementNo, String partnerName) {
+                             Instant createdAt, UUID statementId, String statementNo, String partnerName, boolean evidence,
+                             boolean byPartner) {
     }
 
     public record InvoiceView(String invoiceNo, LocalDate invoiceDate, String gstin, BigDecimal taxable, BigDecimal gst,
-                              boolean matched, List<String> mismatch) {
+                              boolean matched, List<String> mismatch, boolean file, boolean byPartner) {
     }
 
     public record PaymentView(PaymentDirection direction, BigDecimal amount, LocalDate paidOn, PaymentMode mode, String reference,
@@ -131,6 +133,15 @@ public class StatementQueryService {
         Page<PartnerStatement> p = statements.search(CompanyContext.requireCompanyId(), blank(period), status, partnerId, page);
         Map<UUID, String> names = partnerNames(p.getContent().stream().map(PartnerStatement::getPartnerId).toList());
         return p.map(s -> row(s, names));
+    }
+
+    /** Phase 7: the caller's own partner's statements, every one but drafts. */
+    @Transactional(readOnly = true)
+    @PreAuthorize("isAuthenticated()")
+    public Page<StatementRow> forPartner(Pageable page) {
+        BillingPartner p = portal.requirePartner();
+        return statements.findSentToPartner(CompanyContext.requireCompanyId(), p.getId(), page)
+                .map(s -> row(s, Map.of(p.getId(), p.getName())));
     }
 
     @Transactional(readOnly = true)
@@ -287,13 +298,14 @@ public class StatementQueryService {
             return new DisputeRow(d.getId(), d.getCostLineId(), l == null ? null : l.getUnitRef(), l == null ? null : l.getLeg(),
                     l == null ? null : l.getTaxable(), d.getReason(), d.getPartnerAmount(), d.getStatus(),
                     d.getOutcome() == null ? null : d.getOutcome().name(), d.getResolution(), noteNos.get(d.getNoteId()), d.getCreatedAt(),
-                    d.getStatementId(), d.getStatementId() == null ? null : statementNos.get(d.getStatementId()), names.get(d.getPartnerId()));
+                    d.getStatementId(), d.getStatementId() == null ? null : statementNos.get(d.getStatementId()), names.get(d.getPartnerId()),
+                    d.getEvidenceUrl() != null, d.isRaisedByPartner());
         }).toList();
     }
 
     private static InvoiceView invoiceView(PartnerInvoice i) {
         return new InvoiceView(i.getInvoiceNo(), i.getInvoiceDate(), i.getGstin(), i.getTaxable(), i.getGst(), i.isMatched(),
-                i.getMismatch() == null ? List.of() : List.of(i.getMismatch().split("\n")));
+                i.getMismatch() == null ? List.of() : List.of(i.getMismatch().split("\n")), i.getFileUrl() != null, i.isSentByPartner());
     }
 
     private PaymentView paymentView(PartnerPayment p) {

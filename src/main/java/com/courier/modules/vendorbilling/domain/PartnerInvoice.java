@@ -50,4 +50,11 @@ public class PartnerInvoice extends CompanyOwnedEntity {
 
     @Column(name = "mismatch", length = 1000)
     private String mismatch;
+
+    /** Phase 7: the invoice file the partner sent in the portal. */
+    @Column(name = "file_url", length = 500)
+    private String fileUrl;
+
+    @Column(name = "sent_by_partner", nullable = false)
+    private boolean sentByPartner;
 }

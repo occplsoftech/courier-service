@@ -72,6 +72,8 @@ import java.util.UUID;
 public class StatementService {
 
     static final String ADMIN = "hasRole('COMPANY_ADMIN')";
+    /** Phase 7: the partner itself, in the portal, on its own statement once sent. */
+    static final String ADMIN_OR_PARTNER = "hasRole('COMPANY_ADMIN') or @partnerPortalAccess.ownsStatement(#id)";
     static final ZoneId INDIA = ZoneId.of("Asia/Kolkata");
     static final BigDecimal TOLERANCE = BigDecimal.ONE;
     private static final DateTimeFormatter MONTH = DateTimeFormatter.ofPattern("MMM yyyy", Locale.ENGLISH);
@@ -91,6 +93,7 @@ public class StatementService {
     private final ObjectMapper json;
     private final PartnerCollectionRepository shares;
     private final FixedChargeService fixedCharges;
+    private final com.courier.modules.vendorbilling.portal.PartnerPortalAccess portal;
 
     public static LocalDate today() {
         return LocalDate.now(INDIA);
@@ -244,7 +247,7 @@ public class StatementService {
 
     /** The partner disputes one line: it leaves the statement until resolved; the rest goes on. */
     @Transactional
-    @PreAuthorize(ADMIN)
+    @PreAuthorize(ADMIN_OR_PARTNER)
     public LineDispute dispute(UUID id, UUID lineId, String reason, BigDecimal partnerAmount) {
         PartnerStatement s = load(id);
         if (!s.isOpenForChanges()) throw new BusinessRuleException("A line can be disputed only before the statement is accepted.");
@@ -270,7 +273,7 @@ public class StatementService {
 
     /** The partner accepts the statement (as it now stands, without disputed lines). */
     @Transactional
-    @PreAuthorize(ADMIN)
+    @PreAuthorize(ADMIN_OR_PARTNER)
     public PartnerStatement accept(UUID id) {
         PartnerStatement s = load(id);
         require(s, StatementStatus.SENT, "Send the statement to the partner first.");
@@ -324,7 +327,7 @@ public class StatementService {
 
     /** Records the partner's GST invoice and matches it: taxable and GST within ₹1, and the partner's GSTIN. */
     @Transactional
-    @PreAuthorize(ADMIN)
+    @PreAuthorize(ADMIN_OR_PARTNER)
     public PartnerInvoice recordInvoice(UUID id, InvoiceCmd cmd) {
         PartnerStatement s = load(id);
         if (s.getStatus() != StatementStatus.ACCEPTED && s.getStatus() != StatementStatus.INVOICE_RECEIVED
@@ -544,8 +547,9 @@ public class StatementService {
     public PartnerStatement read(UUID id) {
         PartnerStatement s = load(id);
         if (!SecurityUtils.requireCurrentUser().hasRole(Roles.COMPANY_ADMIN)
-                && !approvals.canDecideNow(ApprovalSubjectType.STATEMENT, s.getId())) {
-            throw new ForbiddenException("Only a company admin, or whoever approves it, can open this statement.");
+                && !approvals.canDecideNow(ApprovalSubjectType.STATEMENT, s.getId())
+                && !portal.ownsStatement(s.getId())) {
+            throw new ForbiddenException("Only a company admin, whoever approves it, or the partner once it is sent can open this statement.");
         }
         return s;
     }
