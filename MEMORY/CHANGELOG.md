@@ -8,6 +8,18 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-14 — Several branches for a co-loader, vendor or delivery boy (V263)
+
+### Added
+- `branch_assignments` (V263): member_type `CO_LOADER` / `VENDOR` (PDP branch) / `DELIVERY_BOY` (user), member_id,
+  branch_id. A member with no rows is listed at every branch, as before.
+- `GET /api/v1/branch-assignments` (any staff user, for the pickers) and
+  `PUT /api/v1/branch-assignments/{memberType}/{memberId}` `{branchIds}` (COMPANY_ADMIN; replaces the set, empty =
+  every branch). Audit `BRANCH_ASSIGNMENTS_CHANGED`.
+- Only the web pickers use this (outscan / DRS / manifest): log-in, duty, self-DRS, billing and server checks are
+  unchanged. A delivery boy is also listed at his home branch (`users.branch_id`).
+  Test: `BranchAssignmentServiceTest`.
+
 ## 2026-12-14 — Import Old Shipments: template download
 
 ### Added

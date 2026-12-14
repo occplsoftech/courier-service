@@ -117,6 +117,8 @@ public enum AuditAction {
     CUSTOMER_UPDATED,
     /** The company admin changed which business customers a branch may see (V229). */
     BRANCH_CUSTOMERS_ASSIGNED,
+    /** The company admin changed which branches a co-loader, vendor or delivery boy is listed at (V263). */
+    BRANCH_ASSIGNMENTS_CHANGED,
     KYC_UPDATED,
     CUSTOMER_ACTIVATED,
     CUSTOMER_DEACTIVATED,
