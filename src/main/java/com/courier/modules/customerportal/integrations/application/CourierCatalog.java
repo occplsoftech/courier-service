@@ -24,6 +24,8 @@ public final class CourierCatalog {
     public static final String SHIPYAARI = "SHIPYAARI";
     public static final String SKART = "SKART";
     public static final String PORTER = "PORTER";
+    /** Tracking only: follows shipments handed to co-loaders by their forwarding number. Never a courier to book with. */
+    public static final String SHIPWAY = "SHIPWAY";
 
     private static final List<Provider> PROVIDERS = List.of(
             new Provider(SHIPROCKET, "Shiprocket", true,
@@ -55,6 +57,11 @@ public final class CourierCatalog {
                                     "The 10-digit mobile number registered with your Porter account. Quotes are asked in its name."),
                             new Field("system", "Porter system", false, false,
                                     "Type TEST to use Porter's test (UAT) system with a test key. Leave empty for live orders."))),
+            new Provider(SHIPWAY, "Shipway (tracking)", true,
+                    "Tracks the shipments handed to co-loaders (Bluedart, Delhivery and more) by their forwarding number. "
+                            + "Find both in the Shipway panel: Settings → General Settings → UserName and Licence Key.",
+                    List.of(new Field("username", "User name", false, true, "Your Shipway login (UserName)."),
+                            new Field("licenceKey", "Licence key", true, true, "Stored encrypted; never shown again."))),
             new Provider("BLUEDART", "Blue Dart", false, "Integration not built yet.", List.of()),
             new Provider("EKART", "Ekart", false, "Integration not built yet.", List.of()));
 

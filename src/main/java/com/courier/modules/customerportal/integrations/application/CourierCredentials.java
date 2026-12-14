@@ -104,6 +104,28 @@ public class CourierCredentials {
         return c;
     }
 
+    /** The company's Shipway account; never the server environment (Shipway is configured per company only). */
+    public ShipwayAccount shipway(UUID companyId) {
+        Resolved row = resolved(companyId, CourierCatalog.SHIPWAY);
+        if (row.useEnvironment()) {
+            return ShipwayAccount.NONE;
+        }
+        String username = row.value("username");
+        String key = row.value("licenceKey");
+        boolean usable = row.enabled() && username != null && !username.isBlank() && key != null && !key.isBlank();
+        return new ShipwayAccount(usable, username, key);
+    }
+
+    /** {@code enabled} is true only when it is switched on and both values are present. The key is never logged or shown. */
+    public record ShipwayAccount(boolean enabled, String username, String licenceKey) {
+        public static final ShipwayAccount NONE = new ShipwayAccount(false, null, null);
+
+        @Override
+        public String toString() {
+            return "ShipwayAccount[enabled=" + enabled + ", username=" + username + "]";
+        }
+    }
+
     private Resolved resolved(UUID companyId, String code) {
         if (companyId == null) {
             return Resolved.ENVIRONMENT;

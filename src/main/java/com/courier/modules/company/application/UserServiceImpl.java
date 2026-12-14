@@ -736,7 +736,7 @@ public class UserServiceImpl implements UserService {
         if (self.getHubId() != null && Objects.equals(self.getHubId(), user.getHubId())) {
             return;
         }
-        // A delivery boy ticked for the caller's branch (V263) can be put on that branch's DRS.
+        // A delivery boy ticked for the caller's branch (V265) can be put on that branch's DRS.
         if (self.getBranchId() != null && branchAssignments.existsByCompanyIdAndMemberTypeAndMemberIdAndBranchId(
                 user.getCompanyId(), BranchAssignmentMemberType.DELIVERY_BOY, user.getId(), self.getBranchId())) {
             return;

@@ -19,7 +19,7 @@ import org.hibernate.type.SqlTypes;
 import java.util.UUID;
 
 /**
- * A branch a co-loader, vendor or delivery boy is listed at in the outscan / DRS / manifest pickers (V263). A member
+ * A branch a co-loader, vendor or delivery boy is listed at in the outscan / DRS / manifest pickers (V265). A member
  * with no assignment is listed at every branch. Removing an assignment deletes the row.
  */
 @Entity

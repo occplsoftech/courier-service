@@ -57,6 +57,21 @@ public class ShipmentMapper {
         this.creditAmounts = creditAmounts;
     }
 
+    /** Partner status from Shipway; absent in plain unit tests and when the Shipway module is not loaded. */
+    private com.courier.modules.shipment.domain.PartnerStatusPort partnerStatuses;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setPartnerStatuses(com.courier.modules.shipment.domain.PartnerStatusPort partnerStatuses) {
+        this.partnerStatuses = partnerStatuses;
+    }
+
+    private java.util.Map<UUID, com.courier.modules.shipment.domain.PartnerStatus> partnerStatuses(java.util.Collection<UUID> ids) {
+        if (partnerStatuses == null || ids.isEmpty()) {
+            return java.util.Map.of();
+        }
+        return partnerStatuses.forShipments(ids);
+    }
+
     /** True when the signed-in user must not see the amounts of a shipment paid by this mode. */
     public boolean hidesAmounts(UUID paymentModeId) {
         return creditAmounts != null && creditAmounts.hides(paymentModeId);
@@ -183,7 +198,8 @@ public class ShipmentMapper {
                 s.getForwardState() == null ? null : new ShipmentResponse.ForwardInfo(s.getForwardProvider(), s.getForwardService(),
                         s.getForwardState(), s.getForwardAwb(), s.getForwardLabelUrl(), s.getForwardCost(), s.getForwardedAt(), s.getForwardNote()),
                 undelivered(s), s.getCodAmount(), s.getCodCollectedAt(), rto(s), s.isReturnPickup(), s.getForwarderNumber(), s.getUcode(),
-                podOverride(pod), installation(s), international(s));
+                podOverride(pod), installation(s), international(s),
+                pod != null && pod.getCoLoaderId() != null ? partnerStatuses(List.of(s.getId())).get(s.getId()) : null);
     }
 
     static ShipmentResponse.InternationalInfo international(Shipment s) {
@@ -422,19 +438,26 @@ public class ShipmentMapper {
     public com.courier.modules.shipment.api.dto.DrsDetailResponse toResponse(ShipmentService.DrsDetail d) {
         return new com.courier.modules.shipment.api.dto.DrsDetailResponse(
                 d.deliveryUserId(), d.deliveryBranchId(), d.runDate(), d.drsNumber(),
-                d.shipments().stream().map(this::toResponse).toList(), d.vehicleId(), d.selfMade(),
+                withPartnerStatus(d.shipments()), d.vehicleId(), d.selfMade(),
                 d.verification() == null ? null : d.verification().verifiedBy(),
                 d.verification() == null ? null : d.verification().verifiedByName(),
                 d.verification() == null ? null : d.verification().verifiedAt());
     }
 
+    private List<com.courier.modules.shipment.api.dto.DrsShipmentRowResponse> withPartnerStatus(
+            List<ShipmentService.DrsShipmentRow> rows) {
+        java.util.Map<UUID, com.courier.modules.shipment.domain.PartnerStatus> statuses = partnerStatuses(rows.stream()
+                .filter(r -> r.forwarderNumber() != null).map(ShipmentService.DrsShipmentRow::shipmentId).toList());
+        return rows.stream().map(r -> toResponse(r, statuses.get(r.shipmentId()))).toList();
+    }
+
     private com.courier.modules.shipment.api.dto.DrsShipmentRowResponse toResponse(
-            ShipmentService.DrsShipmentRow r) {
+            ShipmentService.DrsShipmentRow r, com.courier.modules.shipment.domain.PartnerStatus partnerStatus) {
         return new com.courier.modules.shipment.api.dto.DrsShipmentRowResponse(
                 r.shipmentId(), r.shipmentNumber(), r.trackingNumber(),
                 r.receiverName(), r.receiverAddress(), r.receiverContact(), r.paymentModeId(),
                 hidesAmounts(r.paymentModeId()) ? null : r.netAmount(), r.status(), r.deliveredAt(), r.ewayBillNumber(), r.fromCity(), r.toCity(),
-                r.codAmount(), r.deliveryPincode(), r.numberOfPackages(), r.actualWeight(), r.forwarderNumber());
+                r.codAmount(), r.deliveryPincode(), r.numberOfPackages(), r.actualWeight(), r.forwarderNumber(), partnerStatus);
     }
 
     public ShipmentDocumentResponse toResponse(ShipmentDocument d) {

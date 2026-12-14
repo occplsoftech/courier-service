@@ -23,6 +23,8 @@ public record DrsShipmentRowResponse(
         Integer numberOfPackages,
         BigDecimal actualWeight,
         /** The co-loader's own number ("With Forwarder No."), null when none. */
-        String forwarderNumber
+        String forwarderNumber,
+        /** The co-loader's courier's latest status from Shipway, null when not tracked. */
+        com.courier.modules.shipment.domain.PartnerStatus partnerStatus
 ) {
 }

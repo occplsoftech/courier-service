@@ -8,10 +8,10 @@ All notable changes to this project. Format based on
 
 ---
 
-## 2026-12-14 — Several branches for a co-loader, vendor or delivery boy (V263)
+## 2026-12-14 — Several branches for a co-loader, vendor or delivery boy (V265)
 
 ### Added
-- `branch_assignments` (V263): member_type `CO_LOADER` / `VENDOR` (PDP branch) / `DELIVERY_BOY` (user), member_id,
+- `branch_assignments` (V265): member_type `CO_LOADER` / `VENDOR` (PDP branch) / `DELIVERY_BOY` (user), member_id,
   branch_id. A member with no rows is listed at every branch, as before.
 - `GET /api/v1/branch-assignments` (any staff user, for the pickers) and
   `PUT /api/v1/branch-assignments/{memberType}/{memberId}` `{branchIds}` (COMPANY_ADMIN; replaces the set, empty =
@@ -23,6 +23,21 @@ All notable changes to this project. Format based on
 - `UserServiceImpl.requireVisibleTo`: a branch user may also read a delivery boy ticked for their branch, so starting a
   DRS with him (`userService.getById`) is not refused as "not found".
   Tests: `BranchAssignmentServiceTest`, `UserServiceImplTest`.
+
+## 2026-12-14 — Partner status from Shipway (V263)
+
+- Shipments on a co-loader DRS with a forwarding number are tracked through the company's Shipway account. A 15-minute job
+  (`ShipwaySyncJob`) registers each forwarding number (`pushOrders`, batches of 100) and asks about each open one about once
+  an hour (`getOrderShipmentDetails`, at most 300 calls per company per run).
+- Delivered (`DEL`) closes the delivery through `ShipmentService.deliver` ("Delivered by <courier>", the partner's date);
+  `RTO` / `RTD` starts `returnToSender` once; `CAN` / `LOST` flag the shipment; anything else is shown only. A shipment staff
+  already moved is never touched. Changes run as the "Shipway" actor (`ShipwayActor`, user id `…a5a7`).
+- The contact sent to Shipway is the delivery branch's phone / email (else the company's), never the receiver's (owner).
+- Shipway credentials: Courier Integrations → "Shipway (tracking)" (user name + licence key, encrypted, Test button through
+  `IntegrationConnectionTester`). Co-loader master: Shipway courier (`shipway_carrier_id` / `_name`; PUT `0` clears it).
+- API: `GET /api/v1/shipway/carriers`, `POST /api/v1/shipway/check?drsNumber=`; `partnerStatus` on `ShipmentResponse`
+  (co-loader deliveries) and on DRS detail rows. Tables: `shipway_tracking`.
+- Shipway's public Postman collection sends requests (licence key included) to unknown servers: never run it.
 
 ## 2026-12-14 — Import Old Shipments: template download
 

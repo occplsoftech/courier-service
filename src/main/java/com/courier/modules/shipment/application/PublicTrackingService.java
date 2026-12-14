@@ -29,9 +29,9 @@ public interface PublicTrackingService {
     PublicTrackDetailResponse verifyAndGetDetail(String number, String phoneLast4);
 
     /**
-     * The same detail view with no phone check: sender/receiver name, address and phone,
-     * current location and proof of delivery with every proof photo, for anyone who has the
-     * number (as the old OCCPL tracking showed it). Customer-care tickets are left out.
+     * The detail view with no phone check: sender/receiver name and address, current location
+     * and proof of delivery with every proof photo, for anyone who has the number. Phone numbers
+     * and customer-care tickets are left out (null contacts, empty tickets).
      */
     PublicTrackDetailResponse getOpenDetail(String number);
 

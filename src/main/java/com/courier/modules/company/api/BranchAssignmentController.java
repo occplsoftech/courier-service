@@ -18,7 +18,7 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.List;
 import java.util.UUID;
 
-/** Branches a co-loader, vendor or delivery boy is listed at in the outscan / DRS / manifest pickers (V263). */
+/** Branches a co-loader, vendor or delivery boy is listed at in the outscan / DRS / manifest pickers (V265). */
 @RestController
 @RequestMapping("/api/v1/branch-assignments")
 @RequiredArgsConstructor

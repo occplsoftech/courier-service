@@ -19,4 +19,8 @@ public interface CourierIntegrationRepository extends JpaRepository<CourierInteg
     /** The integration a webhook address belongs to. Webhooks arrive with no company context: matched on the secret only. */
     @Query("select i from CourierIntegration i where i.webhookToken = :token")
     Optional<CourierIntegration> findByWebhookTokenAcrossCompanies(@Param("token") String token);
+
+    /** Companies that have switched this integration on (for background jobs; no company filter applies here). */
+    @Query("select i.companyId from CourierIntegration i where i.providerCode = :code and i.enabled = true")
+    List<UUID> findEnabledCompanies(@Param("code") String code);
 }

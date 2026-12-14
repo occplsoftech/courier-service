@@ -189,7 +189,7 @@ class PublicTrackingPodTest {
     }
 
     @Test
-    @DisplayName("open details give sender, receiver and every POD photo with no phone check, and no tickets")
+    @DisplayName("open details give sender, receiver and every POD photo with no phone check, but no phones and no tickets")
     void openDetailsNeedNoPhoneCheck() {
         people();
         DeliveryAssignment a = delivered("Ramesh", "Security");
@@ -202,7 +202,8 @@ class PublicTrackingPodTest {
 
         assertThat(d.senderName()).isEqualTo("Pioneer Surgicals");
         assertThat(d.receiverAddress()).isEqualTo("Deccan Gymkhana, Pune");
-        assertThat(d.receiverContact()).isEqualTo("9876543210");
+        assertThat(d.senderContact()).isNull();
+        assertThat(d.receiverContact()).isNull();
         assertThat(d.pod().photoUrl()).isEqualTo("s3://pod/photo.jpg?signed");
         assertThat(d.pod().receivedBy()).isEqualTo("Ramesh (Security)");
         assertThat(d.pod().proofPhotos()).extracting(p -> p.url()).containsExactly("s3://pod/proof-1.jpg?signed");
@@ -217,6 +218,8 @@ class PublicTrackingPodTest {
 
         var who = service.verifyAndGetDetail("AWB1", "3210");
         assertThat(who.senderName()).isEqualTo("Pioneer Surgicals");
+        assertThat(who.senderContact()).isEqualTo("9000000001");
+        assertThat(who.receiverContact()).isEqualTo("9876543210");
         assertThat(who.receiverAddress()).isEqualTo("Deccan Gymkhana, Pune");
 
         assertThatThrownBy(() -> service.verifyAndGetDetail("AWB1", "0000")).isInstanceOf(BusinessRuleException.class);

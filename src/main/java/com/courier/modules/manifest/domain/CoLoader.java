@@ -28,4 +28,7 @@ public class CoLoader extends CompanyOwnedEntity {
     @Column(name = "phone", length = 20) private String phone;
     @Column(name = "notes", length = 500) private String notes;
     @Column(name = "active", nullable = false) private boolean active = true;
+    /** Shipway's Carrier Id for this co-loader (Bluedart, Delhivery...): its forwarded shipments are tracked through Shipway (V263). */
+    @Column(name = "shipway_carrier_id") private Integer shipwayCarrierId;
+    @Column(name = "shipway_carrier_name", length = 80) private String shipwayCarrierName;
 }

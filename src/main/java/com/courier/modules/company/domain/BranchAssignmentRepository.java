@@ -9,7 +9,7 @@ import java.util.Collection;
 import java.util.List;
 import java.util.UUID;
 
-/** Co-loader / vendor / delivery boy ↔ branch assignments (V263). */
+/** Co-loader / vendor / delivery boy ↔ branch assignments (V265). */
 public interface BranchAssignmentRepository extends JpaRepository<BranchAssignment, UUID> {
 
     List<BranchAssignment> findByCompanyId(UUID companyId);

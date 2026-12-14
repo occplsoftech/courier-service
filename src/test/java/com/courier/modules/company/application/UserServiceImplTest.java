@@ -635,7 +635,7 @@ class UserServiceImplTest {
         assertThat(service.roleCounts(List.of())).isEmpty();
     }
 
-    // ------------------------------------------------------- delivery boy ticked for a branch (V263)
+    // ------------------------------------------------------- delivery boy ticked for a branch (V265)
 
     @Test
     @DisplayName("a branch manager can read a delivery boy of another branch who is ticked for their branch")

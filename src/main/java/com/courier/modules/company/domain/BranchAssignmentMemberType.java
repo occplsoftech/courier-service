@@ -1,6 +1,6 @@
 package com.courier.modules.company.domain;
 
-/** What a {@link BranchAssignment} assigns to a branch (V263). */
+/** What a {@link BranchAssignment} assigns to a branch (V265). */
 public enum BranchAssignmentMemberType {
     /** A co-loader ({@code co_loaders.id}). */
     CO_LOADER,

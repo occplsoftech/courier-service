@@ -176,11 +176,12 @@ public class PublicTrackingServiceImpl implements PublicTrackingService {
         return detail(findShipment(number), false);
     }
 
-    private PublicTrackDetailResponse detail(Shipment shipment, boolean withTickets) {
+    /** {@code verified}: the caller passed the phone check, so phone numbers and tickets are included. */
+    private PublicTrackDetailResponse detail(Shipment shipment, boolean verified) {
         UUID companyId = shipment.getCompanyId();
         String currentLocation = resolveCurrentLocation(shipment, companyId);
         PublicTrackPodResponse pod = verifiedPod(shipment);
-        List<PublicTrackTicketResponse> tickets = withTickets
+        List<PublicTrackTicketResponse> tickets = verified
                 ? ticketRepository.findAllByRelatedShipmentIdWithinCompany(shipment.getId(), companyId)
                         .stream()
                         .map(t -> toTicketResponse(t, companyId))
@@ -188,8 +189,8 @@ public class PublicTrackingServiceImpl implements PublicTrackingService {
                 : List.of();
 
         return new PublicTrackDetailResponse(
-                shipment.getSenderName(), shipment.getSenderAddress(), shipment.getSenderContact(),
-                shipment.getReceiverName(), shipment.getReceiverAddress(), shipment.getReceiverContact(),
+                shipment.getSenderName(), shipment.getSenderAddress(), verified ? shipment.getSenderContact() : null,
+                shipment.getReceiverName(), shipment.getReceiverAddress(), verified ? shipment.getReceiverContact() : null,
                 currentLocation, pod, tickets);
     }
 
