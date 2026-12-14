@@ -18,7 +18,11 @@ All notable changes to this project. Format based on
   every branch). Audit `BRANCH_ASSIGNMENTS_CHANGED`.
 - Only the web pickers use this (outscan / DRS / manifest): log-in, duty, self-DRS, billing and server checks are
   unchanged. A delivery boy is also listed at his home branch (`users.branch_id`).
-  Test: `BranchAssignmentServiceTest`.
+- `GET /api/v1/branch-assignments/delivery-boys?branchId=` (any staff user): active delivery boys ticked for a branch,
+  for its Delivery Boy picker (a branch manager's own user list holds only users placed at the branch).
+- `UserServiceImpl.requireVisibleTo`: a branch user may also read a delivery boy ticked for their branch, so starting a
+  DRS with him (`userService.getById`) is not refused as "not found".
+  Tests: `BranchAssignmentServiceTest`, `UserServiceImplTest`.
 
 ## 2026-12-14 — Import Old Shipments: template download
 

@@ -17,6 +17,14 @@ public interface BranchAssignmentRepository extends JpaRepository<BranchAssignme
     List<BranchAssignment> findByCompanyIdAndMemberTypeAndMemberId(UUID companyId, BranchAssignmentMemberType memberType,
                                                                    UUID memberId);
 
+    boolean existsByCompanyIdAndMemberTypeAndMemberIdAndBranchId(UUID companyId, BranchAssignmentMemberType memberType,
+                                                                 UUID memberId, UUID branchId);
+
+    @Query("select a.memberId from BranchAssignment a where a.companyId = :companyId and a.memberType = :memberType "
+            + "and a.branchId = :branchId")
+    List<UUID> findMemberIds(@Param("companyId") UUID companyId, @Param("memberType") BranchAssignmentMemberType memberType,
+                             @Param("branchId") UUID branchId);
+
     @Modifying
     @Query("delete from BranchAssignment a where a.companyId = :companyId and a.memberType = :memberType "
             + "and a.memberId = :memberId and a.branchId in :branchIds")

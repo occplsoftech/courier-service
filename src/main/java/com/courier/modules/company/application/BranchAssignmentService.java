@@ -59,6 +59,35 @@ public class BranchAssignmentService {
         return assignments.findByCompanyId(requireCompany());
     }
 
+    /** An active delivery boy ticked for a branch, for that branch's Delivery Boy picker. */
+    public record DeliveryBoy(UUID id, String name, UUID homeBranchId) {
+    }
+
+    /**
+     * The active delivery boys ticked for {@code branchId}. A branch manager's user list holds only users placed at the
+     * branch; these are added to the picker so a delivery boy from another branch can still be chosen.
+     */
+    @Transactional(readOnly = true)
+    @PreAuthorize("isAuthenticated()")
+    public List<DeliveryBoy> deliveryBoysAt(UUID branchId) {
+        UUID companyId = requireCompany();
+        if (branchId == null) return List.of();
+        List<UUID> ids = assignments.findMemberIds(companyId, BranchAssignmentMemberType.DELIVERY_BOY, branchId);
+        if (ids.isEmpty()) return List.of();
+        return em.createQuery("select u.id, u.displayName, u.firstName, u.lastName, u.branchId from CompanyUser u "
+                        + "where u.companyId = :companyId and u.id in :ids and u.status = com.courier.modules.company.domain.UserStatus.ACTIVE",
+                        Object[].class)
+                .setParameter("companyId", companyId).setParameter("ids", ids).getResultList().stream()
+                .map(r -> new DeliveryBoy((UUID) r[0], name((String) r[1], (String) r[2], (String) r[3]), (UUID) r[4]))
+                .sorted(java.util.Comparator.comparing(DeliveryBoy::name, String.CASE_INSENSITIVE_ORDER))
+                .toList();
+    }
+
+    private static String name(String display, String first, String last) {
+        if (display != null && !display.isBlank()) return display;
+        return ((first == null ? "" : first) + " " + (last == null ? "" : last)).trim();
+    }
+
     /** Makes {@code branchIds} exactly the branches the member is listed at; empty = every branch. */
     @Transactional
     @PreAuthorize(ADMIN)

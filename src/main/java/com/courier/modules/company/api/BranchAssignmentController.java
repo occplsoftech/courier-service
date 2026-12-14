@@ -12,6 +12,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
@@ -40,6 +41,14 @@ public class BranchAssignmentController {
     public ApiResponse<List<Assignment>> all() {
         return ApiResponse.success(service.all().stream()
                 .map(a -> new Assignment(a.getMemberType(), a.getMemberId(), a.getBranchId())).toList());
+    }
+
+    @GetMapping("/delivery-boys")
+    @Operation(summary = "Active delivery boys ticked for a branch",
+            description = "Any staff user: added to that branch's Delivery Boy picker, so one placed at another branch "
+                    + "can be chosen.")
+    public ApiResponse<List<BranchAssignmentService.DeliveryBoy>> deliveryBoys(@RequestParam UUID branchId) {
+        return ApiResponse.success(service.deliveryBoysAt(branchId));
     }
 
     @PutMapping("/{memberType}/{memberId}")
