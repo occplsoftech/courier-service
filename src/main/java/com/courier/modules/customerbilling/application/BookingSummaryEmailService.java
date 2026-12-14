@@ -63,6 +63,10 @@ public class BookingSummaryEmailService {
     @Value("${app.booking-summary-email.zone:Asia/Kolkata}")
     private String zone = "Asia/Kolkata";
 
+    /** Copied on every booking summary e-mail (nightly and "send now"); comma-separated, empty for none. */
+    @Value("${app.booking-summary-email.cc:}")
+    private List<String> cc = List.of();
+
     @PersistenceContext
     private EntityManager em;
 
@@ -173,7 +177,7 @@ public class BookingSummaryEmailService {
         try {
             emailProvider.send(new EmailProvider.EmailMessage(recipient, subject,
                     html(identity.fromName(), logo == null ? null : logo.src(), customer.displayName(), list, services, from, until),
-                    images), identity);
+                    images, cc), identity);
         } catch (RuntimeException e) {
             String message = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
             log.warn("Booking summary 'send now' failed: company={} customer={} to={} — {}", companyId, customerId, recipient, message);
@@ -211,7 +215,7 @@ public class BookingSummaryEmailService {
             List<EmailProvider.InlineImage> images = logo == null || logo.inline() == null ? List.of() : List.of(logo.inline());
             emailProvider.send(new EmailProvider.EmailMessage(row.getRecipient(), subject,
                     html(identity.fromName(), logo == null ? null : logo.src(), customer.displayName(), list, services, from, to),
-                    images), identity);
+                    images, cc), identity);
             row.setStatus(BookingSummaryEmailLog.SENT);
             row.setErrorMessage(null);
             row.setSentAt(Instant.now());
