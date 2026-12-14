@@ -67,7 +67,7 @@ class StaffMisReportServiceTest {
     @Test
     void sheetsCarryTheSampleWorkbookHeaders() {
         assertThat(StaffMisReportService.MIS_COLUMNS).extracting(Column::header).containsExactly(
-                "Booking Date", "AWB.No", "Customer", "Consigner", "Pincode", "Consignee", "Full Address", "Receiver City", "District",
+                "Booking Date", "Shipment No", "Customer", "Consigner", "Pincode", "Consignee", "Full Address", "Receiver City", "District",
                 "Receiver Pincode",
                 "State", "Mode", "Pay Mode", "Bill Generated", "Amount", "Weight", "NOP", "Branch Name", "User", "Eway No",
                 "Forwarding No", "Forwarder Name");
@@ -243,7 +243,7 @@ class StaffMisReportServiceTest {
         try (XSSFWorkbook wb = new XSSFWorkbook(new ByteArrayInputStream(x))) {
             Sheet s = wb.getSheet("MIS");
             assertThat(s.getRow(0).getCell(0).getStringCellValue()).isEqualTo("Booking Date");
-            assertThat(s.getRow(0).getCell(1).getStringCellValue()).isEqualTo("AWB.No");
+            assertThat(s.getRow(0).getCell(1).getStringCellValue()).isEqualTo("Shipment No");
             assertThat(s.getRow(1).getCell(0).getStringCellValue()).isEqualTo("04-12-2026");
             assertThat(s.getRow(1).getCell(1).getStringCellValue()).isEqualTo("BC0001-000001");
             assertThat(s.getRow(1).getCell(14).getNumericCellValue()).isEqualTo(185.0);   // Amount: after Full Address and District
@@ -268,7 +268,7 @@ class StaffMisReportServiceTest {
         org.mockito.Mockito.when(rs.getBoolean("__credit")).thenReturn(true);
         org.mockito.Mockito.when(rs.getBigDecimal(org.mockito.ArgumentMatchers.anyString())).thenReturn(new java.math.BigDecimal("590"));
         org.mockito.Mockito.when(rs.getString("awbNo")).thenReturn("OC1");
-        var cols = java.util.List.of(new StaffMisReportService.Column("awbNo", "AWB.No", "text"),
+        var cols = java.util.List.of(new StaffMisReportService.Column("awbNo", "Shipment No", "text"),
                 new StaffMisReportService.Column("amount", "Amount", "money"),
                 new StaffMisReportService.Column("freight", "Freight", "money"),
                 new StaffMisReportService.Column("cod", "COD", "money"),
