@@ -76,6 +76,7 @@ class BookingSummaryEmailServiceTest {
         ArgumentCaptor<EmailProvider.EmailMessage> msg = ArgumentCaptor.forClass(EmailProvider.EmailMessage.class);
         verify(email).send(msg.capture(), eq(new EmailProvider.EmailIdentity("OCCPL COURIER", "support@occpl.test")));
         assertThat(msg.getValue().toEmail()).isEqualTo("orders@acme.test");
+        assertThat(msg.getValue().cc()).isEmpty();
         assertThat(msg.getValue().subject()).isEqualTo("Your booking details dated: 28 Nov 2026 - 1 shipment");
         String html = msg.getValue().htmlBody();
         assertThat(html).contains("Dear ACME Traders", "TEST_BR-000014", "E2E Test Receiver", "Pune City", "Surface",
@@ -232,5 +233,22 @@ class BookingSummaryEmailServiceTest {
         } finally {
             com.courier.shared.company.CompanyContext.clear();
         }
+    }
+
+    @Test
+    @DisplayName("the configured addresses are copied (Cc) on every booking summary e-mail")
+    void copiesConfiguredAddresses() {
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "cc",
+                List.of("admin@occpllogistics.com", " info@occpllogistics.com ", ""));
+        Customer acme = customer("ACME Traders", "orders@acme.test", true);
+        Shipment s = shipment(acme.getId(), "26110000029", "E2E Test Receiver", "Pune City", "411030");
+        when(shipments.findBusinessBookingsCreatedBetween(COMPANY, FROM, TO, ShipmentStatus.CANCELLED)).thenReturn(List.of(s));
+
+        service.processCompany(COMPANY, DAY, FROM, TO);
+
+        ArgumentCaptor<EmailProvider.EmailMessage> msg = ArgumentCaptor.forClass(EmailProvider.EmailMessage.class);
+        verify(email).send(msg.capture(), any());
+        assertThat(msg.getValue().toEmail()).isEqualTo("orders@acme.test");
+        assertThat(msg.getValue().cc()).containsExactly("admin@occpllogistics.com", "info@occpllogistics.com");
     }
 }

@@ -22,10 +22,19 @@ public interface EmailProvider {
             String htmlBody,
             /** Images the body shows as {@code <img src="cid:contentId">}, sent inside the e-mail (a logo): mail apps
              *  such as Gmail do not show {@code data:} images. Empty for most messages. */
-            java.util.List<InlineImage> inlineImages
+            java.util.List<InlineImage> inlineImages,
+            /** Copied (Cc) addresses; empty for most messages. Blank entries are dropped. */
+            java.util.List<String> cc
     ) {
         public EmailMessage {
             inlineImages = inlineImages == null ? java.util.List.of() : java.util.List.copyOf(inlineImages);
+            cc = cc == null ? java.util.List.of()
+                    : cc.stream().filter(a -> a != null && !a.isBlank()).map(String::trim).distinct().toList();
+        }
+
+        /** An HTML message with inline images and no Cc. */
+        public EmailMessage(String toEmail, String subject, String htmlBody, java.util.List<InlineImage> inlineImages) {
+            this(toEmail, subject, htmlBody, inlineImages, java.util.List.of());
         }
 
         /** A plain HTML message with no inline images. */

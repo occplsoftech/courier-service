@@ -8,6 +8,15 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-14 — Nightly booking summary e-mail switched back on
+
+- Owner: send the 23:30 IST booking summary e-mail to business customers every night again.
+  `app.booking-summary-email.enabled` now defaults to true (`BOOKING_SUMMARY_EMAIL_ENABLED=false` switches it off).
+  Same window (23:30 the day before → 23:30), retries at 23:40 and 23:50, one e-mail per customer per day.
+- Every booking summary e-mail (nightly and "Send booking summary now") is copied to admin@occpllogistics.com,
+  info@occpllogistics.com and it.shubham.rk@gmail.com (`app.booking-summary-email.cc` / `BOOKING_SUMMARY_EMAIL_CC`, comma-separated).
+  `EmailProvider.EmailMessage` gained a `cc` list; the SMTP provider sets it as Cc.
+
 ## 2026-12-14 — Shipway tracking for delivery-user forwarding (V266)
 
 - Companies that forward by putting shipments on a DRS for a delivery user named after the courier ("Dns Bluedart")

@@ -123,10 +123,12 @@ server:
   shutdown: graceful
 
 app:
-  # Nightly 23:30 IST booking summary e-mail to business customers. Off (owner, 2026-12-01); "Send booking
-  # summary now" still works. BOOKING_SUMMARY_EMAIL_ENABLED=true turns the nightly e-mail back on.
+  # Nightly 23:30 IST booking summary e-mail to business customers. On (owner, 2026-12-14; was off from
+  # 2026-12-01). BOOKING_SUMMARY_EMAIL_ENABLED=false switches it off; "Send booking summary now" works either way.
   booking-summary-email:
-    enabled: ${BOOKING_SUMMARY_EMAIL_ENABLED:false}
+    enabled: ${BOOKING_SUMMARY_EMAIL_ENABLED:true}
+    # Copied on every booking summary e-mail (owner, 2026-12-14). Comma-separated; BOOKING_SUMMARY_EMAIL_CC= (empty) for none.
+    cc: ${BOOKING_SUMMARY_EMAIL_CC:admin@occpllogistics.com,info@occpllogistics.com,it.shubham.rk@gmail.com}
   version: 0.1.0
   # Customer portal (e-commerce-business): rate comparison and external couriers. See
   # MEMORY/modules/customer-portal.md. External couriers stay "not connected" until enabled with credentials.

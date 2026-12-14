@@ -35,6 +35,9 @@ public class SmtpEmailProvider implements EmailProvider {
             boolean inline = !message.inlineImages().isEmpty();
             MimeMessageHelper helper = new MimeMessageHelper(mime, inline, "UTF-8");
             helper.setTo(message.toEmail());
+            if (!message.cc().isEmpty()) {
+                helper.setCc(message.cc().toArray(String[]::new));
+            }
             helper.setSubject(message.subject() == null ? "" : message.subject());
             helper.setText(message.htmlBody() == null ? "" : message.htmlBody(), true);
             // Inline parts go after the body (JavaMail requires the text first).
