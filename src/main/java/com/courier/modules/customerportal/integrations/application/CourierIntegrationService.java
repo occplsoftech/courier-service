@@ -213,9 +213,9 @@ public class CourierIntegrationService {
         return row;
     }
 
-    /** Couriers that can push status updates to a webhook. sKart has no webhooks: its statuses come from the hourly sync. */
+    /** Couriers that can push status updates to a webhook. sKart and Shipway have none here: their statuses come from the hourly sync. */
     private static boolean statusPush(String code) {
-        return !CourierCatalog.SKART.equals(code);
+        return !CourierCatalog.SKART.equals(code) && !CourierCatalog.SHIPWAY.equals(code);
     }
 
     /** The address the courier calls with status updates; null until the integration has been saved. */

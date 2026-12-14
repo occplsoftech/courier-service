@@ -69,6 +69,14 @@ class CourierIntegrationServiceTest {
         assertThat(v.lastTestMessage()).isEqualTo("Connected to Shipway.");
     }
 
+    @Test
+    void shipwayHasNoWebhook() {
+        IntegrationView v = service.save("SHIPWAY", true, Map.of("username", "ops@occpl.test", "licenceKey", "KEY"));
+
+        assertThat(v.webhookUrl()).isNull();
+        assertThat(v.statusPush()).isFalse();
+    }
+
     @BeforeEach
     void setUp() {
         service = new CourierIntegrationService(fx.repository, fx.codec, env,
