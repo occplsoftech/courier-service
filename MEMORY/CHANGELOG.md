@@ -8,6 +8,21 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-14 — Partner status from Shipway (V263)
+
+- Shipments on a co-loader DRS with a forwarding number are tracked through the company's Shipway account. A 15-minute job
+  (`ShipwaySyncJob`) registers each forwarding number (`pushOrders`, batches of 100) and asks about each open one about once
+  an hour (`getOrderShipmentDetails`, at most 300 calls per company per run).
+- Delivered (`DEL`) closes the delivery through `ShipmentService.deliver` ("Delivered by <courier>", the partner's date);
+  `RTO` / `RTD` starts `returnToSender` once; `CAN` / `LOST` flag the shipment; anything else is shown only. A shipment staff
+  already moved is never touched. Changes run as the "Shipway" actor (`ShipwayActor`, user id `…a5a7`).
+- The contact sent to Shipway is the delivery branch's phone / email (else the company's), never the receiver's (owner).
+- Shipway credentials: Courier Integrations → "Shipway (tracking)" (user name + licence key, encrypted, Test button through
+  `IntegrationConnectionTester`). Co-loader master: Shipway courier (`shipway_carrier_id` / `_name`; PUT `0` clears it).
+- API: `GET /api/v1/shipway/carriers`, `POST /api/v1/shipway/check?drsNumber=`; `partnerStatus` on `ShipmentResponse`
+  (co-loader deliveries) and on DRS detail rows. Tables: `shipway_tracking`.
+- Shipway's public Postman collection sends requests (licence key included) to unknown servers: never run it.
+
 ## 2026-12-14 — Import Old Shipments: template download
 
 ### Added

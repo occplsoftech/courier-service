@@ -46,6 +46,10 @@ public class ShipwayTracking extends CompanyOwnedEntity {
     @Column(name = "order_id", length = 40, nullable = false)
     private String orderId;
 
+    /** The courier's name as the co-loader's Shipway courier (Bluedart...), for display. */
+    @Column(name = "courier", length = 80)
+    private String courier;
+
     @Column(name = "registered_at")
     private Instant registeredAt;
 

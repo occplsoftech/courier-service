@@ -60,6 +60,9 @@ public class ShipwayStatusApplier {
         t.setStatusAt(cut(track.time(), 40));
         t.setCheckedAt(now);
         t.setNextCheckAt(now.plus(RECHECK));
+        if (courierName != null && !courierName.isBlank()) {
+            t.setCourier(cut(courierName, 80));
+        }
         t.setPushError(null);
 
         Shipment shipment = shipmentService.getById(t.getShipmentId());
