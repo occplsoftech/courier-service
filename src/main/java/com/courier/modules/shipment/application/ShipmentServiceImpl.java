@@ -4487,6 +4487,7 @@ public class ShipmentServiceImpl implements ShipmentService {
     }
 
     private static final int MAX_PROOF_PHOTOS = 5;
+    private static final java.time.Duration PROOF_AFTER_DELIVERY_WINDOW = java.time.Duration.ofDays(7);
 
     @Override
     @Transactional
@@ -4501,7 +4502,13 @@ public class ShipmentServiceImpl implements ShipmentService {
                 .orElseThrow(() -> new ResourceNotFoundException(ENTITY, shipmentId));
         requireOwnDeliveryIfDeliveryPerson(shipmentId, companyId);
 
-        if (shipment.getStatus() != ShipmentStatus.OUT_FOR_DELIVERY) {
+        if (shipment.getStatus() == ShipmentStatus.DELIVERED) {
+            // After delivery, as for the POD itself: only the caller's own delivery of the last 7 days.
+            if (!ownDeliveredWithin(shipmentId, PROOF_AFTER_DELIVERY_WINDOW)) {
+                throw new BusinessRuleException(
+                        "Proof photos after delivery are only for your own deliveries of the last 7 days.");
+            }
+        } else if (shipment.getStatus() != ShipmentStatus.OUT_FOR_DELIVERY) {
             throw new BusinessRuleException("Proof photos can only be added while the shipment is out for delivery.");
         }
         if (command.capturedAt() == null) {

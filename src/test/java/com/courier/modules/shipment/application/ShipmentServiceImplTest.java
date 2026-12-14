@@ -3365,6 +3365,70 @@ class ShipmentServiceImplTest {
         verify(shipmentAssetRepository, never()).save(any());
     }
 
+    private com.courier.modules.shipment.domain.DeliveryAssignment deliveredBy(Shipment s, UUID user, java.time.Duration ago) {
+        var a = outForDelivery(s, user);
+        a.setStatus(com.courier.modules.shipment.domain.DeliveryAssignmentStatus.DELIVERED);
+        a.setDeliveredAt(java.time.Instant.now().minus(ago));
+        return a;
+    }
+
+    @Test
+    @DisplayName("proofAfterOwnRecentDelivery: a proof photo is added to the rider's own delivery of the last 7 days")
+    void proofAfterOwnRecentDelivery() {
+        signedIn(Roles.DELIVERY_PERSON);
+        Shipment s = existingShipment(ShipmentStatus.DELIVERED);
+        var a = deliveredBy(s, CALLER, java.time.Duration.ofDays(1));
+        assetsOnFile(s, proofAsset(s, a.getAssignedAt().plusSeconds(60)));
+        storageReturns();
+
+        var result = service.addProofPhoto(s.getId(), proofCmd());
+
+        assertThat(result).hasSize(2);
+        assertThat(result.get(1).getKind()).isEqualTo("PROOF");
+        verify(shipmentAssetRepository).save(any());
+    }
+
+    @Test
+    @DisplayName("proofAfterOldDeliveryRefused: older than 7 days is refused, nothing stored")
+    void proofAfterOldDeliveryRefused() {
+        signedIn(Roles.DELIVERY_PERSON);
+        Shipment s = existingShipment(ShipmentStatus.DELIVERED);
+        deliveredBy(s, CALLER, java.time.Duration.ofDays(8));
+
+        assertThatThrownBy(() -> service.addProofPhoto(s.getId(), proofCmd()))
+                .isInstanceOf(BusinessRuleException.class)
+                .hasMessage("Proof photos after delivery are only for your own deliveries of the last 7 days.");
+        verify(fileStoragePort, never()).upload(any());
+        verify(shipmentAssetRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("proofAfterSomeoneElsesDeliveryRefused: a staff member who did not deliver it is refused")
+    void proofAfterSomeoneElsesDeliveryRefused() {
+        signedIn(Roles.BRANCH_MANAGER);
+        Shipment s = existingShipment(ShipmentStatus.DELIVERED);
+        deliveredBy(s, RIDER, java.time.Duration.ofDays(1));
+
+        assertThatThrownBy(() -> service.addProofPhoto(s.getId(), proofCmd()))
+                .isInstanceOf(BusinessRuleException.class);
+        verify(shipmentAssetRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("sixthProofAfterDeliveryRefused: the 5-photo cap covers photos taken during and after delivery")
+    void sixthProofAfterDeliveryRefused() {
+        signedIn(Roles.DELIVERY_PERSON);
+        Shipment s = existingShipment(ShipmentStatus.DELIVERED);
+        var a = deliveredBy(s, CALLER, java.time.Duration.ofDays(1));
+        java.time.Instant after = a.getAssignedAt().plusSeconds(60);
+        assetsOnFile(s, proofAsset(s, after.plusSeconds(4)), proofAsset(s, after.plusSeconds(3)),
+                proofAsset(s, after.plusSeconds(2)), proofAsset(s, after.plusSeconds(1)), proofAsset(s, after));
+
+        assertThatThrownBy(() -> service.addProofPhoto(s.getId(), proofCmd()))
+                .isInstanceOf(BusinessRuleException.class).hasMessage("Up to 5 proof photos per delivery.");
+        verify(shipmentAssetRepository, never()).save(any());
+    }
+
     @Test
     @DisplayName("sixthProofRefused")
     void sixthProofRefused() {
