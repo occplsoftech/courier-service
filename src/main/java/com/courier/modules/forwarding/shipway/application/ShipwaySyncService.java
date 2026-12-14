@@ -30,6 +30,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -48,6 +49,8 @@ public class ShipwaySyncService {
     static final int MAX_CALLS = 300;
     static final int PUSH_BATCH = 100;
     static final Duration TRACK_FOR = Duration.ofDays(30);
+    /** Shipway down or unreachable: a company's run stops after this many failures in a row. */
+    static final int MAX_FAILURES_IN_A_ROW = 3;
 
     private final CourierCredentials credentials;
     private final CourierIntegrationRepository integrations;
@@ -133,10 +136,14 @@ public class ShipwaySyncService {
             if (t == null) {
                 t = new ShipwayTracking();
                 t.setShipmentId(c.shipmentId());
-                reset(t, awb, carrier, c.shipmentNumber());
+                reset(t, awb, carrier, c.shipmentNumber(), c.drsNumber());
                 rows.put(c.shipmentId(), t);
-            } else if (!awb.equals(t.getAwb()) || !carrier.equals(t.getCarrierId()) || "NO_COURIER".equals(t.getStoppedReason())) {
-                reset(t, awb, carrier, c.shipmentNumber());
+            } else if (!awb.equals(t.getAwb()) || !carrier.equals(t.getCarrierId())
+                    || (t.getStoppedReason() != null && !Objects.equals(c.drsNumber(), t.getDrsNumber()))) {
+                // New AWB, new courier, or put back on a new DRS: a fresh order id so Shipway cannot keep the old AWB.
+                reset(t, awb, carrier, nextOrderId(t.getOrderId(), c.shipmentNumber()), c.drsNumber());
+            } else if ("NO_COURIER".equals(t.getStoppedReason())) {
+                reset(t, awb, carrier, t.getOrderId(), c.drsNumber());
             } else if (t.getStoppedReason() != null) {
                 continue;
             } else if (t.getRegisteredAt() != null && t.getRegisteredAt().plus(TRACK_FOR).isBefore(now)) {
@@ -147,26 +154,30 @@ public class ShipwaySyncService {
                 toPush.add(t);
             }
         }
+        java.util.Set<UUID> pushed = new java.util.HashSet<>();
         try {
-            push(companyId, account, toPush, candidates, now);
+            push(companyId, account, toPush, candidates, rows, pushed, now);
         } catch (ShipwayException e) {
             if (e.credentials()) {
                 credentialsRefused(companyId, e);
                 return null;
             }
             log.warn("Shipway push for company {} failed: {}", companyId, e.getMessage());
-            toPush.forEach(t -> {
-                t.setPushError(cut(e.getMessage()));
-                trackings.save(t);
-            });
+            for (ShipwayTracking t : toPush) {
+                if (!pushed.contains(t.getShipmentId())) {
+                    t.setPushError(cut(e.getMessage()));
+                    rows.put(t.getShipmentId(), trackings.save(t));
+                }
+            }
         }
         Map<UUID, ShipwayTracking> open = new HashMap<>();
         rows.values().stream().filter(t -> t.getStoppedReason() == null).forEach(t -> open.put(t.getShipmentId(), t));
         return new Prepared(candidates, byId, open);
     }
 
+    /** Registers the rows; every row saved is replaced in {@code rows} by the instance save returned (fresh version). */
     private void push(UUID companyId, ShipwayAccount account, List<ShipwayTracking> toPush, Map<UUID, ForwardedRow> candidates,
-                      Instant now) {
+                      Map<UUID, ShipwayTracking> rows, java.util.Set<UUID> pushed, Instant now) {
         if (toPush.isEmpty()) {
             return;
         }
@@ -186,7 +197,8 @@ public class ShipwaySyncService {
                 } else {
                     t.setPushError(cut(r == null ? "Shipway did not answer for this shipment." : "Shipway: " + r.message()));
                 }
-                trackings.save(t);
+                rows.put(t.getShipmentId(), trackings.save(t));
+                pushed.add(t.getShipmentId());
             }
         }
     }
@@ -207,7 +219,12 @@ public class ShipwaySyncService {
 
     private int ask(UUID companyId, ShipwayAccount account, Prepared p, List<ShipwayTracking> due, Instant now) {
         int calls = 0;
+        int failuresInARow = 0;
         for (ShipwayTracking t : due) {
+            if (failuresInARow >= MAX_FAILURES_IN_A_ROW) {
+                log.warn("Shipway failed {} times in a row for company {}; this run stops", failuresInARow, companyId);
+                return calls;
+            }
             ForwardedRow c = p.candidates.get(t.getShipmentId());
             if (c == null || t.getStoppedReason() != null) {
                 continue;
@@ -216,23 +233,47 @@ public class ShipwaySyncService {
             calls++;
             try {
                 ShipwayClient.Track track = client.track(account, t.getOrderId());
+                failuresInARow = 0;
                 applier.apply(t, track, co == null ? null : co.getShipwayCarrierName(), c.coLoaderId(), now);
             } catch (ShipwayException e) {
                 if (e.credentials()) {
                     credentialsRefused(companyId, e);
                     return calls;
                 }
-                t.setPushError(cut(e.getMessage()));
-                t.setNextCheckAt(now.plus(ShipwayStatusApplier.RECHECK));
-                trackings.save(t);
+                failuresInARow++;
+                retryLater(t, e.getMessage(), now);
             } catch (RuntimeException e) {
                 log.warn("Shipway update of shipment {} failed: {}", t.getShipmentId(), e.getClass().getSimpleName());
-                t.setPushError(cut("Could not be updated: " + e.getClass().getSimpleName()));
-                t.setNextCheckAt(now.plus(ShipwayStatusApplier.RECHECK));
-                trackings.save(t);
+                retryLater(t, "Could not be updated: " + e.getClass().getSimpleName(), now);
             }
         }
         return calls;
+    }
+
+    /** Saves the error and asks again in an hour; a row changed meanwhile (version conflict) is left to the next run. */
+    private void retryLater(ShipwayTracking t, String error, Instant now) {
+        t.setPushError(cut(error));
+        t.setNextCheckAt(now.plus(ShipwayStatusApplier.RECHECK));
+        try {
+            trackings.save(t);
+        } catch (RuntimeException e) {
+            log.warn("Shipway row of shipment {} could not be saved: {}", t.getShipmentId(), e.getClass().getSimpleName());
+        }
+    }
+
+    /** OC1001, then OC1001-2, OC1001-3…: Shipway keys a shipment by order id, so a new AWB needs a new one. */
+    static String nextOrderId(String previous, String shipmentNumber) {
+        int n = 2;
+        if (previous != null && previous.startsWith(shipmentNumber + "-")) {
+            try {
+                n = Integer.parseInt(previous.substring(shipmentNumber.length() + 1)) + 1;
+            } catch (NumberFormatException ignored) {
+                n = 2;
+            }
+        }
+        String suffix = "-" + n;
+        String base = shipmentNumber.length() + suffix.length() > 40 ? shipmentNumber.substring(0, 40 - suffix.length()) : shipmentNumber;
+        return base + suffix;
     }
 
     private void credentialsRefused(UUID companyId, ShipwayException e) {
@@ -245,7 +286,8 @@ public class ShipwaySyncService {
         });
     }
 
-    private static void reset(ShipwayTracking t, String awb, Integer carrier, String orderId) {
+    private static void reset(ShipwayTracking t, String awb, Integer carrier, String orderId, String drsNumber) {
+        t.setDrsNumber(drsNumber == null || drsNumber.length() <= 60 ? drsNumber : drsNumber.substring(0, 60));
         t.setAwb(awb.length() > 80 ? awb.substring(0, 80) : awb);
         t.setCarrierId(carrier);
         t.setOrderId(orderId);

@@ -170,6 +170,8 @@ class ShipwaySyncServiceTest {
         ArgumentCaptor<List<PushOrder>> pushed = ArgumentCaptor.forClass(List.class);
         verify(client).push(eq(ACCOUNT), pushed.capture());
         assertThat(pushed.getValue().get(0).awb()).isEqualTo("NEW456");
+        assertThat(pushed.getValue().get(0).orderId()).isEqualTo("OC1001-2");
+        assertThat(t.getOrderId()).isEqualTo("OC1001-2");
         assertThat(t.getAwb()).isEqualTo("NEW456");
         assertThat(t.getStatusText()).isNull();
         assertThat(t.getRegisteredAt()).isEqualTo(NOW);
@@ -287,5 +289,94 @@ class ShipwaySyncServiceTest {
 
         assertThat(asked).isEqualTo(1);
         verify(applier).apply(eq(t1), any(), eq("Bluedart"), eq(CO_LOADER), eq(NOW));
+    }
+
+    @Test
+    void secondAwbChangeCountsOn() {
+        UUID s = UUID.randomUUID();
+        ShipwayTracking t = tracked(s, "OLD123", NOW.minus(Duration.ofDays(2)));
+        t.setOrderId("OC1001-2");
+        when(assignments.findOpenCoLoaderForwarded(COMPANY)).thenReturn(List.of(row(s, "OC1001", "NEW456")));
+
+        service.syncCompany(COMPANY, NOW);
+
+        assertThat(t.getOrderId()).isEqualTo("OC1001-3");
+    }
+
+    @Test
+    void redispatchedOnNewDrsIsTrackedAgain() {
+        UUID s = UUID.randomUUID();
+        ShipwayTracking t = tracked(s, "BD1", NOW.minus(Duration.ofDays(3)));
+        t.setDrsNumber("DRS000100");
+        t.setStoppedReason("STAFF_UPDATED");
+        when(assignments.findOpenCoLoaderForwarded(COMPANY)).thenReturn(List.of(row(s, "OC1001", "BD1")));
+
+        service.syncCompany(COMPANY, NOW);
+
+        assertThat(t.getStoppedReason()).isNull();
+        assertThat(t.getDrsNumber()).isEqualTo("DRS000123");
+        assertThat(t.getRegisteredAt()).isEqualTo(NOW);
+        assertThat(t.getOrderId()).isEqualTo("OC1001-2");
+    }
+
+    @Test
+    void stoppedOnSameDrsStaysStopped() {
+        UUID s = UUID.randomUUID();
+        ShipwayTracking t = tracked(s, "BD1", NOW.minus(Duration.ofDays(3)));
+        t.setDrsNumber("DRS000123");
+        t.setStoppedReason("STAFF_UPDATED");
+        when(assignments.findOpenCoLoaderForwarded(COMPANY)).thenReturn(List.of(row(s, "OC1001", "BD1")));
+
+        service.syncCompany(COMPANY, NOW);
+
+        assertThat(t.getStoppedReason()).isEqualTo("STAFF_UPDATED");
+        verify(client, never()).push(any(), anyList());
+    }
+
+    @Test
+    void asksAboutTheRowSaveReturned() {
+        UUID s = UUID.randomUUID();
+        List<ShipwayTracking> saved = new ArrayList<>();
+        when(trackings.save(any(ShipwayTracking.class))).thenAnswer(i -> {
+            ShipwayTracking in = i.getArgument(0);
+            ShipwayTracking copy = new ShipwayTracking();
+            copy.setShipmentId(in.getShipmentId());
+            copy.setAwb(in.getAwb());
+            copy.setCarrierId(in.getCarrierId());
+            copy.setOrderId(in.getOrderId());
+            copy.setDrsNumber(in.getDrsNumber());
+            copy.setRegisteredAt(in.getRegisteredAt());
+            copy.setNextCheckAt(in.getNextCheckAt());
+            rows.removeIf(r -> r.getShipmentId().equals(in.getShipmentId()));
+            rows.add(copy);
+            saved.add(copy);
+            return copy;
+        });
+        when(assignments.findOpenCoLoaderForwarded(COMPANY)).thenReturn(List.of(row(s, "OC1001", "BD1")));
+        when(client.track(eq(ACCOUNT), anyString())).thenReturn(new Track("INT", "In Transit", "Bluedart", null, "BD1"));
+
+        service.checkDrs(COMPANY, "DRS000123", NOW);
+
+        ArgumentCaptor<ShipwayTracking> asked = ArgumentCaptor.forClass(ShipwayTracking.class);
+        verify(applier).apply(asked.capture(), any(), any(), any(), any());
+        assertThat(asked.getValue()).isSameAs(saved.get(saved.size() - 1));
+    }
+
+    @Test
+    void shipwayDownStopsCompanyRunAfterThreeFailures() {
+        List<ShipwayTracking> due = new ArrayList<>();
+        List<ForwardedRow> candidates = new ArrayList<>();
+        for (int i = 0; i < 6; i++) {
+            UUID s = UUID.randomUUID();
+            due.add(tracked(s, "BD" + i, NOW.minus(Duration.ofDays(1))));
+            candidates.add(row(s, "OC" + i, "BD" + i));
+        }
+        when(assignments.findOpenCoLoaderForwarded(COMPANY)).thenReturn(candidates);
+        when(trackings.findDue(eq(COMPANY), eq(NOW), any())).thenReturn(due);
+        when(client.track(eq(ACCOUNT), anyString())).thenThrow(new ShipwayException("Shipway could not be reached (X).", false));
+
+        service.syncCompany(COMPANY, NOW);
+
+        verify(client, times(3)).track(eq(ACCOUNT), anyString());
     }
 }

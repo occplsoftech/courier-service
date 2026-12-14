@@ -50,6 +50,10 @@ public class ShipwayTracking extends CompanyOwnedEntity {
     @Column(name = "courier", length = 80)
     private String courier;
 
+    /** The DRS the shipment was on when tracking started; a new DRS restarts a stopped row. */
+    @Column(name = "drs_number", length = 60)
+    private String drsNumber;
+
     @Column(name = "registered_at")
     private Instant registeredAt;
 

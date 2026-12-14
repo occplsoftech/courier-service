@@ -78,6 +78,16 @@ class ShipwayStatusApplierTest {
     }
 
     @Test
+    void awbMismatchChangesNothing() {
+        applier.apply(tracking, new Track("DEL", "Delivered", "Bluedart", null, "SOMEONE-ELSE-1"), "Bluedart", CO_LOADER, NOW);
+
+        verify(shipmentService, never()).deliver(any(), any());
+        assertThat(tracking.getOutcome()).isNotEqualTo(ShipwayOutcome.DELIVERED);
+        assertThat(tracking.getStoppedReason()).isNull();
+        assertThat(tracking.getPushError()).contains("SOMEONE-ELSE-1").contains("BD998877");
+    }
+
+    @Test
     void delCallsDeliverWithPartnerDate() {
         apply("DEL", "Delivered", "2026-12-13 15:20:00");
 

@@ -19,6 +19,7 @@ CREATE TABLE shipway_tracking (
     carrier_id     INT          NOT NULL,
     order_id       VARCHAR(40)  NOT NULL,
     courier        VARCHAR(80)  NULL,
+    drs_number     VARCHAR(60)  NULL,
     registered_at  TIMESTAMP(6) NULL,
     push_error     VARCHAR(255) NULL,
     status_code    VARCHAR(10)  NULL,

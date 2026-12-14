@@ -65,6 +65,14 @@ public class ShipwayStatusApplier {
         }
         t.setPushError(null);
 
+        if (track.awb() != null && !track.awb().isBlank() && t.getAwb() != null
+                && !track.awb().trim().equalsIgnoreCase(t.getAwb().trim())) {
+            // Shipway is tracking another AWB under this order id: never act on someone else's parcel.
+            t.setPushError(cut("Shipway reports AWB " + track.awb().trim() + ", not " + t.getAwb() + "; not applied.", 255));
+            repository.save(t);
+            return;
+        }
+
         Shipment shipment = shipmentService.getById(t.getShipmentId());
         DeliveryAssignment assignment = shipmentService.getDeliveryAssignment(t.getShipmentId());
         boolean stillOurs = shipment.getStatus() == ShipmentStatus.OUT_FOR_DELIVERY && !shipment.isRto()
