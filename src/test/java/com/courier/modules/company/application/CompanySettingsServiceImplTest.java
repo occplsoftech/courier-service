@@ -263,4 +263,15 @@ class CompanySettingsServiceImplTest {
 
         verify(repository).save(settings);
     }
+
+    @Test
+    @DisplayName("booking summary Cc: split on comma/semicolon/space, lower-cased, de-duplicated; bad address refused")
+    void bookingSummaryCcList() {
+        assertThat(CompanySettingsServiceImpl.ccList(" Admin@occpllogistics.com; info@occpllogistics.com,admin@occpllogistics.com "))
+                .isEqualTo("admin@occpllogistics.com,info@occpllogistics.com");
+        assertThat(CompanySettingsServiceImpl.ccList("  ")).isNull();
+        assertThatThrownBy(() -> CompanySettingsServiceImpl.ccList("admin@occpllogistics.com, not-an-email"))
+                .isInstanceOf(BusinessRuleException.class)
+                .hasMessageContaining("not-an-email");
+    }
 }

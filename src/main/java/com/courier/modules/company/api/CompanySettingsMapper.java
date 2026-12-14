@@ -31,7 +31,8 @@ public class CompanySettingsMapper {
                 r.lockDurationMinutes(), r.otpExpiryMinutes(),
                 r.companyLogo(), r.favicon(), r.primaryColor(), r.secondaryColor(), r.theme(),
                 r.invoiceTemplate(), r.labelTemplate(), r.manifestTemplate(), r.receiptTemplate(),
-                r.version(), r.forwardMinProfitPercent(), r.upiId(), r.upiPayeeName());
+                r.version(), r.forwardMinProfitPercent(), r.upiId(), r.upiPayeeName(),
+                r.bookingSummaryEmailEnabled(), r.bookingSummaryEmailCc());
     }
 
     public CompanySettingsResponse toResponse(CompanySettings s) {
@@ -63,7 +64,7 @@ public class CompanySettingsMapper {
                 new CompanySettingsResponse.EwayBill(s.getEwayBillMandatoryValue()),
                 new CompanySettingsResponse.Notification(
                         s.isSmsEnabled(), s.isEmailEnabled(), s.isWhatsappEnabled(),
-                        s.isPushNotificationEnabled()),
+                        s.isPushNotificationEnabled(), s.isBookingSummaryEmailEnabled(), s.getBookingSummaryEmailCc()),
                 new CompanySettingsResponse.Security(
                         s.getPasswordPolicy(), s.getSessionTimeoutMinutes(), s.getMaxLoginAttempts(),
                         s.getLockDurationMinutes(), s.getOtpExpiryMinutes()),

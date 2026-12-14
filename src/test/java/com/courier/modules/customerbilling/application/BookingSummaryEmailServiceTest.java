@@ -46,8 +46,10 @@ class BookingSummaryEmailServiceTest {
     private final BookingSummaryEmailLogRepository logs = mock(BookingSummaryEmailLogRepository.class);
     private final EmailProvider email = mock(EmailProvider.class);
     private final InvoiceEmailSender identity = mock(InvoiceEmailSender.class);
+    private final com.courier.modules.company.domain.CompanySettingsRepository companySettings =
+            mock(com.courier.modules.company.domain.CompanySettingsRepository.class);
     private final BookingSummaryEmailService service =
-            new BookingSummaryEmailService(shipments, customers, serviceTypes, logs, email, identity);
+            new BookingSummaryEmailService(shipments, customers, serviceTypes, logs, email, identity, companySettings);
 
     private final UUID surface = UUID.randomUUID();
 
@@ -236,10 +238,11 @@ class BookingSummaryEmailServiceTest {
     }
 
     @Test
-    @DisplayName("the configured addresses are copied (Cc) on every booking summary e-mail")
-    void copiesConfiguredAddresses() {
-        org.springframework.test.util.ReflectionTestUtils.setField(service, "cc",
-                List.of("admin@occpllogistics.com", " info@occpllogistics.com ", ""));
+    @DisplayName("Company Settings' Cc addresses are copied on every booking summary e-mail")
+    void copiesCompanyCcAddresses() {
+        when(companySettings.findByCompanyId(COMPANY)).thenReturn(java.util.Optional.of(
+                com.courier.modules.company.domain.CompanySettings.builder()
+                        .bookingSummaryEmailCc("admin@occpllogistics.com, info@occpllogistics.com").build()));
         Customer acme = customer("ACME Traders", "orders@acme.test", true);
         Shipment s = shipment(acme.getId(), "26110000029", "E2E Test Receiver", "Pune City", "411030");
         when(shipments.findBusinessBookingsCreatedBetween(COMPANY, FROM, TO, ShipmentStatus.CANCELLED)).thenReturn(List.of(s));
@@ -250,5 +253,18 @@ class BookingSummaryEmailServiceTest {
         verify(email).send(msg.capture(), any());
         assertThat(msg.getValue().toEmail()).isEqualTo("orders@acme.test");
         assertThat(msg.getValue().cc()).containsExactly("admin@occpllogistics.com", "info@occpllogistics.com");
+    }
+
+    @Test
+    @DisplayName("a company that switched the e-mail off in Company Settings sends nothing")
+    void companySwitchedOff() {
+        when(companySettings.findByCompanyId(COMPANY)).thenReturn(java.util.Optional.of(
+                com.courier.modules.company.domain.CompanySettings.builder().bookingSummaryEmailEnabled(false).build()));
+        Customer acme = customer("ACME Traders", "orders@acme.test", true);
+        Shipment s = shipment(acme.getId(), "26110000029", "E2E Test Receiver", "Pune City", "411030");
+        when(shipments.findBusinessBookingsCreatedBetween(COMPANY, FROM, TO, ShipmentStatus.CANCELLED)).thenReturn(List.of(s));
+
+        assertThat(service.processCompany(COMPANY, DAY, FROM, TO)).isZero();
+        verify(email, org.mockito.Mockito.never()).send(any(), any());
     }
 }

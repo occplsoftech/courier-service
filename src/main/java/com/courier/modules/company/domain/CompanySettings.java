@@ -292,6 +292,15 @@ public class CompanySettings extends CompanyOwnedEntity {
     @Builder.Default
     private boolean pushNotificationEnabled = false;
 
+    /** The nightly 23:30 booking summary e-mail to the company's business customers. */
+    @Column(name = "booking_summary_email_enabled", nullable = false)
+    @Builder.Default
+    private boolean bookingSummaryEmailEnabled = true;
+
+    /** Addresses copied (Cc) on every booking summary e-mail, comma-separated; null for none. */
+    @Column(name = "booking_summary_email_cc", length = 500)
+    private String bookingSummaryEmailCc;
+
     // === Security ===========================================================
     // Stored per company, but NOT yet consumed by auth — auth still uses AuthProperties.
     // When auth is made company-owned it will read these; until then they are advisory.

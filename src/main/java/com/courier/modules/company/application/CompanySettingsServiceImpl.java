@@ -288,6 +288,29 @@ public class CompanySettingsServiceImpl implements CompanySettingsService {
         set(c.emailEnabled(), s::setEmailEnabled);
         set(c.whatsappEnabled(), s::setWhatsappEnabled);
         set(c.pushNotificationEnabled(), s::setPushNotificationEnabled);
+        set(c.bookingSummaryEmailEnabled(), s::setBookingSummaryEmailEnabled);
+        set(c.bookingSummaryEmailCc(), v -> s.setBookingSummaryEmailCc(ccList(v)));
+    }
+
+    /**
+     * "a@x.com; b@y.com" → "a@x.com,b@y.com": split on commas, semicolons or spaces, trimmed, de-duplicated; null when
+     * empty. Refused when any part is not an e-mail address.
+     */
+    static String ccList(String raw) {
+        java.util.LinkedHashSet<String> out = new java.util.LinkedHashSet<>();
+        for (String part : raw.split("[,;\\s]+")) {
+            String a = part.trim();
+            if (a.isEmpty()) continue;
+            if (!a.matches("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$")) {
+                throw new com.courier.shared.exception.BusinessRuleException("\"" + a + "\" is not an e-mail address.");
+            }
+            out.add(a.toLowerCase(java.util.Locale.ROOT));
+        }
+        String joined = String.join(",", out);
+        if (joined.length() > 500) {
+            throw new com.courier.shared.exception.BusinessRuleException("Too many Cc addresses (500 characters at most).");
+        }
+        return joined.isEmpty() ? null : joined;
     }
 
     private void applySecurity(CompanySettings s, CompanySettingsCommand c) {

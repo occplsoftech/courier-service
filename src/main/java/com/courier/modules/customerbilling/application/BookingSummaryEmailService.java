@@ -59,13 +59,10 @@ public class BookingSummaryEmailService {
     private final BookingSummaryEmailLogRepository logs;
     private final EmailProvider emailProvider;
     private final InvoiceEmailSender companyIdentity;
+    private final com.courier.modules.company.domain.CompanySettingsRepository companySettings;
 
     @Value("${app.booking-summary-email.zone:Asia/Kolkata}")
     private String zone = "Asia/Kolkata";
-
-    /** Copied on every booking summary e-mail (nightly and "send now"); comma-separated, empty for none. */
-    @Value("${app.booking-summary-email.cc:}")
-    private List<String> cc = List.of();
 
     @PersistenceContext
     private EntityManager em;
@@ -97,6 +94,11 @@ public class BookingSummaryEmailService {
     }
 
     int processCompany(UUID companyId, LocalDate reportDate, Instant from, Instant to) {
+        var settings = companySettings.findByCompanyId(companyId).orElse(null);
+        if (settings != null && !settings.isBookingSummaryEmailEnabled()) {
+            return 0; // Company Settings → Notification: switched off for this company
+        }
+        List<String> cc = ccOf(settings);
         Map<UUID, List<Shipment>> byCustomer = shipments
                 .findBusinessBookingsCreatedBetween(companyId, from, to, ShipmentStatus.CANCELLED).stream()
                 .collect(Collectors.groupingBy(Shipment::getBusinessCustomerId, LinkedHashMap::new, Collectors.toList()));
@@ -123,7 +125,7 @@ public class BookingSummaryEmailService {
                 identity = companyIdentity.identity(companyId);
                 logo = logo(companyId);
             }
-            send(row, identity, logo, customer, e.getValue(), services, from, to, reportDate);
+            send(row, identity, logo, customer, e.getValue(), services, from, to, reportDate, cc);
             attempted++;
         }
         return attempted;
@@ -172,6 +174,7 @@ public class BookingSummaryEmailService {
                 .collect(Collectors.toMap(ServiceType::getId, ServiceType::getName, (a, b) -> a));
         EmailProvider.EmailIdentity identity = companyIdentity.identity(companyId);
         Logo logo = logo(companyId);
+        List<String> cc = ccOf(companySettings.findByCompanyId(companyId).orElse(null));
         String subject = subject(d, list.size());
         List<EmailProvider.InlineImage> images = logo == null || logo.inline() == null ? List.of() : List.of(logo.inline());
         try {
@@ -207,7 +210,8 @@ public class BookingSummaryEmailService {
     }
 
     private void send(BookingSummaryEmailLog row, EmailProvider.EmailIdentity identity, Logo logo, Customer customer,
-                      List<Shipment> list, Map<UUID, String> services, Instant from, Instant to, LocalDate reportDate) {
+                      List<Shipment> list, Map<UUID, String> services, Instant from, Instant to, LocalDate reportDate,
+                      List<String> cc) {
         row.setRecipient(customer.getEmail().trim());
         row.setBookingCount(list.size());
         try {
@@ -229,6 +233,13 @@ public class BookingSummaryEmailService {
         row.setAttemptCount(row.getAttemptCount() + 1);
         row.setLastAttemptAt(Instant.now());
         logs.save(row);
+    }
+
+    /** Company Settings → Notification's Cc addresses (comma-separated), or none. */
+    static List<String> ccOf(com.courier.modules.company.domain.CompanySettings settings) {
+        String raw = settings == null ? null : settings.getBookingSummaryEmailCc();
+        if (raw == null || raw.isBlank()) return List.of();
+        return java.util.Arrays.stream(raw.split(",")).map(String::trim).filter(a -> !a.isEmpty()).toList();
     }
 
     /** "Your booking details dated: 28 Nov 2026 - 4 shipments". */
