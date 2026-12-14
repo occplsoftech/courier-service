@@ -47,6 +47,7 @@ public class CourierIntegrationService {
     private final CourierSecretsCodec codec;
     private final CustomerPortalProperties properties;
     private final List<CourierProviderAdapter> adapters;
+    private final List<IntegrationConnectionTester> testers;
     private final ProviderCallLimiter limiter;
     private final AuditService auditService;
 
@@ -136,11 +137,15 @@ public class CourierIntegrationService {
             throw new BusinessRuleException("Enable " + provider.name() + " before testing it.");
         }
         limiter.check(SecurityUtils.requireCurrentUser().userId());
-        CourierProviderAdapter adapter = adapters.stream().filter(a -> a.code().equals(provider.code())).findFirst()
+        java.util.function.Function<UUID, ConnectionTest> check = adapters.stream()
+                .filter(a -> a.code().equals(provider.code())).findFirst()
+                .<java.util.function.Function<UUID, ConnectionTest>>map(a -> a::testConnection)
+                .or(() -> testers.stream().filter(t -> t.code().equals(provider.code())).findFirst()
+                        .map(t -> t::testConnection))
                 .orElseThrow(() -> new ResourceNotFoundException("Courier", provider.code()));
         ConnectionTest outcome;
         try {
-            outcome = adapter.testConnection(companyId);
+            outcome = check.apply(companyId);
         } catch (RuntimeException e) {
             log.warn("Testing {} for company {} failed unexpectedly: {}", provider.code(), companyId, e.getClass().getSimpleName());
             outcome = ConnectionTest.failed(provider.name() + " could not be reached. Please try again.");
