@@ -153,6 +153,14 @@ public record CompanySettingsRequest(
 
         @Size(max = 100)
         @Schema(description = "Name shown in the customer's UPI app for that QR")
-        String upiPayeeName
+        String upiPayeeName,
+
+        @Schema(description = "Notification: send business customers the nightly 23:30 booking summary e-mail")
+        Boolean bookingSummaryEmailEnabled,
+
+        @Size(max = 500)
+        @Schema(description = "Notification: addresses copied (Cc) on the booking summary e-mail, comma-separated "
+                + "(empty clears it)")
+        String bookingSummaryEmailCc
 ) {
 }

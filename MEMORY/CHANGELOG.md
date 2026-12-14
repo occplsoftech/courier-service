@@ -8,6 +8,16 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-14 — Booking summary e-mail on/off and Cc in Company Settings (V267)
+
+- Owner: "add button in company setting". Company Settings → Notification now has
+  "Nightly booking summary e-mail" (on/off) and "Booking summary e-mail Cc" (comma-separated) per company
+  (`company_settings.booking_summary_email_enabled` / `booking_summary_email_cc`, via `PATCH .../settings/notification`).
+- V267 keeps existing companies on, with Cc admin@occpllogistics.com, info@occpllogistics.com, it.shubham.rk@gmail.com;
+  new companies start on with no Cc. The server-wide `app.booking-summary-email.cc` / `BOOKING_SUMMARY_EMAIL_CC` is gone
+  (it copied every company's e-mails to OCCPL); `BOOKING_SUMMARY_EMAIL_ENABLED` stays as the server-wide kill switch.
+- Cc input is split on comma/semicolon/space, checked, lower-cased and de-duplicated (max 500 characters).
+
 ## 2026-12-14 — Nightly booking summary e-mail switched back on
 
 - Owner: send the 23:30 IST booking summary e-mail to business customers every night again.
