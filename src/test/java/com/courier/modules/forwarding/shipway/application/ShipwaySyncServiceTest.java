@@ -66,6 +66,7 @@ class ShipwaySyncServiceTest {
     @Mock private BranchRepository branches;
     @Mock private CompanyRepository companies;
     @Mock private ShipwayStatusApplier applier;
+    @Mock private com.courier.modules.forwarding.shipway.domain.ShipwayUserCourierRepository userCouriers;
 
     private ShipwaySyncService service;
     private final List<ShipwayTracking> rows = new ArrayList<>();
@@ -74,7 +75,7 @@ class ShipwaySyncServiceTest {
     @BeforeEach
     void setUp() {
         service = new ShipwaySyncService(credentials, integrations, client, trackings, assignments, coLoaders, branches,
-                companies, applier);
+                companies, applier, userCouriers);
         when(credentials.shipway(COMPANY)).thenReturn(ACCOUNT);
         bluedart = new CoLoader();
         bluedart.setId(CO_LOADER);
@@ -82,6 +83,8 @@ class ShipwaySyncServiceTest {
         bluedart.setShipwayCarrierId(3);
         bluedart.setShipwayCarrierName("Bluedart");
         when(coLoaders.list(COMPANY, true)).thenReturn(List.of(bluedart));
+        when(assignments.findOpenUserForwarded(COMPANY)).thenReturn(List.of());
+        when(userCouriers.findAllWithinCompany(COMPANY)).thenReturn(List.of());
         Branch branch = new Branch();
         branch.setMobile("02012345678");
         branch.setEmail("pune@occpl.test");
@@ -191,7 +194,7 @@ class ShipwaySyncServiceTest {
         ArgumentCaptor<Pageable> page = ArgumentCaptor.forClass(Pageable.class);
         verify(trackings).findDue(eq(COMPANY), eq(NOW), page.capture());
         assertThat(page.getValue().getPageSize()).isEqualTo(300);
-        verify(applier).apply(t, track, "Bluedart", CO_LOADER, NOW);
+        verify(applier).apply(t, track, "Bluedart", CO_LOADER, null, NOW);
         verify(client, never()).push(any(), anyList());
         assertThat(asked).isEqualTo(1);
     }
@@ -288,7 +291,7 @@ class ShipwaySyncServiceTest {
         int asked = service.checkDrs(COMPANY, "DRS000123", NOW);
 
         assertThat(asked).isEqualTo(1);
-        verify(applier).apply(eq(t1), any(), eq("Bluedart"), eq(CO_LOADER), eq(NOW));
+        verify(applier).apply(eq(t1), any(), eq("Bluedart"), eq(CO_LOADER), any(), eq(NOW));
     }
 
     @Test
@@ -358,7 +361,7 @@ class ShipwaySyncServiceTest {
         service.checkDrs(COMPANY, "DRS000123", NOW);
 
         ArgumentCaptor<ShipwayTracking> asked = ArgumentCaptor.forClass(ShipwayTracking.class);
-        verify(applier).apply(asked.capture(), any(), any(), any(), any());
+        verify(applier).apply(asked.capture(), any(), any(), any(), any(), any());
         assertThat(asked.getValue()).isSameAs(saved.get(saved.size() - 1));
     }
 
@@ -378,5 +381,117 @@ class ShipwaySyncServiceTest {
         service.syncCompany(COMPANY, NOW);
 
         verify(client, times(3)).track(eq(ACCOUNT), anyString());
+    }
+
+    private static final UUID DNS_USER = UUID.randomUUID();
+
+    private ForwardedRow userRow(UUID shipmentId, String number, String awb) {
+        return new ForwardedRow(shipmentId, number, awb, null, DNS_USER, BRANCH, "DRS000608", "Fuji Electric", "9345197207");
+    }
+
+    private void mapDnsUserToBluedart() {
+        com.courier.modules.forwarding.shipway.domain.ShipwayUserCourier m = new com.courier.modules.forwarding.shipway.domain.ShipwayUserCourier();
+        m.setUserId(DNS_USER);
+        m.setCarrierId(3);
+        m.setCarrierName("Bluedart");
+        when(userCouriers.findAllWithinCompany(COMPANY)).thenReturn(List.of(m));
+    }
+
+    @Test
+    void deliveryUserRunIsRegisteredWithTheUsersCourier() {
+        mapDnsUserToBluedart();
+        UUID s = UUID.randomUUID();
+        when(assignments.findOpenUserForwarded(COMPANY)).thenReturn(List.of(userRow(s, "279584", "21177224084")));
+
+        service.syncCompany(COMPANY, NOW);
+
+        ArgumentCaptor<List<PushOrder>> pushed = ArgumentCaptor.forClass(List.class);
+        verify(client).push(eq(ACCOUNT), pushed.capture());
+        assertThat(pushed.getValue().get(0).carrierId()).isEqualTo(3);
+        assertThat(pushed.getValue().get(0).awb()).isEqualTo("21177224084");
+        assertThat(pushed.getValue().get(0).phone()).isEqualTo("02012345678");
+    }
+
+    @Test
+    void deliveryUserWithoutCourierIsNotTracked() {
+        when(assignments.findOpenUserForwarded(COMPANY)).thenReturn(List.of(userRow(UUID.randomUUID(), "279584", "21177224084")));
+
+        service.syncCompany(COMPANY, NOW);
+
+        verify(client, never()).push(any(), anyList());
+        assertThat(rows).isEmpty();
+    }
+
+    @Test
+    void deliveryUserCourierRemovedStopsTracking() {
+        UUID s = UUID.randomUUID();
+        ShipwayTracking t = tracked(s, "21177224084", NOW.minus(Duration.ofDays(1)));
+        t.setAssigneeId(DNS_USER);
+        when(assignments.findOpenUserForwarded(COMPANY)).thenReturn(List.of(userRow(s, "279584", "21177224084")));
+
+        service.syncCompany(COMPANY, NOW);
+
+        assertThat(t.getStoppedReason()).isEqualTo("NO_COURIER");
+    }
+
+    @Test
+    void deliveryUserRunIsAskedWithTheUserAsAssignee() {
+        mapDnsUserToBluedart();
+        UUID s = UUID.randomUUID();
+        ShipwayTracking t = tracked(s, "21177224084", NOW.minus(Duration.ofDays(1)));
+        when(assignments.findOpenUserForwarded(COMPANY)).thenReturn(List.of(userRow(s, "279584", "21177224084")));
+        when(trackings.findDue(eq(COMPANY), eq(NOW), any())).thenReturn(List.of(t));
+        Track track = new Track("INT", "In Transit", "Bluedart", null, "21177224084");
+        when(client.track(eq(ACCOUNT), anyString())).thenReturn(track);
+
+        service.syncCompany(COMPANY, NOW);
+
+        verify(applier).apply(t, track, "Bluedart", null, DNS_USER, NOW);
+    }
+
+    @Test
+    void movedToAnotherUserOfTheSameCourierGetsAFreshRegistration() {
+        UUID other = UUID.randomUUID();
+        com.courier.modules.forwarding.shipway.domain.ShipwayUserCourier a = new com.courier.modules.forwarding.shipway.domain.ShipwayUserCourier();
+        a.setUserId(DNS_USER); a.setCarrierId(3); a.setCarrierName("Bluedart");
+        com.courier.modules.forwarding.shipway.domain.ShipwayUserCourier b = new com.courier.modules.forwarding.shipway.domain.ShipwayUserCourier();
+        b.setUserId(other); b.setCarrierId(3); b.setCarrierName("Bluedart");
+        when(userCouriers.findAllWithinCompany(COMPANY)).thenReturn(List.of(a, b));
+        UUID s = UUID.randomUUID();
+        ShipwayTracking t = tracked(s, "21177224084", NOW.minus(Duration.ofDays(1)));
+        t.setOrderId("279584");
+        t.setAssigneeId(DNS_USER);
+        when(assignments.findOpenUserForwarded(COMPANY)).thenReturn(List.of(
+                new ForwardedRow(s, "279584", "21177224084", null, other, BRANCH, "DRS000608", "F", "1")));
+
+        service.syncCompany(COMPANY, NOW);
+
+        assertThat(t.getAssigneeId()).isEqualTo(other);
+        assertThat(t.getOrderId()).isEqualTo("279584-2");
+        assertThat(t.getRegisteredAt()).isEqualTo(NOW);
+    }
+
+    @Test
+    void coLoaderRowMovedToAnUnmappedUserStopsAsStaffUpdated() {
+        UUID s = UUID.randomUUID();
+        ShipwayTracking t = tracked(s, "BD1", NOW.minus(Duration.ofDays(1)));
+        t.setAssigneeId(CO_LOADER);
+        mapDnsUserToBluedart();
+        UUID ravi = UUID.randomUUID();
+        when(assignments.findOpenUserForwarded(COMPANY)).thenReturn(List.of(
+                new ForwardedRow(s, "OC1001", "BD1", null, ravi, BRANCH, "DRS000123", "A", "1")));
+
+        service.syncCompany(COMPANY, NOW);
+
+        assertThat(t.getStoppedReason()).isEqualTo("STAFF_UPDATED");
+    }
+
+    @Test
+    void noMappedUsersSkipsTheUserQuery() {
+        when(assignments.findOpenCoLoaderForwarded(COMPANY)).thenReturn(List.of());
+
+        service.syncCompany(COMPANY, NOW);
+
+        verify(assignments, never()).findOpenUserForwarded(any());
     }
 }

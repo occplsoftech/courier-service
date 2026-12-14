@@ -1,6 +1,6 @@
 # AI_CONTEXT
 
-**Next free Flyway migration: V264** (V263 = Shipway partner status, 2026-12-14).
+**Next free Flyway migration: V267** (V266 = Shipway courier per delivery user, 2026-12-14).
 
 > **Read this file first, before every task.**
 > It is the entry point to the project memory. Keep it updated after every change.

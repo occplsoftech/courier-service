@@ -199,7 +199,8 @@ public class ShipmentMapper {
                         s.getForwardState(), s.getForwardAwb(), s.getForwardLabelUrl(), s.getForwardCost(), s.getForwardedAt(), s.getForwardNote()),
                 undelivered(s), s.getCodAmount(), s.getCodCollectedAt(), rto(s), s.isReturnPickup(), s.getForwarderNumber(), s.getUcode(),
                 podOverride(pod), installation(s), international(s),
-                pod != null && pod.getCoLoaderId() != null ? partnerStatuses(List.of(s.getId())).get(s.getId()) : null);
+                pod != null && s.getForwarderNumber() != null && !s.getForwarderNumber().isBlank()
+                        ? partnerStatuses(List.of(s.getId())).get(s.getId()) : null);
     }
 
     static ShipmentResponse.InternationalInfo international(Shipment s) {
