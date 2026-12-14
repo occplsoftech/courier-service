@@ -8,6 +8,15 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-14 — Import Old Shipments: template download
+
+### Added
+- `GET /legacy-shipments/import/template` (company admin): `old-shipments-template.xlsx` with every column the
+  import reads (in the old export's order) and two sample rows on the first sheet, a "Columns" sheet marking the
+  required ones with notes (weight in grams, date formats), and a "Values understood" sheet (Status, Payment Method,
+  Mode of Delivery, Parcel Type, Proof). Only the first sheet is read, so the extra sheets can stay in the file.
+  Test: `LegacySheetTemplateTest` reads the template back through the import.
+
 ## 2026-12-12 — Several POD photos for one delivery
 
 ### Added

@@ -113,6 +113,12 @@ public class LegacyShipmentImportService {
     private final ShipmentStatusHistoryRepository historyRepository;
     private final DeliveryAssignmentRepository assignmentRepository;
 
+    /** A blank sheet to fill: every column read, two sample rows, and the values understood. */
+    @PreAuthorize(COMPANY_ADMIN)
+    public byte[] template() {
+        return LegacySheet.template();
+    }
+
     /** What the upload would do, row by row; saves nothing. */
     @Transactional(readOnly = true)
     @PreAuthorize(COMPANY_ADMIN)
