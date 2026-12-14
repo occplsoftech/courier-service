@@ -4,12 +4,15 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Answers;
 import org.mockito.Mockito;
+import org.springframework.beans.factory.config.YamlPropertiesFactoryBean;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 
 import java.util.List;
+import java.util.Properties;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -59,6 +62,20 @@ class TrackingCorsTest {
     @Test
     void websiteMayNotCallAnythingElse() {
         assertThat(cors("/api/v1/auth/login").checkOrigin(WEBSITE)).isNull();
+    }
+
+    @Test
+    void devServerAllowsEveryWebsiteAddress() {
+        YamlPropertiesFactoryBean yaml = new YamlPropertiesFactoryBean();
+        yaml.setResources(new ClassPathResource("application-dev.yml"));
+        Properties p = yaml.getObject();
+        List<String> origins = p.stringPropertyNames().stream()
+                .filter(k -> k.startsWith("app.cors.tracking-origins["))
+                .map(p::getProperty).toList();
+        // occpllogistics.com and www serve the website; pro redirects there. A browser on any of them sends its own
+        // address as Origin, so leaving one out refuses the Join with us form and the rate calculator there.
+        assertThat(origins).contains("https://www.occpllogistics.com", "https://occpllogistics.com",
+                "https://pro.occpllogistics.com");
     }
 
     @Test

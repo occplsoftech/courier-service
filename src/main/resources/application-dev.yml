@@ -12,6 +12,8 @@ app:
   cors:
     # Public website: tracking and rates only (see CorsProperties#trackingOrigins).
     tracking-origins:
+      - https://www.occpllogistics.com
+      - https://occpllogistics.com
       - https://pro.occpllogistics.com
     allowed-origins:
       - https://app-dev.courier.example
