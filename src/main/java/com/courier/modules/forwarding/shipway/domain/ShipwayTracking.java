@@ -50,6 +50,11 @@ public class ShipwayTracking extends CompanyOwnedEntity {
     @Column(name = "courier", length = 80)
     private String courier;
 
+    /** Who the shipment was registered for: the co-loader, or the delivery user standing for the courier (V266). */
+    @JdbcTypeCode(SqlTypes.BINARY)
+    @Column(name = "assignee_id", columnDefinition = "BINARY(16)")
+    private UUID assigneeId;
+
     /** The DRS the shipment was on when tracking started; a new DRS restarts a stopped row. */
     @Column(name = "drs_number", length = 60)
     private String drsNumber;

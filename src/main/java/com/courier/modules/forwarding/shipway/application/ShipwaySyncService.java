@@ -112,16 +112,22 @@ public class ShipwaySyncService {
 
     /** Brings the tracking rows in line with today's DRS rows and registers what Shipway does not know yet; null if credentials failed. */
     private Prepared prepare(UUID companyId, ShipwayAccount account, Instant now) {
-        Map<UUID, ForwardedRow> candidates = java.util.stream.Stream.concat(
-                        assignments.findOpenCoLoaderForwarded(companyId).stream(),
-                        assignments.findOpenUserForwarded(companyId).stream())
-                .collect(Collectors.toMap(ForwardedRow::shipmentId, Function.identity(), (a, b) -> a));
-        Map<UUID, CoLoader> byId = coLoaders.list(companyId, true).stream()
-                .collect(Collectors.toMap(CoLoader::getId, Function.identity()));
         Map<UUID, com.courier.modules.forwarding.shipway.domain.ShipwayUserCourier> byUser = userCouriers
                 .findAllWithinCompany(companyId).stream()
                 .collect(Collectors.toMap(com.courier.modules.forwarding.shipway.domain.ShipwayUserCourier::getUserId,
                         Function.identity(), (a, b) -> a));
+        Map<UUID, CoLoader> byId = coLoaders.list(companyId, true).stream()
+                .collect(Collectors.toMap(CoLoader::getId, Function.identity()));
+        List<ShipwayTracking> openRows = trackings.findOpen(companyId);
+        // Rows given to delivery users are read only when some user stands for a courier, or a user's row is still open
+        // (its courier was just removed: it stops as NO_COURIER and restarts if the courier is set again).
+        boolean userRows = !byUser.isEmpty() || openRows.stream()
+                .anyMatch(t -> t.getAssigneeId() != null && !byId.containsKey(t.getAssigneeId()));
+        Map<UUID, ForwardedRow> candidates = java.util.stream.Stream.concat(
+                        assignments.findOpenCoLoaderForwarded(companyId).stream(),
+                        userRows ? assignments.findOpenUserForwarded(companyId).stream()
+                                : java.util.stream.Stream.<ForwardedRow>empty())
+                .collect(Collectors.toMap(ForwardedRow::shipmentId, Function.identity(), (a, b) -> a));
         Map<UUID, Courier> couriers = new HashMap<>();
         for (ForwardedRow c : candidates.values()) {
             if (c.coLoaderId() != null) {
@@ -137,7 +143,7 @@ public class ShipwaySyncService {
         if (!candidates.isEmpty()) {
             trackings.findByShipmentIds(companyId, candidates.keySet()).forEach(t -> rows.put(t.getShipmentId(), t));
         }
-        for (ShipwayTracking t : trackings.findOpen(companyId)) {
+        for (ShipwayTracking t : openRows) {
             if (!candidates.containsKey(t.getShipmentId())) {
                 stop(t, "STAFF_UPDATED");
             }
@@ -148,24 +154,30 @@ public class ShipwaySyncService {
             Integer carrier = couriers.get(c.shipmentId()).carrierId();
             ShipwayTracking t = rows.get(c.shipmentId());
             String awb = c.forwarderNumber().trim();
+            UUID assignee = c.coLoaderId() != null ? c.coLoaderId() : c.deliveryUserId();
+            // Given to someone else (another co-loader or user) since it was registered.
+            boolean moved = t != null && t.getAssigneeId() != null && !t.getAssigneeId().equals(assignee);
             if (carrier == null) {
                 if (t != null && t.getStoppedReason() == null) {
-                    stop(t, "NO_COURIER");
+                    stop(t, moved ? "STAFF_UPDATED" : "NO_COURIER");
                 }
                 continue;
             }
             if (t == null) {
                 t = new ShipwayTracking();
                 t.setShipmentId(c.shipmentId());
-                reset(t, awb, carrier, c.shipmentNumber(), c.drsNumber());
+                reset(t, awb, carrier, c.shipmentNumber(), c.drsNumber(), assignee);
                 rows.put(c.shipmentId(), t);
-            } else if (!awb.equals(t.getAwb()) || !carrier.equals(t.getCarrierId())
+            } else if (moved || !awb.equals(t.getAwb()) || !carrier.equals(t.getCarrierId())
                     || (t.getStoppedReason() != null && !Objects.equals(c.drsNumber(), t.getDrsNumber()))) {
-                // New AWB, new courier, or put back on a new DRS: a fresh order id so Shipway cannot keep the old AWB.
-                reset(t, awb, carrier, nextOrderId(t.getOrderId(), c.shipmentNumber()), c.drsNumber());
+                // New holder, AWB or courier, or put back on a new DRS: a fresh order id so Shipway cannot keep the old AWB.
+                reset(t, awb, carrier, nextOrderId(t.getOrderId(), c.shipmentNumber()), c.drsNumber(), assignee);
             } else if ("NO_COURIER".equals(t.getStoppedReason())) {
-                reset(t, awb, carrier, t.getOrderId(), c.drsNumber());
-            } else if (t.getStoppedReason() != null) {
+                reset(t, awb, carrier, t.getOrderId(), c.drsNumber(), assignee);
+            } else if (t.getAssigneeId() == null) {
+                t.setAssigneeId(assignee); // a row from before V266
+            }
+            if (t.getStoppedReason() != null) {
                 continue;
             } else if (t.getRegisteredAt() != null && t.getRegisteredAt().plus(TRACK_FOR).isBefore(now)) {
                 stop(t, "EXPIRED");
@@ -307,7 +319,8 @@ public class ShipwaySyncService {
         });
     }
 
-    private static void reset(ShipwayTracking t, String awb, Integer carrier, String orderId, String drsNumber) {
+    private static void reset(ShipwayTracking t, String awb, Integer carrier, String orderId, String drsNumber, UUID assignee) {
+        t.setAssigneeId(assignee);
         t.setDrsNumber(drsNumber == null || drsNumber.length() <= 60 ? drsNumber : drsNumber.substring(0, 60));
         t.setAwb(awb.length() > 80 ? awb.substring(0, 80) : awb);
         t.setCarrierId(carrier);

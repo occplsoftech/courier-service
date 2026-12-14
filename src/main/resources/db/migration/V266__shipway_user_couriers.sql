@@ -5,6 +5,8 @@
 -- (e.g. "Dns Bluedart") instead of a co-loader. shipway_user_couriers says which Shipway courier (Carrier Id) such a
 -- user stands for, so those DRS rows are tracked through Shipway like co-loader rows. One row per user; removing the
 -- courier deletes the row.
+-- shipway_tracking.assignee_id: the co-loader or user a shipment was registered for; a row given to someone else is
+--   registered again (or stopped), never applied under the new holder.
 -- =============================================================================
 
 CREATE TABLE shipway_user_couriers (
@@ -24,3 +26,6 @@ CREATE TABLE shipway_user_couriers (
     UNIQUE KEY uk_shipway_user_couriers_company_user (company_id, user_id)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci
   COMMENT = 'Shipway courier a delivery user stands for';
+
+ALTER TABLE shipway_tracking
+    ADD COLUMN assignee_id BINARY(16) NULL AFTER drs_number;

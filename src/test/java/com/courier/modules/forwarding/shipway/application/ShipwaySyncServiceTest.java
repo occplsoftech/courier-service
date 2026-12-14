@@ -426,6 +426,7 @@ class ShipwaySyncServiceTest {
     void deliveryUserCourierRemovedStopsTracking() {
         UUID s = UUID.randomUUID();
         ShipwayTracking t = tracked(s, "21177224084", NOW.minus(Duration.ofDays(1)));
+        t.setAssigneeId(DNS_USER);
         when(assignments.findOpenUserForwarded(COMPANY)).thenReturn(List.of(userRow(s, "279584", "21177224084")));
 
         service.syncCompany(COMPANY, NOW);
@@ -446,5 +447,51 @@ class ShipwaySyncServiceTest {
         service.syncCompany(COMPANY, NOW);
 
         verify(applier).apply(t, track, "Bluedart", null, DNS_USER, NOW);
+    }
+
+    @Test
+    void movedToAnotherUserOfTheSameCourierGetsAFreshRegistration() {
+        UUID other = UUID.randomUUID();
+        com.courier.modules.forwarding.shipway.domain.ShipwayUserCourier a = new com.courier.modules.forwarding.shipway.domain.ShipwayUserCourier();
+        a.setUserId(DNS_USER); a.setCarrierId(3); a.setCarrierName("Bluedart");
+        com.courier.modules.forwarding.shipway.domain.ShipwayUserCourier b = new com.courier.modules.forwarding.shipway.domain.ShipwayUserCourier();
+        b.setUserId(other); b.setCarrierId(3); b.setCarrierName("Bluedart");
+        when(userCouriers.findAllWithinCompany(COMPANY)).thenReturn(List.of(a, b));
+        UUID s = UUID.randomUUID();
+        ShipwayTracking t = tracked(s, "21177224084", NOW.minus(Duration.ofDays(1)));
+        t.setOrderId("279584");
+        t.setAssigneeId(DNS_USER);
+        when(assignments.findOpenUserForwarded(COMPANY)).thenReturn(List.of(
+                new ForwardedRow(s, "279584", "21177224084", null, other, BRANCH, "DRS000608", "F", "1")));
+
+        service.syncCompany(COMPANY, NOW);
+
+        assertThat(t.getAssigneeId()).isEqualTo(other);
+        assertThat(t.getOrderId()).isEqualTo("279584-2");
+        assertThat(t.getRegisteredAt()).isEqualTo(NOW);
+    }
+
+    @Test
+    void coLoaderRowMovedToAnUnmappedUserStopsAsStaffUpdated() {
+        UUID s = UUID.randomUUID();
+        ShipwayTracking t = tracked(s, "BD1", NOW.minus(Duration.ofDays(1)));
+        t.setAssigneeId(CO_LOADER);
+        mapDnsUserToBluedart();
+        UUID ravi = UUID.randomUUID();
+        when(assignments.findOpenUserForwarded(COMPANY)).thenReturn(List.of(
+                new ForwardedRow(s, "OC1001", "BD1", null, ravi, BRANCH, "DRS000123", "A", "1")));
+
+        service.syncCompany(COMPANY, NOW);
+
+        assertThat(t.getStoppedReason()).isEqualTo("STAFF_UPDATED");
+    }
+
+    @Test
+    void noMappedUsersSkipsTheUserQuery() {
+        when(assignments.findOpenCoLoaderForwarded(COMPANY)).thenReturn(List.of());
+
+        service.syncCompany(COMPANY, NOW);
+
+        verify(assignments, never()).findOpenUserForwarded(any());
     }
 }
