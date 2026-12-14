@@ -111,7 +111,8 @@ public class PodVerificationController {
 
     @PostMapping(value = "/api/v1/shipments/{shipmentId}/pod/proof-photos", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @Operation(summary = "Add an optional proof photo to this delivery attempt",
-            description = "Shipment must be OUT_FOR_DELIVERY; up to 5 per attempt. The photo is stamped with the "
+            description = "Shipment must be OUT_FOR_DELIVERY, or DELIVERED by the caller within the last 7 days; up to 5 per "
+                    + "attempt. The photo is stamped with the "
                     + "time it was taken (capturedAt, required) and, when available, the location. A proof photo "
                     + "never counts as the POD photo. Idempotent on capturedAt (millisecond precision): a repeat is not "
                     + "stored or counted again. Returns this attempt's proof photos, oldest first.")
