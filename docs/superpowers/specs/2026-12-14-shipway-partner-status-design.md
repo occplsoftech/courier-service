@@ -50,6 +50,9 @@ not decide to send. Never put the Shipway licence key in logs, responses or the 
 - **Co-loader master.** New optional "Shipway courier" on each co-loader, picked from Shipway's live courier list.
 - **Settings.** Company admin enters the Shipway username and licence key once, with a Test button. The key is stored
   encrypted (`EncryptedStringConverter`) and never sent back to the browser; the screen only shows that a key is set.
+- **Contact sent to Shipway (owner, 2026-12-14): the office's, never the receiver's.** `phone` and `email` are the delivery
+  branch's (else the company's), so Shipway's own SMS/email/WhatsApp never reach our receivers. `first_name`/`last_name` are
+  the receiver's name; `company` is our company name (35 characters).
 - **Order id.** Our shipment number. One Shipway order per shipment; a new forwarding number on the same shipment is pushed
   again and the old one is no longer asked about.
 - **Timer.** A job every 15 minutes registers new shipments (batches of 100) and asks about the ones checked more than an hour
