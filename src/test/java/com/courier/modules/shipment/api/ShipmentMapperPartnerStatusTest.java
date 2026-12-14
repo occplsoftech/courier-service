@@ -48,10 +48,24 @@ class ShipmentMapperPartnerStatusTest {
     void partnerStatusFilledWhenTracked() {
         mapper.setPartnerStatuses(port);
         Shipment s = shipment();
+        s.setForwarderNumber("BD1");
         DeliveryAssignment a = new DeliveryAssignment();
         a.setCoLoaderId(UUID.randomUUID());
         PartnerStatus ps = new PartnerStatus("Bluedart", "INT", "In Transit, Pune hub", "2026-12-14 09:10:00",
                 Instant.parse("2026-12-14T04:00:00Z"), "NONE", null);
+        when(port.forShipments(List.of(s.getId()))).thenReturn(Map.of(s.getId(), ps));
+
+        assertThat(mapper.toResponse(s, List.of(), a, List.of(), null).partnerStatus()).isEqualTo(ps);
+    }
+
+    @Test
+    void partnerStatusFilledForADeliveryUserRunWithForwardingNumber() {
+        mapper.setPartnerStatuses(port);
+        Shipment s = shipment();
+        s.setForwarderNumber("21177224084");
+        DeliveryAssignment a = new DeliveryAssignment();
+        a.setDeliveryUserId(UUID.randomUUID());
+        PartnerStatus ps = new PartnerStatus("Bluedart", "INT", "In Transit", null, Instant.now(), "NONE", null);
         when(port.forShipments(List.of(s.getId()))).thenReturn(Map.of(s.getId(), ps));
 
         assertThat(mapper.toResponse(s, List.of(), a, List.of(), null).partnerStatus()).isEqualTo(ps);

@@ -78,6 +78,29 @@ class ShipwayStatusApplierTest {
     }
 
     @Test
+    void deliveryUserRunDelivers() {
+        UUID user = UUID.randomUUID();
+        assignment.setCoLoaderId(null);
+        assignment.setDeliveryUserId(user);
+
+        applier.apply(tracking, new Track("DEL", "Delivered", "Bluedart", null, "BD998877"), "Bluedart", null, user, NOW);
+
+        verify(shipmentService).deliver(eq(SHIPMENT), any());
+        assertThat(tracking.getOutcome()).isEqualTo(ShipwayOutcome.DELIVERED);
+    }
+
+    @Test
+    void deliveryUserRunGivenToSomeoneElseIsLeftAlone() {
+        assignment.setCoLoaderId(null);
+        assignment.setDeliveryUserId(UUID.randomUUID());
+
+        applier.apply(tracking, new Track("DEL", "Delivered", "Bluedart", null, "BD998877"), "Bluedart", null, UUID.randomUUID(), NOW);
+
+        verify(shipmentService, never()).deliver(any(), any());
+        assertThat(tracking.getStoppedReason()).isEqualTo("STAFF_UPDATED");
+    }
+
+    @Test
     void awbMismatchChangesNothing() {
         applier.apply(tracking, new Track("DEL", "Delivered", "Bluedart", null, "SOMEONE-ELSE-1"), "Bluedart", CO_LOADER, NOW);
 

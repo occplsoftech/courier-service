@@ -3,6 +3,8 @@ package com.courier.modules.forwarding.shipway.api;
 import com.courier.modules.customerportal.integrations.application.CourierCredentials;
 import com.courier.modules.customerportal.integrations.application.CourierCredentials.ShipwayAccount;
 import com.courier.modules.forwarding.shipway.application.ShipwaySyncService;
+import com.courier.modules.forwarding.shipway.application.ShipwayUserCourierService;
+import com.courier.modules.forwarding.shipway.domain.ShipwayUserCourier;
 import com.courier.modules.forwarding.shipway.infrastructure.ShipwayClient;
 import com.courier.shared.api.ApiResponse;
 import com.courier.shared.company.CompanyContext;
@@ -12,7 +14,11 @@ import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -38,12 +44,46 @@ public class ShipwayController {
     private final CourierCredentials credentials;
     private final ShipwayClient client;
     private final ShipwaySyncService sync;
+    private final ShipwayUserCourierService userCouriers;
     private final Map<UUID, Cached> carriers = new ConcurrentHashMap<>();
 
     private record Cached(Instant at, List<ShipwayClient.Carrier> list) {
     }
 
     public record CheckResponse(int asked) {
+    }
+
+    /** A delivery user the company forwards through ("Dns Bluedart") and the Shipway courier it stands for. */
+    public record UserCourierResponse(UUID userId, Integer carrierId, String carrierName) {
+        static UserCourierResponse of(ShipwayUserCourier m) {
+            return new UserCourierResponse(m.getUserId(), m.getCarrierId(), m.getCarrierName());
+        }
+    }
+
+    public record UserCourierRequest(Integer carrierId, String carrierName) {
+    }
+
+    @GetMapping("/user-couriers")
+    @PreAuthorize("hasAnyRole('COMPANY_ADMIN','BRANCH_MANAGER')")
+    @Operation(summary = "Delivery users that stand for a courier, and their Shipway courier")
+    public ApiResponse<List<UserCourierResponse>> userCouriers() {
+        return ApiResponse.success(userCouriers.list().stream().map(UserCourierResponse::of).toList());
+    }
+
+    @PutMapping("/user-couriers/{userId}")
+    @PreAuthorize("hasRole('COMPANY_ADMIN')")
+    @Operation(summary = "Set the Shipway courier a delivery user stands for; their DRS rows with a forwarding number are tracked")
+    public ApiResponse<UserCourierResponse> setUserCourier(@PathVariable UUID userId, @RequestBody UserCourierRequest body) {
+        return ApiResponse.success(UserCourierResponse.of(userCouriers.set(userId, body.carrierId(), body.carrierName())),
+                "Shipway courier saved.");
+    }
+
+    @DeleteMapping("/user-couriers/{userId}")
+    @PreAuthorize("hasRole('COMPANY_ADMIN')")
+    @Operation(summary = "Stop tracking a delivery user's DRS rows through Shipway")
+    public ApiResponse<Void> removeUserCourier(@PathVariable UUID userId) {
+        userCouriers.remove(userId);
+        return ApiResponse.success(null, "Shipway courier removed.");
     }
 
     @GetMapping("/carriers")

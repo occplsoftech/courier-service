@@ -8,6 +8,14 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-14 — Shipway tracking for delivery-user forwarding (V266)
+
+- Companies that forward by putting shipments on a DRS for a delivery user named after the courier ("Dns Bluedart")
+  get those rows tracked too: Courier Integrations → Shipway card lists "delivery user → Shipway courier"
+  (`shipway_user_couriers`; `GET/PUT/DELETE /api/v1/shipway/user-couriers[/{userId}]`).
+- The job takes open DRS rows with a forwarding number handed to a co-loader *or* to a mapped delivery user
+  (`DeliveryAssignmentRepository.findOpenUserForwarded`); the applier only acts while the row is still with that user.
+- `partnerStatus` on the shipment page now looks up any delivered-to-DRS shipment with a forwarding number.
 ## 2026-12-14 — Several branches for a co-loader, vendor or delivery boy (V265)
 
 ### Added

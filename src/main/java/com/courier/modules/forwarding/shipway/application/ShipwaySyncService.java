@@ -61,6 +61,7 @@ public class ShipwaySyncService {
     private final BranchRepository branches;
     private final CompanyRepository companies;
     private final ShipwayStatusApplier applier;
+    private final com.courier.modules.forwarding.shipway.domain.ShipwayUserCourierRepository userCouriers;
 
     /** Companies with Shipway switched on, for the job. */
     public List<UUID> enabledCompanies() {
@@ -102,15 +103,36 @@ public class ShipwaySyncService {
         });
     }
 
-    private record Prepared(Map<UUID, ForwardedRow> candidates, Map<UUID, CoLoader> coLoaders, Map<UUID, ShipwayTracking> open) {
+    /** The Shipway courier a candidate row is handed to: its co-loader's, or its delivery user's. */
+    private record Courier(Integer carrierId, String name) {
+    }
+
+    private record Prepared(Map<UUID, ForwardedRow> candidates, Map<UUID, Courier> couriers, Map<UUID, ShipwayTracking> open) {
     }
 
     /** Brings the tracking rows in line with today's DRS rows and registers what Shipway does not know yet; null if credentials failed. */
     private Prepared prepare(UUID companyId, ShipwayAccount account, Instant now) {
-        Map<UUID, ForwardedRow> candidates = assignments.findOpenCoLoaderForwarded(companyId).stream()
+        Map<UUID, ForwardedRow> candidates = java.util.stream.Stream.concat(
+                        assignments.findOpenCoLoaderForwarded(companyId).stream(),
+                        assignments.findOpenUserForwarded(companyId).stream())
                 .collect(Collectors.toMap(ForwardedRow::shipmentId, Function.identity(), (a, b) -> a));
         Map<UUID, CoLoader> byId = coLoaders.list(companyId, true).stream()
                 .collect(Collectors.toMap(CoLoader::getId, Function.identity()));
+        Map<UUID, com.courier.modules.forwarding.shipway.domain.ShipwayUserCourier> byUser = userCouriers
+                .findAllWithinCompany(companyId).stream()
+                .collect(Collectors.toMap(com.courier.modules.forwarding.shipway.domain.ShipwayUserCourier::getUserId,
+                        Function.identity(), (a, b) -> a));
+        Map<UUID, Courier> couriers = new HashMap<>();
+        for (ForwardedRow c : candidates.values()) {
+            if (c.coLoaderId() != null) {
+                CoLoader co = byId.get(c.coLoaderId());
+                couriers.put(c.shipmentId(), new Courier(co == null ? null : co.getShipwayCarrierId(),
+                        co == null ? null : co.getShipwayCarrierName()));
+            } else {
+                var m = byUser.get(c.deliveryUserId());
+                couriers.put(c.shipmentId(), new Courier(m == null ? null : m.getCarrierId(), m == null ? null : m.getCarrierName()));
+            }
+        }
         Map<UUID, ShipwayTracking> rows = new HashMap<>();
         if (!candidates.isEmpty()) {
             trackings.findByShipmentIds(companyId, candidates.keySet()).forEach(t -> rows.put(t.getShipmentId(), t));
@@ -123,8 +145,7 @@ public class ShipwaySyncService {
 
         List<ShipwayTracking> toPush = new ArrayList<>();
         for (ForwardedRow c : candidates.values()) {
-            CoLoader co = byId.get(c.coLoaderId());
-            Integer carrier = co == null ? null : co.getShipwayCarrierId();
+            Integer carrier = couriers.get(c.shipmentId()).carrierId();
             ShipwayTracking t = rows.get(c.shipmentId());
             String awb = c.forwarderNumber().trim();
             if (carrier == null) {
@@ -172,7 +193,7 @@ public class ShipwaySyncService {
         }
         Map<UUID, ShipwayTracking> open = new HashMap<>();
         rows.values().stream().filter(t -> t.getStoppedReason() == null).forEach(t -> open.put(t.getShipmentId(), t));
-        return new Prepared(candidates, byId, open);
+        return new Prepared(candidates, couriers, open);
     }
 
     /** Registers the rows; every row saved is replaced in {@code rows} by the instance save returned (fresh version). */
@@ -229,12 +250,12 @@ public class ShipwaySyncService {
             if (c == null || t.getStoppedReason() != null) {
                 continue;
             }
-            CoLoader co = p.coLoaders.get(c.coLoaderId());
+            Courier courier = p.couriers.get(c.shipmentId());
             calls++;
             try {
                 ShipwayClient.Track track = client.track(account, t.getOrderId());
                 failuresInARow = 0;
-                applier.apply(t, track, co == null ? null : co.getShipwayCarrierName(), c.coLoaderId(), now);
+                applier.apply(t, track, courier == null ? null : courier.name(), c.coLoaderId(), c.deliveryUserId(), now);
             } catch (ShipwayException e) {
                 if (e.credentials()) {
                     credentialsRefused(companyId, e);

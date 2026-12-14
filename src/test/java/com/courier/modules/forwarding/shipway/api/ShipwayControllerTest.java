@@ -30,7 +30,8 @@ class ShipwayControllerTest {
     private final CourierCredentials credentials = mock(CourierCredentials.class);
     private final ShipwayClient client = mock(ShipwayClient.class);
     private final ShipwaySyncService sync = mock(ShipwaySyncService.class);
-    private final ShipwayController controller = new ShipwayController(credentials, client, sync);
+    private final ShipwayController controller = new ShipwayController(credentials, client, sync,
+            mock(com.courier.modules.forwarding.shipway.application.ShipwayUserCourierService.class));
 
     @BeforeEach
     void setUp() {

@@ -53,7 +53,16 @@ public class ShipwayStatusApplier {
     private final ShipmentService shipmentService;
     private final ShipwayTrackingRepository repository;
 
+    /** A co-loader row. */
     public void apply(ShipwayTracking t, Track track, String courierName, UUID coLoaderId, Instant now) {
+        apply(t, track, courierName, coLoaderId, null, now);
+    }
+
+    /**
+     * Applies Shipway's answer for a row handed to {@code coLoaderId}, or (coLoaderId null) to the delivery user
+     * {@code deliveryUserId}; a row given to anyone else since is left to staff.
+     */
+    public void apply(ShipwayTracking t, Track track, String courierName, UUID coLoaderId, UUID deliveryUserId, Instant now) {
         String code = track.code() == null ? "" : track.code().trim().toUpperCase(java.util.Locale.ROOT);
         t.setStatusCode(cut(code, 10));
         t.setStatusText(cut(track.text(), 255));
@@ -77,7 +86,9 @@ public class ShipwayStatusApplier {
         DeliveryAssignment assignment = shipmentService.getDeliveryAssignment(t.getShipmentId());
         boolean stillOurs = shipment.getStatus() == ShipmentStatus.OUT_FOR_DELIVERY && !shipment.isRto()
                 && assignment != null && assignment.getStatus() != DeliveryAssignmentStatus.DELIVERED
-                && Objects.equals(assignment.getCoLoaderId(), coLoaderId);
+                && (coLoaderId != null ? Objects.equals(assignment.getCoLoaderId(), coLoaderId)
+                        : assignment.getCoLoaderId() == null && deliveryUserId != null
+                        && Objects.equals(assignment.getDeliveryUserId(), deliveryUserId));
         if (!stillOurs) {
             t.setStoppedReason("STAFF_UPDATED");
             repository.save(t);
