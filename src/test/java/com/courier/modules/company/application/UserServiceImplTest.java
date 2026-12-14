@@ -75,6 +75,7 @@ class UserServiceImplTest {
     @Mock private PasswordEncoder passwordEncoder;
     @Mock private AuditService auditService;
     @Mock private ApplicationEventPublisher eventPublisher;
+    @Mock private com.courier.modules.company.domain.BranchAssignmentRepository branchAssignments;
 
     private UserServiceImpl service;
     private CompanyRole defaultRole;
@@ -88,7 +89,7 @@ class UserServiceImplTest {
 
         service = new UserServiceImpl(userRepository, branchRepository, userRoleRepository, roleRepository,
                 departmentRepository, departmentRoleRepository,
-                passwordEncoder, passwordPolicy, auditService, eventPublisher);
+                passwordEncoder, passwordPolicy, auditService, eventPublisher, branchAssignments);
 
         CompanyContext.setCompanyId(TENANT);
         planted(Roles.COMPANY_ADMIN);
@@ -632,5 +633,26 @@ class UserServiceImplTest {
         assertThat(service.roleCounts(List.of(u1, u2)))
                 .containsEntry(u1, 2).containsEntry(u2, 1);
         assertThat(service.roleCounts(List.of())).isEmpty();
+    }
+
+    // ------------------------------------------------------- delivery boy ticked for a branch (V265)
+
+    @Test
+    @DisplayName("a branch manager can read a delivery boy of another branch who is ticked for their branch")
+    void branchManagerSeesDeliveryBoyTickedForTheirBranch() {
+        UUID pune = UUID.randomUUID();
+        UUID mumbai = UUID.randomUUID();
+        plantedBranchManager(pune);
+        User boy = existing("sunil@legacy.test");
+        UUID boyId = UUID.randomUUID();
+        boy.setId(boyId);
+        boy.setBranchId(mumbai);
+        when(userRepository.findByIdWithinCompany(boyId, TENANT)).thenReturn(Optional.of(boy));
+
+        assertThatThrownBy(() -> service.getById(boyId)).isInstanceOf(ResourceNotFoundException.class);
+
+        when(branchAssignments.existsByCompanyIdAndMemberTypeAndMemberIdAndBranchId(TENANT,
+                com.courier.modules.company.domain.BranchAssignmentMemberType.DELIVERY_BOY, boyId, pune)).thenReturn(true);
+        assertThat(service.getById(boyId)).isSameAs(boy);
     }
 }

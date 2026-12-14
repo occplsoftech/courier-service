@@ -8,6 +8,22 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-14 — Several branches for a co-loader, vendor or delivery boy (V265)
+
+### Added
+- `branch_assignments` (V265): member_type `CO_LOADER` / `VENDOR` (PDP branch) / `DELIVERY_BOY` (user), member_id,
+  branch_id. A member with no rows is listed at every branch, as before.
+- `GET /api/v1/branch-assignments` (any staff user, for the pickers) and
+  `PUT /api/v1/branch-assignments/{memberType}/{memberId}` `{branchIds}` (COMPANY_ADMIN; replaces the set, empty =
+  every branch). Audit `BRANCH_ASSIGNMENTS_CHANGED`.
+- Only the web pickers use this (outscan / DRS / manifest): log-in, duty, self-DRS, billing and server checks are
+  unchanged. A delivery boy is also listed at his home branch (`users.branch_id`).
+- `GET /api/v1/branch-assignments/delivery-boys?branchId=` (any staff user): active delivery boys ticked for a branch,
+  for its Delivery Boy picker (a branch manager's own user list holds only users placed at the branch).
+- `UserServiceImpl.requireVisibleTo`: a branch user may also read a delivery boy ticked for their branch, so starting a
+  DRS with him (`userService.getById`) is not refused as "not found".
+  Tests: `BranchAssignmentServiceTest`, `UserServiceImplTest`.
+
 ## 2026-12-14 — Partner status from Shipway (V263)
 
 - Shipments on a co-loader DRS with a forwarding number are tracked through the company's Shipway account. A 15-minute job

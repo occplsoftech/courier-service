@@ -6,6 +6,8 @@ import com.courier.modules.company.application.command.CreateUserCommand;
 import com.courier.modules.company.application.command.UpdateUserCommand;
 import com.courier.modules.company.application.event.UserEvent;
 import com.courier.modules.company.domain.Branch;
+import com.courier.modules.company.domain.BranchAssignmentMemberType;
+import com.courier.modules.company.domain.BranchAssignmentRepository;
 import com.courier.modules.company.domain.BranchRepository;
 import com.courier.modules.company.domain.CompanyRole;
 import com.courier.modules.company.domain.CompanyRoleRepository;
@@ -113,6 +115,7 @@ public class UserServiceImpl implements UserService {
     private final PasswordPolicy passwordPolicy;
     private final AuditService auditService;
     private final ApplicationEventPublisher eventPublisher;
+    private final BranchAssignmentRepository branchAssignments;
 
     // ------------------------------------------------------------------- create
 
@@ -731,6 +734,11 @@ public class UserServiceImpl implements UserService {
             return;
         }
         if (self.getHubId() != null && Objects.equals(self.getHubId(), user.getHubId())) {
+            return;
+        }
+        // A delivery boy ticked for the caller's branch (V265) can be put on that branch's DRS.
+        if (self.getBranchId() != null && branchAssignments.existsByCompanyIdAndMemberTypeAndMemberIdAndBranchId(
+                user.getCompanyId(), BranchAssignmentMemberType.DELIVERY_BOY, user.getId(), self.getBranchId())) {
             return;
         }
         throw new ResourceNotFoundException(ENTITY, user.getId());
