@@ -50,10 +50,38 @@ class CourierIntegrationServiceTest {
         };
     }
 
+    private IntegrationConnectionTester tester(String code) {
+        return new IntegrationConnectionTester() {
+            @Override public String code() { return code; }
+            @Override public ConnectionTest testConnection(UUID companyId) { return answer.get(); }
+        };
+    }
+
+    @Test
+    @DisplayName("test: a tracking-only integration (Shipway) is tested by its own tester")
+    void testingTrackingOnly() {
+        service.save("SHIPWAY", true, Map.of("username", "ops@occpl.test", "licenceKey", "KEY"));
+        answer.set(ConnectionTest.ok("Connected to Shipway."));
+
+        IntegrationView v = service.test("SHIPWAY");
+
+        assertThat(v.lastTestOk()).isTrue();
+        assertThat(v.lastTestMessage()).isEqualTo("Connected to Shipway.");
+    }
+
+    @Test
+    void shipwayHasNoWebhook() {
+        IntegrationView v = service.save("SHIPWAY", true, Map.of("username", "ops@occpl.test", "licenceKey", "KEY"));
+
+        assertThat(v.webhookUrl()).isNull();
+        assertThat(v.statusPush()).isFalse();
+    }
+
     @BeforeEach
     void setUp() {
         service = new CourierIntegrationService(fx.repository, fx.codec, env,
-                List.of(adapter("SHIPROCKET"), adapter("DELHIVERY")), new ProviderCallLimiter(), mock(AuditService.class));
+                List.of(adapter("SHIPROCKET"), adapter("DELHIVERY")), List.of(tester("SHIPWAY")), new ProviderCallLimiter(),
+                mock(AuditService.class));
         CompanyContext.setCompanyId(COMPANY);
         AuthenticatedUser admin = new AuthenticatedUser(UUID.randomUUID(), COMPANY, "admin@shop.test", Set.of("COMPANY_ADMIN"), "jti");
         SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(admin, null, admin.authorities()));
@@ -74,7 +102,7 @@ class CourierIntegrationServiceTest {
     void lists() {
         List<IntegrationView> all = service.list();
 
-        assertThat(all).extracting(IntegrationView::code).containsExactly("SHIPROCKET", "DELHIVERY", "SHIPYAARI", "SKART", "PORTER", "BLUEDART", "EKART");
+        assertThat(all).extracting(IntegrationView::code).containsExactly("SHIPROCKET", "DELHIVERY", "SHIPYAARI", "SKART", "PORTER", "SHIPWAY", "BLUEDART", "EKART");
         assertThat(find(all, "SHIPROCKET").source()).isEqualTo("NONE");
         assertThat(find(all, "SHIPYAARI").available()).isTrue();
         assertThat(find(all, "SHIPYAARI").source()).isEqualTo("NONE");
@@ -199,7 +227,7 @@ class CourierIntegrationServiceTest {
     void unreadable() {
         fx.saved(COMPANY, "SHIPROCKET", true, Map.of("email", "a@b.test", "pickupLocation", "P"), Map.of("password", "x"));
         CourierIntegrationService rotatedKey = new CourierIntegrationService(fx.repository, new CourierIntegrationFixtures().codec,
-                env, List.of(adapter("SHIPROCKET")), new ProviderCallLimiter(), mock(AuditService.class));
+                env, List.of(adapter("SHIPROCKET")), List.of(), new ProviderCallLimiter(), mock(AuditService.class));
 
         IntegrationView v = find(rotatedKey.list(), "SHIPROCKET");
         assertThat(v.credentialsUnreadable()).isTrue();

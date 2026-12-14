@@ -55,7 +55,8 @@ public record ShipmentResponse(
         @Schema(description = "U Code typed at booking (Delivery Challan DLC 2)") String ucode,
         @Schema(description = "Set when office staff delivered a delivery person's shipment without POD") PodOverrideInfo podOverride,
         @Schema(description = "Installation the customer asked for (null when not booked with installation)") InstallationInfo installation,
-        @Schema(description = "Set only on an international booking (booked from International Booking): it cannot be edited on a domestic booking screen") InternationalInfo international
+        @Schema(description = "Set only on an international booking (booked from International Booking): it cannot be edited on a domestic booking screen") InternationalInfo international,
+        @Schema(description = "The co-loader's courier's latest status from Shipway; null when the shipment is not tracked") com.courier.modules.shipment.domain.PartnerStatus partnerStatus
 ) {
 
     /** An international export / import booking: direction, the courier it went with, the destination country and the consignee. */

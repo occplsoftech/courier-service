@@ -62,6 +62,17 @@ public class CoLoaderService {
     @Transactional
     @PreAuthorize(WRITERS)
     public CoLoader update(UUID id, String name, String contactPerson, String phone, String notes, Boolean active) {
+        return update(id, name, contactPerson, phone, notes, active, null, null);
+    }
+
+    /**
+     * As above, plus the Shipway courier: {@code shipwayCarrierId} null leaves it as it is, 0 (or less) clears it, any other
+     * value sets it with {@code shipwayCarrierName}.
+     */
+    @Transactional
+    @PreAuthorize(WRITERS)
+    public CoLoader update(UUID id, String name, String contactPerson, String phone, String notes, Boolean active,
+                           Integer shipwayCarrierId, String shipwayCarrierName) {
         UUID companyId = CompanyContext.requireCompanyId();
         CoLoader c = repository.findWithinCompany(id, companyId).orElseThrow(() -> new ResourceNotFoundException("CoLoader", id));
         String n = clean(name, 150);
@@ -77,6 +88,11 @@ public class CoLoaderService {
         if (phone != null) c.setPhone(clean(phone, 20));
         if (notes != null) c.setNotes(clean(notes, 500));
         if (active != null) c.setActive(active);
+        if (shipwayCarrierId != null) {
+            boolean clear = shipwayCarrierId <= 0;
+            c.setShipwayCarrierId(clear ? null : shipwayCarrierId);
+            c.setShipwayCarrierName(clear ? null : clean(shipwayCarrierName, 80));
+        }
         return repository.save(c);
     }
 

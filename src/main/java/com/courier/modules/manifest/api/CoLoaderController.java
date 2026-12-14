@@ -31,12 +31,16 @@ public class CoLoaderController {
     private final CoLoaderService service;
 
     public record CoLoaderRequest(@Size(max = 150) String name, @Size(max = 150) String contactPerson,
-                                  @Size(max = 20) String phone, @Size(max = 500) String notes, Boolean active) {
+                                  @Size(max = 20) String phone, @Size(max = 500) String notes, Boolean active,
+                                  /** Shipway Carrier Id; null = unchanged, 0 = none. */ Integer shipwayCarrierId,
+                                  @Size(max = 80) String shipwayCarrierName) {
     }
 
-    public record CoLoaderResponse(UUID id, String name, String contactPerson, String phone, String notes, boolean active) {
+    public record CoLoaderResponse(UUID id, String name, String contactPerson, String phone, String notes, boolean active,
+                                   Integer shipwayCarrierId, String shipwayCarrierName) {
         static CoLoaderResponse of(CoLoader c) {
-            return new CoLoaderResponse(c.getId(), c.getName(), c.getContactPerson(), c.getPhone(), c.getNotes(), c.isActive());
+            return new CoLoaderResponse(c.getId(), c.getName(), c.getContactPerson(), c.getPhone(), c.getNotes(), c.isActive(),
+                    c.getShipwayCarrierId(), c.getShipwayCarrierName());
         }
     }
 
@@ -49,12 +53,17 @@ public class CoLoaderController {
     @PostMapping
     @Operation(summary = "Add a co-loader (company admin / branch manager)")
     public ApiResponse<CoLoaderResponse> create(@Valid @RequestBody CoLoaderRequest r) {
-        return ApiResponse.success(CoLoaderResponse.of(service.create(r.name(), r.contactPerson(), r.phone(), r.notes())), "Co-loader added");
+        CoLoader created = service.create(r.name(), r.contactPerson(), r.phone(), r.notes());
+        if (r.shipwayCarrierId() != null && r.shipwayCarrierId() > 0) {
+            created = service.update(created.getId(), null, null, null, null, null, r.shipwayCarrierId(), r.shipwayCarrierName());
+        }
+        return ApiResponse.success(CoLoaderResponse.of(created), "Co-loader added");
     }
 
     @PutMapping("/{id}")
     @Operation(summary = "Change a co-loader, or switch it on / off")
     public ApiResponse<CoLoaderResponse> update(@PathVariable UUID id, @Valid @RequestBody CoLoaderRequest r) {
-        return ApiResponse.success(CoLoaderResponse.of(service.update(id, r.name(), r.contactPerson(), r.phone(), r.notes(), r.active())), "Co-loader saved");
+        return ApiResponse.success(CoLoaderResponse.of(service.update(id, r.name(), r.contactPerson(), r.phone(), r.notes(), r.active(),
+                r.shipwayCarrierId(), r.shipwayCarrierName())), "Co-loader saved");
     }
 }

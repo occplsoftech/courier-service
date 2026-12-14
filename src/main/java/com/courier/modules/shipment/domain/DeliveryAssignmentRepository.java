@@ -130,4 +130,14 @@ public interface DeliveryAssignmentRepository extends JpaRepository<DeliveryAssi
     List<DeliveryAssignment> findDeliveredForUsersBetween(@Param("companyId") UUID companyId,
                                                           @Param("userIds") Collection<UUID> userIds,
                                                           @Param("from") Instant from, @Param("to") Instant to);
+
+    /** Open DRS rows handed to a co-loader whose shipment is out for delivery with a forwarding number (Shipway tracking). */
+    @Query("select new com.courier.modules.shipment.domain.ForwardedRow(d.shipmentId, s.shipmentNumber, s.forwarderNumber,"
+            + " d.coLoaderId, d.deliveryBranchId, d.drsNumber, s.receiverName, s.receiverContact)"
+            + " from DeliveryAssignment d, Shipment s where s.id = d.shipmentId and d.companyId = :companyId"
+            + " and s.companyId = :companyId and d.coLoaderId is not null"
+            + " and d.status = com.courier.modules.shipment.domain.DeliveryAssignmentStatus.ASSIGNED"
+            + " and s.status = com.courier.modules.shipment.domain.ShipmentStatus.OUT_FOR_DELIVERY"
+            + " and s.forwarderNumber is not null and s.forwarderNumber <> ''")
+    List<ForwardedRow> findOpenCoLoaderForwarded(@Param("companyId") UUID companyId);
 }
