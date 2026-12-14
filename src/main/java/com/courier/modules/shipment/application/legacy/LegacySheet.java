@@ -2,16 +2,21 @@ package com.courier.modules.shipment.application.legacy;
 
 import com.courier.shared.exception.BusinessRuleException;
 import org.apache.poi.ss.usermodel.Cell;
+import org.apache.poi.ss.usermodel.CellStyle;
 import org.apache.poi.ss.usermodel.CellType;
 import org.apache.poi.ss.usermodel.DataFormatter;
 import org.apache.poi.ss.usermodel.DateUtil;
+import org.apache.poi.ss.usermodel.Font;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.ss.usermodel.Workbook;
 import org.apache.poi.ss.usermodel.WorkbookFactory;
+import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.UncheckedIOException;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -33,6 +38,13 @@ public final class LegacySheet {
     /** Headers a sheet must have. */
     static final List<String> REQUIRED = List.of("Order ID", "Invoice Date", "Customer Name", "From Pincode",
             "To Pincode", "Status", "Branch");
+
+    /** Every column read, in the old export's order: the template's header row. */
+    static final List<String> COLUMNS = List.of("Order ID", "Invoice Date", "Reference ID", "Forwarding Number",
+            "Customer Name", "Pickup Address", "Pickup City", "From Pincode", "Pickup Contact", "Consignee Name",
+            "Delivery Address", "Delivery City", "To Pincode", "Delivery Contact", "Payment Method", "Parcel Type",
+            "Package Description", "Mode of Delivery", "No of Parcels", "Weight", "Chargeable Weight", "Invoice Value",
+            "Rate", "Discount", "Status", "Delivery Person", "Branch", "Outscan Date", "Updation Date", "Proof");
 
     /** One shipment row of the old export, cells as text (trimmed, null when empty). */
     public record OldRow(int rowNumber, String orderId, String invoiceDate, String referenceId, String forwardingNumber,
@@ -94,6 +106,78 @@ public final class LegacySheet {
             return rows;
         } catch (org.apache.poi.EmptyFileException | org.apache.poi.openxml4j.exceptions.NotOfficeXmlFileException e) {
             throw new BusinessRuleException("Upload the old software's Excel (.xlsx) export.");
+        }
+    }
+
+    /**
+     * A blank sheet to fill: every column read (required ones marked on the "Columns" sheet) with two sample rows, and
+     * the words understood for Status, Payment Method, Mode of Delivery and Proof. Only the first sheet is read, so
+     * the others can stay in the file.
+     */
+    static byte[] template() {
+        try (Workbook wb = new XSSFWorkbook(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            CellStyle head = wb.createCellStyle();
+            Font bold = wb.createFont();
+            bold.setBold(true);
+            head.setFont(bold);
+            write(wb.createSheet("Shipments"), head, COLUMNS.toArray(String[]::new), new String[][]{
+                    {"OCCPL00131", "2026-11-28", "REF-1", "", "CITY EXPRESS", "12 MG Road", "Pune", "411001",
+                            "9800000001", "HDFC BANK", "4 FC Road", "Pune", "411004", "9800000002", "Credit",
+                            "Document", "Cheque book", "Surface", "1", "250", "250", "0", "60", "0", "Delivered",
+                            "Ramesh", "Shaniwar Peth", "2026-11-29 10:00:00", "2026-11-29 16:30:00", "Stamp and sign"},
+                    {"OCCPL00132", "2026-11-28", "", "", "CITY EXPRESS", "12 MG Road", "Pune", "411001",
+                            "9800000001", "ANITA SHAH", "Flat 7, Kothrud", "Pune", "411038", "9800000003", "Cash",
+                            "Parcel", "Clothes", "Air", "2", "1500", "2000", "2500", "180", "20", "Pending for inscan",
+                            "", "Shaniwar Peth", "", "", ""}});
+            String[][] columns = COLUMNS.stream().map(c -> new String[]{c, REQUIRED.contains(c) ? "Yes" : "",
+                    COLUMN_NOTES.getOrDefault(c, "")}).toArray(String[][]::new);
+            write(wb.createSheet("Columns"), head, new String[]{"Column", "Required", "Notes"}, columns);
+            write(wb.createSheet("Values understood"), head, new String[]{"Column", "In the sheet", "Means here"},
+                    new String[][]{
+                            {"Status", "Pending for inscan, Pending inscan, Booked", "Booked"},
+                            {"Status", "Pending for outscan, Pending outscan, Inscan, In scan", "In-scanned (ready for DRS)"},
+                            {"Status", "Delivery, Out for delivery, Outscan, Out scan", "Out for delivery"},
+                            {"Status", "Delivered", "Delivered"},
+                            {"Status", "Cancel, Cancelled, Canceled", "Cancelled"},
+                            {"Payment Method", "Credit, TBB, To be billed", "To Be Billed"},
+                            {"Payment Method", "Cash, UPI, Paid, Online, Card, GPay, PhonePe", "Paid"},
+                            {"Payment Method", "To pay", "To Pay"},
+                            {"Payment Method", "COD, Cash on delivery", "COD"},
+                            {"Mode of Delivery", "Surface (or empty), Air, Premium, Air cargo, Cargo", "That service type"},
+                            {"Parcel Type", "Starts with Doc", "Document; anything else is Non-document"},
+                            {"Proof", "Stamp, Sign, Drop", "Stamp and sign, Signature, Drop"}});
+            wb.write(out);
+            return out.toByteArray();
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    private static final Map<String, String> COLUMN_NOTES = Map.of(
+            "Order ID", "Becomes the Shipment No. Must not repeat in the sheet.",
+            "Invoice Date", "Booking date: 2026-11-28, 28-11-2026 or 28/11/2026.",
+            "Customer Name", "Matched to a business customer by name.",
+            "Weight", "In grams: 250 means 0.250 kg.",
+            "Chargeable Weight", "In grams.",
+            "Status", "See the \"Values understood\" sheet.",
+            "Branch", "Our branch with the same name; others can be matched on the screen.",
+            "Rate", "Kept for reference only; no payment or invoice is made.",
+            "Outscan Date", "Date and time: 2026-11-29 10:00:00.",
+            "Updation Date", "Date and time of the last status: 2026-11-29 16:30:00.");
+
+    private static void write(Sheet sheet, CellStyle head, String[] header, String[][] rows) {
+        Row h = sheet.createRow(0);
+        for (int i = 0; i < header.length; i++) {
+            Cell c = h.createCell(i);
+            c.setCellValue(header[i]);
+            c.setCellStyle(head);
+            sheet.setColumnWidth(i, Math.max(14, Math.min(48, header[i].length() + 6)) * 256);
+        }
+        for (int r = 0; r < rows.length; r++) {
+            Row row = sheet.createRow(r + 1);
+            for (int i = 0; i < rows[r].length; i++) {
+                if (!rows[r][i].isEmpty()) row.createCell(i).setCellValue(rows[r][i]);
+            }
         }
     }
 
