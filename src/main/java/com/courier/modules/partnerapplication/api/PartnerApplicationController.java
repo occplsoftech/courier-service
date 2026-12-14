@@ -1,6 +1,8 @@
 package com.courier.modules.partnerapplication.api;
 
 import com.courier.modules.partnerapplication.api.dto.AddNoteRequest;
+import com.courier.modules.partnerapplication.api.dto.ApprovalStepResponse;
+import com.courier.modules.partnerapplication.api.dto.DecideApprovalRequest;
 import com.courier.modules.partnerapplication.api.dto.ChangeStatusRequest;
 import com.courier.modules.partnerapplication.api.dto.PartnerApplicationHistoryResponse;
 import com.courier.modules.partnerapplication.api.dto.PartnerApplicationResponse;
@@ -77,7 +79,7 @@ public class PartnerApplicationController {
 
     @PatchMapping("/{id}/status")
     @Operation(summary = "Change status", description = "Nothing goes back to NEW and APPROVED is final. ON_HOLD and "
-            + "REJECTED need a reason (note).")
+            + "REJECTED need a reason (note). APPROVED is not set here: it follows the three department approvals.")
     public ApiResponse<PartnerApplicationResponse> changeStatus(@PathVariable UUID id, @Valid @RequestBody ChangeStatusRequest r) {
         return ApiResponse.success(PartnerApplicationMapper.toResponse(service.changeStatus(id, r.status(), r.note())),
                 "Status updated");
@@ -87,5 +89,27 @@ public class PartnerApplicationController {
     @Operation(summary = "Add a note to the timeline")
     public ApiResponse<PartnerApplicationHistoryResponse> addNote(@PathVariable UUID id, @Valid @RequestBody AddNoteRequest r) {
         return ApiResponse.success(PartnerApplicationMapper.toResponse(service.addNote(id, r.note()), null), "Note added");
+    }
+
+    @GetMapping("/{id}/approvals")
+    @Operation(summary = "The three department approvals", description = "Operation, Tech / IT and Admin, Accounts & "
+            + "Legal, in that order, with who decided each and whether the caller can decide it now.")
+    public ApiResponse<List<ApprovalStepResponse>> approvals(@PathVariable UUID id) {
+        return ApiResponse.success(service.approvals(id).stream().map(PartnerApplicationController::toResponse).toList());
+    }
+
+    @PostMapping("/{id}/approvals")
+    @Operation(summary = "Approve or reject a step", description = "A user decides their own department's step; a "
+            + "company admin any step. All three approving makes the application APPROVED; one rejecting (with remarks) "
+            + "makes it REJECTED.")
+    public ApiResponse<List<ApprovalStepResponse>> decide(@PathVariable UUID id, @Valid @RequestBody DecideApprovalRequest r) {
+        var steps = service.decide(id, r.step(), r.decision(), r.remarks());
+        return ApiResponse.success(steps.stream().map(PartnerApplicationController::toResponse).toList(),
+                r.decision() == com.courier.modules.partnerapplication.domain.ApprovalDecision.APPROVED ? "Approved" : "Rejected");
+    }
+
+    private static ApprovalStepResponse toResponse(PartnerApplicationService.StepView v) {
+        return new ApprovalStepResponse(v.step(), v.step().label(), v.decision(), v.remarks(), v.decidedBy(),
+                v.decidedByName(), v.decidedAt(), v.canDecide());
     }
 }

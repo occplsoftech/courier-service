@@ -1,9 +1,14 @@
 package com.courier.modules.partnerapplication.application;
 
 import com.courier.modules.company.domain.CompanyUserRepository;
+import com.courier.modules.company.domain.DepartmentRepository;
 import com.courier.modules.company.domain.User;
+import com.courier.modules.partnerapplication.domain.ApprovalDecision;
+import com.courier.modules.partnerapplication.domain.ApprovalStep;
 import com.courier.modules.partnerapplication.domain.FranchiseType;
 import com.courier.modules.partnerapplication.domain.PartnerApplication;
+import com.courier.modules.partnerapplication.domain.PartnerApplicationApproval;
+import com.courier.modules.partnerapplication.domain.PartnerApplicationApprovalRepository;
 import com.courier.modules.partnerapplication.domain.PartnerApplicationHistory;
 import com.courier.modules.partnerapplication.domain.PartnerApplicationHistoryAction;
 import com.courier.modules.partnerapplication.domain.PartnerApplicationHistoryRepository;
@@ -14,6 +19,8 @@ import com.courier.modules.partnerapplication.domain.PartnerApplicationStatus;
 import com.courier.shared.company.CompanyContext;
 import com.courier.shared.exception.BusinessRuleException;
 import com.courier.shared.exception.ResourceNotFoundException;
+import com.courier.shared.security.AuthenticatedUser;
+import com.courier.shared.security.Roles;
 import com.courier.shared.security.SecurityUtils;
 import jakarta.persistence.criteria.Predicate;
 import lombok.RequiredArgsConstructor;
@@ -27,10 +34,12 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.EnumMap;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -49,6 +58,12 @@ public class PartnerApplicationService {
     private final PartnerApplicationPincodeRepository pincodes;
     private final PartnerApplicationHistoryRepository history;
     private final CompanyUserRepository users;
+    private final PartnerApplicationApprovalRepository approvals;
+    private final DepartmentRepository departments;
+
+    /** While in one of these, the three departments can approve or reject. */
+    private static final Set<PartnerApplicationStatus> DECIDABLE = EnumSet.of(PartnerApplicationStatus.NEW,
+            PartnerApplicationStatus.CONTACTED, PartnerApplicationStatus.SHORTLISTED, PartnerApplicationStatus.KYC_SUBMITTED);
 
     public record Criteria(PartnerApplicationStatus status, FranchiseType franchiseType, String q, Instant from, Instant to) {
     }
@@ -57,6 +72,11 @@ public class PartnerApplicationService {
     }
 
     public record TimelineEntry(PartnerApplicationHistory entry, String changedByName) {
+    }
+
+    /** One of the three steps: its decision if made (null otherwise) and whether the caller may decide it now. */
+    public record StepView(ApprovalStep step, ApprovalDecision decision, String remarks, UUID decidedBy,
+                           String decidedByName, Instant decidedAt, boolean canDecide) {
     }
 
     @Transactional(readOnly = true)
@@ -109,6 +129,10 @@ public class PartnerApplicationService {
     @PreAuthorize(UPDATE)
     public PartnerApplication changeStatus(UUID id, PartnerApplicationStatus status, String note) {
         PartnerApplication a = load(id);
+        if (status == PartnerApplicationStatus.APPROVED && a.getStatus() != PartnerApplicationStatus.APPROVED) {
+            throw new BusinessRuleException("An application is approved once Operation, Tech / IT and Admin, Accounts & "
+                    + "Legal have each approved it.");
+        }
         if (!a.getStatus().canMoveTo(status)) {
             throw new BusinessRuleException(a.getStatus() == PartnerApplicationStatus.APPROVED
                     ? "This application is already approved."
@@ -122,8 +146,128 @@ public class PartnerApplicationService {
         PartnerApplicationStatus from = a.getStatus();
         a.setStatus(status);
         PartnerApplication saved = applications.save(a);
+        if (from == PartnerApplicationStatus.REJECTED) {
+            // Reopened: the three departments decide afresh.
+            approvals.deleteByApplication(saved.getId(), saved.getCompanyId());
+        }
         record(saved, PartnerApplicationHistoryAction.STATUS_CHANGED, from, status, reason);
         return saved;
+    }
+
+    /** The three approval steps, in order, with who decided each and whether the caller can decide it now. */
+    @Transactional(readOnly = true)
+    @PreAuthorize(READ)
+    public List<StepView> approvals(UUID id) {
+        return steps(load(id));
+    }
+
+    /**
+     * The caller's department approves or rejects its step. Operation, Tech / IT and Admin, Accounts &amp; Legal all
+     * approving makes the application APPROVED; any one rejecting (with a reason) makes it REJECTED.
+     */
+    @Transactional
+    @PreAuthorize(UPDATE)
+    public List<StepView> decide(UUID id, ApprovalStep step, ApprovalDecision decision, String remarks) {
+        if (step == null || decision == null) {
+            throw new BusinessRuleException("Choose a step and approve or reject.");
+        }
+        PartnerApplication a = load(id);
+        if (!DECIDABLE.contains(a.getStatus())) {
+            throw new BusinessRuleException(switch (a.getStatus()) {
+                case APPROVED -> "This application is already approved.";
+                case REJECTED -> "This application is rejected. Reopen it before approving.";
+                default -> "This application is on hold. Reopen it before approving.";
+            });
+        }
+        if (!callerSteps().contains(step)) {
+            throw new BusinessRuleException("Only the " + step.label() + " department or a company admin can decide this step.");
+        }
+        List<PartnerApplicationApproval> made = approvals.findByApplication(a.getId(), a.getCompanyId());
+        if (made.stream().anyMatch(p -> p.getStep() == step)) {
+            throw new BusinessRuleException(step.label() + " has already decided this application.");
+        }
+        String reason = trim(remarks);
+        if (decision == ApprovalDecision.REJECTED && reason == null) {
+            throw new BusinessRuleException("Give a reason for rejecting this application.");
+        }
+        UUID me = SecurityUtils.requireCurrentUser().userId();
+        PartnerApplicationApproval p = new PartnerApplicationApproval();
+        p.setCompanyId(a.getCompanyId());
+        p.setApplicationId(a.getId());
+        p.setStep(step);
+        p.setDecision(decision);
+        p.setRemarks(reason);
+        p.setDecidedBy(me);
+        p.setDecidedAt(Instant.now());
+        approvals.save(p);
+        made = new ArrayList<>(made);
+        made.add(p);
+        boolean approved = decision == ApprovalDecision.APPROVED;
+        record(a, PartnerApplicationHistoryAction.APPROVAL, null, null,
+                step.label() + (approved ? " approved" : " rejected") + (reason == null ? "" : ": " + reason));
+
+        PartnerApplicationStatus from = a.getStatus();
+        if (!approved) {
+            a.setStatus(PartnerApplicationStatus.REJECTED);
+            applications.save(a);
+            record(a, PartnerApplicationHistoryAction.STATUS_CHANGED, from, PartnerApplicationStatus.REJECTED,
+                    "Rejected by " + step.label() + ": " + reason);
+        } else if (made.stream().filter(m -> m.getDecision() == ApprovalDecision.APPROVED).count()
+                == ApprovalStep.values().length) {
+            a.setStatus(PartnerApplicationStatus.APPROVED);
+            applications.save(a);
+            record(a, PartnerApplicationHistoryAction.STATUS_CHANGED, from, PartnerApplicationStatus.APPROVED,
+                    "Approved by Operation, Tech / IT and Admin, Accounts & Legal");
+        }
+        return steps(a);
+    }
+
+    private List<StepView> steps(PartnerApplication a) {
+        Map<ApprovalStep, PartnerApplicationApproval> byStep = new EnumMap<>(ApprovalStep.class);
+        for (PartnerApplicationApproval p : approvals.findByApplication(a.getId(), a.getCompanyId())) {
+            byStep.put(p.getStep(), p);
+        }
+        Map<UUID, String> names = new HashMap<>();
+        for (User u : users.findAllById(byStep.values().stream().map(PartnerApplicationApproval::getDecidedBy).distinct().toList())) {
+            names.put(u.getId(), u.effectiveDisplayName());
+        }
+        Set<ApprovalStep> mine = DECIDABLE.contains(a.getStatus()) ? callerSteps() : EnumSet.noneOf(ApprovalStep.class);
+        List<StepView> out = new ArrayList<>();
+        for (ApprovalStep s : ApprovalStep.values()) {
+            PartnerApplicationApproval p = byStep.get(s);
+            out.add(p == null
+                    ? new StepView(s, null, null, null, null, null, mine.contains(s))
+                    : new StepView(s, p.getDecision(), p.getRemarks(), p.getDecidedBy(), names.get(p.getDecidedBy()),
+                    p.getDecidedAt(), false));
+        }
+        return out;
+    }
+
+    /** A company admin decides any step; anyone else the step of their own department, if it is one of the three. */
+    private Set<ApprovalStep> callerSteps() {
+        AuthenticatedUser me = SecurityUtils.getCurrentUser().orElse(null);
+        if (me == null) {
+            return EnumSet.noneOf(ApprovalStep.class);
+        }
+        if (me.hasRole(Roles.COMPANY_ADMIN) || me.isPlatformTier()) {
+            return EnumSet.allOf(ApprovalStep.class);
+        }
+        UUID companyId = requireCompany();
+        User u = users.findByIdWithinCompany(me.userId(), companyId).orElse(null);
+        if (u == null) {
+            return EnumSet.noneOf(ApprovalStep.class);
+        }
+        if (u.getDepartmentId() != null) {
+            var d = departments.findByIdWithinCompany(u.getDepartmentId(), companyId).orElse(null);
+            if (d != null) {
+                var step = ApprovalStep.forDepartment(d.getDepartmentName())
+                        .or(() -> ApprovalStep.forDepartment(d.getDepartmentCode()));
+                if (step.isPresent()) {
+                    return EnumSet.of(step.get());
+                }
+            }
+        }
+        return ApprovalStep.forDepartment(u.getDepartment()).map(EnumSet::of).orElseGet(() -> EnumSet.noneOf(ApprovalStep.class));
     }
 
     @Transactional
