@@ -17,6 +17,7 @@ import com.courier.shared.company.CompanyContext;
 import com.courier.shared.exception.BusinessRuleException;
 import com.courier.shared.exception.ErrorCode;
 import com.courier.shared.exception.ResourceNotFoundException;
+import com.courier.shared.security.CreatedRoles;
 import com.courier.shared.security.Roles;
 import com.courier.shared.security.SecurityUtils;
 import lombok.RequiredArgsConstructor;
@@ -67,6 +68,16 @@ public class EwayBillServiceImpl implements EwayBillService {
     private final CompanySettingsService companySettingsService;
     private final FileStoragePort fileStoragePort;
     private final AuditService auditService;
+
+    /** The shipment a created-role caller uploads for must be one of their own branch's; lazy, the shipment module
+     *  itself uses this service while booking. Absent in tests that build the service by hand. */
+    private com.courier.modules.shipment.application.ShipmentService shipmentService;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setShipmentService(@org.springframework.context.annotation.Lazy
+                            com.courier.modules.shipment.application.ShipmentService shipmentService) {
+        this.shipmentService = shipmentService;
+    }
 
     // ------------------------------------------------------------- threshold / gate
 
@@ -467,6 +478,9 @@ public class EwayBillServiceImpl implements EwayBillService {
     public String upload(UUID id, UploadCommand command) {
         UUID companyId = requireCompany();
         EwayBill bill = loadOrThrow(id, companyId);
+        if (shipmentService != null && CreatedRoles.onlyCreatedRoles(SecurityUtils.requireCurrentUser())) {
+            shipmentService.getById(bill.getShipmentId()); // a created role: 404 unless the shipment touches their branch
+        }
         if (bill.getStatus() == EwayBillStatus.CANCELLED) {
             throw new BusinessRuleException("E-Way Bill %s is cancelled and cannot take a new document."
                     .formatted(id));

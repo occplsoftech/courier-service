@@ -5,6 +5,8 @@ import com.courier.modules.shipment.application.OpsMenuAccess;
 import com.courier.modules.vendorbilling.domain.Leg;
 import com.courier.modules.vendorbilling.domain.PartnerRole;
 import com.courier.shared.company.CompanyContext;
+import com.courier.shared.security.CreatedRoles;
+import com.courier.shared.security.SecurityUtils;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -32,6 +34,16 @@ public class ManifestCostCheck implements ManifestCloseCheckPort {
     private final CostSources sources;
     private final CostLineService costLines;
 
+    /** Holds a created-role caller to the manifests they may open; lazy, the manifest service uses this class as its
+     *  close check. Absent in tests that build the check by hand. */
+    private com.courier.modules.manifest.application.ManifestService manifestService;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setManifestService(@org.springframework.context.annotation.Lazy
+                            com.courier.modules.manifest.application.ManifestService manifestService) {
+        this.manifestService = manifestService;
+    }
+
     /** One partner's part of the estimate: the leg, who, whether billed here, totals and each unit. */
     public record LegEstimate(Leg leg, PartnerRole role, String partnerName, boolean billingPartner, BigDecimal taxable,
                               BigDecimal gst, int problems, List<Line> lines) {
@@ -48,6 +60,9 @@ public class ManifestCostCheck implements ManifestCloseCheckPort {
     @Transactional
     @PreAuthorize("hasAuthority('MANIFEST_DISPATCH')" + OpsMenuAccess.DISPATCH)
     public Estimate estimate(UUID manifestId, UUID coLoaderId) {
+        if (manifestService != null && CreatedRoles.onlyCreatedRoles(SecurityUtils.requireCurrentUser())) {
+            manifestService.getById(manifestId); // a created role: 404 unless the manifest is one they may open
+        }
         LocalDate today = LocalDate.now(CostSources.INDIA);
         Map<String, List<CostLineService.Quote>> byLeg = new LinkedHashMap<>();
         for (CostWork w : sources.forwardingWork(manifestId, coLoaderId, today)) {

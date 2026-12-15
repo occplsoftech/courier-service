@@ -938,10 +938,13 @@ class ManifestServiceImplTest {
                 .isInstanceOf(com.courier.shared.exception.ResourceNotFoundException.class);
         assertThatThrownBy(() -> service.removeShipment(manifest.getId(), UUID.randomUUID()))
                 .isInstanceOf(com.courier.shared.exception.ResourceNotFoundException.class);
+        assertThatThrownBy(() -> service.verifyDispatchOtp(manifest.getId(), UUID.randomUUID(), "1234"))
+                .isInstanceOf(com.courier.shared.exception.ResourceNotFoundException.class);
         assertThat(manifest.getStatus()).isEqualTo(ManifestStatus.CREATED);
         verify(shipmentService, never()).transitionToDispatched(any(), any(), any(), any());
         verify(shipmentService, never()).detachFromManifest(any(), any());
         verify(smsProvider, never()).send(any(), any());
+        verify(manifestRepository, never()).save(any());
     }
 
     private Manifest existingManifest(ManifestStatus status) {

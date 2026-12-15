@@ -14,6 +14,7 @@ import com.courier.shared.audit.domain.AuditAction;
 import com.courier.shared.company.CompanyContext;
 import com.courier.shared.exception.BusinessRuleException;
 import com.courier.shared.exception.ResourceNotFoundException;
+import com.courier.shared.security.CreatedRoles;
 import com.courier.shared.security.Roles;
 import com.courier.shared.security.SecurityUtils;
 import lombok.RequiredArgsConstructor;
@@ -175,6 +176,9 @@ public class BusCrossingServiceImpl implements BusCrossingService {
     @PreAuthorize(WRITE + OpsMenuAccess.BOOK)
     public void clearForShipment(UUID shipmentId) {
         UUID companyId = requireCompany();
+        if (CreatedRoles.onlyCreatedRoles(SecurityUtils.requireCurrentUser())) {
+            shipmentService.getById(shipmentId); // a created role: 404 unless the shipment touches their branch
+        }
         shipmentCrossings.findByShipment(shipmentId, companyId).ifPresent(c -> {
             c.softDelete(SecurityUtils.getCurrentUserId().orElse(null));
             shipmentCrossings.save(c);

@@ -541,6 +541,28 @@ class PodVerificationServiceImplTest {
                 new UsernamePasswordAuthenticationToken(principal, null, principal.authorities()));
     }
 
+    @Test
+    @DisplayName("bulk upload: a photo of another branch's shipment gets its own no-match line, the rest of the batch goes on")
+    void bulkUploadForeignPhotoIsAPerItemNoMatch() {
+        signedIn("JYOTI_ROLE");
+        when(provider.analyze(any())).thenReturn(
+                new PodAnalysisResult(90, List.of(), true, "GOOD", "Ramesh", "TRK-000001", null, false, false, false, null),
+                new PodAnalysisResult(90, List.of(), true, "GOOD", "Ramesh", "TRK-THEIRS", null, false, false, false, null));
+        // ShipmentService.bulkTrack leaves another branch's shipment out for a created role.
+        when(shipmentService.bulkTrack(List.of("TRK-000001"))).thenReturn(List.of(outForDeliveryShipment()));
+        when(shipmentService.bulkTrack(List.of("TRK-THEIRS"))).thenReturn(List.of());
+
+        List<PodVerificationService.BulkUploadPodOutcome> out = service.bulkUpload(List.of(
+                new PodVerificationService.BulkUploadPodItem(photoBytes(), "own.jpg", "image/jpeg"),
+                new PodVerificationService.BulkUploadPodItem(photoBytes(), "theirs.jpg", "image/jpeg")));
+
+        assertThat(out).hasSize(2);
+        assertThat(out.get(0).matchStatus()).isEqualTo(PodVerificationService.BulkUploadPodMatchStatus.MATCHED);
+        assertThat(out.get(1).matchStatus()).isEqualTo(PodVerificationService.BulkUploadPodMatchStatus.NO_MATCH);
+        assertThat(out.get(1).message()).startsWith("No shipment in this company matches");
+        verify(shipmentService).uploadPodFile(eq(SHIPMENT_ID), any());
+    }
+
     private static Shipment outForDeliveryShipment() {
         Shipment shipment = new Shipment();
         shipment.setId(SHIPMENT_ID);

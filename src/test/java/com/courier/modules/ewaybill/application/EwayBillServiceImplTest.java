@@ -351,4 +351,51 @@ class EwayBillServiceImplTest {
         return new ShipmentEwayBillContext("Sender Co", "123 Sender St", "411001",
                 "Receiver Co", "456 Receiver St", "560001", "Electronics");
     }
+
+    // ---------------------------------------------- created roles: own branch only (Task 8 fix)
+
+    private EwayBill storedBill() {
+        EwayBill bill = EwayBill.builder().shipmentId(SHIPMENT).status(EwayBillStatus.GENERATED).build();
+        bill.setId(UUID.randomUUID());
+        bill.setCompanyId(COMPANY);
+        when(repository.findByIdWithinCompany(bill.getId(), COMPANY)).thenReturn(java.util.Optional.of(bill));
+        return bill;
+    }
+
+    private void signedInAs(String role) {
+        AuthenticatedUser principal = new AuthenticatedUser(CALLER, COMPANY, "ops@test.com", Set.of(role), "jti");
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken(principal, null, principal.authorities()));
+    }
+
+    @Test
+    @DisplayName("a created role cannot upload to another branch's e-way bill: the shipment read 404s first")
+    void createdRoleUploadIsHeldToTheirBranch() {
+        signedInAs("JYOTI_ROLE");
+        com.courier.modules.shipment.application.ShipmentService shipments =
+                org.mockito.Mockito.mock(com.courier.modules.shipment.application.ShipmentService.class);
+        service.setShipmentService(shipments);
+        EwayBill bill = storedBill();
+        when(shipments.getById(SHIPMENT)).thenThrow(new com.courier.shared.exception.ResourceNotFoundException("Shipment", SHIPMENT));
+
+        assertThatThrownBy(() -> service.upload(bill.getId(),
+                new EwayBillService.UploadCommand(new byte[]{1}, "e.pdf", "application/pdf")))
+                .isInstanceOf(com.courier.shared.exception.ResourceNotFoundException.class);
+        verify(fileStoragePort, never()).upload(any());
+    }
+
+    @Test
+    @DisplayName("a built-in role's upload does not read the shipment, as before")
+    void builtInUploadDoesNotReadTheShipment() {
+        signedInAs(Roles.BRANCH_MANAGER);
+        com.courier.modules.shipment.application.ShipmentService shipments =
+                org.mockito.Mockito.mock(com.courier.modules.shipment.application.ShipmentService.class);
+        service.setShipmentService(shipments);
+        EwayBill bill = storedBill();
+        when(fileStoragePort.upload(any())).thenReturn(new FileStoragePort.StoredFile("https://x/e.pdf", "k"));
+
+        service.upload(bill.getId(), new EwayBillService.UploadCommand(new byte[]{1}, "e.pdf", "application/pdf"));
+
+        org.mockito.Mockito.verifyNoInteractions(shipments);
+    }
 }
