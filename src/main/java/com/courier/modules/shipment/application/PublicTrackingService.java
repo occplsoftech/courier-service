@@ -29,9 +29,10 @@ public interface PublicTrackingService {
     PublicTrackDetailResponse verifyAndGetDetail(String number, String phoneLast4);
 
     /**
-     * The detail view with no phone check: sender/receiver name and address, current location
-     * and proof of delivery with every proof photo, for anyone who has the number. Phone numbers
-     * and customer-care tickets are left out (null contacts, empty tickets).
+     * The detail view with no phone check: sender/receiver name and address, the receiver's
+     * phone and delivery pincode, current location and proof of delivery with every proof photo,
+     * for anyone who has the number. The sender's phone and customer-care tickets are left out
+     * (null senderContact, empty tickets).
      */
     PublicTrackDetailResponse getOpenDetail(String number);
 

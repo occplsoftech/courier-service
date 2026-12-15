@@ -189,7 +189,7 @@ class PublicTrackingPodTest {
     }
 
     @Test
-    @DisplayName("open details give sender, receiver and every POD photo with no phone check, but no phones and no tickets")
+    @DisplayName("open details give sender, receiver and every POD photo with no phone check, plus the receiver's phone and pincode but not the sender's phone or tickets")
     void openDetailsNeedNoPhoneCheck() {
         people();
         DeliveryAssignment a = delivered("Ramesh", "Security");
@@ -203,7 +203,8 @@ class PublicTrackingPodTest {
         assertThat(d.senderName()).isEqualTo("Pioneer Surgicals");
         assertThat(d.receiverAddress()).isEqualTo("Deccan Gymkhana, Pune");
         assertThat(d.senderContact()).isNull();
-        assertThat(d.receiverContact()).isNull();
+        assertThat(d.receiverContact()).isEqualTo("9876543210");
+        assertThat(d.receiverPincode()).isEqualTo("411004");
         assertThat(d.pod().photoUrl()).isEqualTo("s3://pod/photo.jpg?signed");
         assertThat(d.pod().receivedBy()).isEqualTo("Ramesh (Security)");
         assertThat(d.pod().proofPhotos()).extracting(p -> p.url()).containsExactly("s3://pod/proof-1.jpg?signed");
@@ -240,6 +241,7 @@ class PublicTrackingPodTest {
         when(shipment.getSenderContact()).thenReturn("9000000001");
         when(shipment.getReceiverName()).thenReturn("Udhir Kadam");
         when(shipment.getReceiverAddress()).thenReturn("Deccan Gymkhana, Pune");
+        when(shipment.getDeliveryPincode()).thenReturn("411004");
     }
 
     private static ShipmentAsset asset(String kind, String url, Instant capturedAt) {

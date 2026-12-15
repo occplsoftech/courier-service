@@ -176,7 +176,10 @@ public class PublicTrackingServiceImpl implements PublicTrackingService {
         return detail(findShipment(number), false);
     }
 
-    /** {@code verified}: the caller passed the phone check, so phone numbers and tickets are included. */
+    /**
+     * {@code verified}: the caller passed the phone check, so the sender's phone and tickets are
+     * included. The receiver's phone and delivery pincode are always included.
+     */
     private PublicTrackDetailResponse detail(Shipment shipment, boolean verified) {
         UUID companyId = shipment.getCompanyId();
         String currentLocation = resolveCurrentLocation(shipment, companyId);
@@ -190,7 +193,8 @@ public class PublicTrackingServiceImpl implements PublicTrackingService {
 
         return new PublicTrackDetailResponse(
                 shipment.getSenderName(), shipment.getSenderAddress(), verified ? shipment.getSenderContact() : null,
-                shipment.getReceiverName(), shipment.getReceiverAddress(), verified ? shipment.getReceiverContact() : null,
+                shipment.getReceiverName(), shipment.getReceiverAddress(), shipment.getReceiverContact(),
+                shipment.getDeliveryPincode(),
                 currentLocation, pod, tickets);
     }
 

@@ -45,9 +45,9 @@ public class PublicTrackController {
 
     @GetMapping("/{number}/details")
     @Operation(summary = "Full detail for a shipment (public, no check)",
-            description = "Sender/receiver name and address, current hub location and proof of "
-                    + "delivery with every proof photo (short-lived links), with no phone check. Phone numbers "
-                    + "(senderContact, receiverContact) are null and customer-care tickets are not included.")
+            description = "Sender/receiver name and address, receiver phone and delivery pincode, current hub "
+                    + "location and proof of delivery with every proof photo (short-lived links), with no phone "
+                    + "check. senderContact is null and customer-care tickets are not included.")
     public ApiResponse<PublicTrackDetailResponse> details(@PathVariable String number) {
         return ApiResponse.success(publicTrackingService.getOpenDetail(number));
     }
