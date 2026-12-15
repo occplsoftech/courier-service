@@ -199,6 +199,8 @@ public final class DefaultPermissionCatalog {
         MATRIX.put(PermissionModule.PARTNER_APPLICATION, EnumSet.of(READ, UPDATE));
         MATRIX.put(PermissionModule.SETTINGS, EnumSet.of(READ, UPDATE));
         MATRIX.put(PermissionModule.NOTIFICATION, CRUD);
+        // The sent-message log is written by the senders themselves, so there is only reading it.
+        MATRIX.put(PermissionModule.SENT_MESSAGE, EnumSet.of(READ));
         // The audit trail is append-only by design; it is read and exported, nothing more.
         MATRIX.put(PermissionModule.AUDIT, EnumSet.of(READ, SEARCH, EXPORT));
     }
