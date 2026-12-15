@@ -1273,16 +1273,16 @@ class ShipmentServiceImplTest {
     }
 
     @Test
-    @DisplayName("createdRoleDrsChecksTheDeliveryBoyThroughTheLookupPort: unknown 404s, no user admin read")
-    void createdRoleDrsChecksTheDeliveryBoyThroughTheLookupPort() {
+    @DisplayName("createdRoleDrsRefusesADeliveryBoyOutsideTheirBranch: 404 before anything moves, no user admin read")
+    void createdRoleDrsRefusesADeliveryBoyOutsideTheirBranch() {
         signedIn("JYOTI_ROLE");
         UUID boy = UUID.randomUUID();
-        when(userLookup.contactOf(boy, COMPANY)).thenReturn(java.util.Optional.empty());
+        when(userLookup.contactVisibleTo(boy, CALLER, COMPANY)).thenReturn(java.util.Optional.empty());
 
         assertThatThrownBy(() -> service.assignOutForDelivery(List.of(UUID.randomUUID()), boy, null, null, null))
                 .isInstanceOf(com.courier.shared.exception.ResourceNotFoundException.class);
         verify(userService, never()).getById(any());
-        verify(userLookup).contactOf(boy, COMPANY);
+        verify(userLookup).contactVisibleTo(boy, CALLER, COMPANY);
         verify(shipmentRepository, never()).save(any());
     }
 
@@ -1291,13 +1291,27 @@ class ShipmentServiceImplTest {
     void createdRoleDeliveryOtpReadsTheDeliveryBoyFromTheLookupPort() {
         signedIn("JYOTI_ROLE");
         UUID boy = UUID.randomUUID();
-        when(userLookup.contactOf(boy, COMPANY)).thenReturn(java.util.Optional.of(
+        when(userLookup.contactVisibleTo(boy, CALLER, COMPANY)).thenReturn(java.util.Optional.of(
                 new com.courier.modules.shipment.domain.UserLookupPort.Contact(boy, "Sanju Boy", " ")));
 
         assertThatThrownBy(() -> service.requestDeliveryDispatchOtp(boy))
                 .isInstanceOf(com.courier.shared.exception.BusinessRuleException.class)
                 .hasMessageContaining("Sanju Boy has no mobile number");
         verify(userService, never()).getById(any());
+    }
+
+    @Test
+    @DisplayName("createdRoleDeliveryOtpRefusesADeliveryBoyOutsideTheirBranch: 404, no SMS")
+    void createdRoleDeliveryOtpRefusesADeliveryBoyOutsideTheirBranch() {
+        signedIn("JYOTI_ROLE");
+        UUID boy = UUID.randomUUID();
+        when(userLookup.contactVisibleTo(boy, CALLER, COMPANY)).thenReturn(java.util.Optional.empty());
+
+        assertThatThrownBy(() -> service.requestDeliveryDispatchOtp(boy))
+                .isInstanceOf(com.courier.shared.exception.ResourceNotFoundException.class);
+        verify(userService, never()).getById(any());
+        verify(smsProvider, never()).send(any(), any());
+        verify(deliveryDispatchOtpRepository, never()).save(any());
     }
 
     @Test
@@ -1312,7 +1326,7 @@ class ShipmentServiceImplTest {
         assertThatThrownBy(() -> service.requestDeliveryDispatchOtp(boy))
                 .isInstanceOf(com.courier.shared.exception.BusinessRuleException.class)
                 .hasMessageContaining("Sanju Boy has no mobile number");
-        verify(userLookup, never()).contactOf(any(), any());
+        verify(userLookup, never()).contactVisibleTo(any(), any(), any());
     }
 
     @Test

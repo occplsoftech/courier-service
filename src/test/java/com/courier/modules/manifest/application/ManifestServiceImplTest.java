@@ -95,6 +95,7 @@ class ManifestServiceImplTest {
 
     @AfterEach
     void tearDown() {
+        com.courier.shared.activity.application.ActivityContext.clear();
         CompanyContext.clear();
         SecurityContextHolder.clearContext();
     }
@@ -706,13 +707,9 @@ class ManifestServiceImplTest {
         verify(userLookup, never()).branchOf(any(), any());
     }
 
-    @Test
-    @DisplayName("createdRoleDispatchChecksTheDriverThroughTheLookupPort: no user admin read, unknown driver still 404s")
-    void createdRoleDispatchChecksTheDriverThroughTheLookupPort() {
-        signedInAs("JYOTI_ROLE");
+    /** A CREATED manifest ready to dispatch with one shipment and an active vehicle. */
+    private Manifest readyToDispatch(UUID vehicleId) {
         Manifest manifest = existingManifest(ManifestStatus.CREATED);
-        UUID vehicleId = UUID.randomUUID();
-        UUID driverId = UUID.randomUUID();
         Shipment ready = mock(Shipment.class);
         when(ready.getId()).thenReturn(UUID.randomUUID());
         when(ready.getStatus()).thenReturn(ShipmentStatus.MANIFEST_CREATED);
@@ -720,18 +717,55 @@ class ManifestServiceImplTest {
         when(shipmentService.findManifestCreatedShipments(manifest.getId())).thenReturn(List.of(ready));
         when(vehicleService.getById(vehicleId)).thenReturn(
                 Vehicle.builder().vehicleNumber("MH12AB1234").status(VehicleStatus.AVAILABLE).build());
-        when(userLookup.contactOf(driverId, COMPANY)).thenReturn(Optional.empty());
+        return manifest;
+    }
 
-        assertThatThrownBy(() -> service.dispatch(manifest.getId(), vehicleId, driverId, null, null, null, null, null))
-                .isInstanceOf(com.courier.shared.exception.ResourceNotFoundException.class);
-
-        when(userLookup.contactOf(driverId, COMPANY)).thenReturn(Optional.of(
+    @Test
+    @DisplayName("createdRoleDispatchWithOwnBranchDriverProceeds: the driver comes from the lookup port, no user admin read")
+    void createdRoleDispatchWithOwnBranchDriverProceeds() {
+        signedInAs("JYOTI_ROLE");
+        UUID vehicleId = UUID.randomUUID();
+        UUID driverId = UUID.randomUUID();
+        Manifest manifest = readyToDispatch(vehicleId);
+        when(userLookup.contactVisibleTo(driverId, CALLER, COMPANY)).thenReturn(Optional.of(
                 new com.courier.modules.shipment.domain.UserLookupPort.Contact(driverId, "Ravi", "9876543210")));
+
         Manifest dispatched = service.dispatch(manifest.getId(), vehicleId, driverId, null, null, null, null, null);
 
         assertThat(dispatched.getStatus()).isEqualTo(ManifestStatus.DISPATCHED);
+        assertThat(dispatched.getDriverUserId()).isEqualTo(driverId);
         verify(userService, never()).getById(any());
-        com.courier.shared.activity.application.ActivityContext.clear();
+    }
+
+    @Test
+    @DisplayName("createdRoleDispatchRefusesADriverOutsideTheirBranch: 404, nothing dispatched")
+    void createdRoleDispatchRefusesADriverOutsideTheirBranch() {
+        signedInAs("JYOTI_ROLE");
+        UUID vehicleId = UUID.randomUUID();
+        UUID driverId = UUID.randomUUID();
+        Manifest manifest = readyToDispatch(vehicleId);
+        when(userLookup.contactVisibleTo(driverId, CALLER, COMPANY)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.dispatch(manifest.getId(), vehicleId, driverId, null, null, null, null, null))
+                .isInstanceOf(com.courier.shared.exception.ResourceNotFoundException.class);
+        assertThat(manifest.getStatus()).isEqualTo(ManifestStatus.CREATED);
+        verify(shipmentService, never()).transitionToDispatched(any(), any(), any(), any());
+        verify(userService, never()).getById(any());
+    }
+
+    @Test
+    @DisplayName("createdRoleDispatchOtpRefusesADriverOutsideTheirBranch: 404, no SMS")
+    void createdRoleDispatchOtpRefusesADriverOutsideTheirBranch() {
+        signedInAs("JYOTI_ROLE");
+        Manifest manifest = existingManifest(ManifestStatus.CREATED);
+        UUID driverId = UUID.randomUUID();
+        when(manifestRepository.findByIdWithinCompany(manifest.getId(), COMPANY)).thenReturn(Optional.of(manifest));
+        when(userLookup.contactVisibleTo(driverId, CALLER, COMPANY)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.requestDispatchOtp(manifest.getId(), driverId))
+                .isInstanceOf(com.courier.shared.exception.ResourceNotFoundException.class);
+        verify(smsProvider, never()).send(any(), any());
+        verify(userService, never()).getById(any());
     }
 
     @Test
@@ -753,8 +787,7 @@ class ManifestServiceImplTest {
         service.dispatch(manifest.getId(), vehicleId, driverId, null, null, null, null, null);
 
         verify(userService).getById(driverId);
-        verify(userLookup, never()).contactOf(any(), any());
-        com.courier.shared.activity.application.ActivityContext.clear();
+        verify(userLookup, never()).contactVisibleTo(any(), any(), any());
     }
 
     @Test
@@ -764,7 +797,7 @@ class ManifestServiceImplTest {
         Manifest manifest = existingManifest(ManifestStatus.CREATED);
         UUID driverId = UUID.randomUUID();
         when(manifestRepository.findByIdWithinCompany(manifest.getId(), COMPANY)).thenReturn(Optional.of(manifest));
-        when(userLookup.contactOf(driverId, COMPANY)).thenReturn(Optional.of(
+        when(userLookup.contactVisibleTo(driverId, CALLER, COMPANY)).thenReturn(Optional.of(
                 new com.courier.modules.shipment.domain.UserLookupPort.Contact(driverId, "Ravi Driver", null)));
 
         assertThatThrownBy(() -> service.requestDispatchOtp(manifest.getId(), driverId))

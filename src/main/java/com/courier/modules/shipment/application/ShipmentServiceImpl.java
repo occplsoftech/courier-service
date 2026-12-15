@@ -3253,8 +3253,9 @@ public class ShipmentServiceImpl implements ShipmentService {
         if (deliveryUserId != null) {
             if (CreatedRoles.onlyCreatedRoles(SecurityUtils.requireCurrentUser())) {
                 // A created-role caller is let in by an OPS_* tick and usually lacks the user admin read that
-                // UserService.getById checks, so the delivery boy is checked through the unsecured lookup port.
-                userLookup.contactOf(deliveryUserId, companyId)
+                // UserService.getById checks, so the delivery boy is checked through the lookup port, held to the same
+                // placement rule (caller's branch/hub, or a delivery boy ticked for that branch).
+                userLookup.contactVisibleTo(deliveryUserId, SecurityUtils.requireCurrentUser().userId(), companyId)
                         .orElseThrow(() -> new ResourceNotFoundException("User", deliveryUserId));
             } else {
                 userService.getById(deliveryUserId); // 404s if foreign/missing — no role restriction, see module doc
@@ -3444,7 +3445,7 @@ public class ShipmentServiceImpl implements ShipmentService {
         String mobile;
         String deliveryUserName;
         if (CreatedRoles.onlyCreatedRoles(SecurityUtils.requireCurrentUser())) {
-            com.courier.modules.shipment.domain.UserLookupPort.Contact deliveryUser = userLookup.contactOf(deliveryUserId, companyId)
+            com.courier.modules.shipment.domain.UserLookupPort.Contact deliveryUser = userLookup.contactVisibleTo(deliveryUserId, SecurityUtils.requireCurrentUser().userId(), companyId)
                     .orElseThrow(() -> new ResourceNotFoundException("User", deliveryUserId));
             mobile = deliveryUser.mobile();
             deliveryUserName = deliveryUser.name();

@@ -39,7 +39,10 @@ public interface UserLookupPort {
     record Contact(UUID userId, String name, String mobile) {
     }
 
-    /** The user's name and mobile; empty for a foreign or unknown id. Like {@link #branchOf} it applies no "who may
-     *  read users" check, so a created-role caller let in by an Operations menu tick can name a driver. */
-    Optional<Contact> contactOf(UUID userId, UUID companyId);
+    /** The user's name and mobile, when {@code callerId} may name them as a driver or delivery boy: the user is at the
+     *  caller's own branch or hub, or is a delivery boy ticked for the caller's branch (the same placement rule
+     *  {@code UserService.getById} holds a non-admin to). Empty for a foreign or unknown id, a user outside that
+     *  placement, or a caller with neither branch nor hub. No "who may read users" permission is needed, so a
+     *  created-role caller let in by an Operations menu tick can name a driver. */
+    Optional<Contact> contactVisibleTo(UUID userId, UUID callerId, UUID companyId);
 }

@@ -121,6 +121,8 @@ class ShipmentMovementServiceImplTest {
             org.mockito.Mockito.mock(com.courier.modules.shipment.application.ShipmentPaymentService.class);
     private final com.courier.modules.manifest.application.CoLoaderService coLoaderLookup =
             org.mockito.Mockito.mock(com.courier.modules.manifest.application.CoLoaderService.class);
+    private final com.courier.modules.shipment.domain.UserLookupPort userLookup =
+            org.mockito.Mockito.mock(com.courier.modules.shipment.domain.UserLookupPort.class);
     private ShipmentServiceImpl service;
 
     @BeforeEach
@@ -143,7 +145,7 @@ class ShipmentMovementServiceImplTest {
                 shipmentAssetRepository, deliveryDispatchOtpRepository, passwordEncoder, companySettingsService,
                 communicationSettingService, smsProvider, objectMapper, shipmentPaymentService, coLoaderLookup,
                 org.mockito.Mockito.mock(com.courier.modules.pod.domain.PodVerificationRepository.class),
-                org.mockito.Mockito.mock(com.courier.modules.shipment.domain.UserLookupPort.class));
+                userLookup);
         CompanyContext.setCompanyId(COMPANY);
         AuthenticatedUser principal = new AuthenticatedUser(
                 CALLER, COMPANY, "ops@test.com", Set.of(Roles.COMPANY_ADMIN), "jti");
@@ -729,6 +731,28 @@ class ShipmentMovementServiceImplTest {
 
         assertThat(result.successCount()).isEqualTo(1);
         assertThat(shipment.getStatus()).isEqualTo(ShipmentStatus.OUT_FOR_DELIVERY);
+    }
+
+    @Test
+    @DisplayName("createdRoleDrsWithOwnBranchDeliveryBoyProceeds: the boy comes from the lookup port, the DRS is made")
+    void createdRoleDrsWithOwnBranchDeliveryBoyProceeds() {
+        AuthenticatedUser created = new AuthenticatedUser(CALLER, COMPANY, "ops@test.com", Set.of("JYOTI_ROLE"), "jti");
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken(created, null, created.authorities()));
+        Shipment shipment = shipment(ShipmentStatus.IN_SCAN);
+        UUID deliveryUser = UUID.randomUUID();
+        when(userLookup.contactVisibleTo(deliveryUser, CALLER, COMPANY)).thenReturn(Optional.of(
+                new com.courier.modules.shipment.domain.UserLookupPort.Contact(deliveryUser, "Sanju", "9876543210")));
+        when(shipmentRepository.findByIdWithinCompany(shipment.getId(), COMPANY)).thenReturn(Optional.of(shipment));
+        when(deliveryAssignmentRepository.findByShipmentIdWithinCompany(shipment.getId(), COMPANY))
+                .thenReturn(Optional.empty());
+        when(deliveryAssignmentRepository.save(any(DeliveryAssignment.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        var result = service.assignOutForDelivery(List.of(shipment.getId()), deliveryUser, null, null, null);
+
+        assertThat(result.successCount()).isEqualTo(1);
+        assertThat(shipment.getStatus()).isEqualTo(ShipmentStatus.OUT_FOR_DELIVERY);
+        org.mockito.Mockito.verify(userService, org.mockito.Mockito.never()).getById(any());
     }
 
     @Test

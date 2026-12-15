@@ -362,8 +362,9 @@ public class ManifestServiceImpl implements ManifestService {
         // company role currently models "driver" cleanly enough to restrict further.
         if (driverUserId != null) {
             if (CreatedRoles.onlyCreatedRoles(SecurityUtils.requireCurrentUser())) {
-                // Created-role caller (OPS_THC_DISPATCH tick): the driver is checked through the unsecured lookup port.
-                userLookup.contactOf(driverUserId, companyId)
+                // Created-role caller (OPS_THC_DISPATCH tick): the driver is checked through the lookup port, held to the
+                // caller's own branch/hub (or a delivery boy ticked for it) exactly as UserService.getById holds a non-admin.
+                userLookup.contactVisibleTo(driverUserId, SecurityUtils.requireCurrentUser().userId(), companyId)
                         .orElseThrow(() -> new ResourceNotFoundException("User", driverUserId));
             } else {
                 userService.getById(driverUserId);
@@ -455,7 +456,7 @@ public class ManifestServiceImpl implements ManifestService {
         String mobile;
         String driverName;
         if (CreatedRoles.onlyCreatedRoles(SecurityUtils.requireCurrentUser())) {
-            UserLookupPort.Contact driver = userLookup.contactOf(driverUserId, companyId)
+            UserLookupPort.Contact driver = userLookup.contactVisibleTo(driverUserId, SecurityUtils.requireCurrentUser().userId(), companyId)
                     .orElseThrow(() -> new ResourceNotFoundException("User", driverUserId));
             mobile = driver.mobile();
             driverName = driver.name();

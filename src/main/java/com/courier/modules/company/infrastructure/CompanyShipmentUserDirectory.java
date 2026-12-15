@@ -1,7 +1,9 @@
 package com.courier.modules.company.infrastructure;
 
 import com.courier.modules.company.domain.CompanyUserRepository;
+import com.courier.modules.company.domain.BranchAssignmentRepository;
 import com.courier.modules.company.domain.User;
+import com.courier.modules.company.domain.UserPlacementRule;
 import com.courier.modules.company.domain.UserRoleRepository;
 import com.courier.modules.shipment.domain.UserLookupPort;
 import lombok.RequiredArgsConstructor;
@@ -23,6 +25,7 @@ public class CompanyShipmentUserDirectory implements UserLookupPort {
 
     private final CompanyUserRepository userRepository;
     private final UserRoleRepository userRoleRepository;
+    private final BranchAssignmentRepository branchAssignments;
 
     @Override
     @Transactional(readOnly = true)
@@ -53,11 +56,16 @@ public class CompanyShipmentUserDirectory implements UserLookupPort {
 
     @Override
     @Transactional(readOnly = true)
-    public Optional<Contact> contactOf(UUID userId, UUID companyId) {
-        if (userId == null || companyId == null) {
+    public Optional<Contact> contactVisibleTo(UUID userId, UUID callerId, UUID companyId) {
+        if (userId == null || callerId == null || companyId == null) {
+            return Optional.empty();
+        }
+        Optional<User> self = userRepository.findByIdWithinCompany(callerId, companyId);
+        if (self.isEmpty()) {
             return Optional.empty();
         }
         return userRepository.findByIdWithinCompany(userId, companyId)
+                .filter(u -> UserPlacementRule.visibleTo(self.get(), u, branchAssignments))
                 .map(u -> new Contact(u.getId(), u.effectiveDisplayName(), u.getMobile()));
     }
 
