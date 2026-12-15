@@ -106,7 +106,7 @@ public class EwayBillServiceImpl implements EwayBillService {
 
     @Override
     @Transactional
-    @PreAuthorize(WRITERS)
+    @PreAuthorize(WRITERS + OpsMenuAccess.BOOK)
     public EwayBill generatePartAForShipment(UUID shipmentId, EwayBillDataCommand data, ShipmentEwayBillContext ctx) {
         if (data == null) {
             return null;
@@ -256,7 +256,7 @@ public class EwayBillServiceImpl implements EwayBillService {
 
     @Override
     @Transactional
-    @PreAuthorize(WRITERS)
+    @PreAuthorize(WRITERS + OpsMenuAccess.BOOK)
     public EwayBill upsertForShipment(UUID shipmentId, EwayBillDataCommand data) {
         if (data == null) {
             return null;

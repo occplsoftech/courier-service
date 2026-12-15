@@ -1,6 +1,9 @@
 package com.courier.modules.shipment.application;
 
+import com.courier.modules.company.application.UserServiceImpl;
 import com.courier.modules.company.domain.DefaultRoleCatalog;
+import com.courier.modules.crossing.application.CrossingServiceImpl;
+import com.courier.modules.customer.application.CustomerServiceImpl;
 import com.courier.modules.ewaybill.application.EwayBillServiceImpl;
 import com.courier.modules.pod.application.PodVerificationServiceImpl;
 import com.courier.shared.security.Roles;
@@ -36,6 +39,10 @@ class OpsMenuAccessTest {
     private static final String ORIG_DELIVERY_WRITERS =
             "hasAnyRole('COMPANY_ADMIN', 'BRANCH_MANAGER', 'OPERATOR', 'DELIVERY_PERSON', 'DELIVERY_OPERATOR')";
     private static final String ORIG_REVIEWERS = "hasRole('COMPANY_ADMIN')";
+    private static final String ORIG_CROSSING_WRITERS =
+            "hasAnyRole('COMPANY_ADMIN', 'BRANCH_MANAGER', 'HUB_MANAGER', 'OPERATOR')";
+    private static final String ORIG_USER_READERS =
+            "hasAnyRole('COMPANY_ADMIN', 'SUPER_ADMIN', 'BRANCH_MANAGER', 'HUB_MANAGER') or hasAuthority('USER_READ')";
     private static final String ORIG_WEIGHERS = "hasAnyAuthority('SHIPMENT_UPDATE', 'MANIFEST_DISPATCH', 'HUB_IN_SCAN')";
 
     private static final List<String> SHIPMENT_LIST_CODES = List.of(
@@ -44,9 +51,11 @@ class OpsMenuAccessTest {
             "OPS_PENDING_DELIVERY_READ", "OPS_DRS_READ", "OPS_DELIVERY_READ", "OPS_UNDELIVERED_READ",
             "OPS_RETURNS_READ", "OPS_POD_REVIEW_READ");
     private static final List<String> SHIPMENT_ONE_CODES = List.of(
-            "OPS_TRACK_READ", "OPS_WEIGH_BOXES_READ", "OPS_POD_COMPANY_UPLOAD_READ", "OPS_DELIVERY_READ",
+            "OPS_SHIPMENT_SEARCH_READ", "OPS_TRACK_READ", "OPS_WEIGH_BOXES_READ", "OPS_POD_COMPANY_UPLOAD_READ", "OPS_DELIVERY_READ",
             "OPS_POD_REVIEW_READ");
     private static final List<String> BOOK_CODES = List.of("OPS_BOOKING_CREATE", "OPS_BUSINESS_BOOKING_CREATE");
+    private static final List<String> POD_FILE_CODES =
+            List.of("OPS_DELIVERY_DELIVER", "OPS_POD_COMPANY_UPLOAD_UPLOAD", "OPS_POD_BULK_UPLOAD_UPLOAD");
     private static final List<String> BOOK_OR_UPDATE_CODES =
             List.of("OPS_BOOKING_CREATE", "OPS_BUSINESS_BOOKING_CREATE", "OPS_SHIPMENT_SEARCH_UPDATE");
 
@@ -71,10 +80,36 @@ class OpsMenuAccessTest {
                         List.of("OPS_BOOKING_READ")),
                 new Case(ShipmentServiceImpl.class, "search", ORIG_SHIPMENT_READ, SHIPMENT_LIST_CODES,
                         List.of("OPS_POD_COMPANY_UPLOAD_READ", "OPS_POD_BULK_UPLOAD_READ", "OPS_SHIPMENT_SEARCH_UPDATE")),
-                new Case(ShipmentServiceImpl.class, "getById", ORIG_SHIPMENT_READ, SHIPMENT_ONE_CODES,
+                // getById also serves BookingOnceService's idempotent replay, so the booking codes reach it too.
+                new Case(ShipmentServiceImpl.class, "getById", ORIG_SHIPMENT_READ,
+                        concat(SHIPMENT_ONE_CODES, BOOK_CODES),
                         List.of("OPS_BOOKING_READ", "OPS_POD_BULK_UPLOAD_READ")),
                 new Case(ShipmentServiceImpl.class, "getByTrackingNumber", ORIG_SHIPMENT_READ, SHIPMENT_ONE_CODES,
-                        List.of("OPS_BOOKING_READ", "OPS_POD_BULK_UPLOAD_READ")),
+                        List.of("OPS_BOOKING_READ", "OPS_POD_BULK_UPLOAD_READ", "OPS_BOOKING_CREATE")),
+                // Fix: inner calls of the widened flows, and the booking payment QR.
+                new Case(ShipmentPaymentService.class, "openQr", ORIG_SHIPMENT_CREATE, BOOK_CODES,
+                        List.of("OPS_BOOKING_READ")),
+                new Case(CustomerServiceImpl.class, "findOrCreateForBooking", ORIG_WRITERS, BOOK_CODES,
+                        List.of("OPS_BOOKING_READ", "OPS_SHIPMENT_SEARCH_UPDATE")),
+                new Case(CrossingServiceImpl.class, "createLegs", ORIG_CROSSING_WRITERS, BOOK_CODES,
+                        List.of("OPS_BOOKING_READ", "OPS_SHIPMENT_SEARCH_UPDATE")),
+                new Case(EwayBillServiceImpl.class, "generatePartAForShipment", ORIG_WRITERS, BOOK_CODES,
+                        List.of("OPS_BOOKING_READ", "OPS_SHIPMENT_SEARCH_UPDATE")),
+                new Case(EwayBillServiceImpl.class, "upsertForShipment", ORIG_WRITERS, BOOK_CODES,
+                        List.of("OPS_BOOKING_READ", "OPS_SHIPMENT_SEARCH_UPDATE")),
+                new Case(ShipmentServiceImpl.class, "uploadPodFile", ORIG_DELIVERY_WRITERS, POD_FILE_CODES,
+                        List.of("OPS_DELIVERY_READ", "OPS_POD_REVIEW_APPROVE", "OPS_POD_COMPANY_UPLOAD_READ")),
+                new Case(ShipmentServiceImpl.class, "attachPodAsset", ORIG_DELIVERY_WRITERS, POD_FILE_CODES,
+                        List.of("OPS_DELIVERY_READ", "OPS_POD_REVIEW_APPROVE", "OPS_POD_BULK_UPLOAD_READ")),
+                new Case(ShipmentServiceImpl.class, "markPodApproved", ORIG_WRITERS,
+                        List.of("OPS_POD_REVIEW_APPROVE", "OPS_POD_COMPANY_UPLOAD_UPLOAD"),
+                        List.of("OPS_POD_REVIEW_READ", "OPS_POD_BULK_UPLOAD_UPLOAD", "OPS_DELIVERY_DELIVER")),
+                new Case(ShipmentServiceImpl.class, "markDeliveredForPod", ORIG_REVIEWERS,
+                        List.of("OPS_POD_COMPANY_UPLOAD_UPLOAD"),
+                        List.of("OPS_POD_COMPANY_UPLOAD_READ", "OPS_POD_BULK_UPLOAD_UPLOAD", "OPS_POD_REVIEW_APPROVE")),
+                // Shipment search's own-branch scope looks the caller up by id.
+                new Case(UserServiceImpl.class, "getById", ORIG_USER_READERS, SHIPMENT_LIST_CODES,
+                        List.of("OPS_POD_COMPANY_UPLOAD_READ", "OPS_BOOKING_CREATE")),
                 new Case(ShipmentServiceImpl.class, "cancel", ORIG_WRITERS, List.of("OPS_SHIPMENT_SEARCH_CANCEL"),
                         List.of("OPS_SHIPMENT_SEARCH_READ", "OPS_SHIPMENT_SEARCH_UPDATE")),
                 new Case(ShipmentServiceImpl.class, "changeBookingDate", ORIG_WRITERS,
@@ -98,6 +133,10 @@ class OpsMenuAccessTest {
                         List.of("OPS_POD_BULK_UPLOAD_READ", "OPS_POD_COMPANY_UPLOAD_UPLOAD")),
                 new Case(PodVerificationServiceImpl.class, "verify", ORIG_DELIVERY_WRITERS,
                         List.of("OPS_DELIVERY_DELIVER"), List.of("OPS_DELIVERY_READ")));
+    }
+
+    private static List<String> concat(List<String> a, List<String> b) {
+        return java.util.stream.Stream.concat(a.stream(), b.stream()).toList();
     }
 
     /** Every built-in role, with the catalog permissions it starts with minus the new OPS_* codes. */

@@ -226,7 +226,7 @@ public class ShipmentPaymentService {
      * The QR to show: the open one while it can still be paid, else a new single-use QR for the shipment's amount.
      */
     @Transactional
-    @PreAuthorize("hasAuthority('SHIPMENT_CREATE')")
+    @PreAuthorize("hasAuthority('SHIPMENT_CREATE')" + OpsMenuAccess.BOOK)
     public ShipmentPayment openQr(UUID shipmentId) {
         UUID companyId = CompanyContext.requireCompanyId();
         ShipmentPayment p = repository.findByShipmentWithinCompany(shipmentId, companyId)

@@ -10,6 +10,7 @@ import com.courier.modules.customer.domain.CustomerRepository;
 import com.courier.modules.customer.domain.CustomerSpecifications;
 import com.courier.modules.customer.domain.CustomerStatus;
 import com.courier.modules.customer.domain.CustomerType;
+import com.courier.modules.shipment.application.OpsMenuAccess;
 import com.courier.shared.audit.application.AuditService;
 import com.courier.shared.audit.domain.AuditAction;
 import com.courier.shared.company.CompanyContext;
@@ -117,7 +118,7 @@ public class CustomerServiceImpl implements CustomerService {
 
     @Override
     @Transactional
-    @PreAuthorize(WRITERS)
+    @PreAuthorize(WRITERS + OpsMenuAccess.BOOK)
     public Customer findOrCreateForBooking(String fullName, String mobile) {
         String trimmedMobile = trimOrNull(mobile);
         // No number, or the "no number" placeholder (e.g. a credit client's): no customer is found or created from it.

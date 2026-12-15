@@ -2157,7 +2157,7 @@ public class ShipmentServiceImpl implements ShipmentService {
     // example names (Shipment Booking's own reads, Shipment List, Shipment Tracking) —
     // retrofit onto the permission catalogue. Every other READERS method here is
     // untouched.
-    @PreAuthorize("hasAuthority('SHIPMENT_READ')" + OpsMenuAccess.SHIPMENT_ONE)
+    @PreAuthorize("hasAuthority('SHIPMENT_READ')" + OpsMenuAccess.SHIPMENT_ONE + OpsMenuAccess.BOOK)
     public Shipment getById(UUID id) {
         UUID companyId = requireCompany();
         requireOwnDeliveryIfDeliveryPerson(id, companyId);
@@ -4071,7 +4071,7 @@ public class ShipmentServiceImpl implements ShipmentService {
 
     @Override
     @Transactional
-    @PreAuthorize("hasRole('" + Roles.COMPANY_ADMIN + "')")
+    @PreAuthorize("hasRole('" + Roles.COMPANY_ADMIN + "')" + OpsMenuAccess.POD_COMPANY_UPLOAD)
     public Shipment markDeliveredForPod(UUID shipmentId, String receiverName, LocalDate deliveredOn, String remarks) {
         UUID companyId = requireCompany();
         Shipment shipment = loadOrThrow(shipmentId, companyId);
@@ -4529,7 +4529,7 @@ public class ShipmentServiceImpl implements ShipmentService {
 
     @Override
     @Transactional
-    @PreAuthorize(WRITERS)
+    @PreAuthorize(WRITERS + OpsMenuAccess.POD_APPROVE + OpsMenuAccess.POD_COMPANY_UPLOAD)
     public void markPodApproved(UUID shipmentId) {
         UUID companyId = requireCompany();
         Shipment shipment = loadOrThrow(shipmentId, companyId);
@@ -4556,7 +4556,7 @@ public class ShipmentServiceImpl implements ShipmentService {
 
     @Override
     @Transactional
-    @PreAuthorize(DELIVERY_WRITERS)
+    @PreAuthorize(DELIVERY_WRITERS + OpsMenuAccess.DELIVER + OpsMenuAccess.POD_COMPANY_UPLOAD + OpsMenuAccess.POD_BULK_UPLOAD)
     public ShipmentAsset attachPodAsset(UUID shipmentId, String kind, String url) {
         UUID companyId = requireCompany();
         requireOwnDeliveryIfDeliveryPerson(shipmentId, companyId);
@@ -4628,7 +4628,7 @@ public class ShipmentServiceImpl implements ShipmentService {
 
     @Override
     @Transactional
-    @PreAuthorize(DELIVERY_WRITERS)
+    @PreAuthorize(DELIVERY_WRITERS + OpsMenuAccess.DELIVER + OpsMenuAccess.POD_COMPANY_UPLOAD + OpsMenuAccess.POD_BULK_UPLOAD)
     public String uploadPodFile(UUID shipmentId, UploadPodFileCommand command) {
         UUID companyId = requireCompany();
         requireOwnDeliveryIfDeliveryPerson(shipmentId, companyId);
