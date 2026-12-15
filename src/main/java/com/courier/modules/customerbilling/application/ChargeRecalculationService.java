@@ -50,7 +50,7 @@ import java.util.UUID;
  * re-priced directly. One on a pending-approval invoice (never e-mailed, never reported) is re-priced and its invoice
  * cancelled and raised again with exactly the same shipments; the cancelled number is kept, not reused, and the two
  * point at each other in their remarks. One on an approved invoice is not touched: it needs a debit or credit note.
- * Every run is kept with its reason and one line per shipment (V268). {@code COMPANY_ADMIN} only.
+ * Every run is kept with its reason and one line per shipment (V270). {@code COMPANY_ADMIN} only.
  */
 @Slf4j
 @Service

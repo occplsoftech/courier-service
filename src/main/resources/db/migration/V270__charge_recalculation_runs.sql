@@ -1,5 +1,5 @@
 -- =============================================================================
--- V268 — Charge recalculation register (Business Customer → Recalculate charges)
+-- V270 — Charge recalculation register (Business Customer → Recalculate charges)
 --
 -- Credit bookings made before a customer's rate card / Charges Master was set up are priced
 -- again from what is on file now. Each run is kept here: which customer and booking period,

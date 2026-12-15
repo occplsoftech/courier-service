@@ -18,7 +18,7 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.UUID;
 
-/** One "Recalculate charges" run for a business customer (V268): why, the totals, and the invoices it replaced. */
+/** One "Recalculate charges" run for a business customer (V270): why, the totals, and the invoices it replaced. */
 @Entity
 @Getter
 @Setter
