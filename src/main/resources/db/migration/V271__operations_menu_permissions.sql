@@ -1,4 +1,4 @@
--- V270 - Operations menu permissions: one permission module per Operations sidebar menu (OPS_*), so a company-created
+-- V271 - Operations menu permissions: one permission module per Operations sidebar menu (OPS_*), so a company-created
 -- role can be given one menu at a time from Assign Permissions.
 --
 -- 1. The 35 OPS_* permissions (DefaultPermissionCatalog; name and display_order as Permission.applyInvariants derives

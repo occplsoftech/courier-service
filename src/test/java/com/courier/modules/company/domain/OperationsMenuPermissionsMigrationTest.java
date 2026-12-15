@@ -20,13 +20,13 @@ import java.util.stream.Collectors;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Drift guard: V270 must insert and grant exactly what {@link MenuPermissionSeeds#ALL} and
+ * Drift guard: V271 must insert and grant exactly what {@link MenuPermissionSeeds#ALL} and
  * {@link DefaultPermissionCatalog} declare, code by code.
  */
 class OperationsMenuPermissionsMigrationTest {
 
-    private static final Path V270 =
-            Path.of("src/main/resources/db/migration/V270__operations_menu_permissions.sql");
+    private static final Path V271 =
+            Path.of("src/main/resources/db/migration/V271__operations_menu_permissions.sql");
 
     /** One permission row: code, name, module, resource, action, display order. */
     private static final Pattern PERMISSION_ROW = Pattern.compile(
@@ -48,7 +48,7 @@ class OperationsMenuPermissionsMigrationTest {
 
     @BeforeAll
     static void read() throws IOException {
-        sql = Files.readString(V270);
+        sql = Files.readString(V271);
     }
 
     private static Map<String, MenuPermissionSeeds.Seed> seeds() {
