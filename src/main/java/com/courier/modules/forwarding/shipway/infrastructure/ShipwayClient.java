@@ -82,7 +82,7 @@ public class ShipwayClient {
         if (list != null) {
             for (JsonNode n : list) {
                 Integer id = intValue(n, "carrier_id", "id", "carrierId");
-                String name = text(n, "carrier_name", "name", "carrier");
+                String name = text(n, "courier_name", "carrier_name", "name", "carrier");
                 if (id != null && name != null) {
                     out.add(new Carrier(id, name));
                 }
@@ -204,7 +204,7 @@ public class ShipwayClient {
     }
 
     private static JsonNode firstArray(JsonNode body) {
-        for (String key : List.of("message", "carriers", "data", "response")) {
+        for (String key : List.of("couriers", "message", "carriers", "data", "response")) {
             if (body.path(key).isArray()) {
                 return body.path(key);
             }

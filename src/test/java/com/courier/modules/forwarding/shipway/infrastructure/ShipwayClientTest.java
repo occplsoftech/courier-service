@@ -109,6 +109,22 @@ class ShipwayClientTest {
     }
 
     @Test
+    void carriersReadsShipwaysRealAnswer() {
+        // Shape of https://shipway.in/api/carriers as served (2026-12-15): "couriers", "courier_name", ids as strings,
+        // and content type text/html.
+        server.expect(requestTo("https://shipway.test/api/carriers"))
+                .andRespond(withSuccess("{\"status\":\"success\",\"couriers\":[{\"id\":\"0\",\"courier_name\":\"Trackingmore\","
+                        + "\"image\":\"https:\\/\\/shipway.in\\/images\\/clogo\\/trackingmore.png\"},"
+                        + "{\"id\":\"1\",\"courier_name\":\"Bluedart\",\"image\":\"x\"},"
+                        + "{\"id\":\"2\",\"courier_name\":\"Delhivery\",\"image\":\"x\"}]}", MediaType.TEXT_HTML));
+
+        List<ShipwayClient.Carrier> carriers = client.carriers(ACCOUNT);
+
+        assertThat(carriers).containsExactly(new ShipwayClient.Carrier(0, "Trackingmore"),
+                new ShipwayClient.Carrier(1, "Bluedart"), new ShipwayClient.Carrier(2, "Delhivery"));
+    }
+
+    @Test
     void carriersParsesIdAndName() {
         server.expect(requestTo("https://shipway.test/api/carriers"))
                 .andRespond(withSuccess("{\"status\":\"Success\",\"message\":[{\"id\":\"3\",\"name\":\"Bluedart\"},"
