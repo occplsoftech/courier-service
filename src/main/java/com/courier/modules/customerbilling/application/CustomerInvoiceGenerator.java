@@ -39,7 +39,9 @@ import java.util.UUID;
  * the Hibernate company filter.
  *
  * <p>Shipments are matched to the customer by {@code business_customer_id} (set on business-customer bookings, including every
- * customer-portal booking) or, for older counter bookings without it, on the consignor's mobile. A booking on payment mode PAID is listed but counted as
+ * customer-portal booking) or, only for older counter bookings without it, on the consignor's mobile. A booking made for
+ * another business customer is never taken on the mobile, and a blank mobile matches nothing (before 2026-12-15 the
+ * run-cycle could put every booking with the same sender mobile on one customer's invoice). A booking on payment mode PAID is listed but counted as
  * {@code prepaid} — it was settled at the counter.
  */
 @Slf4j
@@ -111,11 +113,12 @@ public class CustomerInvoiceGenerator {
                         + "FROM shipments s LEFT JOIN shipment_charges sc ON sc.shipment_id = s.id AND sc.deleted = 0 "
                         + "LEFT JOIN master_payment_modes pm ON pm.id = s.payment_mode_id "
                         + "WHERE s.company_id = :c AND s.deleted = 0 AND s.status <> 'CANCELLED' AND s.legacy_order_id IS NULL "
-                        + "AND (s.business_customer_id = :cid OR s.sender_contact = :mobile) AND s.created_at < :before "
+                        + "AND (s.business_customer_id = :cid OR (s.business_customer_id IS NULL AND :mobile <> '' "
+                        + "     AND s.sender_contact = :mobile)) AND s.created_at < :before "
                         + "AND NOT EXISTS (SELECT 1 FROM customer_invoice_lines l WHERE l.shipment_id = s.id AND l.deleted = 0) "
                         + "ORDER BY s.created_at, s.shipment_number")
                 .setParameter("c", TimeOrderedUuid.toBytes(company))
-                .setParameter("mobile", c.mobile())
+                .setParameter("mobile", matchMobile(c.mobile()))
                 .setParameter("cid", TimeOrderedUuid.toBytes(customerId))
                 .setParameter("before", Timestamp.from(upTo.plusDays(1).atStartOfDay().toInstant(ZoneOffset.UTC)))
                 .getResultList();
@@ -184,6 +187,16 @@ public class CustomerInvoiceGenerator {
             }
         }
         throw new IllegalStateException("Could not allocate an invoice number");
+    }
+
+    /**
+     * The mobile an older counter booking (no {@code business_customer_id}) is matched on. Blank — or the "null" a missing
+     * mobile reads as — matches nothing, so a customer without a mobile never collects every booking with an empty sender.
+     */
+    static String matchMobile(String mobile) {
+        if (mobile == null) return "";
+        String m = mobile.trim();
+        return m.isEmpty() || "null".equalsIgnoreCase(m) ? "" : m;
     }
 
     private UUID requireCompany() {

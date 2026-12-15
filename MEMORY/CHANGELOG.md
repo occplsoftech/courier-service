@@ -8,6 +8,18 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-15 — Run billing cycle: one customer's invoice took other customers' bookings
+
+### Fixed
+- Owner: "Run billing cycle" put all shipments on one customer's invoice. `CustomerInvoiceGenerator.unbilled` matched a
+  booking to a customer by `business_customer_id` **or** the sender's mobile, with no other condition. A booking made
+  for another business customer whose sender mobile equals this customer's mobile (e.g. the office number typed as
+  sender) went on this customer's invoice, and a customer with a blank mobile took every booking with an empty sender.
+  The first customer billed took them; the rest found nothing left.
+- Now the mobile is used only for older counter bookings with no `business_customer_id`, and a blank mobile matches
+  nothing. Same for "Generate invoice now" and the unbilled preview.
+- To repair an invoice already issued: cancel it (its bookings become billable again), then run the billing cycle again.
+
 ## 2026-12-14 — Booking summary e-mail on/off and Cc in Company Settings (V267)
 
 - Owner: "add button in company setting". Company Settings → Notification now has
