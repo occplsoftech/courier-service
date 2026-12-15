@@ -61,6 +61,16 @@ public class S3FileStorage implements FileStoragePort {
 
     @Override
     public String presignGet(String storedUrl, Duration ttl) {
+        return presign(storedUrl, ttl, null);
+    }
+
+    @Override
+    public String presignDownload(String storedUrl, Duration ttl, String filename) {
+        String safe = filename == null ? "file" : filename.replaceAll("[^A-Za-z0-9._-]", "_");
+        return presign(storedUrl, ttl, "attachment; filename=\"" + safe + "\"");
+    }
+
+    private String presign(String storedUrl, Duration ttl, String disposition) {
         if (storedUrl == null || !storedUrl.startsWith(urlPrefix)) {
             // Not one of our own objects (e.g. a caller-supplied external URL) — nothing to sign.
             return storedUrl;
@@ -72,6 +82,7 @@ public class S3FileStorage implements FileStoragePort {
                     .getObjectRequest(GetObjectRequest.builder()
                             .bucket(properties.getBucket())
                             .key(key)
+                            .responseContentDisposition(disposition)
                             .build())
                     .build();
             return presigner.presignGetObject(presignRequest).url().toString();

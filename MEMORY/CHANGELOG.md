@@ -8,6 +8,12 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-15 — Portal POD files download instead of opening a page
+
+- `FileStoragePort.presignDownload(storedUrl, ttl, filename)`: a signed link with `Content-Disposition: attachment` (S3
+  `response-content-disposition`), so the browser saves the file instead of opening it. Default = `presignGet`.
+- Portal POD `files[]` gain `downloadUrl` and `filename` (`POD-<tracking no.>-<n>.<ext>`, oldest file = 1).
+
 ## 2026-12-15 — Edit User: change the email and mobile a user signs in with
 
 ### Changed

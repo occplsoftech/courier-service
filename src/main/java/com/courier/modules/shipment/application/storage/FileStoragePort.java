@@ -32,6 +32,14 @@ public interface FileStoragePort {
     String presignGet(String storedUrl, Duration ttl);
 
     /**
+     * As {@link #presignGet}, but the browser saves the file as {@code filename} instead of opening it
+     * ({@code Content-Disposition: attachment}). A store that cannot ask for that returns {@link #presignGet}'s link.
+     */
+    default String presignDownload(String storedUrl, Duration ttl, String filename) {
+        return presignGet(storedUrl, ttl);
+    }
+
+    /**
      * @param content     the whole file, already read off the multipart request
      * @param filename    the storage key, not the caller's original filename — the
      *                    controller is responsible for making this unique

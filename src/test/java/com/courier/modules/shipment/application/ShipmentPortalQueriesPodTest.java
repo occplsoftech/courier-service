@@ -94,6 +94,7 @@ class ShipmentPortalQueriesPodTest {
                 ShipmentAsset.builder().assetType(ShipmentAssetType.BOOKING).kind("PHOTO").assetUrl("s3://booking/parcel.jpg").build());
         when(assets.findAllByShipmentIdWithinCompany(shipment.getId(), COMPANY)).thenReturn(all);
         when(files.presignGet(any(), any())).thenAnswer(i -> "https://signed/" + i.getArgument(0, String.class).substring(5));
+        when(files.presignDownload(any(), any(), any())).thenAnswer(i -> "https://download/" + i.getArgument(2, String.class));
 
         var p = queries.proofOfDelivery(COMPANY, shipment.getId()).orElseThrow();
 
@@ -101,6 +102,9 @@ class ShipmentPortalQueriesPodTest {
                 .containsExactly("PROOF:Proof document", "POD:POD document", "PROOF:Proof photo", "SIGNATURE:Receiver's signature",
                         "PHOTO:Delivery photo");
         assertThat(p.files().get(0).pdf()).isTrue();
+        assertThat(p.files()).extracting(f -> f.filename())
+                .containsExactly("POD-2611-5.pdf", "POD-2611-4.jpg", "POD-2611-3.jpg", "POD-2611-2.png", "POD-2611-1.jpg");
+        assertThat(p.files().get(0).downloadUrl()).isEqualTo("https://download/POD-2611-5.pdf");
         assertThat(p.files().get(2).at()).isEqualTo(taken);
         assertThat(p.signatureUrl()).isEqualTo("https://signed/pod/sign.png");
     }
