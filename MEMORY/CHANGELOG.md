@@ -20,6 +20,14 @@ All notable changes to this project. Format based on
   nothing. Same for "Generate invoice now" and the unbilled preview.
 - To repair an invoice already issued: cancel it (its bookings become billable again), then run the billing cycle again.
 
+### Added
+- Generate invoice takes a start date: `POST /customer-invoices/generate {customerId, from, asOf}` and
+  `GET /customer-invoices/unbilled?from=&asOf=` bill / preview bookings from `from` to `asOf` (both inclusive). Without
+  `from` it is as before (everything unbilled up to `asOf`). The invoice's period starts at `from` when given.
+  The preview returns `olderUnbilled`: unbilled bookings before `from` that this invoice leaves out.
+- Billing days are India days (Asia/Kolkata), for the cycle too: a booking at 00:30 IST on the 1st belongs to the 1st.
+  Before, the cut-off was midnight UTC (05:30 IST), so a booking between 00:00 and 05:30 IST went on the previous day.
+
 ## 2026-12-14 — Booking summary e-mail on/off and Cc in Company Settings (V267)
 
 - Owner: "add button in company setting". Company Settings → Notification now has

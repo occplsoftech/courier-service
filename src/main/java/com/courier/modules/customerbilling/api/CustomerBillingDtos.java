@@ -21,7 +21,11 @@ public final class CustomerBillingDtos {
     private CustomerBillingDtos() {
     }
 
-    public record GenerateRequest(@NotNull UUID customerId, LocalDate asOf) {
+    /** {@code from} (optional) = first booking day billed; {@code asOf} = last booking day billed (default today). */
+    public record GenerateRequest(@NotNull UUID customerId, LocalDate asOf, LocalDate from) {
+        public GenerateRequest(UUID customerId, LocalDate asOf) {
+            this(customerId, asOf, null);
+        }
     }
 
     public record PaymentRequest(
@@ -82,7 +86,7 @@ public final class CustomerBillingDtos {
     }
 
     public record UnbilledResponse(UUID customerId, int shipments, int quantity, BigDecimal weight,
-                                   BigDecimal amount, BigDecimal prepaid) {
+                                   BigDecimal amount, BigDecimal prepaid, int olderUnbilled) {
     }
 
     public record CycleResult(int invoicesIssued) {
