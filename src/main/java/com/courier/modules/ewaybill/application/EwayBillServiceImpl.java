@@ -9,6 +9,7 @@ import com.courier.modules.ewaybill.domain.EwayBill;
 import com.courier.modules.ewaybill.domain.EwayBillDocumentType;
 import com.courier.modules.ewaybill.domain.EwayBillRepository;
 import com.courier.modules.ewaybill.domain.EwayBillStatus;
+import com.courier.modules.shipment.application.OpsMenuAccess;
 import com.courier.modules.shipment.application.storage.FileStoragePort;
 import com.courier.shared.audit.application.AuditService;
 import com.courier.shared.audit.domain.AuditAction;
@@ -462,7 +463,7 @@ public class EwayBillServiceImpl implements EwayBillService {
 
     @Override
     @Transactional
-    @PreAuthorize(WRITERS)
+    @PreAuthorize(WRITERS + OpsMenuAccess.BOOK + OpsMenuAccess.SEARCH_UPDATE)
     public String upload(UUID id, UploadCommand command) {
         UUID companyId = requireCompany();
         EwayBill bill = loadOrThrow(id, companyId);

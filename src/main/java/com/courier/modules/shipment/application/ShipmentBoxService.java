@@ -50,7 +50,7 @@ public class ShipmentBoxService {
 
     /** The active box with this printed label (shipment no-NNN), for scanning it to weigh. Same access as the shipment. */
     @Transactional
-    @PreAuthorize("hasAuthority('SHIPMENT_READ')")
+    @PreAuthorize("hasAuthority('SHIPMENT_READ')" + OpsMenuAccess.BOX_READ)
     public ShipmentBox findByLabel(String label) {
         String l = label == null ? "" : label.replaceAll("\\s+", "").toUpperCase(java.util.Locale.ROOT);
         UUID companyId = CompanyContext.requireCompanyId();
@@ -78,7 +78,7 @@ public class ShipmentBoxService {
      * (JPEG or PNG, at most 5 MB); a scale reading needs none. Weights already priced on a cost line stay as priced.
      */
     @Transactional
-    @PreAuthorize(WEIGHERS)
+    @PreAuthorize(WEIGHERS + OpsMenuAccess.BOX_WEIGH)
     public ShipmentBox weigh(UUID boxId, BigDecimal kg, BigDecimal lengthCm, BigDecimal widthCm, BigDecimal heightCm,
                              WeighSource source, byte[] photo) {
         UUID companyId = CompanyContext.requireCompanyId();

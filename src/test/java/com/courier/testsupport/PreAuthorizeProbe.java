@@ -49,16 +49,33 @@ public final class PreAuthorizeProbe {
                     "Overloads of " + type.getName() + "." + method + " have different @PreAuthorize: " + expressions);
         }
 
+        Method target = candidates.get(0);
+        Object instance = new org.springframework.objenesis.SpringObjenesis().newInstance(type);
+        return evaluate(expressions.iterator().next(), roles, authorities, instance, target);
+    }
+
+    /**
+     * Evaluates a raw {@code @PreAuthorize} expression string the same way {@link #allows} does, for comparing a
+     * method's current expression with the literal it had before a change.
+     */
+    public static boolean allowsExpression(String expression, Set<String> roles, Set<String> authorities) {
+        try {
+            return evaluate(expression, roles, authorities, new Object(), Object.class.getMethod("toString"));
+        } catch (NoSuchMethodException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static boolean evaluate(String expression, Set<String> roles, Set<String> authorities,
+                                    Object instance, Method target) {
         Set<String> granted = new LinkedHashSet<>();
         for (String r : roles) granted.add("ROLE_" + r);
         granted.addAll(authorities);
         Authentication auth = new TestingAuthenticationToken("probe", "n/a", granted.toArray(new String[0]));
 
-        Method target = candidates.get(0);
-        Object instance = new org.springframework.objenesis.SpringObjenesis().newInstance(type);
         DefaultMethodSecurityExpressionHandler handler = new DefaultMethodSecurityExpressionHandler();
         EvaluationContext ctx = handler.createEvaluationContext(auth, new SimpleMethodInvocation(instance, target));
-        Expression expr = handler.getExpressionParser().parseExpression(expressions.iterator().next());
+        Expression expr = handler.getExpressionParser().parseExpression(expression);
         return ExpressionUtils.evaluateAsBoolean(expr, ctx);
     }
 }

@@ -8,6 +8,7 @@ import com.courier.modules.pod.application.provider.PodVerificationProvider;
 import com.courier.modules.pod.domain.PodVerification;
 import com.courier.modules.pod.domain.PodVerificationRepository;
 import com.courier.modules.pod.domain.PodVerificationStatus;
+import com.courier.modules.shipment.application.OpsMenuAccess;
 import com.courier.modules.shipment.application.ShipmentService;
 import com.courier.modules.shipment.domain.Shipment;
 import com.courier.modules.shipment.domain.ShipmentAsset;
@@ -96,7 +97,7 @@ public class PodVerificationServiceImpl implements PodVerificationService {
 
     @Override
     @Transactional
-    @PreAuthorize(DELIVERY_WRITERS)
+    @PreAuthorize(DELIVERY_WRITERS + OpsMenuAccess.DELIVER)
     public PodVerification verify(UUID shipmentId, VerifyPodCommand command) {
         UUID companyId = requireCompany();
         shipmentService.requireOwnDelivery(shipmentId);
@@ -248,7 +249,7 @@ public class PodVerificationServiceImpl implements PodVerificationService {
 
     @Override
     @Transactional
-    @PreAuthorize(REVIEWERS)
+    @PreAuthorize(REVIEWERS + OpsMenuAccess.POD_APPROVE)
     public PodVerification review(UUID shipmentId, ReviewPodCommand command) {
         UUID companyId = requireCompany();
         shipmentService.getById(shipmentId);
@@ -283,7 +284,7 @@ public class PodVerificationServiceImpl implements PodVerificationService {
 
     @Override
     @Transactional
-    @PreAuthorize(REVIEWERS)
+    @PreAuthorize(REVIEWERS + OpsMenuAccess.POD_COMPANY_UPLOAD)
     public PodVerification uploadByCompany(UUID shipmentId, CompanyUploadPodCommand command) {
         UUID companyId = requireCompany();
         Shipment shipment = shipmentService.getById(shipmentId);
@@ -369,7 +370,7 @@ public class PodVerificationServiceImpl implements PodVerificationService {
 
     @Override
     @Transactional
-    @PreAuthorize(REVIEWERS)
+    @PreAuthorize(REVIEWERS + OpsMenuAccess.POD_BULK_UPLOAD)
     public List<PodVerificationService.BulkUploadPodOutcome> bulkUpload(
             List<PodVerificationService.BulkUploadPodItem> items) {
         if (items.isEmpty()) {

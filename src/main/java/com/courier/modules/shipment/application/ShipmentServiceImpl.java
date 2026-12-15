@@ -250,14 +250,14 @@ public class ShipmentServiceImpl implements ShipmentService {
     // Management example (Shipment Booking -> SHIPMENT_CREATE), retrofit onto the
     // permission catalogue rather than the coarser role-tier check every other WRITERS
     // method here still uses.
-    @PreAuthorize("hasAuthority('SHIPMENT_CREATE')")
+    @PreAuthorize("hasAuthority('SHIPMENT_CREATE')" + OpsMenuAccess.BOOK)
     public Shipment create(CreateShipmentCommand command) {
         return create(command, null);
     }
 
     @Override
     @Transactional
-    @PreAuthorize("hasAuthority('SHIPMENT_CREATE')")
+    @PreAuthorize("hasAuthority('SHIPMENT_CREATE')" + OpsMenuAccess.BOOK)
     public Shipment create(CreateShipmentCommand command,
                            com.courier.modules.shipment.application.command.CounterPayment counterPayment) {
         UUID companyId = requireCompany();
@@ -1552,7 +1552,7 @@ public class ShipmentServiceImpl implements ShipmentService {
 
     @Override
     @Transactional
-    @PreAuthorize(WRITERS)
+    @PreAuthorize(WRITERS + OpsMenuAccess.SEARCH_UPDATE)
     public List<BookingDateChange> changeBookingDate(List<UUID> shipmentIds, LocalDate bookingDate) {
         UUID companyId = requireCompany();
         if (bookingDate == null) {
@@ -2157,7 +2157,7 @@ public class ShipmentServiceImpl implements ShipmentService {
     // example names (Shipment Booking's own reads, Shipment List, Shipment Tracking) —
     // retrofit onto the permission catalogue. Every other READERS method here is
     // untouched.
-    @PreAuthorize("hasAuthority('SHIPMENT_READ')")
+    @PreAuthorize("hasAuthority('SHIPMENT_READ')" + OpsMenuAccess.SHIPMENT_ONE)
     public Shipment getById(UUID id) {
         UUID companyId = requireCompany();
         requireOwnDeliveryIfDeliveryPerson(id, companyId);
@@ -2166,7 +2166,7 @@ public class ShipmentServiceImpl implements ShipmentService {
 
     @Override
     @Transactional(readOnly = true)
-    @PreAuthorize("hasAuthority('SHIPMENT_READ')")
+    @PreAuthorize("hasAuthority('SHIPMENT_READ')" + OpsMenuAccess.SHIPMENT_ONE)
     public Shipment getByTrackingNumber(String trackingNumber) {
         UUID companyId = requireCompany();
         Shipment shipment = findByTrackingOrPackageId(companyId, trackingNumber)
@@ -2199,7 +2199,7 @@ public class ShipmentServiceImpl implements ShipmentService {
 
     @Override
     @Transactional(readOnly = true)
-    @PreAuthorize("hasAuthority('SHIPMENT_READ')")
+    @PreAuthorize("hasAuthority('SHIPMENT_READ')" + OpsMenuAccess.SHIPMENT_LIST)
     public Page<Shipment> search(ShipmentCriteria criteria, Pageable pageable) {
         denyDeliveryPerson();
         return shipmentRepository.findAll(buildSpecification(criteria), pageable);
@@ -2605,7 +2605,7 @@ public class ShipmentServiceImpl implements ShipmentService {
 
     @Override
     @Transactional
-    @PreAuthorize(WRITERS)
+    @PreAuthorize(WRITERS + OpsMenuAccess.SEARCH_CANCEL)
     public Shipment cancel(UUID id, String remarks) {
         return doCancel(id, remarks, false);
     }
@@ -4576,7 +4576,7 @@ public class ShipmentServiceImpl implements ShipmentService {
 
     @Override
     @Transactional
-    @PreAuthorize(WRITERS)
+    @PreAuthorize(WRITERS + OpsMenuAccess.BOOK + OpsMenuAccess.SEARCH_UPDATE)
     public String uploadShipmentImage(UUID shipmentId, UploadShipmentImageCommand command) {
         UUID companyId = requireCompany();
         Shipment shipment = loadOrThrow(shipmentId, companyId);
