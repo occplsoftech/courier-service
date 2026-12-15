@@ -20,10 +20,20 @@ public interface CustomerBillingService {
     InvoiceView get(UUID invoiceId);
 
     /** What would be billed now for a customer: count, quantity, weight and amount of unbilled bookings up to {@code asOf}. */
-    UnbilledSummary unbilled(UUID customerId, LocalDate asOf);
+    default UnbilledSummary unbilled(UUID customerId, LocalDate asOf) {
+        return unbilled(customerId, null, asOf);
+    }
+
+    /** Same, for bookings from {@code from} (inclusive; null = no start) to {@code asOf}. */
+    UnbilledSummary unbilled(UUID customerId, LocalDate from, LocalDate asOf);
 
     /** Bills everything unbilled up to {@code asOf} (default today). Refused when there is nothing to bill. */
-    InvoiceView generate(UUID customerId, LocalDate asOf);
+    default InvoiceView generate(UUID customerId, LocalDate asOf) {
+        return generate(customerId, null, asOf);
+    }
+
+    /** Bills everything unbilled booked from {@code from} (inclusive; null = no start) to {@code asOf} (default today). */
+    InvoiceView generate(UUID customerId, LocalDate from, LocalDate asOf);
 
     /** Runs the billing cycle for the caller's company now — what the daily job does for every company. */
     int runCycleNow();
@@ -69,6 +79,8 @@ public interface CustomerBillingService {
     record CustomerInfo(UUID id, String code, String name, String mobile, String email, String gstNumber, String billingAddress) {
     }
 
-    record UnbilledSummary(UUID customerId, int shipments, int quantity, BigDecimal weight, BigDecimal amount, BigDecimal prepaid) {
+    /** {@code olderUnbilled} = unbilled bookings before the chosen start date (left out of this invoice). */
+    record UnbilledSummary(UUID customerId, int shipments, int quantity, BigDecimal weight, BigDecimal amount, BigDecimal prepaid,
+                           int olderUnbilled) {
     }
 }

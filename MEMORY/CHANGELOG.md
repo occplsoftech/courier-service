@@ -8,6 +8,25 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-15 — Run billing cycle: one customer's invoice took other customers' bookings
+
+### Fixed
+- Owner: "Run billing cycle" put all shipments on one customer's invoice. `CustomerInvoiceGenerator.unbilled` matched a
+  booking to a customer by `business_customer_id` **or** the sender's mobile, with no other condition. A booking made
+  for another business customer whose sender mobile equals this customer's mobile (e.g. the office number typed as
+  sender) went on this customer's invoice, and a customer with a blank mobile took every booking with an empty sender.
+  The first customer billed took them; the rest found nothing left.
+- Now the mobile is used only for older counter bookings with no `business_customer_id`, and a blank mobile matches
+  nothing. Same for "Generate invoice now" and the unbilled preview.
+- To repair an invoice already issued: cancel it (its bookings become billable again), then run the billing cycle again.
+
+### Added
+- Generate invoice takes a start date: `POST /customer-invoices/generate {customerId, from, asOf}` and
+  `GET /customer-invoices/unbilled?from=&asOf=` bill / preview bookings from `from` to `asOf` (both inclusive). Without
+  `from` it is as before (everything unbilled up to `asOf`). The invoice's period starts at `from` when given.
+  The preview returns `olderUnbilled`: unbilled bookings before `from` that this invoice leaves out.
+- Billing days are India days (Asia/Kolkata), for the cycle too: a booking at 00:30 IST on the 1st belongs to the 1st.
+  Before, the cut-off was midnight UTC (05:30 IST), so a booking between 00:00 and 05:30 IST went on the previous day.
 ## 2026-12-15 — Customer portal: branch-booked shipments, tracking from the list, every POD file
 
 ### Added
