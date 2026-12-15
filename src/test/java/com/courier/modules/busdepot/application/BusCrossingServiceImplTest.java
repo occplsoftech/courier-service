@@ -46,12 +46,13 @@ class BusCrossingServiceImplTest {
     @Mock private BusDepotRepository depots;
     @Mock private ShipmentService shipmentService;
     @Mock private AuditService auditService;
+    @Mock private com.courier.modules.shipment.application.ShipmentBranchGuard branchGuard;
 
     private BusCrossingServiceImpl service;
 
     @BeforeEach
     void setUp() {
-        service = new BusCrossingServiceImpl(routes, shipmentCrossings, depots, shipmentService, auditService);
+        service = new BusCrossingServiceImpl(routes, shipmentCrossings, depots, shipmentService, auditService, branchGuard);
         CompanyContext.setCompanyId(COMPANY);
         when(shipmentCrossings.findByShipment(SHIPMENT, COMPANY))
                 .thenReturn(Optional.of(ShipmentBusCrossing.builder().shipmentId(SHIPMENT).build()));
@@ -69,14 +70,41 @@ class BusCrossingServiceImplTest {
                 new UsernamePasswordAuthenticationToken(principal, null, principal.authorities()));
     }
 
+    private void branchGuardRefuses() {
+        org.mockito.Mockito.doThrow(new ResourceNotFoundException("Shipment", SHIPMENT))
+                .when(branchGuard).requireOwnBranchIfCreatedRole(SHIPMENT);
+    }
+
     @Test
-    @DisplayName("a created role cannot clear another branch's shipment crossing: the shipment read 404s first")
-    void createdRoleClearIsHeldToTheirBranch() {
+    @DisplayName("clearing another branch's shipment crossing 404s through the permission-free guard, nothing saved")
+    void clearIsHeldToTheCallersBranch() {
         signedInAs("JYOTI_ROLE");
-        when(shipmentService.getById(SHIPMENT)).thenThrow(new ResourceNotFoundException("Shipment", SHIPMENT));
+        branchGuardRefuses();
 
         assertThatThrownBy(() -> service.clearForShipment(SHIPMENT)).isInstanceOf(ResourceNotFoundException.class);
         verify(shipmentCrossings, never()).save(any());
+        verify(shipmentService, never()).getById(any());
+    }
+
+    @Test
+    @DisplayName("a created role clears their own branch's shipment crossing")
+    void createdRoleClearsOwnBranchShipment() {
+        signedInAs("JYOTI_ROLE");
+
+        service.clearForShipment(SHIPMENT);
+
+        verify(branchGuard).requireOwnBranchIfCreatedRole(SHIPMENT);
+        verify(shipmentCrossings).save(any());
+        verify(shipmentService, never()).getById(any());
+    }
+
+    @Test
+    @DisplayName("reading another branch's shipment crossing 404s")
+    void getIsHeldToTheCallersBranch() {
+        signedInAs("JYOTI_ROLE");
+        branchGuardRefuses();
+
+        assertThatThrownBy(() -> service.getForShipment(SHIPMENT)).isInstanceOf(ResourceNotFoundException.class);
     }
 
     @Test

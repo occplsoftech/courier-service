@@ -10,6 +10,7 @@ import com.courier.modules.ewaybill.domain.EwayBillDocumentType;
 import com.courier.modules.ewaybill.domain.EwayBillRepository;
 import com.courier.modules.ewaybill.domain.EwayBillStatus;
 import com.courier.modules.shipment.application.OpsMenuAccess;
+import com.courier.modules.shipment.application.ShipmentBranchGuard;
 import com.courier.modules.shipment.application.storage.FileStoragePort;
 import com.courier.shared.audit.application.AuditService;
 import com.courier.shared.audit.domain.AuditAction;
@@ -68,16 +69,8 @@ public class EwayBillServiceImpl implements EwayBillService {
     private final CompanySettingsService companySettingsService;
     private final FileStoragePort fileStoragePort;
     private final AuditService auditService;
-
-    /** The shipment a created-role caller uploads for must be one of their own branch's; lazy, the shipment module
-     *  itself uses this service while booking. Absent in tests that build the service by hand. */
-    private com.courier.modules.shipment.application.ShipmentService shipmentService;
-
-    @org.springframework.beans.factory.annotation.Autowired
-    void setShipmentService(@org.springframework.context.annotation.Lazy
-                            com.courier.modules.shipment.application.ShipmentService shipmentService) {
-        this.shipmentService = shipmentService;
-    }
+    /** Holds a created-role caller to their own branch's shipments (a no-op for everyone else). */
+    private final ShipmentBranchGuard branchGuard;
 
     // ------------------------------------------------------------- threshold / gate
 
@@ -302,6 +295,7 @@ public class EwayBillServiceImpl implements EwayBillService {
     @Transactional(readOnly = true)
     @PreAuthorize(READERS)
     public Optional<EwayBillDetails> detailsForShipment(UUID shipmentId) {
+        branchGuard.requireOwnBranchIfCreatedRole(shipmentId);
         return repository.findAllByShipmentIdWithinCompany(shipmentId, requireCompany()).stream()
                 .filter(b -> b.getStatus() != EwayBillStatus.CANCELLED).findFirst()
                 .map(b -> new EwayBillDetails(b.getStatus().name(), !isBlank(b.getEwayBillNumber()),
@@ -388,13 +382,22 @@ public class EwayBillServiceImpl implements EwayBillService {
     @Transactional(readOnly = true)
     @PreAuthorize(READERS)
     public EwayBill getById(UUID id) {
-        return loadOrThrow(id, requireCompany());
+        EwayBill bill = loadOrThrow(id, requireCompany());
+        branchGuard.requireOwnBranchIfCreatedRole(bill.getShipmentId());
+        return bill;
     }
 
     @Override
     @Transactional(readOnly = true)
     @PreAuthorize(READERS)
     public Page<EwayBill> search(UUID shipmentId, EwayBillStatus status, Pageable pageable) {
+        if (CreatedRoles.onlyCreatedRoles(SecurityUtils.requireCurrentUser())) {
+            // A created role lists one shipment's bills, of their own branch; never the company's whole list.
+            if (shipmentId == null) {
+                return Page.empty(pageable);
+            }
+            branchGuard.requireOwnBranchIfCreatedRole(shipmentId);
+        }
         return repository.search(requireCompany(), shipmentId, status, pageable);
     }
 
@@ -478,9 +481,7 @@ public class EwayBillServiceImpl implements EwayBillService {
     public String upload(UUID id, UploadCommand command) {
         UUID companyId = requireCompany();
         EwayBill bill = loadOrThrow(id, companyId);
-        if (shipmentService != null && CreatedRoles.onlyCreatedRoles(SecurityUtils.requireCurrentUser())) {
-            shipmentService.getById(bill.getShipmentId()); // a created role: 404 unless the shipment touches their branch
-        }
+        branchGuard.requireOwnBranchIfCreatedRole(bill.getShipmentId());
         if (bill.getStatus() == EwayBillStatus.CANCELLED) {
             throw new BusinessRuleException("E-Way Bill %s is cancelled and cannot take a new document."
                     .formatted(id));

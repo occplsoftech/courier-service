@@ -56,12 +56,13 @@ class EwayBillServiceImplTest {
     @Mock private CompanySettingsService companySettingsService;
     @Mock private FileStoragePort fileStoragePort;
     @Mock private AuditService auditService;
+    @Mock private com.courier.modules.shipment.application.ShipmentBranchGuard branchGuard;
 
     private EwayBillServiceImpl service;
 
     @BeforeEach
     void setUp() {
-        service = new EwayBillServiceImpl(repository, provider, companySettingsService, fileStoragePort, auditService);
+        service = new EwayBillServiceImpl(repository, provider, companySettingsService, fileStoragePort, auditService, branchGuard);
         CompanyContext.setCompanyId(COMPANY);
         AuthenticatedUser principal = new AuthenticatedUser(
                 CALLER, COMPANY, "ops@test.com", Set.of(Roles.COMPANY_ADMIN), "jti");
@@ -368,15 +369,17 @@ class EwayBillServiceImplTest {
                 new UsernamePasswordAuthenticationToken(principal, null, principal.authorities()));
     }
 
+    private void branchGuardRefuses() {
+        org.mockito.Mockito.doThrow(new com.courier.shared.exception.ResourceNotFoundException("Shipment", SHIPMENT))
+                .when(branchGuard).requireOwnBranchIfCreatedRole(SHIPMENT);
+    }
+
     @Test
-    @DisplayName("a created role cannot upload to another branch's e-way bill: the shipment read 404s first")
-    void createdRoleUploadIsHeldToTheirBranch() {
+    @DisplayName("upload is held to the caller's branch through the permission-free guard, before any file is stored")
+    void uploadIsHeldToTheCallersBranch() {
         signedInAs("JYOTI_ROLE");
-        com.courier.modules.shipment.application.ShipmentService shipments =
-                org.mockito.Mockito.mock(com.courier.modules.shipment.application.ShipmentService.class);
-        service.setShipmentService(shipments);
         EwayBill bill = storedBill();
-        when(shipments.getById(SHIPMENT)).thenThrow(new com.courier.shared.exception.ResourceNotFoundException("Shipment", SHIPMENT));
+        branchGuardRefuses();
 
         assertThatThrownBy(() -> service.upload(bill.getId(),
                 new EwayBillService.UploadCommand(new byte[]{1}, "e.pdf", "application/pdf")))
@@ -385,17 +388,41 @@ class EwayBillServiceImplTest {
     }
 
     @Test
-    @DisplayName("a built-in role's upload does not read the shipment, as before")
-    void builtInUploadDoesNotReadTheShipment() {
-        signedInAs(Roles.BRANCH_MANAGER);
-        com.courier.modules.shipment.application.ShipmentService shipments =
-                org.mockito.Mockito.mock(com.courier.modules.shipment.application.ShipmentService.class);
-        service.setShipmentService(shipments);
+    @DisplayName("getById and detailsForShipment are held to the caller's branch")
+    void readsAreHeldToTheCallersBranch() {
+        signedInAs("JYOTI_ROLE");
         EwayBill bill = storedBill();
-        when(fileStoragePort.upload(any())).thenReturn(new FileStoragePort.StoredFile("https://x/e.pdf", "k"));
+        branchGuardRefuses();
 
-        service.upload(bill.getId(), new EwayBillService.UploadCommand(new byte[]{1}, "e.pdf", "application/pdf"));
+        assertThatThrownBy(() -> service.getById(bill.getId()))
+                .isInstanceOf(com.courier.shared.exception.ResourceNotFoundException.class);
+        assertThatThrownBy(() -> service.detailsForShipment(SHIPMENT))
+                .isInstanceOf(com.courier.shared.exception.ResourceNotFoundException.class);
+        verify(repository, never()).findAllByShipmentIdWithinCompany(any(), any());
+    }
 
-        org.mockito.Mockito.verifyNoInteractions(shipments);
+    @Test
+    @DisplayName("a created role's search needs a shipment of their branch; with none named it is empty, never company-wide")
+    void createdRoleSearchIsHeldToAShipmentOfTheirBranch() {
+        signedInAs("JYOTI_ROLE");
+        branchGuardRefuses();
+        org.springframework.data.domain.Pageable page = org.springframework.data.domain.PageRequest.of(0, 20);
+
+        assertThat(service.search(null, null, page)).isEmpty();
+        assertThatThrownBy(() -> service.search(SHIPMENT, null, page))
+                .isInstanceOf(com.courier.shared.exception.ResourceNotFoundException.class);
+        verify(repository, never()).search(any(), any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("a built-in role's company-wide search is unchanged")
+    void builtInSearchIsUnchanged() {
+        signedInAs(Roles.BRANCH_MANAGER);
+        org.springframework.data.domain.Pageable page = org.springframework.data.domain.PageRequest.of(0, 20);
+        when(repository.search(COMPANY, null, null, page)).thenReturn(org.springframework.data.domain.Page.empty());
+
+        service.search(null, null, page);
+
+        verify(repository).search(COMPANY, null, null, page);
     }
 }

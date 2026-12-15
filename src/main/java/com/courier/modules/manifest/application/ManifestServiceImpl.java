@@ -199,8 +199,7 @@ public class ManifestServiceImpl implements ManifestService {
             throw new ResourceNotFoundException(ENTITY, id);
         }
         // A created role opens what its search lists: booked at their branch, or on the road to it.
-        if (createdRoleOutside(own -> own.equals(manifest.getBookingBranchId())
-                || (own.equals(manifest.getDeliveryBranchId()) && manifest.getStatus() != ManifestStatus.CREATED))) {
+        if (createdRoleOutside(own -> ManifestBranchGuard.visible(manifest, own))) {
             throw new ResourceNotFoundException(ENTITY, id);
         }
         return manifest;

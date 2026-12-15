@@ -4076,6 +4076,7 @@ class ShipmentServiceImplTest {
                 .thenReturn(List.of(mine, theirs));
 
         assertThat(service.bulkTrack(List.of("A", "B"))).containsExactly(mine);
+        verify(userLookup, org.mockito.Mockito.times(1)).branchOf(CALLER, COMPANY); // once, not per row
     }
 
     @Test

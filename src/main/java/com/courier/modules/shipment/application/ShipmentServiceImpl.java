@@ -2192,7 +2192,8 @@ public class ShipmentServiceImpl implements ShipmentService {
             return found;
         }
         // A created role's numbers that belong to another branch read as unknown, like any number we do not have.
-        return found.stream().filter(this::touchesOwnBranchIfCreatedRole).toList();
+        UUID own = userLookup.branchOf(SecurityUtils.requireCurrentUser().userId(), requireCompany()).orElse(null);
+        return own == null ? List.of() : found.stream().filter(s -> ShipmentBranchGuard.touches(s, own)).toList();
     }
 
     @Override
@@ -6006,8 +6007,7 @@ public class ShipmentServiceImpl implements ShipmentService {
     /** A created-role caller reads or changes a shipment only when it touches their own branch (booked, delivered,
      *  held or next stop there), as their search shows it; any other is "not found". */
     private boolean touchesOwnBranchIfCreatedRole(Shipment s) {
-        return !createdRoleOutside(own -> own.equals(s.getBookingBranchId()) || own.equals(s.getDeliveryBranchId())
-                || own.equals(s.getCurrentLocationId()) || own.equals(s.getNextLocationId()));
+        return !createdRoleOutside(own -> ShipmentBranchGuard.touches(s, own));
     }
 
     private void requireOwnBranchIfCreatedRole(Shipment s) {
