@@ -71,6 +71,18 @@ public class CustomerPortalAccessController {
         return ApiResponse.success(view(accessService.enable(customerId)), "Customer portal access enabled");
     }
 
+    @PostMapping("/reset-password")
+    @Operation(summary = "Reset the customer's portal password",
+            description = "`COMPANY_ADMIN`. Sets `password` when given (password policy applies), else generates one and "
+                    + "returns it once. Lifts a wrong-password lock and ends the customer's open sessions. Refused while "
+                    + "access is disabled.")
+    public ApiResponse<CustomerPortalDtos.ResetPortalPasswordResponse> resetPassword(@PathVariable UUID customerId,
+            @Valid @RequestBody(required = false) CustomerPortalDtos.ResetPortalPasswordRequest request) {
+        var r = accessService.resetPassword(customerId, request == null ? null : request.password());
+        return ApiResponse.success(new CustomerPortalDtos.ResetPortalPasswordResponse(r.account().email(), r.temporaryPassword()),
+                "Customer portal password reset");
+    }
+
     private static AccessResponse view(CustomerPortalAccount a) {
         return new AccessResponse(true, a.userId(), a.email(), a.status(), a.lastLoginAt());
     }
