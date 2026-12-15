@@ -126,7 +126,28 @@ public enum PermissionModule {
     NOTIFICATION("Notifications", 270),
     /** The log of every e-mail, WhatsApp and SMS sent (Communication Center → Sent Messages). Read-only. */
     SENT_MESSAGE("Sent Messages", 272),
-    AUDIT("Audit", 280);
+    AUDIT("Audit", 280),
+
+    /**
+     * One module per Operations sidebar menu, so a company-created role can be given one menu at a time.
+     * See {@link MenuPermissionSeeds} for which built-in roles start with which.
+     */
+    OPS_BOOKING("Shipment Booking", 300),
+    OPS_BUSINESS_BOOKING("Business Booking", 301),
+    OPS_SHIPMENT_SEARCH("Shipment Search", 302),
+    OPS_TRACK("Track Shipment", 303),
+    OPS_LOADING_SHEET("Loading Sheet", 304),
+    OPS_WEIGH_BOXES("Weigh Boxes", 305),
+    OPS_THC("Trip Hire Challan (THC)", 306),
+    OPS_IN_SCAN("In-Scan", 307),
+    OPS_PENDING_DELIVERY("Pending Delivery", 308),
+    OPS_DRS("Delivery Run Sheet (DRS)", 309),
+    OPS_DELIVERY("Delivery", 310),
+    OPS_UNDELIVERED("Undelivered", 311),
+    OPS_RETURNS("Returns", 312),
+    OPS_POD_REVIEW("POD Review", 313),
+    OPS_POD_COMPANY_UPLOAD("POD Company Upload", 314),
+    OPS_POD_BULK_UPLOAD("POD Bulk Upload", 315);
 
     private final String displayName;
     private final int displayOrder;

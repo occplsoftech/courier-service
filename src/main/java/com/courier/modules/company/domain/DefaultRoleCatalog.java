@@ -140,7 +140,7 @@ public final class DefaultRoleCatalog {
                     .map(action -> Permission.codeFor(entry.getKey(), action)))
             .collect(java.util.stream.Collectors.toUnmodifiableSet());
 
-    private static final List<RoleDefinition> DEFINITIONS = List.of(
+    private static final List<RoleDefinition> BASE_DEFINITIONS = List.of(
 
             new RoleDefinition(COMPANY_ADMIN, "Company Admin",
                     "Full control of the company: users, roles, branches, rates and settings.",
@@ -299,6 +299,26 @@ public final class DefaultRoleCatalog {
                     RoleType.READ_ONLY, false,
                     Set.of(
                             "COMPANY_READ", "SETTINGS_READ", "USER_READ", "ROLE_READ", "BRANCH_READ", "HUB_READ", "CUSTOMER_READ", "DRIVER_READ", "VEHICLE_READ", "SHIPMENT_READ","SHIPMENT_SEARCH", "MASTER_DATA_READ", "RATE_MASTER_READ", "REPORT_READ","DASHBOARD_READ")));
+
+    /**
+     * The base definitions plus the per-menu {@code OPS_*} codes each role starts with, per
+     * {@link MenuPermissionSeeds#seeds}: a role gets a menu only if it already holds the legacy code
+     * that menu used to need, so no built-in role's access changes.
+     */
+    private static final List<RoleDefinition> DEFINITIONS = BASE_DEFINITIONS.stream()
+            .map(DefaultRoleCatalog::withMenuSeeds)
+            .toList();
+
+    private static RoleDefinition withMenuSeeds(RoleDefinition base) {
+        Set<String> permissions = new LinkedHashSet<>(base.permissions());
+        for (MenuPermissionSeeds.Seed seed : MenuPermissionSeeds.ALL) {
+            if (MenuPermissionSeeds.seeds(seed, base.code(), base.permissions())) {
+                permissions.add(seed.code());
+            }
+        }
+        return new RoleDefinition(base.code(), base.name(), base.description(), base.type(),
+                base.defaultRole(), java.util.Collections.unmodifiableSet(permissions));
+    }
 
     private DefaultRoleCatalog() {
     }
