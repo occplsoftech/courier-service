@@ -126,14 +126,18 @@ public class ShipmentPortalQueries {
             return Optional.empty();
         }
         var assignment = deliveries.findByShipmentIdWithinCompany(shipmentId, companyId).orElse(null);
-        List<PodFile> podFiles = all.stream().map(this::podFile).toList();
+        String ref = s.getTrackingNumber() != null ? s.getTrackingNumber() : s.getShipmentNumber();
+        List<PodFile> podFiles = new java.util.ArrayList<>();
+        for (int i = 0; i < all.size(); i++) {
+            podFiles.add(podFile(all.get(i), ref, all.size() - i));
+        }
         return Optional.of(new Pod(s.getShipmentNumber(), s.getTrackingNumber(),
                 assignment == null ? null : assignment.getReceiverName(),
                 assignment != null && assignment.getDeliveredAt() != null ? assignment.getDeliveredAt() : null,
                 presign(latestPod(all, "PHOTO")), presign(latestPod(all, "SIGNATURE")), false, podFiles));
     }
 
-    private PodFile podFile(com.courier.modules.shipment.domain.ShipmentAsset a) {
+    private PodFile podFile(com.courier.modules.shipment.domain.ShipmentAsset a, String ref, int n) {
         String kind = switch (a.getKind() == null ? "" : a.getKind()) {
             case "PHOTO" -> "PHOTO";
             case "SIGNATURE" -> "SIGNATURE";
@@ -149,7 +153,11 @@ public class ShipmentPortalQueries {
         };
         String path = a.getAssetUrl().toLowerCase(java.util.Locale.ROOT);
         Instant at = a.getCapturedAt() != null ? a.getCapturedAt() : a.getCreatedAt();
-        return new PodFile(kind, label, presign(a.getAssetUrl()), path.contains(".pdf"), at);
+        int dot = path.lastIndexOf('.');
+        String ext = dot < 0 || dot < path.lastIndexOf('/') ? "" : path.substring(dot);
+        String filename = "POD-" + (ref == null ? "shipment" : ref) + "-" + n + ext;
+        return new PodFile(kind, label, presign(a.getAssetUrl()), path.contains(".pdf"), at,
+                files.presignDownload(a.getAssetUrl(), POD_LINK_TTL, filename), filename);
     }
 
     private static String latestPod(java.util.List<com.courier.modules.shipment.domain.ShipmentAsset> all, String kind) {
@@ -166,8 +174,15 @@ public class ShipmentPortalQueries {
                       String signatureUrl, boolean photoPending, List<PodFile> files) {
     }
 
-    /** One uploaded POD file: kind PHOTO, SIGNATURE, PROOF or POD; a short-lived link; whether it is a PDF; when it was taken. */
-    public record PodFile(String kind, String label, String url, boolean pdf, Instant at) {
+    /**
+     * One uploaded POD file: kind PHOTO, SIGNATURE, PROOF or POD; a short-lived link to show it; whether it is a PDF; when it was
+     * taken; and a short-lived link that downloads it as {@code filename} instead of opening it.
+     */
+    public record PodFile(String kind, String label, String url, boolean pdf, Instant at, String downloadUrl, String filename) {
+
+        public PodFile(String kind, String label, String url, boolean pdf, Instant at) {
+            this(kind, label, url, pdf, at, url, null);
+        }
     }
 
     /** Of these shipments, the ones whose last delivery attempt failed and still wait for the customer's choice (12.2 dashboard). */
