@@ -153,4 +153,30 @@ class DeliveryUpdationServiceTest {
 
         org.assertj.core.api.Assertions.assertThat(row.photoUrl()).isEqualTo("https://bucket/pod/photo.jpg?X-Amz-Signature=abc");
     }
+
+    @Test
+    @DisplayName("the Delivered tab lists every POD photo of a delivery, first added first")
+    void deliveredListsEveryPhoto() {
+        signIn(Roles.COMPANY_ADMIN);
+        UUID shipmentId = UUID.randomUUID();
+        com.courier.modules.shipment.domain.DeliveryAssignment a = org.mockito.Mockito.mock(com.courier.modules.shipment.domain.DeliveryAssignment.class);
+        when(a.getShipmentId()).thenReturn(shipmentId);
+        when(assignments.searchForUpdation(any(), any(), any(), any(), any(), any()))
+                .thenReturn(new org.springframework.data.domain.PageImpl<>(java.util.List.of(a)));
+        java.util.List<com.courier.modules.shipment.domain.ShipmentAsset> newestFirst = new java.util.ArrayList<>();
+        for (String name : java.util.List.of("p3", "sig", "p2", "p1")) {
+            com.courier.modules.shipment.domain.ShipmentAsset asset = org.mockito.Mockito.mock(com.courier.modules.shipment.domain.ShipmentAsset.class);
+            org.mockito.Mockito.lenient().when(asset.getShipmentId()).thenReturn(shipmentId);
+            org.mockito.Mockito.lenient().when(asset.getKind()).thenReturn(name.equals("sig") ? "SIGNATURE" : "PHOTO");
+            org.mockito.Mockito.lenient().when(asset.getAssetUrl()).thenReturn("https://bucket/" + name);
+            org.mockito.Mockito.lenient().when(links.of("https://bucket/" + name)).thenReturn("signed/" + name);
+            newestFirst.add(asset);
+        }
+        when(assets.findByShipmentIdInAndAssetTypeWithinCompany(any(), any(), eq(COMPANY))).thenReturn(newestFirst);
+
+        var row = service.list(DeliveryUpdationService.Tab.DELIVERED, null, null, 0, 20).getContent().get(0);
+
+        org.assertj.core.api.Assertions.assertThat(row.photoUrls()).containsExactly("signed/p1", "signed/p2", "signed/p3");
+        org.assertj.core.api.Assertions.assertThat(row.photoUrl()).isEqualTo("signed/p1");
+    }
 }
