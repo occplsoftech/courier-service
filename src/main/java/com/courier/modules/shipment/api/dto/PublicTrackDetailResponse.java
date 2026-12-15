@@ -19,6 +19,7 @@ public record PublicTrackDetailResponse(
         String receiverName,
         String receiverAddress,
         String receiverContact,
+        @Schema(description = "Delivery pincode") String receiverPincode,
         String currentLocation,
         PublicTrackPodResponse pod,
         List<PublicTrackTicketResponse> tickets
