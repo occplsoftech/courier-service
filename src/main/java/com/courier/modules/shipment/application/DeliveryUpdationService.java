@@ -55,7 +55,7 @@ public class DeliveryUpdationService {
                       UUID deliveryUserId, String deliveryPerson, String drsNumber, String forwardingNumber,
                       Instant outForDeliveryAt, String assignedBy, Instant deliveredAt, String proofType,
                       String proofLabel, String receivedBy, String relation, String remarks, String updatedBy,
-                      String photoUrl) {
+                      String photoUrl, List<String> photoUrls) {
     }
 
     private final DeliveryAssignmentRepository assignments;
@@ -90,12 +90,14 @@ public class DeliveryUpdationService {
         List<UUID> ids = found.getContent().stream().map(DeliveryAssignment::getShipmentId).toList();
         Map<UUID, Shipment> byId = ids.isEmpty() ? Map.of() : shipments.findAllByCompanyIdAndIdIn(companyId, ids).stream()
                 .collect(Collectors.toMap(Shipment::getId, Function.identity()));
-        Map<UUID, String> photos = new HashMap<>();
+        // Every POD photo of a delivery (a DRS update can attach up to 10), in the order they were added.
+        Map<UUID, List<String>> photos = new HashMap<>();
         if (delivered && !ids.isEmpty()) {
             for (ShipmentAsset a : assets.findByShipmentIdInAndAssetTypeWithinCompany(ids, ShipmentAssetType.POD, companyId)) {
-                if ("PHOTO".equalsIgnoreCase(a.getKind())) photos.putIfAbsent(a.getShipmentId(), a.getAssetUrl());
+                if ("PHOTO".equalsIgnoreCase(a.getKind())) {
+                    photos.computeIfAbsent(a.getShipmentId(), k -> new java.util.ArrayList<>()).add(0, links.of(a.getAssetUrl()));
+                }
             }
-            photos.replaceAll((id, url) -> links.of(url));
         }
         Names names = new Names(companyId);
         return found.map(a -> {
@@ -109,8 +111,12 @@ public class DeliveryUpdationService {
                     a.getDeliveredAt(), a.getProofType() == null ? null : a.getProofType().name(),
                     a.getProofType() == null ? null : a.getProofType().getLabel(), a.getReceiverName(),
                     a.getReceiverRelation(), a.getDeliveryRemarks(), delivered ? names.user(a.getUpdatedBy()) : null,
-                    photos.get(a.getShipmentId()));
+                    firstPhoto(photos.get(a.getShipmentId())), photos.getOrDefault(a.getShipmentId(), List.of()));
         });
+    }
+
+    private static String firstPhoto(List<String> urls) {
+        return urls == null || urls.isEmpty() ? null : urls.get(0);
     }
 
     /** Company admins and the platform see any branch; everyone else only their own. */
