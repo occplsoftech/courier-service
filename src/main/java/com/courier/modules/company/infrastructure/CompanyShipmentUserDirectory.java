@@ -51,6 +51,16 @@ public class CompanyShipmentUserDirectory implements UserLookupPort {
                 .map(u -> u.getBranchId() != null ? u.getBranchId() : u.getHubId());
     }
 
+    @Override
+    @Transactional(readOnly = true)
+    public Optional<Contact> contactOf(UUID userId, UUID companyId) {
+        if (userId == null || companyId == null) {
+            return Optional.empty();
+        }
+        return userRepository.findByIdWithinCompany(userId, companyId)
+                .map(u -> new Contact(u.getId(), u.effectiveDisplayName(), u.getMobile()));
+    }
+
     /** Reads the role grants straight off {@code user_company_roles}, not through {@code UserService.listRoles}: that
      *  checks whether the caller may see the user, and a refusal would mark the caller's transaction rollback-only. */
     @Override

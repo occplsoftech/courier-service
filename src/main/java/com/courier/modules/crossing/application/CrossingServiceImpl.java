@@ -113,7 +113,7 @@ public class CrossingServiceImpl implements CrossingService {
 
     @Override
     @Transactional
-    @PreAuthorize(WRITERS)
+    @PreAuthorize(WRITERS + OpsMenuAccess.IN_SCAN)
     public Optional<UUID> arriveAt(UUID shipmentId, UUID branchId) {
         UUID companyId = requireCompany();
         List<CrossingDetail> route = repository.findByShipmentWithinCompany(shipmentId, companyId);

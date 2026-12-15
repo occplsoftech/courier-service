@@ -75,6 +75,8 @@ class ManifestServiceImplTest {
     private com.courier.modules.manifest.domain.VendorContactPort vendorContacts;
     @Mock
     private com.courier.modules.manifest.domain.ManifestCloseCheckPort closeCheck;
+    @Mock
+    private com.courier.modules.shipment.domain.UserLookupPort userLookup;
     private ManifestServiceImpl service;
 
     @BeforeEach
@@ -82,7 +84,7 @@ class ManifestServiceImplTest {
         service = new ManifestServiceImpl(manifestRepository, shipmentService, vehicleService, coLoaderService,
                 userService, auditService, ewayBillService, companySettingsService,
                 communicationSettingService, smsProvider, passwordEncoder, objectMapper,
-                branchDirectory, hubOutScanCheck, vendorContacts, closeCheck);
+                branchDirectory, hubOutScanCheck, vendorContacts, closeCheck, userLookup);
         CompanyContext.setCompanyId(COMPANY);
         AuthenticatedUser principal = new AuthenticatedUser(
                 CALLER, COMPANY, "ops@test.com", Set.of(Roles.COMPANY_ADMIN), "jti");
@@ -662,6 +664,112 @@ class ManifestServiceImplTest {
         assertThatThrownBy(() -> m.markHubReceived(CALLER)).isInstanceOf(BusinessRuleException.class).hasMessageContaining("already");
         m.complete();
         assertThat(m.stage()).isEqualTo("COMPLETED");
+    }
+
+    // ---------------------------------------------- created roles (Operations menu ticks)
+
+    private void signedInAs(String role) {
+        AuthenticatedUser principal = new AuthenticatedUser(CALLER, COMPANY, "ops@test.com", Set.of(role), "jti");
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken(principal, null, principal.authorities()));
+    }
+
+    @Test
+    @DisplayName("createdRoleManifestSearchReadsOwnBranchWithoutUserAdminCheck: the caller's branch comes from the lookup port")
+    void createdRoleManifestSearchReadsOwnBranchWithoutUserAdminCheck() {
+        signedInAs("JYOTI_ROLE");
+        when(userLookup.branchOf(CALLER, COMPANY)).thenReturn(Optional.of(BOOKING_BRANCH));
+        when(manifestRepository.findAll(any(org.springframework.data.jpa.domain.Specification.class),
+                any(org.springframework.data.domain.Pageable.class))).thenReturn(org.springframework.data.domain.Page.empty());
+
+        service.search(com.courier.modules.manifest.domain.ManifestCriteria.none(),
+                org.springframework.data.domain.Pageable.unpaged());
+
+        verify(userService, never()).getById(any());
+        verify(userLookup).branchOf(CALLER, COMPANY);
+    }
+
+    @Test
+    @DisplayName("builtInManifestSearchStillUsesUserService: a branch manager is looked up exactly as before")
+    void builtInManifestSearchStillUsesUserService() {
+        signedInAs(Roles.BRANCH_MANAGER);
+        User me = new User();
+        me.setBranchId(BOOKING_BRANCH);
+        when(userService.getById(CALLER)).thenReturn(me);
+        when(manifestRepository.findAll(any(org.springframework.data.jpa.domain.Specification.class),
+                any(org.springframework.data.domain.Pageable.class))).thenReturn(org.springframework.data.domain.Page.empty());
+
+        service.search(com.courier.modules.manifest.domain.ManifestCriteria.none(),
+                org.springframework.data.domain.Pageable.unpaged());
+
+        verify(userService).getById(CALLER);
+        verify(userLookup, never()).branchOf(any(), any());
+    }
+
+    @Test
+    @DisplayName("createdRoleDispatchChecksTheDriverThroughTheLookupPort: no user admin read, unknown driver still 404s")
+    void createdRoleDispatchChecksTheDriverThroughTheLookupPort() {
+        signedInAs("JYOTI_ROLE");
+        Manifest manifest = existingManifest(ManifestStatus.CREATED);
+        UUID vehicleId = UUID.randomUUID();
+        UUID driverId = UUID.randomUUID();
+        Shipment ready = mock(Shipment.class);
+        when(ready.getId()).thenReturn(UUID.randomUUID());
+        when(ready.getStatus()).thenReturn(ShipmentStatus.MANIFEST_CREATED);
+        when(manifestRepository.findByIdWithinCompany(manifest.getId(), COMPANY)).thenReturn(Optional.of(manifest));
+        when(shipmentService.findManifestCreatedShipments(manifest.getId())).thenReturn(List.of(ready));
+        when(vehicleService.getById(vehicleId)).thenReturn(
+                Vehicle.builder().vehicleNumber("MH12AB1234").status(VehicleStatus.AVAILABLE).build());
+        when(userLookup.contactOf(driverId, COMPANY)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.dispatch(manifest.getId(), vehicleId, driverId, null, null, null, null, null))
+                .isInstanceOf(com.courier.shared.exception.ResourceNotFoundException.class);
+
+        when(userLookup.contactOf(driverId, COMPANY)).thenReturn(Optional.of(
+                new com.courier.modules.shipment.domain.UserLookupPort.Contact(driverId, "Ravi", "9876543210")));
+        Manifest dispatched = service.dispatch(manifest.getId(), vehicleId, driverId, null, null, null, null, null);
+
+        assertThat(dispatched.getStatus()).isEqualTo(ManifestStatus.DISPATCHED);
+        verify(userService, never()).getById(any());
+        com.courier.shared.activity.application.ActivityContext.clear();
+    }
+
+    @Test
+    @DisplayName("builtInDispatchStillChecksTheDriverThroughUserService")
+    void builtInDispatchStillChecksTheDriverThroughUserService() {
+        signedInAs(Roles.BRANCH_MANAGER);
+        Manifest manifest = existingManifest(ManifestStatus.CREATED);
+        UUID vehicleId = UUID.randomUUID();
+        UUID driverId = UUID.randomUUID();
+        Shipment ready = mock(Shipment.class);
+        when(ready.getId()).thenReturn(UUID.randomUUID());
+        when(ready.getStatus()).thenReturn(ShipmentStatus.MANIFEST_CREATED);
+        when(manifestRepository.findByIdWithinCompany(manifest.getId(), COMPANY)).thenReturn(Optional.of(manifest));
+        when(shipmentService.findManifestCreatedShipments(manifest.getId())).thenReturn(List.of(ready));
+        when(vehicleService.getById(vehicleId)).thenReturn(
+                Vehicle.builder().vehicleNumber("MH12AB1234").status(VehicleStatus.AVAILABLE).build());
+        when(userService.getById(driverId)).thenReturn(mock(User.class));
+
+        service.dispatch(manifest.getId(), vehicleId, driverId, null, null, null, null, null);
+
+        verify(userService).getById(driverId);
+        verify(userLookup, never()).contactOf(any(), any());
+        com.courier.shared.activity.application.ActivityContext.clear();
+    }
+
+    @Test
+    @DisplayName("createdRoleDispatchOtpReadsTheDriverFromTheLookupPort")
+    void createdRoleDispatchOtpReadsTheDriverFromTheLookupPort() {
+        signedInAs("JYOTI_ROLE");
+        Manifest manifest = existingManifest(ManifestStatus.CREATED);
+        UUID driverId = UUID.randomUUID();
+        when(manifestRepository.findByIdWithinCompany(manifest.getId(), COMPANY)).thenReturn(Optional.of(manifest));
+        when(userLookup.contactOf(driverId, COMPANY)).thenReturn(Optional.of(
+                new com.courier.modules.shipment.domain.UserLookupPort.Contact(driverId, "Ravi Driver", null)));
+
+        assertThatThrownBy(() -> service.requestDispatchOtp(manifest.getId(), driverId))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("Ravi Driver has no mobile number");
+        verify(userService, never()).getById(any());
     }
 
     private Manifest existingManifest(ManifestStatus status) {

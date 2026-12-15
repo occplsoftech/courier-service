@@ -28,9 +28,11 @@ import com.courier.modules.manifest.domain.ManifestStatus;
 import com.courier.modules.manifest.domain.ManifestSummaryStats;
 import com.courier.modules.manifest.domain.Vehicle;
 import com.courier.shared.activity.application.ActivityContext;
+import com.courier.modules.shipment.application.OpsMenuAccess;
 import com.courier.modules.shipment.application.ShipmentService;
 import com.courier.modules.shipment.domain.FlowType;
 import com.courier.modules.shipment.domain.Shipment;
+import com.courier.modules.shipment.domain.UserLookupPort;
 import com.courier.shared.audit.application.AuditService;
 import com.courier.shared.audit.domain.AuditAction;
 import com.courier.shared.company.CompanyContext;
@@ -44,6 +46,7 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.domain.Specification;
 import com.courier.shared.security.AuthenticatedUser;
+import com.courier.shared.security.CreatedRoles;
 import com.courier.shared.security.SecurityUtils;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -100,6 +103,8 @@ public class ManifestServiceImpl implements ManifestService {
     private final HubOutScanCheckPort hubOutScanCheck;
     private final VendorContactPort vendorContacts;
     private final ManifestCloseCheckPort closeCheck;
+    /** The caller's branch and a driver's name/mobile for created-role callers, without the user admin check. */
+    private final UserLookupPort userLookup;
 
     @Override
     @Transactional
@@ -107,7 +112,7 @@ public class ManifestServiceImpl implements ManifestService {
     // Permission Management example names (Manifest -> Create Manifest/Manifest
     // List/Dispatch), retrofit onto the permission catalogue. removeShipment/
     // summaryStats stay on the class's coarser role-tier constants.
-    @PreAuthorize("hasAuthority('MANIFEST_CREATE')")
+    @PreAuthorize("hasAuthority('MANIFEST_CREATE')" + OpsMenuAccess.MANIFEST_CREATE)
     public Manifest create(CreateManifestCommand command) {
         UUID companyId = requireCompany();
 
@@ -182,7 +187,7 @@ public class ManifestServiceImpl implements ManifestService {
 
     @Override
     @Transactional(readOnly = true)
-    @PreAuthorize("hasAuthority('MANIFEST_READ')")
+    @PreAuthorize("hasAuthority('MANIFEST_READ')" + OpsMenuAccess.MANIFEST_READ)
     public Manifest getById(UUID id) {
         Manifest manifest = loadOrThrow(id, requireCompany());
         // A delivery person reads only the THCs they drive (as /me/thc lists them); any other is "not found".
@@ -195,7 +200,7 @@ public class ManifestServiceImpl implements ManifestService {
 
     @Override
     @Transactional(readOnly = true)
-    @PreAuthorize("hasAuthority('MANIFEST_READ')")
+    @PreAuthorize("hasAuthority('MANIFEST_READ')" + OpsMenuAccess.MANIFEST_READ)
     public Page<Manifest> search(ManifestCriteria criteria, Pageable pageable) {
         denyDeliveryPerson();
         return manifestRepository.findAll(ManifestSpecifications.matching(criteria).and(ownBranchScope()), pageable);
@@ -216,7 +221,11 @@ public class ManifestServiceImpl implements ManifestService {
         if (caller.isPlatformTier() || caller.hasRole(Roles.COMPANY_ADMIN)) {
             return (root, query, cb) -> cb.conjunction();
         }
-        UUID ownBranchId = userService.getById(caller.userId()).getBranchId();
+        // A created-role caller is let in by an OPS_* tick and usually lacks the user admin read that
+        // UserService.getById checks, so their branch comes from the unsecured lookup port; built-in callers as before.
+        UUID ownBranchId = CreatedRoles.onlyCreatedRoles(caller)
+                ? userLookup.branchOf(caller.userId(), CompanyContext.requireCompanyId()).orElse(null)
+                : userService.getById(caller.userId()).getBranchId();
         if (ownBranchId == null) {
             return (root, query, cb) -> cb.conjunction();
         }
@@ -278,7 +287,7 @@ public class ManifestServiceImpl implements ManifestService {
 
     @Override
     @Transactional
-    @PreAuthorize("hasAuthority('MANIFEST_DISPATCH')")
+    @PreAuthorize("hasAuthority('MANIFEST_DISPATCH')" + OpsMenuAccess.DISPATCH)
     public Manifest dispatch(UUID id, UUID vehicleId, UUID driverUserId, Instant departureTime,
             BigDecimal fuelCost, BigDecimal driverAdvance, BigDecimal tollAmount, BigDecimal otherAmount) {
         return dispatch(id, vehicleId, driverUserId, departureTime, fuelCost, driverAdvance, tollAmount, otherAmount, null, null, null);
@@ -286,7 +295,7 @@ public class ManifestServiceImpl implements ManifestService {
 
     @Override
     @Transactional
-    @PreAuthorize("hasAuthority('MANIFEST_DISPATCH')")
+    @PreAuthorize("hasAuthority('MANIFEST_DISPATCH')" + OpsMenuAccess.DISPATCH)
     public Manifest dispatch(UUID id, UUID vehicleId, UUID driverUserId, Instant departureTime,
             BigDecimal fuelCost, BigDecimal driverAdvance, BigDecimal tollAmount, BigDecimal otherAmount,
             UUID coLoaderId, String forwardingNumber, Integer bagsCount) {
@@ -296,7 +305,7 @@ public class ManifestServiceImpl implements ManifestService {
 
     @Override
     @Transactional
-    @PreAuthorize("hasAuthority('MANIFEST_DISPATCH')")
+    @PreAuthorize("hasAuthority('MANIFEST_DISPATCH')" + OpsMenuAccess.DISPATCH)
     public Manifest dispatch(UUID id, UUID vehicleId, UUID driverUserId, Instant departureTime,
             BigDecimal fuelCost, BigDecimal driverAdvance, BigDecimal tollAmount, BigDecimal otherAmount,
             UUID coLoaderId, String forwardingNumber, Integer bagsCount, Map<UUID, String> forwarderNumbers) {
@@ -306,7 +315,7 @@ public class ManifestServiceImpl implements ManifestService {
 
     @Override
     @Transactional
-    @PreAuthorize("hasAuthority('MANIFEST_DISPATCH')")
+    @PreAuthorize("hasAuthority('MANIFEST_DISPATCH')" + OpsMenuAccess.DISPATCH)
     public Manifest dispatch(UUID id, UUID vehicleId, UUID driverUserId, Instant departureTime,
             BigDecimal fuelCost, BigDecimal driverAdvance, BigDecimal tollAmount, BigDecimal otherAmount,
             UUID coLoaderId, String forwardingNumber, Integer bagsCount, Map<UUID, String> forwarderNumbers, Handover handover) {
@@ -352,7 +361,13 @@ public class ManifestServiceImpl implements ManifestService {
         // A driver is any real user of this company — see the module doc for why no
         // company role currently models "driver" cleanly enough to restrict further.
         if (driverUserId != null) {
-            userService.getById(driverUserId);
+            if (CreatedRoles.onlyCreatedRoles(SecurityUtils.requireCurrentUser())) {
+                // Created-role caller (OPS_THC_DISPATCH tick): the driver is checked through the unsecured lookup port.
+                userLookup.contactOf(driverUserId, companyId)
+                        .orElseThrow(() -> new ResourceNotFoundException("User", driverUserId));
+            } else {
+                userService.getById(driverUserId);
+            }
         }
         if (coLoaderId != null) {
             coLoaderService.requireActive(coLoaderId);
@@ -431,17 +446,28 @@ public class ManifestServiceImpl implements ManifestService {
 
     @Override
     @Transactional
-    @PreAuthorize("hasAuthority('MANIFEST_DISPATCH')")
+    @PreAuthorize("hasAuthority('MANIFEST_DISPATCH')" + OpsMenuAccess.DISPATCH)
     public DispatchOtpIssued requestDispatchOtp(UUID manifestId, UUID driverUserId) {
         UUID companyId = requireCompany();
         Manifest manifest = loadOrThrow(manifestId, companyId);
-        // Same "any real user of this company" driver check dispatch() itself uses.
-        User driver = userService.getById(driverUserId);
-        String mobile = driver.getMobile();
+        // Same "any real user of this company" driver check dispatch() itself uses (a created-role caller reads the
+        // driver through the unsecured lookup port, as there).
+        String mobile;
+        String driverName;
+        if (CreatedRoles.onlyCreatedRoles(SecurityUtils.requireCurrentUser())) {
+            UserLookupPort.Contact driver = userLookup.contactOf(driverUserId, companyId)
+                    .orElseThrow(() -> new ResourceNotFoundException("User", driverUserId));
+            mobile = driver.mobile();
+            driverName = driver.name();
+        } else {
+            User driver = userService.getById(driverUserId);
+            mobile = driver.getMobile();
+            driverName = driver.effectiveDisplayName();
+        }
         if (mobile == null || mobile.isBlank()) {
             throw new BusinessRuleException(
                     "%s has no mobile number on file — add one before requesting an OTP."
-                            .formatted(driver.effectiveDisplayName()));
+                            .formatted(driverName));
         }
 
         int expiryMinutes = Optional.ofNullable(companySettingsService.get().getOtpExpiryMinutes())
@@ -506,7 +532,7 @@ public class ManifestServiceImpl implements ManifestService {
 
     @Override
     @Transactional
-    @PreAuthorize("hasAuthority('MANIFEST_DISPATCH')")
+    @PreAuthorize("hasAuthority('MANIFEST_DISPATCH')" + OpsMenuAccess.DISPATCH)
     public void verifyDispatchOtp(UUID manifestId, UUID driverUserId, String otp) {
         UUID companyId = requireCompany();
         Manifest manifest = loadOrThrow(manifestId, companyId);
@@ -559,7 +585,7 @@ public class ManifestServiceImpl implements ManifestService {
 
     @Override
     @Transactional
-    @PreAuthorize(WRITERS)
+    @PreAuthorize(WRITERS + OpsMenuAccess.MANIFEST_EDIT)
     public void removeShipment(UUID manifestId, UUID shipmentId) {
         UUID companyId = requireCompany();
         Manifest manifest = loadOrThrow(manifestId, companyId);

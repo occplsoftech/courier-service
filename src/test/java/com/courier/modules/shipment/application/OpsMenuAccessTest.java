@@ -6,7 +6,9 @@ import com.courier.modules.company.domain.DefaultRoleCatalog;
 import com.courier.modules.crossing.application.CrossingServiceImpl;
 import com.courier.modules.customer.application.CustomerServiceImpl;
 import com.courier.modules.ewaybill.application.EwayBillServiceImpl;
+import com.courier.modules.manifest.application.ManifestServiceImpl;
 import com.courier.modules.pod.application.PodVerificationServiceImpl;
+import com.courier.modules.vendorbilling.costing.ManifestCostCheck;
 import com.courier.shared.security.Roles;
 import com.courier.testsupport.PreAuthorizeProbe;
 import org.junit.jupiter.api.DisplayName;
@@ -46,6 +48,23 @@ class OpsMenuAccessTest {
     private static final String ORIG_USER_READERS =
             "hasAnyRole('COMPANY_ADMIN', 'SUPER_ADMIN', 'BRANCH_MANAGER', 'HUB_MANAGER') or hasAuthority('USER_READ')";
     private static final String ORIG_WEIGHERS = "hasAnyAuthority('SHIPMENT_UPDATE', 'MANIFEST_DISPATCH', 'HUB_IN_SCAN')";
+    private static final String ORIG_MANIFEST_READ = "hasAuthority('MANIFEST_READ')";
+    private static final String ORIG_MANIFEST_CREATE = "hasAuthority('MANIFEST_CREATE')";
+    private static final String ORIG_MANIFEST_DISPATCH = "hasAuthority('MANIFEST_DISPATCH')";
+    private static final String ORIG_OVERRIDE_WRITERS = "hasAnyRole('COMPANY_ADMIN', 'BRANCH_MANAGER')";
+
+    /** Every OPS_* code of the menu table (16 modules, 35 codes). */
+    private static final List<String> EVERY_OPS_CODE = List.of(
+            "OPS_BOOKING_READ", "OPS_BOOKING_CREATE", "OPS_BUSINESS_BOOKING_READ", "OPS_BUSINESS_BOOKING_CREATE",
+            "OPS_SHIPMENT_SEARCH_READ", "OPS_SHIPMENT_SEARCH_UPDATE", "OPS_SHIPMENT_SEARCH_CANCEL",
+            "OPS_SHIPMENT_SEARCH_EXPORT", "OPS_TRACK_READ", "OPS_LOADING_SHEET_READ", "OPS_LOADING_SHEET_CREATE",
+            "OPS_LOADING_SHEET_UPDATE", "OPS_WEIGH_BOXES_READ", "OPS_WEIGH_BOXES_UPDATE", "OPS_THC_READ",
+            "OPS_THC_DISPATCH", "OPS_THC_UPDATE", "OPS_IN_SCAN_READ", "OPS_IN_SCAN_RECEIVE",
+            "OPS_PENDING_DELIVERY_READ", "OPS_PENDING_DELIVERY_ASSIGN", "OPS_DRS_READ", "OPS_DRS_ASSIGN",
+            "OPS_DELIVERY_READ", "OPS_DELIVERY_DELIVER", "OPS_UNDELIVERED_READ", "OPS_UNDELIVERED_UPDATE",
+            "OPS_RETURNS_READ", "OPS_RETURNS_UPDATE", "OPS_POD_REVIEW_READ", "OPS_POD_REVIEW_APPROVE",
+            "OPS_POD_COMPANY_UPLOAD_READ", "OPS_POD_COMPANY_UPLOAD_UPLOAD", "OPS_POD_BULK_UPLOAD_READ",
+            "OPS_POD_BULK_UPLOAD_UPLOAD");
 
     private static final List<String> SHIPMENT_LIST_CODES = List.of(
             "OPS_BOOKING_READ", "OPS_BUSINESS_BOOKING_READ", "OPS_SHIPMENT_SEARCH_READ", "OPS_TRACK_READ",
@@ -60,6 +79,27 @@ class OpsMenuAccessTest {
             List.of("OPS_DELIVERY_DELIVER", "OPS_POD_COMPANY_UPLOAD_UPLOAD", "OPS_POD_BULK_UPLOAD_UPLOAD");
     private static final List<String> BOOK_OR_UPDATE_CODES =
             List.of("OPS_BOOKING_CREATE", "OPS_BUSINESS_BOOKING_CREATE", "OPS_SHIPMENT_SEARCH_UPDATE");
+    // Task 7: manifests, movement and the staff picker.
+    private static final List<String> MANIFEST_READ_CODES =
+            List.of("OPS_LOADING_SHEET_READ", "OPS_THC_READ", "OPS_IN_SCAN_READ");
+    private static final List<String> MANIFEST_READ_SIBLINGS =
+            List.of("OPS_SHIPMENT_SEARCH_READ", "OPS_DRS_READ", "OPS_LOADING_SHEET_CREATE", "OPS_IN_SCAN_RECEIVE");
+    private static final List<String> MANIFEST_CREATE_SIBLINGS =
+            List.of("OPS_LOADING_SHEET_READ", "OPS_LOADING_SHEET_UPDATE", "OPS_THC_DISPATCH");
+    private static final List<String> MANIFEST_EDIT_CODES = List.of("OPS_LOADING_SHEET_UPDATE", "OPS_THC_DISPATCH");
+    private static final List<String> MANIFEST_EDIT_SIBLINGS =
+            List.of("OPS_LOADING_SHEET_READ", "OPS_LOADING_SHEET_CREATE", "OPS_THC_READ", "OPS_THC_UPDATE");
+    private static final List<String> DISPATCH_SIBLINGS =
+            List.of("OPS_THC_READ", "OPS_THC_UPDATE", "OPS_LOADING_SHEET_UPDATE");
+    private static final List<String> IN_SCAN_SIBLINGS = List.of("OPS_IN_SCAN_READ", "OPS_THC_DISPATCH");
+    private static final List<String> ASSIGN_DRS_CODES = List.of("OPS_PENDING_DELIVERY_ASSIGN", "OPS_DRS_ASSIGN");
+    private static final List<String> ASSIGN_DRS_SIBLINGS = List.of("OPS_PENDING_DELIVERY_READ", "OPS_DRS_READ");
+    private static final List<String> DRS_OTP_SIBLINGS =
+            List.of("OPS_DRS_READ", "OPS_PENDING_DELIVERY_ASSIGN", "OPS_PENDING_DELIVERY_READ");
+    private static final List<String> STAFF_PICKER_CODES =
+            List.of("OPS_THC_READ", "OPS_PENDING_DELIVERY_READ", "OPS_DRS_READ");
+    private static final List<String> STAFF_PICKER_SIBLINGS =
+            List.of("OPS_SHIPMENT_SEARCH_READ", "OPS_LOADING_SHEET_READ", "OPS_UNDELIVERED_READ", "OPS_DRS_ASSIGN");
 
     /**
      * @param admits   codes that each, alone, let a created role in
@@ -136,7 +176,66 @@ class OpsMenuAccessTest {
                         List.of("OPS_POD_BULK_UPLOAD_UPLOAD"),
                         List.of("OPS_POD_BULK_UPLOAD_READ", "OPS_POD_COMPANY_UPLOAD_UPLOAD")),
                 new Case(PodVerificationServiceImpl.class, "verify", ORIG_DELIVERY_WRITERS,
-                        List.of("OPS_DELIVERY_DELIVER"), List.of("OPS_DELIVERY_READ")));
+                        List.of("OPS_DELIVERY_DELIVER"), List.of("OPS_DELIVERY_READ")),
+                // ---- Task 7: Loading Sheet, THC (dispatch), In Scan, Pending Delivery, DRS, Undelivered, Returns.
+                new Case(ManifestServiceImpl.class, "search", ORIG_MANIFEST_READ, MANIFEST_READ_CODES,
+                        MANIFEST_READ_SIBLINGS),
+                new Case(ManifestServiceImpl.class, "getById", ORIG_MANIFEST_READ, MANIFEST_READ_CODES,
+                        MANIFEST_READ_SIBLINGS),
+                new Case(ManifestServiceImpl.class, "create", ORIG_MANIFEST_CREATE, List.of("OPS_LOADING_SHEET_CREATE"),
+                        MANIFEST_CREATE_SIBLINGS),
+                // Inner calls of create.
+                new Case(ShipmentServiceImpl.class, "attachToManifest", ORIG_WRITERS, List.of("OPS_LOADING_SHEET_CREATE"),
+                        MANIFEST_CREATE_SIBLINGS),
+                new Case(ShipmentServiceImpl.class, "requireFlowType", ORIG_WRITERS, List.of("OPS_LOADING_SHEET_CREATE"),
+                        MANIFEST_CREATE_SIBLINGS),
+                new Case(ManifestServiceImpl.class, "removeShipment", ORIG_WRITERS, MANIFEST_EDIT_CODES,
+                        MANIFEST_EDIT_SIBLINGS),
+                // Inner call of removeShipment.
+                new Case(ShipmentServiceImpl.class, "detachFromManifest", ORIG_WRITERS, MANIFEST_EDIT_CODES,
+                        MANIFEST_EDIT_SIBLINGS),
+                new Case(ManifestServiceImpl.class, "dispatch", ORIG_MANIFEST_DISPATCH, List.of("OPS_THC_DISPATCH"),
+                        DISPATCH_SIBLINGS),
+                new Case(ManifestServiceImpl.class, "requestDispatchOtp", ORIG_MANIFEST_DISPATCH,
+                        List.of("OPS_THC_DISPATCH"), DISPATCH_SIBLINGS),
+                new Case(ManifestServiceImpl.class, "verifyDispatchOtp", ORIG_MANIFEST_DISPATCH,
+                        List.of("OPS_THC_DISPATCH"), DISPATCH_SIBLINGS),
+                new Case(ManifestCostCheck.class, "estimate", ORIG_MANIFEST_DISPATCH, List.of("OPS_THC_DISPATCH"),
+                        DISPATCH_SIBLINGS),
+                // Inner calls of dispatch.
+                new Case(ShipmentServiceImpl.class, "transitionToDispatched", ORIG_WRITERS, List.of("OPS_THC_DISPATCH"),
+                        DISPATCH_SIBLINGS),
+                new Case(ShipmentServiceImpl.class, "markPickedUpForDirectDelivery", ORIG_WRITERS,
+                        List.of("OPS_THC_DISPATCH"), DISPATCH_SIBLINGS),
+                new Case(EwayBillServiceImpl.class, "triggerPartBForShipments", ORIG_WRITERS,
+                        List.of("OPS_THC_DISPATCH"), DISPATCH_SIBLINGS),
+                new Case(ShipmentServiceImpl.class, "overrideStatus", ORIG_OVERRIDE_WRITERS, List.of("OPS_THC_UPDATE"),
+                        List.of("OPS_THC_READ", "OPS_THC_DISPATCH", "OPS_SHIPMENT_SEARCH_UPDATE")),
+                new Case(ShipmentServiceImpl.class, "inScan", ORIG_WRITERS, List.of("OPS_IN_SCAN_RECEIVE"),
+                        IN_SCAN_SIBLINGS),
+                new Case(ShipmentServiceImpl.class, "uploadInScanPhoto", ORIG_WRITERS, List.of("OPS_IN_SCAN_RECEIVE"),
+                        IN_SCAN_SIBLINGS),
+                // Inner call of inScan.
+                new Case(CrossingServiceImpl.class, "arriveAt", ORIG_CROSSING_WRITERS, List.of("OPS_IN_SCAN_RECEIVE"),
+                        IN_SCAN_SIBLINGS),
+                new Case(ShipmentServiceImpl.class, "assignOutForDelivery", ORIG_WRITERS, ASSIGN_DRS_CODES,
+                        ASSIGN_DRS_SIBLINGS),
+                new Case(ShipmentServiceImpl.class, "requestDeliveryDispatchOtp", ORIG_WRITERS, List.of("OPS_DRS_ASSIGN"),
+                        DRS_OTP_SIBLINGS),
+                new Case(ShipmentServiceImpl.class, "verifyDeliveryDispatchOtp", ORIG_WRITERS, List.of("OPS_DRS_ASSIGN"),
+                        DRS_OTP_SIBLINGS),
+                new Case(ShipmentServiceImpl.class, "markUndelivered", ORIG_DELIVERY_WRITERS,
+                        List.of("OPS_DELIVERY_DELIVER"), List.of("OPS_DELIVERY_READ", "OPS_UNDELIVERED_UPDATE")),
+                new Case(ShipmentServiceImpl.class, "openUndelivered", ORIG_WRITERS, List.of("OPS_UNDELIVERED_READ"),
+                        List.of("OPS_RETURNS_READ", "OPS_DRS_READ", "OPS_UNDELIVERED_UPDATE")),
+                new Case(ShipmentServiceImpl.class, "returnToSender", ORIG_WRITERS, List.of("OPS_UNDELIVERED_UPDATE"),
+                        List.of("OPS_UNDELIVERED_READ", "OPS_RETURNS_UPDATE")),
+                new Case(ShipmentServiceImpl.class, "handBackToSender", ORIG_WRITERS, List.of("OPS_RETURNS_UPDATE"),
+                        List.of("OPS_RETURNS_READ", "OPS_UNDELIVERED_UPDATE")),
+                // The driver / delivery-boy pickers (GET /users: search, then roleCounts for the same page).
+                new Case(UserServiceImpl.class, "search", ORIG_USER_READERS, STAFF_PICKER_CODES, STAFF_PICKER_SIBLINGS),
+                new Case(UserServiceImpl.class, "roleCounts", ORIG_USER_READERS, STAFF_PICKER_CODES,
+                        STAFF_PICKER_SIBLINGS));
     }
 
     private static List<String> concat(List<String> a, List<String> b) {
@@ -172,10 +271,7 @@ class OpsMenuAccessTest {
                         .isEqualTo(PreAuthorizeProbe.allowsExpression(ORIG_USER_READERS, Set.of(role), authorities));
             }
         });
-        Set<String> everyOpsCode = new LinkedHashSet<>(SHIPMENT_LIST_CODES);
-        everyOpsCode.addAll(SHIPMENT_ONE_CODES);
-        everyOpsCode.addAll(BOOK_OR_UPDATE_CODES);
-        everyOpsCode.addAll(POD_FILE_CODES);
+        Set<String> everyOpsCode = new LinkedHashSet<>(EVERY_OPS_CODE);
         assertThat(PreAuthorizeProbe.allows(UserServiceImpl.class, "getById", Set.of(CREATED), everyOpsCode)).isFalse();
     }
 

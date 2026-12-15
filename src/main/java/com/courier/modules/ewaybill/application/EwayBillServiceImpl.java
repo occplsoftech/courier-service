@@ -184,7 +184,7 @@ public class EwayBillServiceImpl implements EwayBillService {
 
     @Override
     @Transactional
-    @PreAuthorize(WRITERS)
+    @PreAuthorize(WRITERS + OpsMenuAccess.DISPATCH)
     public void triggerPartBForShipments(Collection<UUID> shipmentIds, String vehicleNumber,
                                          String transporterId, String transportMode) {
         if (shipmentIds == null || shipmentIds.isEmpty()) {

@@ -34,4 +34,12 @@ public interface UserLookupPort {
 
     /** Where the user works: their branch, else their hub; empty when neither is set or the user is not found. */
     Optional<UUID> placeOf(UUID userId, UUID companyId);
+
+    /** A driver or delivery boy as the dispatch and DRS steps need them: their shown name and mobile (may be blank). */
+    record Contact(UUID userId, String name, String mobile) {
+    }
+
+    /** The user's name and mobile; empty for a foreign or unknown id. Like {@link #branchOf} it applies no "who may
+     *  read users" check, so a created-role caller let in by an Operations menu tick can name a driver. */
+    Optional<Contact> contactOf(UUID userId, UUID companyId);
 }

@@ -2701,7 +2701,7 @@ public class ShipmentServiceImpl implements ShipmentService {
 
     @Override
     @Transactional(readOnly = true)
-    @PreAuthorize(WRITERS)
+    @PreAuthorize(WRITERS + OpsMenuAccess.MANIFEST_CREATE)
     public void requireFlowType(Collection<UUID> shipmentIds, FlowType flowType) {
         UUID companyId = requireCompany();
         for (UUID shipmentId : shipmentIds) {
@@ -2716,7 +2716,7 @@ public class ShipmentServiceImpl implements ShipmentService {
 
     @Override
     @Transactional
-    @PreAuthorize(WRITERS)
+    @PreAuthorize(WRITERS + OpsMenuAccess.MANIFEST_CREATE)
     public Shipment attachToManifest(UUID shipmentId, UUID manifestId, UUID expectedBookingBranchId,
                                      UUID expectedDeliveryBranchId, String manifestDestinationCity) {
         return attachToManifest(shipmentId, manifestId, expectedBookingBranchId,
@@ -2725,7 +2725,7 @@ public class ShipmentServiceImpl implements ShipmentService {
 
     @Override
     @Transactional
-    @PreAuthorize(WRITERS)
+    @PreAuthorize(WRITERS + OpsMenuAccess.MANIFEST_CREATE)
     public Shipment attachToManifest(UUID shipmentId, UUID manifestId, UUID expectedBookingBranchId,
                                      UUID expectedDeliveryBranchId, String manifestDestinationCity,
                                      boolean hubTransfer) {
@@ -2830,7 +2830,7 @@ public class ShipmentServiceImpl implements ShipmentService {
 
     @Override
     @Transactional
-    @PreAuthorize(WRITERS)
+    @PreAuthorize(WRITERS + OpsMenuAccess.MANIFEST_EDIT)
     public Shipment detachFromManifest(UUID shipmentId, UUID manifestId) {
         UUID companyId = requireCompany();
         Shipment shipment = loadOrThrow(shipmentId, companyId);
@@ -2898,7 +2898,7 @@ public class ShipmentServiceImpl implements ShipmentService {
 
     @Override
     @Transactional
-    @PreAuthorize(WRITERS)
+    @PreAuthorize(WRITERS + OpsMenuAccess.DISPATCH)
     public List<Shipment> transitionToDispatched(List<UUID> shipmentIds, UUID manifestId, UUID vehicleId,
                                                  UUID bookingBranchId) {
         UUID companyId = requireCompany();
@@ -2920,7 +2920,7 @@ public class ShipmentServiceImpl implements ShipmentService {
 
     @Override
     @Transactional
-    @PreAuthorize(WRITERS)
+    @PreAuthorize(WRITERS + OpsMenuAccess.DISPATCH)
     public List<Shipment> markPickedUpForDirectDelivery(List<UUID> shipmentIds) {
         UUID companyId = requireCompany();
         List<Shipment> shipments = shipmentRepository.findAllByCompanyIdAndIdIn(companyId, shipmentIds);
@@ -3017,7 +3017,7 @@ public class ShipmentServiceImpl implements ShipmentService {
 
     @Override
     @Transactional
-    @PreAuthorize(WRITERS)
+    @PreAuthorize(WRITERS + OpsMenuAccess.IN_SCAN)
     public BulkMovementResult inScan(UUID receivingBranchId, List<String> trackingNumbers, String manifestNumber,
                                       List<String> missingTrackingNumbers, String remarks, String photoUrl) {
         UUID companyId = requireCompany();
@@ -3166,7 +3166,7 @@ public class ShipmentServiceImpl implements ShipmentService {
 
     @Override
     @Transactional
-    @PreAuthorize(WRITERS)
+    @PreAuthorize(WRITERS + OpsMenuAccess.ASSIGN_DRS)
     public BulkMovementResult assignOutForDelivery(Collection<UUID> shipmentIds, UUID deliveryUserId,
                                                     UUID vehicleId, BigDecimal fuelCost, BigDecimal deliveryCharge) {
         return assignOutForDelivery(shipmentIds, deliveryUserId, vehicleId, fuelCost, deliveryCharge, null);
@@ -3174,7 +3174,7 @@ public class ShipmentServiceImpl implements ShipmentService {
 
     @Override
     @Transactional
-    @PreAuthorize(WRITERS)
+    @PreAuthorize(WRITERS + OpsMenuAccess.ASSIGN_DRS)
     public BulkMovementResult assignOutForDelivery(Collection<UUID> shipmentIds, UUID deliveryUserId,
                                                     UUID vehicleId, BigDecimal fuelCost, BigDecimal deliveryCharge,
                                                     UUID coLoaderId, Map<UUID, String> forwarderNumbers) {
@@ -3184,7 +3184,7 @@ public class ShipmentServiceImpl implements ShipmentService {
 
     @Override
     @Transactional
-    @PreAuthorize(WRITERS)
+    @PreAuthorize(WRITERS + OpsMenuAccess.ASSIGN_DRS)
     public BulkMovementResult assignOutForDelivery(Collection<UUID> shipmentIds, UUID deliveryUserId,
                                                     UUID vehicleId, BigDecimal fuelCost, BigDecimal deliveryCharge,
                                                     UUID coLoaderId, UUID vendorBranchId,
@@ -3219,7 +3219,7 @@ public class ShipmentServiceImpl implements ShipmentService {
 
     @Override
     @Transactional
-    @PreAuthorize(WRITERS)
+    @PreAuthorize(WRITERS + OpsMenuAccess.ASSIGN_DRS)
     public BulkMovementResult assignOutForDelivery(Collection<UUID> shipmentIds, UUID deliveryUserId,
                                                     UUID vehicleId, BigDecimal fuelCost, BigDecimal deliveryCharge,
                                                     UUID coLoaderId) {
@@ -3251,7 +3251,14 @@ public class ShipmentServiceImpl implements ShipmentService {
             throw new BusinessRuleException("Choose who delivers these shipments: a delivery boy, a co-loader or a vendor.");
         }
         if (deliveryUserId != null) {
-            userService.getById(deliveryUserId); // 404s if foreign/missing — no role restriction, see module doc
+            if (CreatedRoles.onlyCreatedRoles(SecurityUtils.requireCurrentUser())) {
+                // A created-role caller is let in by an OPS_* tick and usually lacks the user admin read that
+                // UserService.getById checks, so the delivery boy is checked through the unsecured lookup port.
+                userLookup.contactOf(deliveryUserId, companyId)
+                        .orElseThrow(() -> new ResourceNotFoundException("User", deliveryUserId));
+            } else {
+                userService.getById(deliveryUserId); // 404s if foreign/missing — no role restriction, see module doc
+            }
         }
         if (coLoaderId != null) {
             coLoaderLookup.requireActive(coLoaderId);
@@ -3429,16 +3436,27 @@ public class ShipmentServiceImpl implements ShipmentService {
 
     @Override
     @Transactional
-    @PreAuthorize(WRITERS)
+    @PreAuthorize(WRITERS + OpsMenuAccess.DRS_OTP)
     public DeliveryOtpIssued requestDeliveryDispatchOtp(UUID deliveryUserId) {
         UUID companyId = requireCompany();
-        // Same "any real user of this company" check assignOutForDelivery itself uses.
-        com.courier.modules.company.domain.User deliveryUser = userService.getById(deliveryUserId);
-        String mobile = deliveryUser.getMobile();
+        // Same "any real user of this company" check assignOutForDelivery itself uses (a created-role caller reads
+        // the delivery boy through the unsecured lookup port, as there).
+        String mobile;
+        String deliveryUserName;
+        if (CreatedRoles.onlyCreatedRoles(SecurityUtils.requireCurrentUser())) {
+            com.courier.modules.shipment.domain.UserLookupPort.Contact deliveryUser = userLookup.contactOf(deliveryUserId, companyId)
+                    .orElseThrow(() -> new ResourceNotFoundException("User", deliveryUserId));
+            mobile = deliveryUser.mobile();
+            deliveryUserName = deliveryUser.name();
+        } else {
+            com.courier.modules.company.domain.User deliveryUser = userService.getById(deliveryUserId);
+            mobile = deliveryUser.getMobile();
+            deliveryUserName = deliveryUser.effectiveDisplayName();
+        }
         if (mobile == null || mobile.isBlank()) {
             throw new BusinessRuleException(
                     "%s has no mobile number on file — add one before requesting an OTP."
-                            .formatted(deliveryUser.effectiveDisplayName()));
+                            .formatted(deliveryUserName));
         }
 
         DeliveryDispatchOtp challenge = deliveryDispatchOtpRepository
@@ -3466,7 +3484,7 @@ public class ShipmentServiceImpl implements ShipmentService {
 
     @Override
     @Transactional
-    @PreAuthorize(WRITERS)
+    @PreAuthorize(WRITERS + OpsMenuAccess.DRS_OTP)
     public void verifyDeliveryDispatchOtp(UUID deliveryUserId, String otp) {
         UUID companyId = requireCompany();
         DeliveryDispatchOtp challenge = deliveryDispatchOtpRepository
@@ -3514,7 +3532,7 @@ public class ShipmentServiceImpl implements ShipmentService {
 
     @Override
     @Transactional
-    @PreAuthorize(DELIVERY_WRITERS)
+    @PreAuthorize(DELIVERY_WRITERS + OpsMenuAccess.DELIVER)
     public Shipment markUndelivered(UUID shipmentId, com.courier.modules.shipment.domain.UndeliveredReason reason, String note) {
         UUID companyId = requireCompany();
         requireOwnDeliveryIfDeliveryPerson(shipmentId, companyId);
@@ -3625,7 +3643,7 @@ public class ShipmentServiceImpl implements ShipmentService {
 
     @Override
     @Transactional(readOnly = true)
-    @PreAuthorize(WRITERS)
+    @PreAuthorize(WRITERS + OpsMenuAccess.UNDELIVERED_READ)
     public List<Shipment> openUndelivered() {
         UUID companyId = requireCompany();
         List<Shipment> open = shipmentRepository.findOpenUndelivered(companyId);
@@ -3633,14 +3651,18 @@ public class ShipmentServiceImpl implements ShipmentService {
         if (caller.isPlatformTier() || caller.hasRole(Roles.COMPANY_ADMIN)) {
             return open;
         }
-        UUID own = userService.getById(caller.userId()).getBranchId();
+        // A created-role caller is let in by an OPS_* tick and usually lacks the user admin read that
+        // UserService.getById checks, so their branch comes from the unsecured lookup port; built-in callers as before.
+        UUID own = CreatedRoles.onlyCreatedRoles(caller)
+                ? userLookup.branchOf(caller.userId(), companyId).orElse(null)
+                : userService.getById(caller.userId()).getBranchId();
         return own == null ? List.of() : open.stream()
                 .filter(s -> own.equals(s.getCurrentLocationId()) || own.equals(s.getDeliveryBranchId())).toList();
     }
 
     @Override
     @Transactional
-    @PreAuthorize(WRITERS)
+    @PreAuthorize(WRITERS + OpsMenuAccess.UNDELIVERED_RETURN)
     public Shipment returnToSender(UUID shipmentId, String reason) {
         UUID companyId = requireCompany();
         Shipment shipment = loadOrThrow(shipmentId, companyId);
@@ -3742,14 +3764,17 @@ public class ShipmentServiceImpl implements ShipmentService {
         if (caller.isPlatformTier() || caller.hasRole(Roles.COMPANY_ADMIN)) {
             return open;
         }
-        UUID own = userService.getById(caller.userId()).getBranchId();
+        // Created-role callers: their branch from the unsecured lookup port, as in openUndelivered.
+        UUID own = CreatedRoles.onlyCreatedRoles(caller)
+                ? userLookup.branchOf(caller.userId(), companyId).orElse(null)
+                : userService.getById(caller.userId()).getBranchId();
         return own == null ? List.of() : open.stream()
                 .filter(s -> own.equals(s.getCurrentLocationId()) || own.equals(s.getBookingBranchId())).toList();
     }
 
     @Override
     @Transactional
-    @PreAuthorize(WRITERS)
+    @PreAuthorize(WRITERS + OpsMenuAccess.HAND_BACK)
     public Shipment handBackToSender(UUID shipmentId, String receivedBy, String remarks, String photoUrl) {
         UUID companyId = requireCompany();
         Shipment shipment = loadOrThrow(shipmentId, companyId);
@@ -3976,7 +4001,7 @@ public class ShipmentServiceImpl implements ShipmentService {
 
     @Override
     @Transactional
-    @PreAuthorize(OVERRIDE_WRITERS)
+    @PreAuthorize(OVERRIDE_WRITERS + OpsMenuAccess.OVERRIDE)
     public OverrideStatusResult overrideStatus(UUID shipmentId, OverrideStatusCommand command) {
         // A refused deliver() falls through to a raw status write below, which would let a delivery person skip the
         // POD rule; they never force a status, whatever other role they also hold.
@@ -4606,7 +4631,7 @@ public class ShipmentServiceImpl implements ShipmentService {
 
     @Override
     @Transactional
-    @PreAuthorize(WRITERS)
+    @PreAuthorize(WRITERS + OpsMenuAccess.IN_SCAN)
     public String uploadInScanPhoto(UploadInScanPhotoCommand command) {
         UUID companyId = requireCompany();
 

@@ -1,6 +1,7 @@
 package com.courier.modules.vendorbilling.costing;
 
 import com.courier.modules.manifest.domain.ManifestCloseCheckPort;
+import com.courier.modules.shipment.application.OpsMenuAccess;
 import com.courier.modules.vendorbilling.domain.Leg;
 import com.courier.modules.vendorbilling.domain.PartnerRole;
 import com.courier.shared.company.CompanyContext;
@@ -45,7 +46,7 @@ public class ManifestCostCheck implements ManifestCloseCheckPort {
     }
 
     @Transactional
-    @PreAuthorize("hasAuthority('MANIFEST_DISPATCH')")
+    @PreAuthorize("hasAuthority('MANIFEST_DISPATCH')" + OpsMenuAccess.DISPATCH)
     public Estimate estimate(UUID manifestId, UUID coLoaderId) {
         LocalDate today = LocalDate.now(CostSources.INDIA);
         Map<String, List<CostLineService.Quote>> byLeg = new LinkedHashMap<>();

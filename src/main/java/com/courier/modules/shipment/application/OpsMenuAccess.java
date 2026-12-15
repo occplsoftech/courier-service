@@ -52,6 +52,46 @@ public final class OpsMenuAccess {
     /** Deliver a shipment (with its POD) on Delivery. */
     public static final String DELIVER = CREATED_ONLY + "hasAuthority('OPS_DELIVERY_DELIVER'))";
 
+    /** List or open a manifest on Loading Sheet, THC (dispatch) or In Scan (receive). */
+    public static final String MANIFEST_READ =
+            CREATED_ONLY + "hasAnyAuthority('OPS_LOADING_SHEET_READ', 'OPS_THC_READ', 'OPS_IN_SCAN_READ'))";
+
+    /** Create a manifest (and attach its shipments) on Loading Sheet. */
+    public static final String MANIFEST_CREATE = CREATED_ONLY + "hasAuthority('OPS_LOADING_SHEET_CREATE'))";
+
+    /** Take a shipment off a manifest, on Loading Sheet or THC. */
+    public static final String MANIFEST_EDIT =
+            CREATED_ONLY + "hasAnyAuthority('OPS_LOADING_SHEET_UPDATE', 'OPS_THC_DISPATCH'))";
+
+    /** Dispatch a manifest (its OTP and cost estimate too) on THC. */
+    public static final String DISPATCH = CREATED_ONLY + "hasAuthority('OPS_THC_DISPATCH'))";
+
+    /** Manual status override on THC. */
+    public static final String OVERRIDE = CREATED_ONLY + "hasAuthority('OPS_THC_UPDATE'))";
+
+    /** Receive shipments (and the in-scan photo) on In Scan. */
+    public static final String IN_SCAN = CREATED_ONLY + "hasAuthority('OPS_IN_SCAN_RECEIVE'))";
+
+    /** Assign shipments out for delivery on Pending Delivery or DRS. */
+    public static final String ASSIGN_DRS =
+            CREATED_ONLY + "hasAnyAuthority('OPS_PENDING_DELIVERY_ASSIGN', 'OPS_DRS_ASSIGN'))";
+
+    /** The delivery boy's OTP on DRS. */
+    public static final String DRS_OTP = CREATED_ONLY + "hasAuthority('OPS_DRS_ASSIGN'))";
+
+    /** The Undelivered queue. */
+    public static final String UNDELIVERED_READ = CREATED_ONLY + "hasAuthority('OPS_UNDELIVERED_READ'))";
+
+    /** Start a return to the sender from the Undelivered queue. */
+    public static final String UNDELIVERED_RETURN = CREATED_ONLY + "hasAuthority('OPS_UNDELIVERED_UPDATE'))";
+
+    /** Hand a returned parcel back to its sender on Returns. */
+    public static final String HAND_BACK = CREATED_ONLY + "hasAuthority('OPS_RETURNS_UPDATE'))";
+
+    /** The driver / delivery-boy pickers ({@code GET /users}) on THC, Pending Delivery and DRS. */
+    public static final String STAFF_PICKER =
+            CREATED_ONLY + "hasAnyAuthority('OPS_THC_READ', 'OPS_PENDING_DELIVERY_READ', 'OPS_DRS_READ'))";
+
     private OpsMenuAccess() {
     }
 }

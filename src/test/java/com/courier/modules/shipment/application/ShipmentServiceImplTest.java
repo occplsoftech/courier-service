@@ -1237,6 +1237,85 @@ class ShipmentServiceImplTest {
     }
 
     @Test
+    @DisplayName("createdRoleUndeliveredAndReturnsQueuesReadOwnBranchWithoutUserAdminCheck")
+    void createdRoleUndeliveredAndReturnsQueuesReadOwnBranchWithoutUserAdminCheck() {
+        signedIn("JYOTI_ROLE");
+        when(userLookup.branchOf(CALLER, COMPANY)).thenReturn(java.util.Optional.of(BOOKING_BRANCH));
+        Shipment here = new Shipment();
+        here.setCurrentLocationId(BOOKING_BRANCH);
+        Shipment elsewhere = new Shipment();
+        elsewhere.setCurrentLocationId(CROSSING_BRANCH);
+        when(shipmentRepository.findOpenUndelivered(COMPANY)).thenReturn(List.of(here, elsewhere));
+        when(shipmentRepository.findOpenReturns(COMPANY)).thenReturn(List.of(here, elsewhere));
+
+        assertThat(service.openUndelivered()).containsExactly(here);
+        assertThat(service.openReturns()).containsExactly(here);
+
+        verify(userService, never()).getById(any());
+        verify(userLookup, org.mockito.Mockito.times(2)).branchOf(CALLER, COMPANY);
+    }
+
+    @Test
+    @DisplayName("builtInUndeliveredAndReturnsQueuesStillUseUserService")
+    void builtInUndeliveredAndReturnsQueuesStillUseUserService() {
+        signedIn(Roles.BRANCH_MANAGER);
+        com.courier.modules.company.domain.User me = new com.courier.modules.company.domain.User();
+        me.setBranchId(BOOKING_BRANCH);
+        when(userService.getById(CALLER)).thenReturn(me);
+        when(shipmentRepository.findOpenUndelivered(COMPANY)).thenReturn(List.of());
+        when(shipmentRepository.findOpenReturns(COMPANY)).thenReturn(List.of());
+
+        service.openUndelivered();
+        service.openReturns();
+
+        verify(userService, org.mockito.Mockito.times(2)).getById(CALLER);
+        verify(userLookup, never()).branchOf(any(), any());
+    }
+
+    @Test
+    @DisplayName("createdRoleDrsChecksTheDeliveryBoyThroughTheLookupPort: unknown 404s, no user admin read")
+    void createdRoleDrsChecksTheDeliveryBoyThroughTheLookupPort() {
+        signedIn("JYOTI_ROLE");
+        UUID boy = UUID.randomUUID();
+        when(userLookup.contactOf(boy, COMPANY)).thenReturn(java.util.Optional.empty());
+
+        assertThatThrownBy(() -> service.assignOutForDelivery(List.of(UUID.randomUUID()), boy, null, null, null))
+                .isInstanceOf(com.courier.shared.exception.ResourceNotFoundException.class);
+        verify(userService, never()).getById(any());
+        verify(userLookup).contactOf(boy, COMPANY);
+        verify(shipmentRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("createdRoleDeliveryOtpReadsTheDeliveryBoyFromTheLookupPort")
+    void createdRoleDeliveryOtpReadsTheDeliveryBoyFromTheLookupPort() {
+        signedIn("JYOTI_ROLE");
+        UUID boy = UUID.randomUUID();
+        when(userLookup.contactOf(boy, COMPANY)).thenReturn(java.util.Optional.of(
+                new com.courier.modules.shipment.domain.UserLookupPort.Contact(boy, "Sanju Boy", " ")));
+
+        assertThatThrownBy(() -> service.requestDeliveryDispatchOtp(boy))
+                .isInstanceOf(com.courier.shared.exception.BusinessRuleException.class)
+                .hasMessageContaining("Sanju Boy has no mobile number");
+        verify(userService, never()).getById(any());
+    }
+
+    @Test
+    @DisplayName("builtInDeliveryOtpStillReadsTheDeliveryBoyThroughUserService")
+    void builtInDeliveryOtpStillReadsTheDeliveryBoyThroughUserService() {
+        signedIn(Roles.BRANCH_MANAGER);
+        UUID boy = UUID.randomUUID();
+        com.courier.modules.company.domain.User u = new com.courier.modules.company.domain.User();
+        u.setDisplayName("Sanju Boy");
+        when(userService.getById(boy)).thenReturn(u);
+
+        assertThatThrownBy(() -> service.requestDeliveryDispatchOtp(boy))
+                .isInstanceOf(com.courier.shared.exception.BusinessRuleException.class)
+                .hasMessageContaining("Sanju Boy has no mobile number");
+        verify(userLookup, never()).contactOf(any(), any());
+    }
+
+    @Test
     @DisplayName("deliveryPersonReadsOnlyOwnShipment: by id, by number, history, charges, timeline, delivery run, items, documents, assets, e-way bill")
     void deliveryPersonReadsOnlyOwnShipment() {
         signedIn(Roles.DELIVERY_PERSON);

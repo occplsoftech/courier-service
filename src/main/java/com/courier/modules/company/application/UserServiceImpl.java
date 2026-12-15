@@ -23,6 +23,7 @@ import com.courier.modules.company.domain.UserRole;
 import com.courier.modules.company.domain.UserRoleRepository;
 import com.courier.modules.company.domain.UserSpecifications;
 import com.courier.modules.company.domain.UserStatus;
+import com.courier.modules.shipment.application.OpsMenuAccess;
 import com.courier.shared.audit.application.AuditService;
 import com.courier.shared.audit.domain.AuditAction;
 import com.courier.shared.exception.BusinessRuleException;
@@ -339,7 +340,7 @@ public class UserServiceImpl implements UserService {
 
     @Override
     @Transactional(readOnly = true)
-    @PreAuthorize(READERS)
+    @PreAuthorize(READERS + OpsMenuAccess.STAFF_PICKER)
     public java.util.Map<UUID, Integer> roleCounts(java.util.Collection<UUID> userIds) {
         denyDeliveryPerson();
         if (userIds == null || userIds.isEmpty()) {
@@ -371,7 +372,7 @@ public class UserServiceImpl implements UserService {
 
     @Override
     @Transactional(readOnly = true)
-    @PreAuthorize(READERS)
+    @PreAuthorize(READERS + OpsMenuAccess.STAFF_PICKER)
     public Page<User> search(UserCriteria criteria, Pageable pageable) {
         denyDeliveryPerson();
         UserCriteria safe = criteria == null ? UserCriteria.none() : criteria;
