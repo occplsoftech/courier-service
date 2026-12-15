@@ -1,5 +1,6 @@
 package com.courier.modules.shipment.application;
 
+import com.courier.modules.communication.application.provider.SentMessageContent;
 import static com.courier.shared.security.SecurityUtils.denyDeliveryPerson;
 import com.courier.modules.communication.application.CommunicationConfigJson;
 import com.courier.modules.communication.application.CommunicationSettingService;
@@ -3344,7 +3345,7 @@ public class ShipmentServiceImpl implements ShipmentService {
         String body = "Your OTP to receive shipments for delivery is %s. Valid for %d minute(s). "
                 .formatted(otp, expiryMinutes) + "Do not share it with anyone.";
         try {
-            smsProvider.send(new SmsProvider.SmsMessage(mobile, body), credentials);
+            SentMessageContent.hidden(() -> smsProvider.send(new SmsProvider.SmsMessage(mobile, body), credentials));
         } catch (ProviderSendException e) {
             throw new BusinessRuleException("Could not send the OTP SMS: " + e.getMessage());
         }

@@ -8,6 +8,22 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-15 — Sent-message log: every e-mail, WhatsApp and SMS (V268)
+
+- `V268__sent_messages.sql`: table `sent_messages`, one row per message handed to a provider (channel, recipient, Cc,
+  subject / WhatsApp template, text, SENT or FAILED with the error, provider, provider message id, time, company).
+- `communication.infrastructure.SentMessageLogging`: a `BeanPostProcessor` wraps every `EmailProvider`, `SmsProvider`
+  and `WhatsAppProvider` bean, so every send path is recorded (shipment notifications, daily reports, booking
+  summaries, invoices, account e-mails, one-time codes, partner applications). `SentMessageRecorder` writes in its own
+  transaction (`REQUIRES_NEW`) and never throws. Mockito mocks are left unwrapped.
+- `SentMessageContent.hidden(...)`: one-time codes and sign-in links are recorded without subject or text
+  (`content_hidden`): auth e-mails, KYC codes, partner application code, delivery dispatch OTP, manifest OTPs.
+- `GET /api/v1/communication/sent-messages` (filters channel, status, q, from, to, companyId) and `GET /{id}` (with
+  text). Company admin: own company. Super admin with no company selected: all, including platform e-mails.
+- Provider names starting `LogOnly` mean the message was only written to the server log (channel not set up).
+- No retention yet: rows are kept until removed.
+  Tests: `SentMessageLoggingTest`, `SentMessageServiceTest`.
+
 ## 2026-12-14 — Booking summary e-mail on/off and Cc in Company Settings (V267)
 
 - Owner: "add button in company setting". Company Settings → Notification now has
