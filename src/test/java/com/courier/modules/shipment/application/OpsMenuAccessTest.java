@@ -226,6 +226,9 @@ class OpsMenuAccessTest {
                         DRS_OTP_SIBLINGS),
                 new Case(ShipmentServiceImpl.class, "markUndelivered", ORIG_DELIVERY_WRITERS,
                         List.of("OPS_DELIVERY_DELIVER"), List.of("OPS_DELIVERY_READ", "OPS_UNDELIVERED_UPDATE")),
+                new Case(ShipmentServiceImpl.class, "deliver", ORIG_DELIVERY_WRITERS,
+                        List.of("OPS_DELIVERY_DELIVER"),
+                        List.of("OPS_DELIVERY_READ", "OPS_UNDELIVERED_UPDATE", "OPS_POD_COMPANY_UPLOAD_UPLOAD")),
                 new Case(ShipmentServiceImpl.class, "openUndelivered", ORIG_WRITERS, List.of("OPS_UNDELIVERED_READ"),
                         List.of("OPS_RETURNS_READ", "OPS_DRS_READ", "OPS_UNDELIVERED_UPDATE")),
                 new Case(ShipmentServiceImpl.class, "returnToSender", ORIG_WRITERS, List.of("OPS_UNDELIVERED_UPDATE"),
@@ -259,6 +262,22 @@ class OpsMenuAccessTest {
             roles.put(d.code(), new LinkedHashSet<>(d.permissions()));
         }
         return roles;
+    }
+
+    @Test
+    @DisplayName("every public suffix in OpsMenuAccess is gated on onlyCreatedRoles(authentication)")
+    void everySuffixIsCreatedOnly() throws IllegalAccessException {
+        int checked = 0;
+        for (Field f : OpsMenuAccess.class.getDeclaredFields()) {
+            int m = f.getModifiers();
+            if (Modifier.isPublic(m) && Modifier.isStatic(m) && f.getType() == String.class) {
+                assertThat((String) f.get(null)).as(f.getName())
+                        .startsWith(" or (")
+                        .contains("onlyCreatedRoles(authentication)");
+                checked++;
+            }
+        }
+        assertThat(checked).isPositive();
     }
 
     @Test

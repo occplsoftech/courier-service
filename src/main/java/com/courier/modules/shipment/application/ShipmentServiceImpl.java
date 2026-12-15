@@ -3836,7 +3836,7 @@ public class ShipmentServiceImpl implements ShipmentService {
 
     @Override
     @Transactional
-    @PreAuthorize(DELIVERY_WRITERS)
+    @PreAuthorize(DELIVERY_WRITERS + OpsMenuAccess.DELIVER)
     public Shipment deliver(UUID shipmentId, DeliverCommand command) {
         UUID companyId = requireCompany();
         requireOwnDeliveryIfDeliveryPerson(shipmentId, companyId);
