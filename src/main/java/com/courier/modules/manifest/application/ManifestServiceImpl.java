@@ -1,5 +1,6 @@
 package com.courier.modules.manifest.application;
 
+import com.courier.modules.communication.application.provider.SentMessageContent;
 import static com.courier.shared.security.SecurityUtils.denyDeliveryPerson;
 import com.courier.modules.communication.application.CommunicationConfigJson;
 import com.courier.modules.communication.application.CommunicationSettingService;
@@ -541,7 +542,8 @@ public class ManifestServiceImpl implements ManifestService {
         }).orElseGet(() -> new SmsProvider.SmsCredentials(null, null, null, null));
 
         try {
-            smsProvider.send(new SmsProvider.SmsMessage(mobile, body), credentials);
+            // Every SMS sent here carries a one-time code: keep its text out of the sent-message log.
+            SentMessageContent.hidden(() -> smsProvider.send(new SmsProvider.SmsMessage(mobile, body), credentials));
         } catch (ProviderSendException e) {
             throw new BusinessRuleException("Could not send the OTP SMS: " + e.getMessage());
         }
