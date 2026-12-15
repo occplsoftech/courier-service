@@ -82,7 +82,9 @@ public final class CustomerBillingDtos {
             Instant emailSentAt, String emailError, InvoiceSource source, String billingFrequency, int shipmentsCount, int totalQuantity,
             BigDecimal totalWeight, BigDecimal gstAmount, BigDecimal totalAmount, BigDecimal prepaidAmount,
             BigDecimal amountPaid, BigDecimal balance, CustomerInfoResponse customer,
-            List<LineResponse> lines, List<PaymentResponse> payments, Instant createdDate, Long version) {
+            List<LineResponse> lines, List<PaymentResponse> payments, Instant createdDate, Long version,
+            /** Why it was cancelled and what replaced it, or what it replaces (charge recalculation). */
+            String remarks) {
     }
 
     public record UnbilledResponse(UUID customerId, int shipments, int quantity, BigDecimal weight,

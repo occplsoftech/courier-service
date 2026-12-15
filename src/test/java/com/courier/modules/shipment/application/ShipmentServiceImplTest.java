@@ -4254,4 +4254,101 @@ class ShipmentServiceImplTest {
     static com.courier.modules.charge.domain.CustomerBookingSettingRepository bookingSettingsMock() {
         return org.mockito.Mockito.mock(com.courier.modules.charge.domain.CustomerBookingSettingRepository.class);
     }
+
+    // ------------------------------------------------ recalculate a credit customer's charges
+
+    private Shipment creditBooking(UUID customerId, com.courier.modules.shipment.domain.ShipmentCharge stored) {
+        Shipment s = existingShipment(ShipmentStatus.DELIVERED);
+        s.setBusinessCustomerId(customerId);
+        PaymentMode tbb = new PaymentMode();
+        tbb.setCode("TBB");
+        tbb.setName("TBB");
+        tbb.setRequiresCreditAccount(true);
+        when(paymentModeService.getById(PAYMENT_MODE)).thenReturn(tbb);
+        when(shipmentRepository.findByIdWithinCompany(s.getId(), COMPANY)).thenReturn(Optional.of(s));
+        when(chargeRepository.findByShipmentIdWithinCompany(s.getId(), COMPANY)).thenReturn(Optional.of(stored));
+        when(shipmentPaymentService.findForEdit(s.getId(), COMPANY)).thenReturn(Optional.empty());
+        return s;
+    }
+
+    @Test
+    @DisplayName("Recalculate charges: priced from the customer's charges now; a typed charge and typed Other stay; written only on apply")
+    void recalculateCreditCharges() {
+        UUID customerId = UUID.randomUUID();
+        com.courier.modules.charge.domain.BookingChargeRate reverse = com.courier.modules.charge.domain.BookingChargeRate.of(
+                customerId, com.courier.modules.charge.domain.BookingChargeCode.REVERSE_PICKUP);
+        reverse.set(com.courier.modules.charge.domain.BookingChargeCalc.FIXED, new BigDecimal("300"), null, true);
+        when(bookingChargeRates.findCustomerRates(any(), org.mockito.ArgumentMatchers.eq(customerId))).thenReturn(List.of(reverse));
+        var row = com.courier.modules.charge.domain.CustomerBookingSetting.of(customerId, null);
+        row.setFovPercent(new BigDecimal("0.2"));
+        row.setFovMin(new BigDecimal("150"));
+        when(bookingSettings.findForCustomer(any(), org.mockito.ArgumentMatchers.eq(customerId))).thenReturn(List.of(row));
+        var stored = com.courier.modules.shipment.domain.ShipmentCharge.builder()
+                .netAmount(new BigDecimal("50.00")).otherCharges(new BigDecimal("65.00")).build();
+        Shipment s = creditBooking(customerId, stored);
+        when(bookingChargeLines.findForShipment(COMPANY, s.getId())).thenReturn(List.of(
+                com.courier.modules.charge.domain.ShipmentBookingCharge.of(s.getId(),
+                        com.courier.modules.charge.domain.BookingChargeCode.HANDLING, new BigDecimal("40.00"))));
+
+        var preview = service.recalculateCreditCharges(s.getId(), false, null);
+
+        assertThat(preview.outcome()).isEqualTo(ShipmentService.ChargeRecalculation.CHANGES);
+        assertThat(preview.previousNet()).isEqualByComparingTo("50");
+        assertThat(preview.newNet()).isGreaterThan(new BigDecimal("500"));
+        verify(chargeRepository, never()).save(any());
+        verify(bookingChargeLines, never()).save(any());
+        assertThat(s.isInsuranceApplicable()).isFalse();
+
+        var done = service.recalculateCreditCharges(s.getId(), true, "Rate card set up late");
+
+        assertThat(done.outcome()).isEqualTo(ShipmentService.ChargeRecalculation.CHANGED);
+        assertThat(done.newNet()).isEqualByComparingTo(preview.newNet());
+        org.mockito.ArgumentCaptor<com.courier.modules.shipment.domain.ShipmentCharge> charge =
+                org.mockito.ArgumentCaptor.forClass(com.courier.modules.shipment.domain.ShipmentCharge.class);
+        verify(chargeRepository).save(charge.capture());
+        // typed 25 + the HANDLING ticked at booking (kept at 40) + the customer's REVERSE_PICKUP 300
+        assertThat(charge.getValue().getOtherCharges()).isEqualByComparingTo("365");
+        assertThat(charge.getValue().getInsuranceCharge()).isEqualByComparingTo("150");
+        assertThat(charge.getValue().getFreight()).isEqualByComparingTo("100");
+        assertThat(s.isInsuranceApplicable()).isTrue();
+        org.mockito.ArgumentCaptor<com.courier.modules.charge.domain.ShipmentBookingCharge> lines =
+                org.mockito.ArgumentCaptor.forClass(com.courier.modules.charge.domain.ShipmentBookingCharge.class);
+        verify(bookingChargeLines, org.mockito.Mockito.atLeastOnce()).save(lines.capture());
+        assertThat(lines.getAllValues()).extracting(com.courier.modules.charge.domain.ShipmentBookingCharge::getCode)
+                .containsExactly(com.courier.modules.charge.domain.BookingChargeCode.REVERSE_PICKUP);
+        verify(bookingChargeLines, never()).delete(any());   // the HANDLING line stays as it was
+        verify(auditService).record(any(), any(), org.mockito.ArgumentMatchers.eq(s.getId()),
+                org.mockito.ArgumentMatchers.<java.util.Map<String, Object>>argThat(d -> "Rate card set up late".equals(d.get("reason"))
+                        && "50".equals(d.get("previousNetAmount"))));
+        verify(walletService, never()).debitForBooking(any());
+    }
+
+    @Test
+    @DisplayName("Recalculate charges: skipped for an imported booking, a non-credit mode, a recorded payment and a typed final amount")
+    void recalculateCreditChargesSkips() {
+        UUID customerId = UUID.randomUUID();
+        var stored = com.courier.modules.shipment.domain.ShipmentCharge.builder().netAmount(new BigDecimal("50.00")).build();
+        Shipment s = creditBooking(customerId, stored);
+
+        stored.setFinalAmountReason("Agreed on call");
+        assertThat(service.recalculateCreditCharges(s.getId(), true, "x").message()).contains("typed by hand");
+        stored.setFinalAmountReason(null);
+
+        when(shipmentPaymentService.findForEdit(s.getId(), COMPANY)).thenReturn(Optional.of(
+                mock(com.courier.modules.shipment.domain.ShipmentPayment.class)));
+        assertThat(service.recalculateCreditCharges(s.getId(), true, "x").message()).contains("payment");
+        when(shipmentPaymentService.findForEdit(s.getId(), COMPANY)).thenReturn(Optional.empty());
+
+        when(paymentModeService.getById(PAYMENT_MODE)).thenReturn(paymentMode(true));
+        assertThat(service.recalculateCreditCharges(s.getId(), true, "x").message()).contains("Not a credit booking");
+
+        s.setLegacyOrderId("OLD-1");
+        assertThat(service.recalculateCreditCharges(s.getId(), true, "x").message()).contains("keeps the price");
+
+        s.setLegacyOrderId(null);
+        s.setBusinessCustomerId(null);
+        assertThat(service.recalculateCreditCharges(s.getId(), true, "x").outcome())
+                .isEqualTo(ShipmentService.ChargeRecalculation.SKIPPED);
+        verify(chargeRepository, never()).save(any());
+    }
 }

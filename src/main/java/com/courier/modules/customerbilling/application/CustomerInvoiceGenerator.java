@@ -158,15 +158,35 @@ public class CustomerInvoiceGenerator {
      */
     @Transactional
     public Optional<CustomerInvoice> generate(UUID customerId, LocalDate periodTo, InvoiceSource source) {
-        return generate(customerId, null, periodTo, source);
+        return generate(customerId, null, periodTo, source, null, null);
     }
 
     /** Invoices everything unbilled booked from {@code periodFrom} (null = no start) to {@code periodTo}. */
     @Transactional
     public Optional<CustomerInvoice> generate(UUID customerId, LocalDate periodFrom, LocalDate periodTo, InvoiceSource source) {
+        return generate(customerId, periodFrom, periodTo, source, null, null);
+    }
+
+    /**
+     * Invoices only {@code shipmentIds} among the unbilled up to {@code periodTo} (null = all of them): the invoice that
+     * replaces one cancelled for a charge recalculation holds exactly the same shipments. {@code remarks} goes on it.
+     */
+    @Transactional
+    public Optional<CustomerInvoice> generate(UUID customerId, LocalDate periodTo, InvoiceSource source,
+                                              java.util.Set<UUID> shipmentIds, String remarks) {
+        return generate(customerId, null, periodTo, source, shipmentIds, remarks);
+    }
+
+    /** The full form: booked from {@code periodFrom} (null = no start) to {@code periodTo}, optionally only {@code shipmentIds}. */
+    @Transactional
+    public Optional<CustomerInvoice> generate(UUID customerId, LocalDate periodFrom, LocalDate periodTo, InvoiceSource source,
+                                              java.util.Set<UUID> shipmentIds, String remarks) {
         UUID company = requireCompany();
         CustomerBillingInfo customer = customerInfo(customerId);
         List<Unbilled> items = unbilled(customerId, periodFrom, periodTo);
+        if (shipmentIds != null) {
+            items = items.stream().filter(u -> shipmentIds.contains(u.shipmentId())).toList();
+        }
         if (items.isEmpty()) {
             return Optional.empty();
         }
@@ -182,7 +202,7 @@ public class CustomerInvoiceGenerator {
                 .periodFrom(periodFrom != null ? periodFrom : items.get(0).bookingDate()).periodTo(periodTo)
                 .billingFrequency(customer.frequency()).source(source)
                 .shipmentsCount(items.size()).totalQuantity(qty).totalWeight(weight)
-                .gstAmount(gst).totalAmount(total).prepaidAmount(prepaid).build();
+                .gstAmount(gst).totalAmount(total).prepaidAmount(prepaid).remarks(remarks).build();
         invoice.refreshStatus();
         CustomerInvoice saved = invoices.save(invoice);
         for (Unbilled u : items) {
