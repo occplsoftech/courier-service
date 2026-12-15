@@ -757,6 +757,30 @@ class ShipmentMovementServiceImplTest {
     }
 
     @Test
+    @DisplayName("a created role's DRS of several shipments looks its branch up once, not once per shipment")
+    void createdRoleDrsLooksUpBranchOnce() {
+        AuthenticatedUser created = new AuthenticatedUser(CALLER, COMPANY, "ops@test.com", Set.of("JYOTI_ROLE"), "jti");
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken(created, null, created.authorities()));
+        Shipment first = shipment(ShipmentStatus.IN_SCAN);
+        Shipment second = shipment(ShipmentStatus.IN_SCAN);
+        UUID deliveryUser = UUID.randomUUID();
+        when(userLookup.contactVisibleTo(deliveryUser, CALLER, COMPANY)).thenReturn(Optional.of(
+                new com.courier.modules.shipment.domain.UserLookupPort.Contact(deliveryUser, "Sanju", "9876543210")));
+        when(userLookup.branchOf(CALLER, COMPANY)).thenReturn(Optional.of(DELIVERY_BRANCH));
+        for (Shipment s : List.of(first, second)) {
+            when(shipmentRepository.findByIdWithinCompany(s.getId(), COMPANY)).thenReturn(Optional.of(s));
+            when(deliveryAssignmentRepository.findByShipmentIdWithinCompany(s.getId(), COMPANY)).thenReturn(Optional.empty());
+        }
+        when(deliveryAssignmentRepository.save(any(DeliveryAssignment.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        var result = service.assignOutForDelivery(List.of(first.getId(), second.getId()), deliveryUser, null, null, null);
+
+        assertThat(result.successCount()).isEqualTo(2);
+        org.mockito.Mockito.verify(userLookup, org.mockito.Mockito.times(1)).branchOf(CALLER, COMPANY);
+    }
+
+    @Test
     @DisplayName("startOwnDrs marks every row it makes as a self DRS")
     void ownDrsIsSelfMade() {
         Shipment shipment = shipment(ShipmentStatus.IN_SCAN);

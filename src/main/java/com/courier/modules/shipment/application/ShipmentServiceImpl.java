@@ -1570,11 +1570,12 @@ public class ShipmentServiceImpl implements ShipmentService {
             throw new BusinessRuleException("Change at most %d shipments at a time.".formatted(MAX_BULK_DATE_CHANGE));
         }
         boolean admin = SecurityUtils.requireCurrentUser().hasRole(Roles.COMPANY_ADMIN);
+        java.util.function.Predicate<Shipment> inScope = ownBranchFilterIfCreatedRole();
 
         List<BookingDateChange> results = new java.util.ArrayList<>();
         for (UUID id : ids) {
             Shipment shipment = shipmentRepository.findByIdWithinCompany(id, companyId)
-                    .filter(this::touchesOwnBranchIfCreatedRole).orElse(null);
+                    .filter(inScope).orElse(null);
             if (shipment == null) {
                 results.add(new BookingDateChange(id, null, BookingDateChange.REFUSED, "Shipment not found."));
                 continue;
@@ -3261,8 +3262,10 @@ public class ShipmentServiceImpl implements ShipmentService {
         }
         String drsNumber = nextDrsNumber(companyId);
         List<MovementOutcome> outcomes = new ArrayList<>();
+        java.util.function.Predicate<Shipment> inScope = ownBranchFilterIfCreatedRole();
         for (UUID shipmentId : shipmentIds) {
-            outcomes.add(assignOneOutForDelivery(companyId, shipmentId, callerId, drsNumber, vehicleId, null, null, null, null, true));
+            outcomes.add(assignOneOutForDelivery(companyId, shipmentId, callerId, drsNumber, vehicleId, null, null, null, null, true,
+                    inScope));
         }
         return new BulkMovementResult(outcomes, drsNumber);
     }
@@ -3295,9 +3298,10 @@ public class ShipmentServiceImpl implements ShipmentService {
 
         String drsNumber = nextDrsNumber(companyId);
         List<MovementOutcome> outcomes = new ArrayList<>();
+        java.util.function.Predicate<Shipment> inScope = ownBranchFilterIfCreatedRole();
         for (UUID shipmentId : shipmentIds) {
             outcomes.add(assignOneOutForDelivery(companyId, shipmentId, deliveryUserId, drsNumber,
-                    vehicleId, fuelCost, deliveryCharge, coLoaderId, vendorBranchId, false));
+                    vehicleId, fuelCost, deliveryCharge, coLoaderId, vendorBranchId, false, inScope));
         }
         return new BulkMovementResult(outcomes, drsNumber);
     }
@@ -3315,9 +3319,10 @@ public class ShipmentServiceImpl implements ShipmentService {
     private MovementOutcome assignOneOutForDelivery(UUID companyId, UUID shipmentId, UUID deliveryUserId,
                                                       String drsNumber, UUID vehicleId, BigDecimal fuelCost,
                                                       BigDecimal deliveryCharge, UUID coLoaderId,
-                                                      UUID vendorBranchId, boolean selfMade) {
+                                                      UUID vendorBranchId, boolean selfMade,
+                                                      java.util.function.Predicate<Shipment> inScope) {
         Shipment shipment = shipmentRepository.findByIdWithinCompany(shipmentId, companyId)
-                .filter(this::touchesOwnBranchIfCreatedRole).orElse(null);
+                .filter(inScope).orElse(null);
         if (shipment == null) {
             return new MovementOutcome(shipmentId.toString(), false, "No such shipment.");
         }
@@ -3410,6 +3415,7 @@ public class ShipmentServiceImpl implements ShipmentService {
             throw new BusinessRuleException("DRS %s is complete; start a new DRS instead.".formatted(drsNumber));
         }
         List<MovementOutcome> outcomes = new ArrayList<>();
+        java.util.function.Predicate<Shipment> inScope = ownBranchFilterIfCreatedRole();
         for (UUID shipmentId : shipmentIds) {
             Shipment shipment = shipmentRepository.findByIdWithinCompany(shipmentId, companyId).orElse(null);
             if (shipment == null) {
@@ -3424,7 +3430,7 @@ public class ShipmentServiceImpl implements ShipmentService {
                 continue;
             }
             MovementOutcome outcome = assignOneOutForDelivery(companyId, shipmentId, runUser, drsNumber,
-                    runVehicle, null, null, runCoLoader, runVendor, false);
+                    runVehicle, null, null, runCoLoader, runVendor, false, inScope);
             if (outcome.success()) {
                 // Same run: keep it on the run's day, so it lists and prints with the rest.
                 deliveryAssignmentRepository.findByShipmentIdWithinCompany(shipmentId, companyId)
@@ -6008,6 +6014,16 @@ public class ShipmentServiceImpl implements ShipmentService {
      *  held or next stop there), as their search shows it; any other is "not found". */
     private boolean touchesOwnBranchIfCreatedRole(Shipment s) {
         return !createdRoleOutside(own -> ShipmentBranchGuard.touches(s, own));
+    }
+
+    /** {@link #touchesOwnBranchIfCreatedRole} for a batch: a created-role caller's branch is looked up once, not per
+     *  shipment. Anyone else: always true, with no lookup, so their path is unchanged. */
+    private java.util.function.Predicate<Shipment> ownBranchFilterIfCreatedRole() {
+        if (!createdRoleOnly()) {
+            return s -> true;
+        }
+        UUID own = userLookup.branchOf(SecurityUtils.requireCurrentUser().userId(), requireCompany()).orElse(null);
+        return own == null ? s -> false : s -> ShipmentBranchGuard.touches(s, own);
     }
 
     private void requireOwnBranchIfCreatedRole(Shipment s) {

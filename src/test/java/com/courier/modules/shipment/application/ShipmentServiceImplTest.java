@@ -3995,6 +3995,20 @@ class ShipmentServiceImplTest {
     }
 
     @Test
+    @DisplayName("createdRoleDateChangeLooksUpBranchOnce: several shipments, one branch lookup")
+    void createdRoleDateChangeLooksUpBranchOnce() {
+        signedIn("JYOTI_ROLE");
+        when(userLookup.branchOf(CALLER, COMPANY)).thenReturn(Optional.of(OTHER_BRANCH));
+        Shipment a = stubbedShipment(ShipmentStatus.BOOKED);
+        Shipment b = stubbedShipment(ShipmentStatus.BOOKED);
+
+        var dates = service.changeBookingDate(List.of(a.getId(), b.getId()), LocalDate.of(2026, 7, 29));
+
+        assertThat(dates).hasSize(2).allSatisfy(d -> assertThat(d.message()).isEqualTo("Shipment not found."));
+        verify(userLookup, org.mockito.Mockito.times(1)).branchOf(CALLER, COMPANY);
+    }
+
+    @Test
     @DisplayName("createdRoleWithoutBranchCannotUploadAnInScanPhoto")
     void createdRoleWithoutBranchCannotUploadAnInScanPhoto() {
         signedIn("JYOTI_ROLE");

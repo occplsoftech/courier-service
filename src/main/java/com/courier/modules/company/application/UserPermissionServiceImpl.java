@@ -43,10 +43,11 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 
 /**
- * See {@link UserPermissionService}. Company/branch scoping mirrors
- * {@code UserServiceImpl}'s own {@code assignRole}/{@code removeRole} exactly — a
- * {@code BRANCH_MANAGER} may only touch their own branch's users, the same "assign
- * menus" responsibility that method's own javadoc already describes.
+ * See {@link UserPermissionService}. Only {@code COMPANY_ADMIN} changes a user's menu
+ * permissions; {@code BRANCH_MANAGER} and {@code SUPER_ADMIN} may read them, a
+ * {@code BRANCH_MANAGER} only for their own branch's users (the company/branch scoping of
+ * {@code UserServiceImpl}'s {@code assignRole}/{@code removeRole}). Changes reach the user
+ * at their next sign-in.
  */
 @Slf4j
 @Service
