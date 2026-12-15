@@ -10,6 +10,7 @@ import com.courier.shared.exception.BusinessRuleException;
 import com.courier.shared.exception.ResourceNotFoundException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -32,6 +33,8 @@ public class CustomerPortalAccountService {
     private final UserRepository userRepository;
     private final SessionService sessionService;
     private final AuditService auditService;
+    private final PasswordEncoder passwordEncoder;
+    private final PasswordPolicy passwordPolicy;
 
     /** The account of one business customer, in any status. */
     @Transactional(readOnly = true)
@@ -117,6 +120,32 @@ public class CustomerPortalAccountService {
                 "previousEmail", previous, "email", next, "reason", "customer email changed"));
         log.info("Customer portal user {} of customer {} now signs in as the customer's new email", user.getId(), customerId);
         return Optional.of(view(user));
+    }
+
+    /**
+     * Sets a new password on the customer's portal account (the company admin hands it over), lifts a wrong-password
+     * lock and signs the account out everywhere. A disabled account is refused: enable it first. A PENDING account
+     * becomes ACTIVE, since its password is now known.
+     */
+    @Transactional
+    public CustomerPortalAccount resetPassword(UUID companyId, UUID customerId, String rawPassword) {
+        User user = userRepository.findByCustomerIdWithinCompany(customerId, companyId)
+                .orElseThrow(() -> new ResourceNotFoundException("Customer portal account", customerId));
+        if (user.getStatus() == UserStatus.DISABLED) {
+            throw new BusinessRuleException("Portal access is disabled for this customer. Enable access first, then reset the password.");
+        }
+        passwordPolicy.validate(rawPassword, user.getEmail(), user.getPasswordHash(), passwordEncoder::matches);
+        user.changePassword(passwordEncoder.encode(rawPassword));
+        user.clearLock();
+        if (user.getStatus() == UserStatus.PENDING) {
+            user.setStatus(UserStatus.ACTIVE);
+        }
+        userRepository.save(user);
+        sessionService.revokeAllSessions(user.getId(), "CUSTOMER_PORTAL_PASSWORD_RESET");
+        auditService.record(AuditAction.USER_PASSWORD_RESET, "User", user.getId(),
+                Map.of("customerId", customerId.toString(), "reason", "customer portal password reset by company admin"));
+        log.info("Customer portal password reset for user {} of customer {}", user.getId(), customerId);
+        return view(user);
     }
 
     private static CustomerPortalAccount view(User u) {
