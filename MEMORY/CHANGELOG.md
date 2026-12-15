@@ -8,6 +8,26 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-15 — Role menus: Operations menus per company-made role (V271)
+
+### Added
+- A role the company made itself ("created role") now starts with no menus. On Assign Permissions, the first tick on a
+  menu shows it to that role; the other ticks (create, update, cancel, export, dispatch, deliver...) let the role use
+  that menu's actions. A created role works on its own branch only (lists, opening and changing shipments).
+- Built-in roles (Company Admin, Branch Manager, Operator, Booking/Delivery Operator, ...) keep exactly what they had:
+  the menu ticks widen access only for a user whose roles are all company-made. A user holding a built-in role next to
+  a created one is treated as the built-in role.
+- Only Company Admin changes the ticks. Changes apply the next time the user signs in.
+- This batch covers the Operations menus only (Booking, Business Booking, Shipment Search, Track, Loading Sheet, Weigh
+  Boxes, THC, In Scan, Pending Delivery, DRS, Delivery, Undelivered, Returns, POD Review / Company Upload / Bulk
+  Upload). Other menu groups follow later.
+- Flyway `V271__operations_menu_permissions.sql`: one `OPS_*` permission module per Operations menu (35 codes), granted
+  to the built-in roles that already reach each menu.
+
+### Release note
+- Roles that companies made before this release now count as created roles: they see only the Operations menus they
+  are ticked for, and their users who have no branch set see empty Operations lists until a branch is assigned.
+
 ## 2026-12-15 — Portal POD files download instead of opening a page
 
 - `FileStoragePort.presignDownload(storedUrl, ttl, filename)`: a signed link with `Content-Disposition: attachment` (S3
