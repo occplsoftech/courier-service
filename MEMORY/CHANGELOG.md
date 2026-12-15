@@ -8,6 +8,13 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-15 — Sent Messages as a permission: SENT_MESSAGE_READ (V269)
+
+- New permission `SENT_MESSAGE_READ` (module SENT_MESSAGE, READ). V269 adds it, grants it to every company's COMPANY_ADMIN role, and adds the `communication-sent` menu row so it shows in Assign Permissions / User Permissions.
+- `SentMessageService` now lets in company admins, the super admin, or anyone holding `SENT_MESSAGE_READ`. Non-super-admins still see only their own company's messages.
+- Why: the menu was fixed to company admins, so ticking it for another user (e.g. a branch user) did nothing.
+- Permissions travel in the access token: a user given the permission sees the menu after signing in again.
+
 ## 2026-12-15 — Reset a business customer's portal password from the admin side
 
 ### Added
