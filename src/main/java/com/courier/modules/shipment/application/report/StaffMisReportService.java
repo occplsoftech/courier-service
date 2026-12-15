@@ -208,6 +208,32 @@ public class StaffMisReportService {
             + "THEN NULL ELSE s.delivery_pincode END)";
     private static final String USER = "COALESCE(NULLIF(TRIM(u.display_name), ''), NULLIF(TRIM(CONCAT_WS(' ', u.first_name, u.last_name)), ''), u.username)";
     private static final String GST = "COALESCE(c.gst_amount, 0)";
+
+    /**
+     * The clerk's Charges Master lines of a shipment ({@code shipment_booking_charges}), one sum per code, joined as {@code bl}.
+     * Booking stores those lines inside {@code shipment_charges.other_charges} (COD apart — that is {@code cod_charge}), together
+     * with the customer's own fuel surcharge (line FUEL); the Account MIS takes each back out of Other Ch into its own column.
+     * LATERAL, so each shipment sums only its own lines through the (company_id, shipment_id) index.
+     */
+    static final String BOOKING_LINES = """
+            LEFT JOIN LATERAL (SELECT
+                COALESCE(SUM(CASE WHEN x.charge_code = 'HANDLING' THEN x.amount END), 0) AS handling,
+                COALESCE(SUM(CASE WHEN x.charge_code = 'PICKUP' THEN x.amount END), 0) AS pickup,
+                COALESCE(SUM(CASE WHEN x.charge_code = 'DELIVERY' THEN x.amount END), 0) AS delivery,
+                COALESCE(SUM(CASE WHEN x.charge_code = 'AWB' THEN x.amount END), 0) AS awb,
+                COALESCE(SUM(CASE WHEN x.charge_code = 'GREEN_TAX' THEN x.amount END), 0) AS green_tax,
+                COALESCE(SUM(CASE WHEN x.charge_code = 'REVERSE_PICKUP' THEN x.amount END), 0) AS reverse_pickup,
+                COALESCE(SUM(CASE WHEN x.charge_code = 'INSURANCE' THEN x.amount END), 0) AS insurance,
+                COALESCE(SUM(CASE WHEN x.charge_code = 'APPOINTMENT' THEN x.amount END), 0) AS appointment,
+                COALESCE(SUM(CASE WHEN x.charge_code = 'FUEL' THEN x.amount END), 0) AS fuel
+              FROM shipment_booking_charges x
+              WHERE x.company_id = s.company_id AND x.shipment_id = s.id AND x.deleted = FALSE) bl ON TRUE
+            """;
+    /** The lines that have a column of their own, taken out of Other Ch (Other, To-Pay and Installation lines stay there). */
+    private static final String LINES_MOVED = "(bl.handling + bl.pickup + bl.delivery + bl.awb + bl.green_tax + bl.reverse_pickup"
+            + " + bl.insurance + bl.appointment + bl.fuel)";
+    /** FOV: with Insurance Applicable ticked the shipment's insurance charge is the FOV amount, not the tariff insurance. */
+    private static final String FOV = "IF(s.insurance_applicable, COALESCE(c.insurance_charge, 0), 0)";
     private static final String CHARGES_TOTAL = "c.freight + c.handling_charge + c.oda_charge + c.door_delivery_charge + c.insurance_charge"
             + " + c.cod_charge + c.other_charges + c.applicable_charges + c.to_pay_charge + c.appointment_delivery_charge";
 
@@ -266,23 +292,26 @@ public class StaffMisReportService {
             Map.entry("deliveryDate", DELIVERED_AT),
             Map.entry("eddDate", "s.expected_delivery_date"),
             Map.entry("freight", "c.freight"),
-            Map.entry("handlingCharge", "c.handling_charge"),
-            Map.entry("pickupCharge", "0"),
+            // Each charge in its own column (owner, 2026-12-15): the clerk's Charges Master lines come out of Other Ch.
+            Map.entry("handlingCharge", "c.handling_charge + bl.handling"),
+            Map.entry("pickupCharge", "bl.pickup"),
             Map.entry("odaCharge", "c.oda_charge"),
-            Map.entry("deliveryCharge", "c.door_delivery_charge"),
-            Map.entry("insurance", "c.insurance_charge"),
+            Map.entry("deliveryCharge", "c.door_delivery_charge + bl.delivery"),
+            Map.entry("insurance", "IF(s.insurance_applicable, 0, COALESCE(c.insurance_charge, 0)) + bl.insurance"),
             Map.entry("cod", "c.cod_charge"),
-            Map.entry("awbCh", "0"),
-            Map.entry("otherCh", "COALESCE(c.other_charges, 0) + COALESCE(c.applicable_charges, 0) + COALESCE(c.to_pay_charge, 0)"),
-            Map.entry("greenTax", "0"),
-            Map.entry("apptCh", "c.appointment_delivery_charge"),
-            Map.entry("reversePickup", "0"),
+            Map.entry("awbCh", "bl.awb"),
+            Map.entry("otherCh", "COALESCE(c.other_charges, 0) - " + LINES_MOVED
+                    + " + COALESCE(c.applicable_charges, 0) + COALESCE(c.to_pay_charge, 0)"),
+            Map.entry("greenTax", "bl.green_tax"),
+            Map.entry("apptCh", "c.appointment_delivery_charge + bl.appointment"),
+            Map.entry("reversePickup", "bl.reverse_pickup"),
             Map.entry("labourCh", "0"),
             Map.entry("valueCargo", "0"),
             Map.entry("specialVehicle", "0"),
-            Map.entry("fovCharges", "0"),
-            Map.entry("total", CHARGES_TOTAL),
-            Map.entry("fuelSurcharge", "c.fuel_charge"),
+            Map.entry("fovCharges", FOV),
+            // Total leaves out the customer's own fuel line, now shown under Fuel Surcharge: Sub Total is unchanged.
+            Map.entry("total", CHARGES_TOTAL + " - bl.fuel"),
+            Map.entry("fuelSurcharge", "c.fuel_charge + bl.fuel"),
             Map.entry("subTotal", CHARGES_TOTAL + " + c.fuel_charge - c.discount_amount"),
             Map.entry("cgst", "ROUND(" + GST + " * IF(" + SAME_STATE + ", 1, 0) / 2, 2)"),
             Map.entry("sgst", "ROUND(" + GST + " * IF(" + SAME_STATE + ", 1, 0) / 2, 2)"),
@@ -370,7 +399,7 @@ public class StaffMisReportService {
             LEFT JOIN users u ON u.id = s.created_by
             LEFT JOIN manifests m ON m.id = s.manifest_id
             LEFT JOIN co_loaders cl ON cl.id = m.co_loader_id
-            """;
+            """ + BOOKING_LINES;
 
     static List<Column> columns(Report report) {
         return switch (report) {

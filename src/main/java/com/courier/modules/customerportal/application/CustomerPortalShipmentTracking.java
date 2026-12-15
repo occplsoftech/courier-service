@@ -1,22 +1,33 @@
 package com.courier.modules.customerportal.application;
 
+import com.courier.modules.customerportal.rates.domain.ProofOfDelivery;
 import com.courier.modules.shipment.application.ShipmentPortalQueries;
 import com.courier.modules.shipment.application.ShipmentPortalQueries.PortalShipment;
+import com.courier.shared.exception.BusinessRuleException;
 import com.courier.shared.exception.ResourceNotFoundException;
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.UUID;
 
 /**
- * Status history of a shipment booked for the customer at an OCCPL counter (the dashboard's recent
- * shipments). The customer's own shipments only; anyone else's answers 404.
+ * Shipments booked for the customer at an OCCPL branch (not through the portal): the list, and one shipment's status
+ * history and proof of delivery. The customer's own shipments only; anyone else's answers 404.
  */
 @Service
 @RequiredArgsConstructor
 public class CustomerPortalShipmentTracking {
+
+    static final int MAX_PAGE_SIZE = 50;
+    private static final ZoneId INDIA = ZoneId.of("Asia/Kolkata");
+    private static final Instant BEGINNING = Instant.EPOCH;
+    private static final Instant END_OF_TIME = Instant.parse("9999-01-01T00:00:00Z");
 
     private final CurrentCustomerResolver resolver;
     private final ShipmentPortalQueries shipments;
@@ -29,11 +40,31 @@ public class CustomerPortalShipmentTracking {
                 .map(s -> new Step(s.status().name(), s.at(), s.branchName()))
                 .toList()
                 .reversed();
-        return new ShipmentTracking(t.shipment(), steps);
+        ProofOfDelivery pod = shipments.proofOfDelivery(acting.companyId(), shipmentId).map(ProofOfDelivery::of).orElse(null);
+        return new ShipmentTracking(t.shipment(), steps, pod);
     }
 
-    /** Steps newest first. */
-    public record ShipmentTracking(PortalShipment shipment, List<Step> steps) {
+    /**
+     * The customer's branch-booked shipments, newest first; {@code from}/{@code to} are booking dates (India time, both
+     * inclusive, either may be null).
+     */
+    public Page<PortalShipment> list(LocalDate from, LocalDate to, int page, int size) {
+        ActingCustomer acting = resolver.require();
+        if (from != null && to != null && from.isAfter(to)) {
+            throw new BusinessRuleException("The start date is after the end date.");
+        }
+        Instant start = from == null ? BEGINNING : from.atStartOfDay(INDIA).toInstant();
+        Instant end = to == null ? END_OF_TIME : to.plusDays(1).atStartOfDay(INDIA).toInstant();
+        PageRequest request = PageRequest.of(Math.max(0, page), Math.max(1, Math.min(size, MAX_PAGE_SIZE)));
+        return shipments.branchBooked(acting.companyId(), acting.customerId(), start, end, request);
+    }
+
+    /** Steps newest first; {@code proofOfDelivery} null until the shipment is delivered or has a POD file. */
+    public record ShipmentTracking(PortalShipment shipment, List<Step> steps, ProofOfDelivery proofOfDelivery) {
+
+        public ShipmentTracking(PortalShipment shipment, List<Step> steps) {
+            this(shipment, steps, null);
+        }
     }
 
     public record Step(String status, Instant at, String location) {

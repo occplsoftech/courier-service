@@ -195,7 +195,9 @@ Dashboard `pendingBookings` now counts the customer's PENDING/SUBMITTING/OUTCOME
   the download: https only, the provider's own `labelHosts()` (exact host or `.suffix`), no redirects, <= 10 MB, body
   must start with `%PDF`.
 - Tracking + label calls share `ProviderCallLimiter`: 30 a minute per account (in memory, like the compare limiter).
-- `GET /customer-portal/shipments/{shipmentId}/tracking` - counter-booked shipments (dashboard list), customer's own.
+- `GET /customer-portal/shipments/{shipmentId}/tracking` - counter-booked shipments, customer's own, with `proofOfDelivery`.
+- `GET /customer-portal/branch-shipments` - paged list of the customer's branch-booked shipments, without those of its portal
+  bookings (portal tab "Booked at branch"). POD for the customer shows every uploaded file, no POD Review gate (2026-12-15).
 
 Address book (`CustomerPortalAddressBook` in module customer, no staff gate, called only by `customerportal`):
 `GET/POST /customer-portal/addresses`, `PUT/DELETE /customer-portal/addresses/{id}`. The customer types a pincode; the
