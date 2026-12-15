@@ -39,7 +39,9 @@ import java.util.UUID;
  * the Hibernate company filter.
  *
  * <p>Shipments are matched to the customer by {@code business_customer_id} (set on business-customer bookings, including every
- * customer-portal booking) or, for older counter bookings without it, on the consignor's mobile. A booking on payment mode PAID is listed but counted as
+ * customer-portal booking) or, only for older counter bookings without it, on the consignor's mobile. A booking made for
+ * another business customer is never taken on the mobile, and a blank mobile matches nothing (before 2026-12-15 the
+ * run-cycle could put every booking with the same sender mobile on one customer's invoice). A booking on payment mode PAID is listed but counted as
  * {@code prepaid} — it was settled at the counter.
  */
 @Slf4j
@@ -48,6 +50,8 @@ import java.util.UUID;
 public class CustomerInvoiceGenerator {
 
     private static final int NUMBER_ATTEMPTS = 20;
+    /** Billing days are India days: a booking at 00:30 IST on the 1st belongs to the 1st, not the day before (UTC). */
+    static final java.time.ZoneId BILLING_ZONE = java.time.ZoneId.of("Asia/Kolkata");
 
     private final CustomerInvoiceRepository invoices;
     private final CustomerInvoiceLineRepository lines;
@@ -99,10 +103,22 @@ public class CustomerInvoiceGenerator {
     /** Every booking of the customer, booked on or before {@code upTo}, not cancelled and not on a live invoice. */
     @Transactional(readOnly = true)
     public List<Unbilled> unbilled(UUID customerId, LocalDate upTo) {
+        return unbilled(customerId, null, upTo);
+    }
+
+    /**
+     * Every booking of the customer booked from {@code from} (inclusive; null = no start) to {@code upTo} (inclusive),
+     * not cancelled and not on a live invoice. Days are India days (00:00–24:00 IST).
+     */
+    @Transactional(readOnly = true)
+    public List<Unbilled> unbilled(UUID customerId, LocalDate from, LocalDate upTo) {
         UUID company = requireCompany();
+        if (from != null && from.isAfter(upTo)) {
+            throw new BusinessRuleException("The start date is after the end date.");
+        }
         CustomerBillingInfo c = customerInfo(customerId);
         @SuppressWarnings("unchecked")
-        List<Object[]> rows = em.createNativeQuery(
+        var query = em.createNativeQuery(
                 "SELECT s.id, s.shipment_number, s.created_at, s.receiver_name, s.delivery_pincode, "
                         + "s.number_of_packages, s.actual_weight, pm.name, pm.code, sc.gst_amount, sc.net_amount, "
                         + "(SELECT COALESCE(SUM(e.amount), 0) FROM shipment_expenses e WHERE e.shipment_id = s.id AND e.deleted = 0), "
@@ -111,20 +127,25 @@ public class CustomerInvoiceGenerator {
                         + "FROM shipments s LEFT JOIN shipment_charges sc ON sc.shipment_id = s.id AND sc.deleted = 0 "
                         + "LEFT JOIN master_payment_modes pm ON pm.id = s.payment_mode_id "
                         + "WHERE s.company_id = :c AND s.deleted = 0 AND s.status <> 'CANCELLED' AND s.legacy_order_id IS NULL "
-                        + "AND (s.business_customer_id = :cid OR s.sender_contact = :mobile) AND s.created_at < :before "
+                        + "AND (s.business_customer_id = :cid OR (s.business_customer_id IS NULL AND :mobile <> '' "
+                        + "     AND s.sender_contact = :mobile)) AND s.created_at < :before "
+                        + (from == null ? "" : "AND s.created_at >= :after ")
                         + "AND NOT EXISTS (SELECT 1 FROM customer_invoice_lines l WHERE l.shipment_id = s.id AND l.deleted = 0) "
                         + "ORDER BY s.created_at, s.shipment_number")
                 .setParameter("c", TimeOrderedUuid.toBytes(company))
-                .setParameter("mobile", c.mobile())
+                .setParameter("mobile", matchMobile(c.mobile()))
                 .setParameter("cid", TimeOrderedUuid.toBytes(customerId))
-                .setParameter("before", Timestamp.from(upTo.plusDays(1).atStartOfDay().toInstant(ZoneOffset.UTC)))
-                .getResultList();
+                .setParameter("before", Timestamp.from(upTo.plusDays(1).atStartOfDay(BILLING_ZONE).toInstant()));
+        if (from != null) {
+            query.setParameter("after", Timestamp.from(from.atStartOfDay(BILLING_ZONE).toInstant()));
+        }
+        List<Object[]> rows = query.getResultList();
         List<Unbilled> out = new ArrayList<>();
         for (Object[] r : rows) {
             BigDecimal expense = dec(r[11], 2);
             String note = r[12] == null ? null : r[12].toString();
             if (note != null && note.length() > 500) note = note.substring(0, 497) + "...";
-            out.add(new Unbilled(uuid(r[0]), String.valueOf(r[1]), ((Timestamp) r[2]).toLocalDateTime().toLocalDate(),
+            out.add(new Unbilled(uuid(r[0]), String.valueOf(r[1]), ((Timestamp) r[2]).toInstant().atZone(BILLING_ZONE).toLocalDate(),
                     r[3] == null ? null : r[3].toString(), r[4] == null ? null : r[4].toString(),
                     r[5] == null ? 0 : ((Number) r[5]).intValue(), dec(r[6], 3), r[7] == null ? null : r[7].toString(),
                     "PAID".equals(r[8]), dec(r[9], 2), dec(r[10], 2).add(expense), expense, note));
@@ -137,9 +158,15 @@ public class CustomerInvoiceGenerator {
      */
     @Transactional
     public Optional<CustomerInvoice> generate(UUID customerId, LocalDate periodTo, InvoiceSource source) {
+        return generate(customerId, null, periodTo, source);
+    }
+
+    /** Invoices everything unbilled booked from {@code periodFrom} (null = no start) to {@code periodTo}. */
+    @Transactional
+    public Optional<CustomerInvoice> generate(UUID customerId, LocalDate periodFrom, LocalDate periodTo, InvoiceSource source) {
         UUID company = requireCompany();
         CustomerBillingInfo customer = customerInfo(customerId);
-        List<Unbilled> items = unbilled(customerId, periodTo);
+        List<Unbilled> items = unbilled(customerId, periodFrom, periodTo);
         if (items.isEmpty()) {
             return Optional.empty();
         }
@@ -152,7 +179,7 @@ public class CustomerInvoiceGenerator {
         }
         CustomerInvoice invoice = CustomerInvoice.builder()
                 .customerId(customerId).invoiceNumber(nextNumber(company, today)).invoiceDate(today)
-                .periodFrom(items.get(0).bookingDate()).periodTo(periodTo)
+                .periodFrom(periodFrom != null ? periodFrom : items.get(0).bookingDate()).periodTo(periodTo)
                 .billingFrequency(customer.frequency()).source(source)
                 .shipmentsCount(items.size()).totalQuantity(qty).totalWeight(weight)
                 .gstAmount(gst).totalAmount(total).prepaidAmount(prepaid).build();
@@ -184,6 +211,16 @@ public class CustomerInvoiceGenerator {
             }
         }
         throw new IllegalStateException("Could not allocate an invoice number");
+    }
+
+    /**
+     * The mobile an older counter booking (no {@code business_customer_id}) is matched on. Blank — or the "null" a missing
+     * mobile reads as — matches nothing, so a customer without a mobile never collects every booking with an empty sender.
+     */
+    static String matchMobile(String mobile) {
+        if (mobile == null) return "";
+        String m = mobile.trim();
+        return m.isEmpty() || "null".equalsIgnoreCase(m) ? "" : m;
     }
 
     private UUID requireCompany() {

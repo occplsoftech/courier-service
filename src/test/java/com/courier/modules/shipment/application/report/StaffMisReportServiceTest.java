@@ -85,6 +85,30 @@ class StaffMisReportServiceTest {
     }
 
     @Test
+    void accountChargesHaveTheirOwnColumnsNotOtherCh() {
+        var cells = StaffMisReportService.cells(Report.ACCOUNT);
+        // The clerk's Charges Master lines come out of other_charges into their own columns.
+        assertThat(cells.get("pickupCharge")).isEqualTo("bl.pickup");
+        assertThat(cells.get("awbCh")).isEqualTo("bl.awb");
+        assertThat(cells.get("greenTax")).isEqualTo("bl.green_tax");
+        assertThat(cells.get("reversePickup")).isEqualTo("bl.reverse_pickup");
+        assertThat(cells.get("handlingCharge")).contains("bl.handling");
+        assertThat(cells.get("deliveryCharge")).contains("bl.delivery");
+        assertThat(cells.get("apptCh")).contains("bl.appointment");
+        assertThat(cells.get("otherCh")).startsWith("COALESCE(c.other_charges, 0) - (bl.handling")
+                .contains("bl.fuel").contains("c.applicable_charges").contains("c.to_pay_charge");
+        // FOV is the insurance charge when Insurance Applicable was ticked; the Insurance column then leaves it out.
+        assertThat(cells.get("fovCharges")).isEqualTo("IF(s.insurance_applicable, COALESCE(c.insurance_charge, 0), 0)");
+        assertThat(cells.get("insurance")).startsWith("IF(s.insurance_applicable, 0,");
+        // The customer's own fuel line moves to Fuel Surcharge; Sub Total stays the same figure.
+        assertThat(cells.get("fuelSurcharge")).isEqualTo("c.fuel_charge + bl.fuel");
+        assertThat(cells.get("total")).endsWith(" - bl.fuel");
+        assertThat(cells.get("subTotal")).doesNotContain("bl.");
+        // Every query that reads report columns joins the lines.
+        assertThat(StaffMisReportService.BOOKING_LINES).contains("LEFT JOIN LATERAL").contains("x.deleted = FALSE");
+    }
+
+    @Test
     void datesAreRequiredAndInOrder() {
         signIn(Roles.COMPANY_ADMIN);
         assertThatThrownBy(() -> service.page(Report.MIS, new Filter(null, day, null, null, false), 0, 50))

@@ -20,6 +20,40 @@ All notable changes to this project. Format based on
   used by another user"): two accounts on one number cannot sign in with it. Checked only when the number changes,
   so existing shared numbers (e.g. from the user upload) do not block other edits. Create and the upload are unchanged.
 - Checked live: old mobile and old email → 401, new ones → 200; the duplicate is refused on save.
+## 2026-12-15 — Run billing cycle: one customer's invoice took other customers' bookings
+
+### Fixed
+- Owner: "Run billing cycle" put all shipments on one customer's invoice. `CustomerInvoiceGenerator.unbilled` matched a
+  booking to a customer by `business_customer_id` **or** the sender's mobile, with no other condition. A booking made
+  for another business customer whose sender mobile equals this customer's mobile (e.g. the office number typed as
+  sender) went on this customer's invoice, and a customer with a blank mobile took every booking with an empty sender.
+  The first customer billed took them; the rest found nothing left.
+- Now the mobile is used only for older counter bookings with no `business_customer_id`, and a blank mobile matches
+  nothing. Same for "Generate invoice now" and the unbilled preview.
+- To repair an invoice already issued: cancel it (its bookings become billable again), then run the billing cycle again.
+
+### Added
+- Generate invoice takes a start date: `POST /customer-invoices/generate {customerId, from, asOf}` and
+  `GET /customer-invoices/unbilled?from=&asOf=` bill / preview bookings from `from` to `asOf` (both inclusive). Without
+  `from` it is as before (everything unbilled up to `asOf`). The invoice's period starts at `from` when given.
+  The preview returns `olderUnbilled`: unbilled bookings before `from` that this invoice leaves out.
+- Billing days are India days (Asia/Kolkata), for the cycle too: a booking at 00:30 IST on the 1st belongs to the 1st.
+  Before, the cut-off was midnight UTC (05:30 IST), so a booking between 00:00 and 05:30 IST went on the previous day.
+## 2026-12-15 — Customer portal: branch-booked shipments, tracking from the list, every POD file
+
+### Added
+- `GET /api/v1/customer-portal/branch-shipments?from=&to=&page=&size=` — the customer's shipments booked at a branch (TBB/counter
+  bookings with `business_customer_id` = the customer), newest first, booking dates in India time, size ≤ 50. Shipments of the
+  customer's own portal bookings are left out (`booked_via = PORTAL`, `portal_bookings.shipment_id`, or the pickup request of a
+  portal booking) so nothing shows twice. `ShipmentRepository.findBranchBookedForBusinessCustomer`, `ShipmentBranchBookedIT`.
+- `GET /customer-portal/shipments/{id}/tracking` now carries `proofOfDelivery`.
+
+### Changed
+- Proof of delivery in the portal (`ShipmentPortalQueries.proofOfDelivery`): no POD Review gate any more (owner's choice, the same
+  as public tracking after its phone check), and `files` lists every POD asset — delivery photos, signature, proof photos, POD and
+  proof attachments — newest first as 15-minute links, with label, PDF flag and time. Shown before delivery too when a proof photo
+  exists. `photoPending` is always false.
+
 ## 2026-12-15 — Sent Messages as a permission: SENT_MESSAGE_READ (V269)
 
 - New permission `SENT_MESSAGE_READ` (module SENT_MESSAGE, READ). V269 adds it, grants it to every company's COMPANY_ADMIN role, and adds the `communication-sent` menu row so it shows in Assign Permissions / User Permissions.

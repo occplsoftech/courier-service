@@ -77,19 +77,20 @@ public class CustomerBillingController {
 
     @GetMapping("/unbilled")
     @Operation(summary = "What a customer has not been billed for yet",
-            description = "Non-cancelled bookings on or before `asOf` (default today) not on a live invoice.")
+            description = "Non-cancelled bookings from `from` (optional) to `asOf` (default today) not on a live invoice.")
     public ApiResponse<UnbilledResponse> unbilled(@RequestParam UUID customerId,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate asOf) {
-        var u = service.unbilled(customerId, asOf);
-        return ApiResponse.success(new UnbilledResponse(u.customerId(), u.shipments(), u.quantity(), u.weight(), u.amount(), u.prepaid()));
+        var u = service.unbilled(customerId, from, asOf);
+        return ApiResponse.success(new UnbilledResponse(u.customerId(), u.shipments(), u.quantity(), u.weight(), u.amount(), u.prepaid(), u.olderUnbilled()));
     }
 
     @PostMapping("/generate")
-    @Operation(summary = "Generate an invoice now", description = "Bills every unbilled booking of the customer up to `asOf` "
-            + "(default today). 422 when there is nothing to bill.")
+    @Operation(summary = "Generate an invoice now", description = "Bills every unbilled booking of the customer from `from` "
+            + "(optional) to `asOf` (default today). 422 when there is nothing to bill.")
     public ResponseEntity<ApiResponse<InvoiceResponse>> generate(@Valid @RequestBody GenerateRequest request) {
         return ResponseEntity.status(HttpStatus.CREATED).body(ApiResponse.success(
-                toResponse(service.generate(request.customerId(), request.asOf())), "Invoice generated"));
+                toResponse(service.generate(request.customerId(), request.from(), request.asOf())), "Invoice generated"));
     }
 
     @PostMapping("/run-cycle")
