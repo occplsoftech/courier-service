@@ -55,8 +55,7 @@ public class UserPermissionServiceImpl implements UserPermissionService {
 
     private static final String ENTITY = "User";
 
-    private static final String WRITERS = "hasAnyRole('" + Roles.COMPANY_ADMIN + "', '"
-            + Roles.BRANCH_MANAGER + "')";
+    private static final String WRITERS = "hasRole('" + Roles.COMPANY_ADMIN + "')";
     private static final String READERS = "hasAnyRole('" + Roles.COMPANY_ADMIN + "', '"
             + Roles.BRANCH_MANAGER + "', '" + Roles.SUPER_ADMIN + "')";
 
