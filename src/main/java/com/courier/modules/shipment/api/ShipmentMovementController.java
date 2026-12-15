@@ -250,7 +250,8 @@ public class ShipmentMovementController {
             description = "Shipment must be OUT_FOR_DELIVERY. `reason`: RECEIVER_NOT_AVAILABLE, ADDRESS_INCORRECT, REFUSED, PREMISES_CLOSED, "
                     + "RESCHEDULE_REQUESTED, COD_NOT_READY or OTHER (`note` required). The shipment goes back to the delivery branch (IN_SCAN), "
                     + "the attempt is counted and the customer is told. Send it out again with out-for-delivery, or return it. "
-                    + "A rider (delivery app) must first upload at least one proof photo of this attempt "
+                    + "For RECEIVER_NOT_AVAILABLE, ADDRESS_INCORRECT, REFUSED, PREMISES_CLOSED and SHIFTED a rider (delivery app) must "
+                    + "first upload at least one proof photo of this attempt "
                     + "(POST /shipments/{id}/pod/proof-photos); office staff need none.")
     public ApiResponse<ShipmentResponse> undelivered(@PathVariable UUID shipmentId, @Valid @RequestBody UndeliveredRequest request) {
         Shipment s = shipmentService.markUndelivered(shipmentId, request.reason(), request.note());

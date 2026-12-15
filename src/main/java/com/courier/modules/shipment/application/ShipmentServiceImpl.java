@@ -3379,7 +3379,7 @@ public class ShipmentServiceImpl implements ShipmentService {
         if (cleanNote != null && cleanNote.length() > 255) {
             cleanNote = cleanNote.substring(0, 255);
         }
-        requireFailedAttemptPhotoIfRider(shipment, companyId);
+        requireFailedAttemptPhotoIfRider(shipment, companyId, reason);
         ShipmentStatus previous = shipment.getStatus();
         shipment.setFailedAttempts(shipment.getFailedAttempts() + 1);
         shipment.setUndeliveredReason(reason);
@@ -3402,12 +3402,14 @@ public class ShipmentServiceImpl implements ShipmentService {
     }
 
     /**
-     * A rider (the app) records a failed attempt only with at least one proof photo of this attempt, taken at the door
-     * and uploaded with {@code POST /shipments/{id}/pod/proof-photos} before this call. Office staff recording it from
-     * the web, usually after the rider is back, need none.
+     * A rider (the app) records a failed attempt for a reason seen at the door ({@link
+     * com.courier.modules.shipment.domain.UndeliveredReason#needsPhoto}) only with at least one proof photo of this
+     * attempt, uploaded with {@code POST /shipments/{id}/pod/proof-photos} before this call. Other reasons, and office
+     * staff recording it from the web (usually after the rider is back), need none.
      */
-    private void requireFailedAttemptPhotoIfRider(Shipment shipment, UUID companyId) {
-        if (!SecurityUtils.requireCurrentUser().isRider()) {
+    private void requireFailedAttemptPhotoIfRider(Shipment shipment, UUID companyId,
+                                                  com.courier.modules.shipment.domain.UndeliveredReason reason) {
+        if (!reason.needsPhoto() || !SecurityUtils.requireCurrentUser().isRider()) {
             return;
         }
         Instant dispatchedAt = deliveryAssignmentRepository.findByShipmentIdWithinCompany(shipment.getId(), companyId)

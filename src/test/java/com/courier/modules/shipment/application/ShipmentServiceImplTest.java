@@ -824,6 +824,32 @@ class ShipmentServiceImplTest {
     }
 
     @Test
+    @DisplayName("a rider needs no photo for a reason not at the door (asked to deliver later, COD not ready, ...)")
+    void riderFailedAttemptPhotoOnlyForDoorReasons() {
+        signedIn(Roles.DELIVERY_OPERATOR);
+        Shipment s = existingShipment(ShipmentStatus.OUT_FOR_DELIVERY);
+        outForDelivery(s, CALLER);
+        when(shipmentAssetRepository.findAllByShipmentIdWithinCompany(s.getId(), COMPANY)).thenReturn(List.of());
+
+        Shipment back = service.markUndelivered(s.getId(),
+                com.courier.modules.shipment.domain.UndeliveredReason.RESCHEDULE_REQUESTED, null);
+        assertThat(back.getFailedAttempts()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("the reasons seen at the door need a photo")
+    void doorReasonsNeedPhoto() {
+        assertThat(java.util.Arrays.stream(com.courier.modules.shipment.domain.UndeliveredReason.values())
+                .filter(com.courier.modules.shipment.domain.UndeliveredReason::needsPhoto))
+                .containsExactlyInAnyOrder(
+                        com.courier.modules.shipment.domain.UndeliveredReason.RECEIVER_NOT_AVAILABLE,
+                        com.courier.modules.shipment.domain.UndeliveredReason.ADDRESS_INCORRECT,
+                        com.courier.modules.shipment.domain.UndeliveredReason.REFUSED,
+                        com.courier.modules.shipment.domain.UndeliveredReason.PREMISES_CLOSED,
+                        com.courier.modules.shipment.domain.UndeliveredReason.SHIFTED);
+    }
+
+    @Test
     @DisplayName("office staff record a failed attempt without a photo")
     void officeFailedAttemptNeedsNoPhoto() {
         signedIn(Roles.BRANCH_MANAGER);
