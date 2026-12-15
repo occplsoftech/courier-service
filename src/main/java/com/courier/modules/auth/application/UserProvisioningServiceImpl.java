@@ -315,6 +315,11 @@ public class UserProvisioningServiceImpl implements UserProvisioningService {
      * One character from each required class, the rest random, then shuffled — so the
      * classes are not always in the same positions.
      */
+    @Override
+    public String generateTemporaryPassword() {
+        return generatePassword();
+    }
+
     private String generatePassword() {
         List<Character> chars = new ArrayList<>(GENERATED_PASSWORD_LENGTH);
         chars.add(pick(UPPER));

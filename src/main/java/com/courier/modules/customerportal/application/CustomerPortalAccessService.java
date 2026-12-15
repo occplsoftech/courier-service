@@ -71,6 +71,25 @@ public class CustomerPortalAccessService {
         return accounts.enable(companyId, customerId);
     }
 
+    /**
+     * New portal password for the customer: {@code password} when given (must meet the password policy), else a
+     * generated one. Ends the customer's open sessions. Returns the account and the generated password (null when the
+     * admin typed it), shown once.
+     */
+    @Transactional
+    @PreAuthorize(COMPANY_ADMIN)
+    public PasswordReset resetPassword(UUID customerId, String password) {
+        UUID companyId = CompanyContext.requireCompanyId();
+        requireBusinessCustomer(companyId, customerId);
+        boolean generated = blankToNull(password) == null;
+        String raw = generated ? provisioning.generateTemporaryPassword() : password;
+        CustomerPortalAccount account = accounts.resetPassword(companyId, customerId, raw);
+        return new PasswordReset(account, generated ? raw : null);
+    }
+
+    public record PasswordReset(CustomerPortalAccount account, String temporaryPassword) {
+    }
+
     private Customer requireBusinessCustomer(UUID companyId, UUID customerId) {
         return customers.findActiveBusinessCustomer(companyId, customerId)
                 .orElseThrow(() -> new BusinessRuleException(

@@ -106,6 +106,9 @@ public interface UserProvisioningService {
      */
     ProvisionedUser provisionCustomerPortalUser(NewCustomerPortalUserCommand command);
 
+    /** A new random password that meets the password policy, for an admin to hand over once. */
+    String generateTemporaryPassword();
+
     record NewCustomerPortalUserCommand(UUID companyId,
                                         UUID customerId,
                                         String email,

@@ -227,6 +227,14 @@ class DefaultRoleCatalogTest {
     }
 
     @Test
+    @DisplayName("only a company admin starts with the sent-message log; others are given it in permissions")
+    void sentMessagesStartWithTheCompanyAdmin() {
+        assertThat(definition("COMPANY_ADMIN").permissions()).contains("SENT_MESSAGE_READ");
+        assertThat(definition("BRANCH_MANAGER").permissions()).doesNotContain("SENT_MESSAGE_READ");
+        assertThat(DefaultPermissionCatalog.requiredFeatureFlag("SENT_MESSAGE_READ")).isNull();
+    }
+
+    @Test
     @DisplayName("a branch manager may assign DELIVERY_PERSON")
     void branchManagerMayAssignDeliveryPerson() {
         assertThat(DefaultRoleCatalog.isBranchAssignable("DELIVERY_PERSON", true)).isTrue();

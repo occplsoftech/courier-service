@@ -1,5 +1,6 @@
 package com.courier.modules.partnerapplication.application;
 
+import com.courier.modules.communication.application.provider.SentMessageContent;
 import com.courier.modules.communication.application.DirectMessageSender;
 import com.courier.modules.partnerapplication.domain.PartnerApplication;
 import lombok.RequiredArgsConstructor;
@@ -30,8 +31,8 @@ public class PartnerApplicationNotifier {
     /** @return false when the company has no SMS channel set up, or the provider failed */
     public boolean sendCode(UUID companyId, String mobile, String code) {
         try {
-            return sender.sendSms(companyId, mobile,
-                    code + " is your OCCPL partner application code. Valid for 10 minutes. Do not share it.");
+            return SentMessageContent.hidden(() -> sender.sendSms(companyId, mobile,
+                    code + " is your OCCPL partner application code. Valid for 10 minutes. Do not share it."));
         } catch (RuntimeException e) {
             log.warn("Partner application code SMS to {} failed: {}", mask(mobile), e.getMessage());
             return false;
