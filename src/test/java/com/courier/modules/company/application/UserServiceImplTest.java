@@ -409,6 +409,48 @@ class UserServiceImplTest {
     }
 
     @Test
+    @DisplayName("update: a new mobile already used by another active user is refused (it is a sign-in number)")
+    void updateRefusesTakenMobile() {
+        User user = existing("asha@legacy.test");
+        user.setMobile("9000000001");
+        when(userRepository.findByIdWithinCompany(user.getId(), TENANT)).thenReturn(Optional.of(user));
+        UpdateUserCommand cmd = new UpdateUserCommand("Asha", null, "Nair", null, "+91 98765 43210", null,
+                null, null, "Manager", "Ops", null, null, null, null, null, null, null, 2L);
+
+        when(userRepository.isLoginMobileTaken(TENANT, "9876543210", user.getId())).thenReturn(true);
+        assertThatThrownBy(() -> service.update(user.getId(), cmd))
+                .isInstanceOf(com.courier.shared.exception.DuplicateResourceException.class)
+                .hasMessageContaining("already used by another user");
+
+        when(userRepository.isLoginMobileTaken(TENANT, "9876543210", user.getId())).thenReturn(false);
+        assertThat(service.update(user.getId(), cmd).getMobile()).isEqualTo("+91 98765 43210");
+    }
+
+    @Test
+    @DisplayName("update: keeping the same mobile (formatted differently) is not checked again")
+    void updateSameMobileNotChecked() {
+        User user = existing("asha@legacy.test");
+        user.setMobile("09876543210");
+        when(userRepository.findByIdWithinCompany(user.getId(), TENANT)).thenReturn(Optional.of(user));
+        when(userRepository.isLoginMobileTaken(any(), any(), any())).thenReturn(true);
+        UpdateUserCommand cmd = new UpdateUserCommand("Asha", null, "Nair", null, "+91 98765 43210", null,
+                null, null, "Manager", "Ops", null, null, null, null, null, null, null, 2L);
+
+        assertThat(service.update(user.getId(), cmd).getMobile()).isEqualTo("+91 98765 43210");
+    }
+
+    @Test
+    @DisplayName("last10: +91 / leading 0 / spaces reduce to ten digits; anything else is not a sign-in number")
+    void last10() {
+        assertThat(UserServiceImpl.last10("+91 98765-43210")).isEqualTo("9876543210");
+        assertThat(UserServiceImpl.last10("09876543210")).isEqualTo("9876543210");
+        assertThat(UserServiceImpl.last10("9876543210")).isEqualTo("9876543210");
+        assertThat(UserServiceImpl.last10("+91 90000")).isNull();
+        assertThat(UserServiceImpl.last10("  ")).isNull();
+        assertThat(UserServiceImpl.last10(null)).isNull();
+    }
+
+    @Test
     @DisplayName("change email: a typo is corrected, lowercased; a taken or malformed address is refused")
     void changeEmail() {
         User user = existing("nitingaikwad@gamil.com");

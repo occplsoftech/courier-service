@@ -15,8 +15,8 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * {@link UserRepository#findActiveByMobileDigits} against a real MySQL: matches by the last ten digits of either
- * {@code mobile} or {@code phone}, only within the given company, only active and not-deleted users.
+ * {@link UserRepository#findActiveByMobileDigits} against a real MySQL: matches by the last ten digits of
+ * {@code mobile}, or of {@code phone} while the mobile is empty, only within the given company, only active and not-deleted users.
  *
  * <p>An "IT" like {@code SessionServiceConcurrencyIT}: needs a reachable MySQL, so Surefire's default pattern does
  * not run it. Run with {@code mvn -Dtest=UserRepositoryMobileIT test}. Uses throwaway company ids (users carries
@@ -55,6 +55,19 @@ class UserRepositoryMobileIT {
         assertThat(byPhone).extracting(User::getId).containsExactly(viaPhone);
 
         assertThat(userRepository.findActiveByMobileDigits(companyB, phoneDigits)).isEmpty();
+    }
+
+    @Test
+    void phoneCountsOnlyWhileMobileIsEmpty() {
+        UUID company = UUID.randomUUID();
+        String tail = String.format("%08d", (long) (Math.random() * 100_000_000L));
+        String oldPhone = "96" + tail;
+        String newMobile = "95" + tail;
+        // Provisioned with a phone, then given a new mobile on Edit User: the new mobile signs in, the old phone not.
+        UUID user = insert(company, newMobile, oldPhone, "ACTIVE", false);
+
+        assertThat(userRepository.findActiveByMobileDigits(company, newMobile)).extracting(User::getId).containsExactly(user);
+        assertThat(userRepository.findActiveByMobileDigits(company, oldPhone)).isEmpty();
     }
 
     private UUID insert(UUID companyId, String mobile, String phone, String status, boolean deleted) {

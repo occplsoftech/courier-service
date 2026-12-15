@@ -104,6 +104,24 @@ public interface CompanyUserRepository extends JpaRepository<User, UUID>, JpaSpe
             """, nativeQuery = true)
     long maxEmployeeSequenceForPrefix(@Param("companyId") byte[] companyId, @Param("prefix") String prefix);
 
+    /**
+     * Another active user of the company who signs in with this number (last ten digits): their {@code mobile}, or
+     * their {@code phone} while the mobile is empty — the same rule as mobile sign-in.
+     */
+    default boolean isLoginMobileTaken(UUID companyId, String last10, UUID excludeId) {
+        return countActiveByLoginMobile(TimeOrderedUuid.toBytes(companyId), last10, TimeOrderedUuid.toBytes(excludeId)) > 0;
+    }
+
+    @Query(value = """
+            SELECT COUNT(*) FROM users u
+            WHERE u.company_id = :companyId AND u.deleted = 0 AND u.status = 'ACTIVE' AND u.id <> :excludeId
+              AND (RIGHT(REGEXP_REPLACE(u.mobile, '[^0-9]', ''), 10) = :last10
+                   OR (COALESCE(TRIM(u.mobile), '') = ''
+                       AND RIGHT(REGEXP_REPLACE(u.phone, '[^0-9]', ''), 10) = :last10))
+            """, nativeQuery = true)
+    long countActiveByLoginMobile(@Param("companyId") byte[] companyId, @Param("last10") String last10,
+                                  @Param("excludeId") byte[] excludeId);
+
     /** Username is globally unique, so this check is not company-scoped. */
     default boolean isUsernameTaken(String username, UUID excludeId) {
         return username != null && countByUsernameIncludingDeleted(

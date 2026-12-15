@@ -58,7 +58,8 @@ public interface UserRepository extends JpaRepository<User, UUID> {
      * Mobile-number login by digits: the company's active users whose {@code mobile} or {@code phone} ends in
      * {@code last10} once every non-digit is stripped, so "+91 98765 43210" and "098765-43210" both match
      * {@code 9876543210}. Branch managers and admins are provisioned with their number in {@code phone}, only the
-     * user form fills {@code mobile}, hence both columns. Oldest first; the caller decides what several matches mean.
+     * user form fills {@code mobile}: {@code phone} counts only while {@code mobile} is empty, so a mobile changed on
+     * Edit User is the sign-in number and the old one stops working. Oldest first; the caller decides what several matches mean.
      * The company is an explicit predicate, independent of the Hibernate filter.
      */
     default List<User> findActiveByMobileDigits(UUID companyId, String last10) {
@@ -71,7 +72,8 @@ public interface UserRepository extends JpaRepository<User, UUID> {
             SELECT u.id FROM users u
             WHERE u.company_id = :companyId AND u.deleted = 0 AND u.status = 'ACTIVE'
               AND (RIGHT(REGEXP_REPLACE(u.mobile, '[^0-9]', ''), 10) = :last10
-                   OR RIGHT(REGEXP_REPLACE(u.phone, '[^0-9]', ''), 10) = :last10)
+                   OR (COALESCE(TRIM(u.mobile), '') = ''
+                       AND RIGHT(REGEXP_REPLACE(u.phone, '[^0-9]', ''), 10) = :last10))
             ORDER BY u.created_at ASC
             """, nativeQuery = true)
     List<byte[]> findActiveIdsByMobileDigits(@Param("companyId") byte[] companyId, @Param("last10") String last10);
