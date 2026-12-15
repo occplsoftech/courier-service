@@ -481,6 +481,32 @@ public interface ShipmentRepository extends JpaRepository<Shipment, UUID>,
                                                  @Param("customerId") UUID customerId,
                                                  Pageable page);
 
+    /**
+     * Customer portal: one business customer's shipments booked at a branch, newest first, created within [from, to). Shipments
+     * of the customer's own portal bookings are left out (booked via the portal, linked to a portal booking, or booked from the
+     * pickup request of one); the portal lists those as bookings.
+     */
+    @Query(value = "select s from Shipment s where s.companyId = :companyId and s.businessCustomerId = :customerId "
+            + "and s.createdAt >= :from and s.createdAt < :to "
+            + "and (s.bookedVia is null or s.bookedVia <> com.courier.modules.shipment.domain.BookedVia.PORTAL) "
+            + "and not exists (select 1 from PortalBooking pb where pb.companyId = s.companyId and pb.shipmentId = s.id) "
+            + "and not exists (select 1 from PickupRequest pr, PortalBooking pb2 where pr.companyId = s.companyId "
+            + "and pr.shipmentId = s.id and pb2.companyId = s.companyId and pb2.customerId = :customerId "
+            + "and pb2.providerOrderRef = pr.pickupNo) "
+            + "order by s.createdAt desc",
+            countQuery = "select count(s) from Shipment s where s.companyId = :companyId and s.businessCustomerId = :customerId "
+            + "and s.createdAt >= :from and s.createdAt < :to "
+            + "and (s.bookedVia is null or s.bookedVia <> com.courier.modules.shipment.domain.BookedVia.PORTAL) "
+            + "and not exists (select 1 from PortalBooking pb where pb.companyId = s.companyId and pb.shipmentId = s.id) "
+            + "and not exists (select 1 from PickupRequest pr, PortalBooking pb2 where pr.companyId = s.companyId "
+            + "and pr.shipmentId = s.id and pb2.companyId = s.companyId and pb2.customerId = :customerId "
+            + "and pb2.providerOrderRef = pr.pickupNo)")
+    org.springframework.data.domain.Page<Shipment> findBranchBookedForBusinessCustomer(@Param("companyId") UUID companyId,
+                                                                                       @Param("customerId") UUID customerId,
+                                                                                       @Param("from") java.time.Instant from,
+                                                                                       @Param("to") java.time.Instant to,
+                                                                                       Pageable page);
+
     interface StatusCount {
         ShipmentStatus getStatus();
 
