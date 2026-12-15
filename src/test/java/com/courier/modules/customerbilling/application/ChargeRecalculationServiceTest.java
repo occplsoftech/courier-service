@@ -1,0 +1,228 @@
+package com.courier.modules.customerbilling.application;
+
+import com.courier.modules.customerbilling.domain.ApprovalStatus;
+import com.courier.modules.customerbilling.domain.ChargeRecalculationRun;
+import com.courier.modules.customerbilling.domain.ChargeRecalculationRunLine;
+import com.courier.modules.customerbilling.domain.ChargeRecalculationRunLineRepository;
+import com.courier.modules.customerbilling.domain.ChargeRecalculationRunRepository;
+import com.courier.modules.customerbilling.domain.CustomerInvoice;
+import com.courier.modules.customerbilling.domain.CustomerInvoiceLine;
+import com.courier.modules.customerbilling.domain.CustomerInvoiceLineRepository;
+import com.courier.modules.customerbilling.domain.CustomerInvoiceRepository;
+import com.courier.modules.customerbilling.domain.InvoiceSource;
+import com.courier.modules.shipment.application.ShipmentService;
+import com.courier.modules.shipment.application.ShipmentService.ChargeRecalculation;
+import com.courier.shared.company.CompanyContext;
+import com.courier.shared.domain.TimeOrderedUuid;
+import com.courier.shared.exception.BusinessRuleException;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.Query;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.test.util.ReflectionTestUtils;
+
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+class ChargeRecalculationServiceTest {
+
+    static final UUID COMPANY = UUID.randomUUID();
+    static final UUID CUSTOMER = UUID.randomUUID();
+    static final LocalDate FROM = LocalDate.of(2026, 12, 1), TO = LocalDate.of(2026, 12, 14);
+
+    final UUID free = UUID.randomUUID(), pending = UUID.randomUUID(), approved = UUID.randomUUID(), alsoOnPending = UUID.randomUUID();
+    final UUID pendingInvoice = UUID.randomUUID(), approvedInvoice = UUID.randomUUID();
+
+    ShipmentService shipments = mock(ShipmentService.class);
+    CustomerBillingService billing = mock(CustomerBillingService.class);
+    CustomerInvoiceGenerator generator = mock(CustomerInvoiceGenerator.class);
+    CustomerInvoiceRepository invoices = mock(CustomerInvoiceRepository.class);
+    CustomerInvoiceLineRepository invoiceLines = mock(CustomerInvoiceLineRepository.class);
+    ChargeRecalculationRunRepository runs = mock(ChargeRecalculationRunRepository.class);
+    ChargeRecalculationRunLineRepository runLines = mock(ChargeRecalculationRunLineRepository.class);
+    EntityManager em = mock(EntityManager.class);
+    ChargeRecalculationService service;
+    CustomerInvoice pendingOne;
+
+    @BeforeEach
+    void setUp() {
+        CompanyContext.setCompanyId(COMPANY);
+        service = new ChargeRecalculationService(shipments, billing, generator, invoices, invoiceLines, runs, runLines);
+        ReflectionTestUtils.setField(service, "em", em);
+        query("SELECT s.id FROM shipments", List.of(bytes(free), bytes(pending), bytes(approved), bytes(alsoOnPending)));
+        query("SELECT l.shipment_id", List.of(
+                new Object[]{bytes(pending), bytes(pendingInvoice), "BI2612-0001", ApprovalStatus.PENDING_APPROVAL.name()},
+                new Object[]{bytes(alsoOnPending), bytes(pendingInvoice), "BI2612-0001", ApprovalStatus.PENDING_APPROVAL.name()},
+                new Object[]{bytes(approved), bytes(approvedInvoice), "BI2611-0009", ApprovalStatus.APPROVED.name()}));
+        query("SELECT COALESCE(NULLIF", List.of("Asha Admin"));
+        priced(free, "100", "250");
+        priced(pending, "100", "180");
+        priced(approved, "100", "300");
+        when(shipments.recalculateCreditCharges(eq(alsoOnPending), anyBoolean(), any())).thenReturn(
+                new ChargeRecalculation(alsoOnPending, "S4", FROM, "BOOKED", new BigDecimal("90"), new BigDecimal("90"),
+                        ChargeRecalculation.UNCHANGED, null, List.of()));
+        pendingOne = CustomerInvoice.builder().customerId(CUSTOMER).invoiceNumber("BI2612-0001").periodFrom(FROM).periodTo(TO).build();
+        ReflectionTestUtils.setField(pendingOne, "id", pendingInvoice);
+        when(invoices.findByIdWithinCompany(pendingInvoice, COMPANY)).thenReturn(Optional.of(pendingOne));
+        when(invoiceLines.findByInvoice(COMPANY, pendingInvoice)).thenReturn(List.of(
+                CustomerInvoiceLine.builder().shipmentId(pending).build(), CustomerInvoiceLine.builder().shipmentId(alsoOnPending).build()));
+        CustomerInvoice replacement = CustomerInvoice.builder().invoiceNumber("BI2612-0002").build();
+        when(generator.generate(eq(CUSTOMER), eq(TO), eq(InvoiceSource.MANUAL), any(), anyString())).thenReturn(Optional.of(replacement));
+        when(runs.save(any())).thenAnswer(i -> {
+            ChargeRecalculationRun r = i.getArgument(0);
+            ReflectionTestUtils.setField(r, "id", UUID.randomUUID());
+            ReflectionTestUtils.setField(r, "createdBy", UUID.randomUUID());   // JPA auditing, in the app
+            return r;
+        });
+        when(runLines.save(any())).thenAnswer(i -> i.getArgument(0));
+    }
+
+    @AfterEach
+    void tearDown() {
+        CompanyContext.clear();
+    }
+
+    @Test
+    @DisplayName("preview: an approved invoice's shipment is skipped (debit/credit note), a pending one is listed to be raised again")
+    void previewAppliesTheInvoiceRule() {
+        var p = service.preview(CUSTOMER, FROM, TO);
+
+        assertThat(p.rows()).extracting(r -> r.shipment().outcome()).containsExactly(
+                ChargeRecalculation.CHANGES, ChargeRecalculation.CHANGES, ChargeRecalculation.SKIPPED, ChargeRecalculation.UNCHANGED);
+        assertThat(p.rows().get(2).shipment().message()).contains("BI2611-0009").contains("debit or credit note");
+        assertThat(p.rows().get(2).shipment().newNet()).isEqualByComparingTo("300");   // still shown
+        assertThat(p.pendingInvoices()).containsExactly("BI2612-0001");
+        assertThat(p.totals().changes()).isEqualTo(2);
+        assertThat(p.totals().skipped()).isEqualTo(1);
+        assertThat(p.totals().previousTotal()).isEqualByComparingTo("290");   // 100 + 100 + 90, the skipped one left out
+        assertThat(p.totals().newTotal()).isEqualByComparingTo("520");
+        assertThat(p.totals().difference()).isEqualByComparingTo("230");
+        verify(shipments, never()).recalculateCreditCharges(any(), eq(true), any());
+    }
+
+    @Test
+    @DisplayName("preview: a booking that cannot be priced shows on its own row; the others still show")
+    void previewReportsUnpriceable() {
+        when(shipments.recalculateCreditCharges(eq(free), anyBoolean(), any()))
+                .thenThrow(new BusinessRuleException("No freight rate for pincode 400001."));
+        query("SELECT shipment_number", List.of("S1"));
+
+        var p = service.preview(CUSTOMER, FROM, TO);
+
+        assertThat(p.rows().get(0).shipment().outcome()).isEqualTo(ChargeRecalculation.SKIPPED);
+        assertThat(p.rows().get(0).shipment().message()).isEqualTo("Cannot be priced: No freight rate for pincode 400001.");
+        assertThat(p.rows()).hasSize(4);
+    }
+
+    @Test
+    @DisplayName("apply: re-prices, cancels the pending invoice and raises it again with exactly its shipments; approved one untouched")
+    void applyCancelsAndRaisesPendingInvoice() {
+        var v = service.apply(CUSTOMER, FROM, TO, List.of(), "Rate card set up late");
+
+        verify(shipments).recalculateCreditCharges(free, true, "Rate card set up late");
+        verify(shipments).recalculateCreditCharges(pending, true, "Rate card set up late");
+        verify(shipments, never()).recalculateCreditCharges(approved, true, "Rate card set up late");
+        verify(shipments, never()).recalculateCreditCharges(alsoOnPending, true, "Rate card set up late");
+        verify(billing).cancel(pendingInvoice);
+        verify(billing, never()).cancel(approvedInvoice);
+        verify(generator).generate(CUSTOMER, TO, InvoiceSource.MANUAL, Set.of(pending, alsoOnPending),
+                "Replaces BI2612-0001 (charges recalculated)");
+        assertThat(pendingOne.getRemarks()).isEqualTo("Cancelled: charges recalculated. Replaced by BI2612-0002.");
+
+        ChargeRecalculationRun run = v.run();
+        assertThat(run.getReason()).isEqualTo("Rate card set up late");
+        assertThat(run.getShipmentsChanged()).isEqualTo(2);
+        assertThat(run.getShipmentsSkipped()).isEqualTo(1);
+        assertThat(run.getCancelledInvoices()).isEqualTo("BI2612-0001");
+        assertThat(run.getNewInvoices()).isEqualTo("BI2612-0002");
+        assertThat(v.runByName()).isEqualTo("Asha Admin");
+        List<ChargeRecalculationRunLine> lines = v.lines();
+        assertThat(lines).extracting(ChargeRecalculationRunLine::getOutcome)
+                .containsExactly("CHANGED", "CHANGED", "SKIPPED", "UNCHANGED");
+        assertThat(lines.get(1).getNewInvoiceNumber()).isEqualTo("BI2612-0002");
+        assertThat(lines.get(3).getNewInvoiceNumber()).isEqualTo("BI2612-0002");   // moved with its invoice
+        assertThat(lines.get(2).getNewInvoiceNumber()).isNull();
+    }
+
+    @Test
+    @DisplayName("apply: only the ticked shipments; an invoice whose shipments do not change stays")
+    void applyOnlyTicked() {
+        service.apply(CUSTOMER, FROM, TO, List.of(free), "Rate card set up late");
+
+        verify(shipments).recalculateCreditCharges(free, true, "Rate card set up late");
+        verify(shipments, never()).recalculateCreditCharges(pending, true, "Rate card set up late");
+        verify(billing, never()).cancel(any());
+        verify(generator, never()).generate(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("apply: a reason is required; a shipment outside the period is refused; an unpriceable one stops the run")
+    void applyRefusals() {
+        assertThatThrownBy(() -> service.apply(CUSTOMER, FROM, TO, List.of(), " "))
+                .hasMessageContaining("reason");
+        assertThatThrownBy(() -> service.apply(CUSTOMER, FROM, TO, List.of(UUID.randomUUID()), "Rate card set up late"))
+                .hasMessageContaining("not this customer's bookings");
+        when(shipments.recalculateCreditCharges(eq(free), anyBoolean(), any()))
+                .thenThrow(new BusinessRuleException("No freight rate."));
+        query("SELECT shipment_number", List.of("S1"));
+        assertThatThrownBy(() -> service.apply(CUSTOMER, FROM, TO, List.of(), "Rate card set up late"))
+                .hasMessageContaining("Shipment S1 cannot be priced: No freight rate.");
+        verify(shipments, never()).recalculateCreditCharges(any(), eq(true), any());
+        verify(billing, never()).cancel(any());
+    }
+
+    @Test
+    @DisplayName("the period must make sense and be at most a year")
+    void periodChecks() {
+        assertThatThrownBy(() -> service.preview(CUSTOMER, TO, FROM)).hasMessageContaining("before");
+        assertThatThrownBy(() -> service.preview(CUSTOMER, FROM, FROM.plusDays(400))).hasMessageContaining("one year");
+        assertThatThrownBy(() -> service.preview(CUSTOMER, null, TO)).hasMessageContaining("period");
+    }
+
+    // ------------------------------------------------------------------ helpers
+
+    private final List<Object[]> queries = new ArrayList<>();
+
+    private void priced(UUID id, String before, String after) {
+        when(shipments.recalculateCreditCharges(eq(id), anyBoolean(), any())).thenAnswer(i -> new ChargeRecalculation(id,
+                "S" + id.toString().substring(0, 4), FROM, "BOOKED", new BigDecimal(before), new BigDecimal(after),
+                (boolean) i.getArgument(1) ? ChargeRecalculation.CHANGED : ChargeRecalculation.CHANGES, null, List.of()));
+    }
+
+    /** Native queries are answered by the first registered SQL prefix they contain (last registration wins on a tie). */
+    private void query(String sqlStart, List<?> result) {
+        queries.add(0, new Object[]{sqlStart, result});
+        when(em.createNativeQuery(anyString())).thenAnswer(i -> {
+            String sql = i.getArgument(0);
+            Query q = mock(Query.class);
+            when(q.setParameter(anyString(), any())).thenReturn(q);
+            when(q.setMaxResults(anyInt())).thenReturn(q);
+            List<?> rows = queries.stream().filter(e -> sql.contains((String) e[0])).map(e -> (List<?>) e[1]).findFirst().orElse(List.of());
+            when(q.getResultList()).thenReturn(rows);
+            return q;
+        });
+    }
+
+    private static byte[] bytes(UUID id) {
+        return TimeOrderedUuid.toBytes(id);
+    }
+}

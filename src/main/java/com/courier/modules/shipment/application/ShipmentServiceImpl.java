@@ -1618,6 +1618,154 @@ public class ShipmentServiceImpl implements ShipmentService {
 
     static final int MAX_BULK_DATE_CHANGE = 500;
 
+    // ------------------------------------------------------- recalculate a credit booking's charges
+
+    @Override
+    @Transactional
+    @PreAuthorize("hasRole('" + Roles.COMPANY_ADMIN + "')")
+    public ChargeRecalculation recalculateCreditCharges(UUID id, boolean apply, String reason) {
+        UUID companyId = requireCompany();
+        Shipment shipment = loadOrThrow(id, companyId);
+        String number = shipment.getShipmentNumber();
+        ShipmentCharge stored = chargeRepository.findByShipmentIdWithinCompany(id, companyId).orElse(null);
+        BigDecimal previousNet = stored == null ? null : stored.getNetAmount();
+        java.util.function.Function<String, ChargeRecalculation> skip = why -> new ChargeRecalculation(id, number,
+                shipment.getBookingDate(), shipment.getStatus().name(), previousNet, previousNet, ChargeRecalculation.SKIPPED, why, List.of());
+        if (shipment.getStatus() == ShipmentStatus.CANCELLED) {
+            return skip.apply("Cancelled.");
+        }
+        if (shipment.isInternational()) {
+            return skip.apply("International booking.");
+        }
+        if (shipment.keepsPrice()) {
+            return skip.apply("Booked on the customer portal, partner API or imported from the old software: it keeps the price it was booked at.");
+        }
+        UUID customerId = shipment.getBusinessCustomerId();
+        if (customerId == null) {
+            return skip.apply("Not a business customer booking.");
+        }
+        if (stored == null) {
+            return skip.apply("No charges on file.");
+        }
+        PaymentMode mode = paymentModeService.getById(shipment.getPaymentModeId());
+        if (!mode.isRequiresCreditAccount() || mode.isCollectAtBooking()) {
+            return skip.apply("Not a credit booking (%s): its money already went through the branch wallet.".formatted(mode.getName()));
+        }
+        if (shipmentPaymentService.findForEdit(id, companyId).isPresent()) {
+            return skip.apply("A payment is recorded on it.");
+        }
+        if (stored.getFinalAmountReason() != null) {
+            return skip.apply("Its final amount %s was typed by hand (%s): edit the shipment to change it."
+                    .formatted(plain(stored.getNetAmount()), stored.getFinalAmountReason()));
+        }
+
+        // ---- priced afresh from today's rate card and Charges Master, as at its booking date and with its own parcels
+        List<String> notes = new java.util.ArrayList<>();
+        List<ShipmentItem> items = itemRepository.findAllByShipmentIdWithinCompany(id, companyId);
+        UUID serviceTypeId = shipment.getServiceTypeId();
+        FreightCalculationResult freightCalc = freightCalculationService.calculate(
+                shipment.getBookingBranchId(), shipment.getDeliveryPincode(), shipment.getDestinationAreaId(),
+                shipment.getChargeableWeight(), customerId, shipment.getDeclaredValue(),
+                new FreightCalculationService.TariffInput(serviceTypeId, shipment.getPackageTypeId(),
+                        totalQuantity(items), shipment.getBookingDate(), shipment.getPickupPincode()));
+        // An agreed Rate/KG stays, unless the rate card is now higher: a booking may not go below the card.
+        BigDecimal ratePerKg = stored.getRatePerKgOverride();
+        if (ratePerKg != null && freightCalc.ratePerKg() != null && ratePerKg.compareTo(freightCalc.ratePerKg()) < 0) {
+            notes.add("Rate/KG %s typed at booking is below the rate card's %s: the rate card is used."
+                    .formatted(plain(ratePerKg), plain(freightCalc.ratePerKg())));
+            ratePerKg = null;
+        }
+        PricingResult priced = priceIt(shipment.getBookingBranchId(), null,
+                shipment.getPickupPincode(), shipment.getDeliveryPincode(), serviceTypeId,
+                shipment.getPackageTypeId(), shipment.getPaymentModeId(), shipment.getChargeableWeight(),
+                shipment.getDeclaredValue(), shipment.getBookingDate(), null,
+                shipment.getActualWeight(), totalQuantity(items));
+
+        List<com.courier.modules.charge.application.BookingChargeService.Line> previousLines = bookingChargeService.linesFor(id);
+        BigDecimal codAmount = codAmountFor(mode, shipment.getCodAmount());
+        // The customer's automatic charges are priced again; any other charge the clerk ticked keeps the amount booked.
+        java.util.Set<com.courier.modules.charge.domain.BookingChargeCode> automatic = new java.util.HashSet<>();
+        List<com.courier.modules.charge.application.BookingChargeService.Picked> auto =
+                bookingChargeService.withCustomerCharges(customerId, serviceTypeId, List.of(), null);
+        if (auto != null) {
+            auto.forEach(p -> automatic.add(p.code()));
+        }
+        List<com.courier.modules.charge.application.BookingChargeService.Picked> picked = new java.util.ArrayList<>();
+        for (com.courier.modules.charge.application.BookingChargeService.Line l : previousLines) {
+            if (!l.code().clerk()) {
+                continue;   // fuel: worked out again below
+            }
+            if (l.code() == com.courier.modules.charge.domain.BookingChargeCode.COD) {
+                if (codAmount != null) {
+                    picked.add(new com.courier.modules.charge.application.BookingChargeService.Picked(l.code(), null));
+                }
+            } else {
+                picked.add(new com.courier.modules.charge.application.BookingChargeService.Picked(l.code(),
+                        automatic.contains(l.code()) ? null : l.amount()));
+            }
+        }
+        picked = bookingChargeService.withCustomerCharges(customerId, serviceTypeId, picked, codAmount);
+        BigDecimal typedOther = typedOtherCharges(stored, previousLines);
+        if (freightCalc.customerZoneName() != null && freightCalc.customerExtraCharges() != null
+                && typedOther.compareTo(freightCalc.customerExtraCharges()) < 0) {
+            typedOther = freightCalc.customerExtraCharges();
+            notes.add("Other Charges raised to %s, the customer zone rate card's own charges.".formatted(plain(typedOther)));
+        }
+        boolean insuranceApplicable = shipment.isInsuranceApplicable() || bookingChargeService.hasCustomerFov(customerId, serviceTypeId);
+        Extras extras = extras(customerId, serviceTypeId, typedOther, picked, previousLines, freightCalc, ratePerKg, null,
+                shipment.getChargeableWeight(), totalQuantity(items), codAmount, insuranceApplicable,
+                fovValue(shipment.getInvoiceValue(), shipment.getDeclaredValue()));
+        com.courier.modules.company.domain.Branch bookingBranch = branchService.getById(shipment.getBookingBranchId());
+        ShipmentCharge fresh = toCharge(priced, extras.otherCharges(), null, bookingBranch, freightCalc, ratePerKg,
+                stored.getAppointmentDeliveryCharge(), insuranceApplicable, stored.getDoorDeliveryCharge(),
+                toPayChargeFor(mode), extras.codCharge(), extras.fovAmount());
+        BigDecimal newNet = fresh.getNetAmount();
+        if (fresh.getFreight() == null || fresh.getFreight().signum() == 0) {
+            notes.add("No freight found on the rate card for this route and weight: check the customer's rate card and its start date.");
+        }
+        if (previousNet != null && newNet.compareTo(previousNet) < 0) {
+            notes.add("Lower than before.");
+        }
+        String outcome = sameAmount(previousNet, newNet) ? ChargeRecalculation.UNCHANGED : ChargeRecalculation.CHANGES;
+        ChargeRecalculation result = new ChargeRecalculation(id, number, shipment.getBookingDate(), shipment.getStatus().name(),
+                previousNet, newNet, outcome, null, List.copyOf(notes));
+        if (!apply || ChargeRecalculation.UNCHANGED.equals(outcome)) {
+            return result;
+        }
+
+        // ---- written: the charge row, its lines, a new version of the shipment, its history and the audit trail
+        Map<String, String> beforeAll = changeSnapshot(shipment, previousNet);
+        beforeAll.putAll(moneySnapshot(stored, previousLines, (ShipmentPayment) null, List.of(), items));
+        boolean insuranceBefore = shipment.isInsuranceApplicable();
+        shipment.setInsuranceApplicable(insuranceApplicable);
+        shipment.setUpdatedAt(Instant.now());
+        Shipment saved = shipmentRepository.save(shipment);
+        ShipmentCharge written = replaceCharges(saved, companyId, priced, extras.otherCharges(), null, bookingBranch, freightCalc,
+                ratePerKg, stored.getAppointmentDeliveryCharge(), insuranceApplicable, stored.getDoorDeliveryCharge(),
+                toPayChargeFor(mode), extras.codCharge(), extras.fovAmount());
+        bookingChargeService.replace(saved.getId(), extras.lines());
+        Map<String, String> afterAll = changeSnapshot(saved, written.getNetAmount());
+        afterAll.putAll(moneySnapshot(written, extras.lines(), (ShipmentPayment) null, List.of(), items));
+        logChanges(companyId, saved.getId(), beforeAll, afterAll, ShipmentFieldChange.RECALC_CHARGES);
+
+        Map<String, Object> details = new java.util.LinkedHashMap<>();
+        details.put("shipmentNumber", number);
+        details.put("recalculated", "charges priced again from the customer's rate card and charges");
+        details.put("previousNetAmount", plain(previousNet));
+        details.put("netAmount", plain(written.getNetAmount()));
+        if (insuranceBefore != insuranceApplicable) {
+            details.put("insurance", "FOV now applies (customer FOV rule)");
+        }
+        if (blankToNull(reason) != null) {
+            details.put("reason", reason.trim());
+        }
+        auditService.record(AuditAction.SHIPMENT_UPDATED, ENTITY, saved.getId(), details);
+        log.info("Shipment {} ({}) charges recalculated {} -> {} in company {} by {}", number, id, previousNet,
+                written.getNetAmount(), companyId, currentActor());
+        return new ChargeRecalculation(id, number, saved.getBookingDate(), saved.getStatus().name(), previousNet,
+                written.getNetAmount(), ChargeRecalculation.CHANGED, null, List.copyOf(notes));
+    }
+
     private static UpdateShipmentCommand pinCharges(UpdateShipmentCommand c, ShipmentCharge stored) {
         return new UpdateShipmentCommand(c.expectedVersion(), c.pickupPincode(), c.deliveryPincode(),
                 c.senderName(), c.senderAddress(), c.senderContact(), c.receiverName(), c.receiverAddress(),

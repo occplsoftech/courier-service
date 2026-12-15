@@ -196,6 +196,30 @@ public interface ShipmentService {
     List<BookingDateChange> changeBookingDate(List<UUID> shipmentIds, LocalDate bookingDate);
 
     /**
+     * One credit booking priced again: {@code CHANGES} (preview) / {@code CHANGED} (written), {@code UNCHANGED}, or
+     * {@code SKIPPED} with the reason in {@code message}. {@code notes} are warnings for the accountant (no rate found,
+     * lower than before, a typed Rate/KG dropped).
+     */
+    record ChargeRecalculation(UUID shipmentId, String shipmentNumber, LocalDate bookingDate, String status,
+                               java.math.BigDecimal previousNet, java.math.BigDecimal newNet, String outcome, String message,
+                               List<String> notes) {
+        public static final String CHANGES = "CHANGES";
+        public static final String CHANGED = "CHANGED";
+        public static final String UNCHANGED = "UNCHANGED";
+        public static final String SKIPPED = "SKIPPED";
+    }
+
+    /**
+     * {@code COMPANY_ADMIN} only: prices a business customer's credit booking again from the customer's rate card and
+     * Charges Master as they are now, at its booking date, weight, pincodes and service, the way a fresh booking would:
+     * freight, ODA, fuel, FOV and the customer's automatic charges. Typed Other, Door delivery and Appointment charges,
+     * other ticked charges and an agreed Rate/KG stay. Written only when {@code apply}; nothing about invoices is
+     * checked here (the caller does). Skipped: cancelled, portal / API / imported bookings, non-credit payment modes,
+     * a recorded payment and a final amount typed by hand.
+     */
+    ChargeRecalculation recalculateCreditCharges(UUID shipmentId, boolean apply, String reason);
+
+    /**
      * {@code COMPANY_ADMIN} only: sets the Rate/KG of a still-{@code BOOKED} shipment and
      * recomputes freight, GST, commissions and net amount from it — nothing else about the
      * booking changes. May go below the slab rate (unlike booking, where it can only be raised).
