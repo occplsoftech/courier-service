@@ -170,6 +170,8 @@ public class ChargeRecalculationService {
         // 2. Cancel each pending invoice holding a shipment that changes, remembering all of its shipments.
         Map<UUID, Set<UUID>> cancelled = new LinkedHashMap<>();
         Map<UUID, CustomerInvoice> cancelledInvoices = new HashMap<>();
+        // Shipments on those invoices that are not re-priced (unticked, or no change) still move to the new invoice.
+        Map<UUID, CustomerInvoiceLine> carried = new LinkedHashMap<>();
         for (Row r : planned.values()) {
             InvoiceRef inv = r.invoice();
             if (!ChargeRecalculation.CHANGES.equals(r.shipment().outcome()) || inv == null || cancelled.containsKey(inv.id())) {
@@ -184,6 +186,7 @@ public class ChargeRecalculationService {
             Set<UUID> held = new LinkedHashSet<>();
             for (CustomerInvoiceLine l : invoiceLines.findByInvoice(company, invoice.getId())) {
                 held.add(l.getShipmentId());
+                carried.put(l.getShipmentId(), l);
             }
             cancelled.put(invoice.getId(), held);
             cancelledInvoices.put(invoice.getId(), invoice);
@@ -239,6 +242,20 @@ public class ChargeRecalculationService {
                     .message(clip(messageOf(s), 500))
                     .invoiceNumber(r.invoice() == null ? null : r.invoice().number())
                     .newInvoiceNumber(moved ? replacedBy.get(r.invoice().id()) : null)
+                    .build()));
+        }
+        for (CustomerInvoiceLine l : carried.values()) {
+            if (done.containsKey(l.getShipmentId())) {
+                continue;
+            }
+            CustomerInvoice old = cancelledInvoices.get(l.getInvoiceId());
+            lines.add(runLines.save(ChargeRecalculationRunLine.builder()
+                    .runId(run.getId()).shipmentId(l.getShipmentId()).shipmentNumber(l.getShipmentNumber())
+                    .bookingDate(l.getBookingDate()).previousAmount(money(l.getAmount())).newAmount(money(l.getAmount()))
+                    .outcome(ChargeRecalculation.UNCHANGED)
+                    .message("Not recalculated: moved with the rest of invoice %s to the new invoice, at the same amount."
+                            .formatted(old.getInvoiceNumber()))
+                    .invoiceNumber(old.getInvoiceNumber()).newInvoiceNumber(replacedBy.get(l.getInvoiceId()))
                     .build()));
         }
         log.info("Charges recalculated for customer {} ({} to {}) in company {}: {} changed, total {} -> {}; invoices cancelled {}, raised {}",

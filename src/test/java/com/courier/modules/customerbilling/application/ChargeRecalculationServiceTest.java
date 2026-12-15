@@ -175,6 +175,25 @@ class ChargeRecalculationServiceTest {
     }
 
     @Test
+    @DisplayName("apply: an unticked shipment on a re-raised invoice is in the register, moved at the same amount")
+    void applyRecordsShipmentsCarriedToTheNewInvoice() {
+        CustomerInvoiceLine carried = CustomerInvoiceLine.builder().invoiceId(pendingInvoice).shipmentId(alsoOnPending)
+                .shipmentNumber("S4").amount(new BigDecimal("90")).build();
+        when(invoiceLines.findByInvoice(COMPANY, pendingInvoice)).thenReturn(List.of(
+                CustomerInvoiceLine.builder().invoiceId(pendingInvoice).shipmentId(pending).build(), carried));
+
+        var v = service.apply(CUSTOMER, FROM, TO, List.of(pending), "Rate card set up late");
+
+        assertThat(v.lines()).extracting(ChargeRecalculationRunLine::getShipmentNumber).contains("S4");
+        ChargeRecalculationRunLine s4 = v.lines().stream().filter(l -> "S4".equals(l.getShipmentNumber())).findFirst().orElseThrow();
+        assertThat(s4.getOutcome()).isEqualTo("UNCHANGED");
+        assertThat(s4.getNewAmount()).isEqualByComparingTo("90");
+        assertThat(s4.getInvoiceNumber()).isEqualTo("BI2612-0001");
+        assertThat(s4.getNewInvoiceNumber()).isEqualTo("BI2612-0002");
+        assertThat(s4.getMessage()).contains("moved");
+    }
+
+    @Test
     @DisplayName("apply: a reason is required; a shipment outside the period is refused; an unpriceable one stops the run")
     void applyRefusals() {
         assertThatThrownBy(() -> service.apply(CUSTOMER, FROM, TO, List.of(), " "))
