@@ -638,4 +638,24 @@ class BranchServiceImplTest {
         when(repository.findByIdWithinCompany(id, TENANT)).thenReturn(Optional.empty());
         assertThatThrownBy(() -> service.getById(id)).isInstanceOf(ResourceNotFoundException.class);
     }
+
+    @Test
+    @DisplayName("createdRoleBookingBranchIsTheirOwnOnly: getById (what booking's quote() loads) 404s any other branch")
+    void createdRoleBookingBranchIsTheirOwnOnly() {
+        UUID ownId = UUID.randomUUID();
+        UUID otherId = UUID.randomUUID();
+        Branch own = existing("OWN");
+        own.setId(ownId);
+        Branch other = existing("OTHER");
+        other.setId(otherId);
+        when(repository.findByIdWithinCompany(ownId, TENANT)).thenReturn(Optional.of(own));
+        when(repository.findByIdWithinCompany(otherId, TENANT)).thenReturn(Optional.of(other));
+        User me = user(CALLER);
+        me.setBranchId(ownId);
+        when(userRepository.findByIdWithinCompany(CALLER, TENANT)).thenReturn(Optional.of(me));
+        planted(CALLER, "JYOTI_ROLE");
+
+        assertThat(service.getById(ownId)).isSameAs(own);
+        assertThatThrownBy(() -> service.getById(otherId)).isInstanceOf(ResourceNotFoundException.class);
+    }
 }

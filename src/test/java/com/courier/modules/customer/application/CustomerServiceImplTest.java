@@ -484,6 +484,39 @@ class CustomerServiceImplTest {
         verify(homeBranches).branchOfUser(COMPANY, CALLER);
     }
 
+    @Test
+    @DisplayName("a created role with no placement sees no customer at all, never every customer")
+    @SuppressWarnings("unchecked")
+    void createdRoleWithoutPlacementSeesNothing() {
+        service.setHomeBranches(homeBranches, null);
+        service.setBranchCustomers(branchCustomers);
+        signedIn("JYOTI_ROLE");
+        when(homeBranches.branchOfUser(COMPANY, CALLER)).thenReturn(Optional.empty());
+        UUID id = UUID.randomUUID();
+        Customer individual = existing("C1", "9876500002");
+        individual.setId(id);
+        when(repository.findByIdWithinCompany(id, COMPANY)).thenReturn(Optional.of(individual));
+
+        assertThat(service.search(null, org.springframework.data.domain.PageRequest.of(0, 20))).isEmpty();
+        assertThatThrownBy(() -> service.getById(id)).isInstanceOf(ResourceNotFoundException.class);
+        verify(repository, never()).findAll(any(org.springframework.data.jpa.domain.Specification.class),
+                any(org.springframework.data.domain.Pageable.class));
+    }
+
+    @Test
+    @DisplayName("a created role placed at a branch is narrowed to it, like a branch user")
+    void createdRolePlacedIsNarrowedToTheirBranch() {
+        service.setHomeBranches(homeBranches, null);
+        service.setBranchCustomers(branchCustomers);
+        signedIn("JYOTI_ROLE");
+        when(homeBranches.branchOfUser(COMPANY, CALLER)).thenReturn(Optional.of(branch));
+        UUID id = UUID.randomUUID();
+        when(repository.findByIdWithinCompany(id, COMPANY)).thenReturn(Optional.of(business(id)));
+        when(branchCustomers.existsByCompanyIdAndBranchIdAndCustomerId(COMPANY, branch, id)).thenReturn(false);
+
+        assertThatThrownBy(() -> service.getById(id)).isInstanceOf(ResourceNotFoundException.class);
+    }
+
     private void signedIn(String role) {
         AuthenticatedUser principal = new AuthenticatedUser(
                 CALLER, COMPANY, "admin@legacy.test", Set.of(role), "jti");

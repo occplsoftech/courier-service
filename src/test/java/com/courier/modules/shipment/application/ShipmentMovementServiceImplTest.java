@@ -743,6 +743,7 @@ class ShipmentMovementServiceImplTest {
         UUID deliveryUser = UUID.randomUUID();
         when(userLookup.contactVisibleTo(deliveryUser, CALLER, COMPANY)).thenReturn(Optional.of(
                 new com.courier.modules.shipment.domain.UserLookupPort.Contact(deliveryUser, "Sanju", "9876543210")));
+        when(userLookup.branchOf(CALLER, COMPANY)).thenReturn(Optional.of(DELIVERY_BRANCH));
         when(shipmentRepository.findByIdWithinCompany(shipment.getId(), COMPANY)).thenReturn(Optional.of(shipment));
         when(deliveryAssignmentRepository.findByShipmentIdWithinCompany(shipment.getId(), COMPANY))
                 .thenReturn(Optional.empty());

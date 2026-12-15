@@ -724,6 +724,7 @@ class ManifestServiceImplTest {
     @DisplayName("createdRoleDispatchWithOwnBranchDriverProceeds: the driver comes from the lookup port, no user admin read")
     void createdRoleDispatchWithOwnBranchDriverProceeds() {
         signedInAs("JYOTI_ROLE");
+        when(userLookup.branchOf(CALLER, COMPANY)).thenReturn(Optional.of(BOOKING_BRANCH));
         UUID vehicleId = UUID.randomUUID();
         UUID driverId = UUID.randomUUID();
         Manifest manifest = readyToDispatch(vehicleId);
@@ -741,6 +742,7 @@ class ManifestServiceImplTest {
     @DisplayName("createdRoleDispatchRefusesADriverOutsideTheirBranch: 404, nothing dispatched")
     void createdRoleDispatchRefusesADriverOutsideTheirBranch() {
         signedInAs("JYOTI_ROLE");
+        when(userLookup.branchOf(CALLER, COMPANY)).thenReturn(Optional.of(BOOKING_BRANCH));
         UUID vehicleId = UUID.randomUUID();
         UUID driverId = UUID.randomUUID();
         Manifest manifest = readyToDispatch(vehicleId);
@@ -757,6 +759,7 @@ class ManifestServiceImplTest {
     @DisplayName("createdRoleDispatchOtpRefusesADriverOutsideTheirBranch: 404, no SMS")
     void createdRoleDispatchOtpRefusesADriverOutsideTheirBranch() {
         signedInAs("JYOTI_ROLE");
+        when(userLookup.branchOf(CALLER, COMPANY)).thenReturn(Optional.of(BOOKING_BRANCH));
         Manifest manifest = existingManifest(ManifestStatus.CREATED);
         UUID driverId = UUID.randomUUID();
         when(manifestRepository.findByIdWithinCompany(manifest.getId(), COMPANY)).thenReturn(Optional.of(manifest));
@@ -794,6 +797,7 @@ class ManifestServiceImplTest {
     @DisplayName("createdRoleDispatchOtpReadsTheDriverFromTheLookupPort")
     void createdRoleDispatchOtpReadsTheDriverFromTheLookupPort() {
         signedInAs("JYOTI_ROLE");
+        when(userLookup.branchOf(CALLER, COMPANY)).thenReturn(Optional.of(BOOKING_BRANCH));
         Manifest manifest = existingManifest(ManifestStatus.CREATED);
         UUID driverId = UUID.randomUUID();
         when(manifestRepository.findByIdWithinCompany(manifest.getId(), COMPANY)).thenReturn(Optional.of(manifest));
@@ -803,6 +807,141 @@ class ManifestServiceImplTest {
         assertThatThrownBy(() -> service.requestDispatchOtp(manifest.getId(), driverId))
                 .isInstanceOf(BusinessRuleException.class).hasMessageContaining("Ravi Driver has no mobile number");
         verify(userService, never()).getById(any());
+    }
+
+    // ---------------------------------------------- created roles: own branch only (Task 8)
+
+    private static final UUID OTHER_BRANCH = UUID.randomUUID();
+
+    @SuppressWarnings("unchecked")
+    private jakarta.persistence.criteria.CriteriaBuilder manifestSearchPredicateBuilder() {
+        when(manifestRepository.findAll(any(org.springframework.data.jpa.domain.Specification.class),
+                any(org.springframework.data.domain.Pageable.class))).thenReturn(org.springframework.data.domain.Page.empty());
+        service.search(com.courier.modules.manifest.domain.ManifestCriteria.none(),
+                org.springframework.data.domain.Pageable.unpaged());
+        org.mockito.ArgumentCaptor<org.springframework.data.jpa.domain.Specification<Manifest>> spec =
+                org.mockito.ArgumentCaptor.forClass(org.springframework.data.jpa.domain.Specification.class);
+        verify(manifestRepository).findAll(spec.capture(), any(org.springframework.data.domain.Pageable.class));
+        jakarta.persistence.criteria.Root<Manifest> root = mock(jakarta.persistence.criteria.Root.class,
+                org.mockito.Mockito.RETURNS_DEEP_STUBS);
+        jakarta.persistence.criteria.CriteriaQuery<?> query = mock(jakarta.persistence.criteria.CriteriaQuery.class,
+                org.mockito.Mockito.RETURNS_DEEP_STUBS);
+        jakarta.persistence.criteria.CriteriaBuilder cb = mock(jakarta.persistence.criteria.CriteriaBuilder.class);
+        spec.getValue().toPredicate(root, query, cb);
+        return cb;
+    }
+
+    @Test
+    @DisplayName("createdRoleWithoutBranchManifestSearchMatchesNothing: never company-wide")
+    void createdRoleWithoutBranchManifestSearchMatchesNothing() {
+        signedInAs("JYOTI_ROLE");
+        when(userLookup.branchOf(CALLER, COMPANY)).thenReturn(Optional.empty());
+
+        jakarta.persistence.criteria.CriteriaBuilder cb = manifestSearchPredicateBuilder();
+
+        verify(cb).disjunction();
+    }
+
+    @Test
+    @DisplayName("builtInBranchManagerWithoutBranchManifestSearchIsUnchanged: still company-wide")
+    void builtInBranchManagerWithoutBranchManifestSearchIsUnchanged() {
+        signedInAs(Roles.BRANCH_MANAGER);
+        when(userService.getById(CALLER)).thenReturn(new User());
+
+        jakarta.persistence.criteria.CriteriaBuilder cb = manifestSearchPredicateBuilder();
+
+        verify(cb, never()).disjunction();
+    }
+
+    @Test
+    @DisplayName("createdRoleOpensOnlyTheirOwnManifests: booked here, or dispatched to here")
+    void createdRoleOpensOnlyTheirOwnManifests() {
+        signedInAs("JYOTI_ROLE");
+        Manifest draft = existingManifest(ManifestStatus.CREATED);
+        when(manifestRepository.findByIdWithinCompany(draft.getId(), COMPANY)).thenReturn(Optional.of(draft));
+        Class<com.courier.shared.exception.ResourceNotFoundException> notFound =
+                com.courier.shared.exception.ResourceNotFoundException.class;
+
+        when(userLookup.branchOf(CALLER, COMPANY)).thenReturn(Optional.of(BOOKING_BRANCH));
+        assertThat(service.getById(draft.getId())).isSameAs(draft);
+        when(userLookup.branchOf(CALLER, COMPANY)).thenReturn(Optional.of(DELIVERY_BRANCH));
+        assertThatThrownBy(() -> service.getById(draft.getId())).isInstanceOf(notFound);
+        draft.setStatus(ManifestStatus.DISPATCHED);
+        assertThat(service.getById(draft.getId())).isSameAs(draft);
+        when(userLookup.branchOf(CALLER, COMPANY)).thenReturn(Optional.of(OTHER_BRANCH));
+        assertThatThrownBy(() -> service.getById(draft.getId())).isInstanceOf(notFound);
+        when(userLookup.branchOf(CALLER, COMPANY)).thenReturn(Optional.empty());
+        assertThatThrownBy(() -> service.getById(draft.getId())).isInstanceOf(notFound);
+    }
+
+    @Test
+    @DisplayName("builtInBranchManagerWithoutBranchOpensManifestsAsBefore")
+    void builtInBranchManagerWithoutBranchOpensManifestsAsBefore() {
+        signedInAs(Roles.BRANCH_MANAGER);
+        Manifest draft = existingManifest(ManifestStatus.CREATED);
+        when(manifestRepository.findByIdWithinCompany(draft.getId(), COMPANY)).thenReturn(Optional.of(draft));
+
+        assertThat(service.getById(draft.getId())).isSameAs(draft);
+        verify(userLookup, never()).branchOf(any(), any());
+    }
+
+    @Test
+    @DisplayName("createdRoleCreateForAnotherBookingBranchIsNotFound: nothing saved, nothing attached")
+    void createdRoleCreateForAnotherBookingBranchIsNotFound() {
+        signedInAs("JYOTI_ROLE");
+        when(userLookup.branchOf(CALLER, COMPANY)).thenReturn(Optional.of(OTHER_BRANCH));
+
+        assertThatThrownBy(() -> service.create(new CreateManifestCommand(
+                BOOKING_BRANCH, DELIVERY_BRANCH, DeliveryMode.BRANCH_DELIVERY, "Pune", List.of(UUID.randomUUID()), null)))
+                .isInstanceOf(com.courier.shared.exception.ResourceNotFoundException.class);
+        verify(manifestRepository, never()).save(any());
+        verify(shipmentService, never()).attachToManifest(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("createdRoleCreatesForTheirOwnBookingBranch")
+    void createdRoleCreatesForTheirOwnBookingBranch() {
+        signedInAs("JYOTI_ROLE");
+        when(userLookup.branchOf(CALLER, COMPANY)).thenReturn(Optional.of(BOOKING_BRANCH));
+        when(manifestRepository.existsByCompanyIdAndManifestNumber(eq(COMPANY), any())).thenReturn(false);
+
+        Manifest created = service.create(new CreateManifestCommand(
+                BOOKING_BRANCH, DELIVERY_BRANCH, DeliveryMode.BRANCH_DELIVERY, "Pune", List.of(UUID.randomUUID()), null));
+
+        assertThat(created.getBookingBranchId()).isEqualTo(BOOKING_BRANCH);
+    }
+
+    @Test
+    @DisplayName("builtInBranchManagerWithoutBranchCreatesAsBefore")
+    void builtInBranchManagerWithoutBranchCreatesAsBefore() {
+        signedInAs(Roles.BRANCH_MANAGER);
+        when(manifestRepository.existsByCompanyIdAndManifestNumber(eq(COMPANY), any())).thenReturn(false);
+
+        Manifest created = service.create(new CreateManifestCommand(
+                BOOKING_BRANCH, DELIVERY_BRANCH, DeliveryMode.BRANCH_DELIVERY, "Pune", List.of(UUID.randomUUID()), null));
+
+        assertThat(created.getBookingBranchId()).isEqualTo(BOOKING_BRANCH);
+        verify(userLookup, never()).branchOf(any(), any());
+    }
+
+    @Test
+    @DisplayName("createdRoleDispatchOfAnotherBranchManifestIsNotFound: nothing dispatched")
+    void createdRoleDispatchOfAnotherBranchManifestIsNotFound() {
+        signedInAs("JYOTI_ROLE");
+        when(userLookup.branchOf(CALLER, COMPANY)).thenReturn(Optional.of(DELIVERY_BRANCH));
+        UUID vehicleId = UUID.randomUUID();
+        Manifest manifest = readyToDispatch(vehicleId);
+
+        assertThatThrownBy(() -> service.dispatch(manifest.getId(), vehicleId, null, null, null, null, null, null))
+                .isInstanceOf(com.courier.shared.exception.ResourceNotFoundException.class);
+        assertThatThrownBy(() -> service.requestDispatchOtp(manifest.getId(), UUID.randomUUID()))
+                .isInstanceOf(com.courier.shared.exception.ResourceNotFoundException.class);
+        assertThatThrownBy(() -> service.removeShipment(manifest.getId(), UUID.randomUUID()))
+                .isInstanceOf(com.courier.shared.exception.ResourceNotFoundException.class);
+        assertThat(manifest.getStatus()).isEqualTo(ManifestStatus.CREATED);
+        verify(shipmentService, never()).transitionToDispatched(any(), any(), any(), any());
+        verify(shipmentService, never()).detachFromManifest(any(), any());
+        verify(smsProvider, never()).send(any(), any());
     }
 
     private Manifest existingManifest(ManifestStatus status) {

@@ -120,6 +120,9 @@ public class ManifestServiceImpl implements ManifestService {
         if (command.bookingBranchId() == null) {
             throw new BusinessRuleException("A manifest needs a booking branch.");
         }
+        if (createdRoleOutside(own -> own.equals(command.bookingBranchId()))) {
+            throw new ResourceNotFoundException("Branch", command.bookingBranchId());
+        }
         if (deliveryMode == DeliveryMode.BRANCH_DELIVERY && command.deliveryBranchId() == null) {
             throw new BusinessRuleException("A manifest needs both a booking branch and a delivery branch.");
         }
@@ -195,6 +198,11 @@ public class ManifestServiceImpl implements ManifestService {
         if (caller.isRider() && !caller.userId().equals(manifest.getDriverUserId())) {
             throw new ResourceNotFoundException(ENTITY, id);
         }
+        // A created role opens what its search lists: booked at their branch, or on the road to it.
+        if (createdRoleOutside(own -> own.equals(manifest.getBookingBranchId())
+                || (own.equals(manifest.getDeliveryBranchId()) && manifest.getStatus() != ManifestStatus.CREATED))) {
+            throw new ResourceNotFoundException(ENTITY, id);
+        }
         return manifest;
     }
 
@@ -226,6 +234,9 @@ public class ManifestServiceImpl implements ManifestService {
         UUID ownBranchId = CreatedRoles.onlyCreatedRoles(caller)
                 ? userLookup.branchOf(caller.userId(), CompanyContext.requireCompanyId()).orElse(null)
                 : userService.getById(caller.userId()).getBranchId();
+        if (ownBranchId == null && CreatedRoles.onlyCreatedRoles(caller)) {
+            return (root, query, cb) -> cb.disjunction(); // a created role with no branch sees nothing, never everything
+        }
         if (ownBranchId == null) {
             return (root, query, cb) -> cb.conjunction();
         }
@@ -321,7 +332,7 @@ public class ManifestServiceImpl implements ManifestService {
             UUID coLoaderId, String forwardingNumber, Integer bagsCount, Map<UUID, String> forwarderNumbers, Handover handover) {
         Handover h = handover == null ? Handover.NONE : handover;
         UUID companyId = requireCompany();
-        Manifest manifest = loadOrThrow(id, companyId);
+        Manifest manifest = loadOwnOutgoing(id, companyId);
 
         if (manifest.isDispatched()) {
             throw new BusinessRuleException(
@@ -358,8 +369,9 @@ public class ManifestServiceImpl implements ManifestService {
                         "Vehicle %s is not active.".formatted(vehicle.getVehicleNumber()));
             }
         }
-        // A driver is any real user of this company — see the module doc for why no
-        // company role currently models "driver" cleanly enough to restrict further.
+        // No company role models "driver" cleanly enough to restrict further (see the module doc), so a driver is a
+        // user the caller may see: through UserService.getById for built-in roles, and for created roles through the
+        // placement rule (their own branch/hub, or a delivery boy ticked for it).
         if (driverUserId != null) {
             if (CreatedRoles.onlyCreatedRoles(SecurityUtils.requireCurrentUser())) {
                 // Created-role caller (OPS_THC_DISPATCH tick): the driver is checked through the lookup port, held to the
@@ -450,9 +462,9 @@ public class ManifestServiceImpl implements ManifestService {
     @PreAuthorize("hasAuthority('MANIFEST_DISPATCH')" + OpsMenuAccess.DISPATCH)
     public DispatchOtpIssued requestDispatchOtp(UUID manifestId, UUID driverUserId) {
         UUID companyId = requireCompany();
-        Manifest manifest = loadOrThrow(manifestId, companyId);
-        // Same "any real user of this company" driver check dispatch() itself uses (a created-role caller reads the
-        // driver through the unsecured lookup port, as there).
+        Manifest manifest = loadOwnOutgoing(manifestId, companyId);
+        // Same driver check dispatch() itself uses (a created-role caller reads the driver through the lookup port,
+        // held to the placement rule as there).
         String mobile;
         String driverName;
         if (CreatedRoles.onlyCreatedRoles(SecurityUtils.requireCurrentUser())) {
@@ -536,7 +548,7 @@ public class ManifestServiceImpl implements ManifestService {
     @PreAuthorize("hasAuthority('MANIFEST_DISPATCH')" + OpsMenuAccess.DISPATCH)
     public void verifyDispatchOtp(UUID manifestId, UUID driverUserId, String otp) {
         UUID companyId = requireCompany();
-        Manifest manifest = loadOrThrow(manifestId, companyId);
+        Manifest manifest = loadOwnOutgoing(manifestId, companyId);
         boolean codeMatched = manifest.getDispatchOtpHash() != null
                 && otp != null && passwordEncoder.matches(otp.trim(), manifest.getDispatchOtpHash());
         manifest.registerOtpVerificationAttempt(driverUserId, codeMatched);
@@ -589,7 +601,7 @@ public class ManifestServiceImpl implements ManifestService {
     @PreAuthorize(WRITERS + OpsMenuAccess.MANIFEST_EDIT)
     public void removeShipment(UUID manifestId, UUID shipmentId) {
         UUID companyId = requireCompany();
-        Manifest manifest = loadOrThrow(manifestId, companyId);
+        Manifest manifest = loadOwnOutgoing(manifestId, companyId);
 
         if (manifest.isDispatched()) {
             throw new BusinessRuleException(
@@ -738,6 +750,26 @@ public class ManifestServiceImpl implements ManifestService {
     private Manifest loadOrThrow(UUID id, UUID companyId) {
         return manifestRepository.findByIdWithinCompany(id, companyId)
                 .orElseThrow(() -> new ResourceNotFoundException(ENTITY, id));
+    }
+
+    /** The manifest, which a created-role caller may only dispatch or edit when their own branch booked it. */
+    private Manifest loadOwnOutgoing(UUID id, UUID companyId) {
+        Manifest manifest = loadOrThrow(id, companyId);
+        if (createdRoleOutside(own -> own.equals(manifest.getBookingBranchId()))) {
+            throw new ResourceNotFoundException(ENTITY, id);
+        }
+        return manifest;
+    }
+
+    /** Created-role callers (no built-in role) see and act on their own branch only: true when such a caller has no
+     *  branch, or their branch fails {@code atOwnBranch}. Always false for anyone else, whose checks are unchanged. */
+    private boolean createdRoleOutside(java.util.function.Predicate<UUID> atOwnBranch) {
+        AuthenticatedUser caller = SecurityUtils.getCurrentUser().orElse(null);
+        if (caller == null || !CreatedRoles.onlyCreatedRoles(caller)) {
+            return false;
+        }
+        UUID own = userLookup.branchOf(caller.userId(), CompanyContext.requireCompanyId()).orElse(null);
+        return own == null || !atOwnBranch.test(own);
     }
 
     private String nextManifestNumber(UUID companyId) {
