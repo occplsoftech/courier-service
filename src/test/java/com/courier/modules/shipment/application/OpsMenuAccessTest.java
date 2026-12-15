@@ -21,7 +21,6 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -144,7 +143,7 @@ class OpsMenuAccessTest {
         return java.util.stream.Stream.concat(a.stream(), b.stream()).toList();
     }
 
-    /** Every built-in role, with the catalog permissions it starts with minus the new OPS_* codes. */
+    /** Every built-in role, with every catalog permission it is seeded with, the new OPS_* codes included. */
     private static Map<String, Set<String>> builtInRoles() {
         Map<String, Set<String>> roles = new LinkedHashMap<>();
         for (Field f : Roles.class.getDeclaredFields()) {
@@ -158,8 +157,7 @@ class OpsMenuAccessTest {
             }
         }
         for (DefaultRoleCatalog.RoleDefinition d : DefaultRoleCatalog.definitions()) {
-            roles.put(d.code(), d.permissions().stream().filter(p -> !p.startsWith("OPS_"))
-                    .collect(Collectors.toCollection(LinkedHashSet::new)));
+            roles.put(d.code(), new LinkedHashSet<>(d.permissions()));
         }
         return roles;
     }
@@ -183,7 +181,7 @@ class OpsMenuAccessTest {
 
     @ParameterizedTest(name = "{0}")
     @MethodSource("cases")
-    @DisplayName("built-in roles: same answer as the original expression, with and without their catalog permissions")
+    @DisplayName("built-in roles: same answer as the original expression, with no permissions and with every seeded one")
     void builtInRolesUnchanged(Case c) {
         assertThat(builtInRoles()).containsKeys("SUPER_ADMIN", "OPERATOR", "DELIVERY_PERSON", "COMPANY_ADMIN");
         builtInRoles().forEach((role, perms) -> {
@@ -192,6 +190,19 @@ class OpsMenuAccessTest {
                 boolean actual = PreAuthorizeProbe.allows(c.type(), c.method(), Set.of(role), authorities);
                 assertThat(actual).as("%s as %s with %s", c, role, authorities).isEqualTo(expected);
             }
+        });
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("cases")
+    @DisplayName("a created role held next to a built-in role gains nothing from the menu codes")
+    void createdRoleNextToBuiltInGainsNothing(Case c) {
+        builtInRoles().forEach((role, perms) -> {
+            Set<String> withCodes = new LinkedHashSet<>(perms);
+            withCodes.addAll(c.admits());
+            boolean expected = PreAuthorizeProbe.allowsExpression(c.original(), Set.of(role), withCodes);
+            boolean actual = PreAuthorizeProbe.allows(c.type(), c.method(), Set.of(CREATED, role), withCodes);
+            assertThat(actual).as("%s as {%s, %s} with %s", c, CREATED, role, withCodes).isEqualTo(expected);
         });
     }
 

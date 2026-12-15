@@ -23,6 +23,10 @@ class PreAuthorizeProbeTest {
 
         @PreAuthorize("hasRole('B')")
         public void over(String a) {}
+
+        @PreAuthorize("hasRole('A') or (T(com.courier.shared.security.CreatedRoles).onlyCreatedRoles(authentication)"
+                + " and hasAuthority('X'))")
+        public void createdOnly() {}
     }
 
     @PreAuthorize("hasRole('C')")
@@ -54,5 +58,21 @@ class PreAuthorizeProbeTest {
                 .isInstanceOf(IllegalStateException.class);
         assertThatThrownBy(() -> PreAuthorizeProbe.allows(Dummy.class, "over", Set.of("A"), Set.of()))
                 .isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
+    void evaluatesTypeReferencesAndTheAuthenticationVariable() {
+        // T(...) resolves and `authentication` is the probe's principal: a created-only caller with X is let in ...
+        assertThat(PreAuthorizeProbe.allows(Dummy.class, "createdOnly", Set.of("JYOTI_ROLE"), Set.of("X"))).isTrue();
+        // ... a built-in role holding X is not (the static call really sees its roles) ...
+        assertThat(PreAuthorizeProbe.allows(Dummy.class, "createdOnly", Set.of("BOOKING_OPERATOR"), Set.of("X"))).isFalse();
+        assertThat(PreAuthorizeProbe.allows(Dummy.class, "createdOnly", Set.of("JYOTI_ROLE", "BOOKING_OPERATOR"),
+                Set.of("X"))).isFalse();
+        // ... and a created role without X, or no role at all, is refused.
+        assertThat(PreAuthorizeProbe.allows(Dummy.class, "createdOnly", Set.of("JYOTI_ROLE"), Set.of())).isFalse();
+        assertThat(PreAuthorizeProbe.allows(Dummy.class, "createdOnly", Set.of(), Set.of("X"))).isFalse();
+        assertThat(PreAuthorizeProbe.allowsExpression(
+                "T(com.courier.shared.security.CreatedRoles).onlyCreatedRoles(authentication)",
+                Set.of("JYOTI_ROLE"), Set.of())).isTrue();
     }
 }

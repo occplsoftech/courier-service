@@ -91,6 +91,7 @@ import com.courier.shared.exception.BusinessRuleException;
 import com.courier.shared.exception.ErrorCode;
 import com.courier.shared.exception.ResourceNotFoundException;
 import com.courier.shared.security.AuthenticatedUser;
+import com.courier.shared.security.CreatedRoles;
 import com.courier.shared.security.Roles;
 import com.courier.shared.security.SecurityUtils;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -2386,7 +2387,7 @@ public class ShipmentServiceImpl implements ShipmentService {
         }
         // A created-role caller is let into search by an OPS_* tick and usually lacks the user admin read that
         // UserService.getById checks, so their branch comes from the unsecured lookup port; built-in callers as before.
-        UUID ownBranchId = com.courier.shared.security.CreatedRoles.onlyCreatedRoles(caller)
+        UUID ownBranchId = CreatedRoles.onlyCreatedRoles(caller)
                 ? userLookup.branchOf(caller.userId(), requireCompany()).orElse(null)
                 : userService.getById(caller.userId()).getBranchId();
         if (ownBranchId == null) {

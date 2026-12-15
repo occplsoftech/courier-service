@@ -45,4 +45,21 @@ public final class CreatedRoles {
         Set<String> roles = caller.roles();
         return !roles.isEmpty() && roles.stream().noneMatch(BUILT_IN_ROLE_CODES::contains);
     }
+
+    /**
+     * The same test on a Spring {@link org.springframework.security.core.Authentication}, for {@code @PreAuthorize}
+     * expressions ({@code T(com.courier.shared.security.CreatedRoles).onlyCreatedRoles(authentication)}): true when it
+     * carries at least one {@code ROLE_*} authority and none of them, prefix stripped, is a built-in role code.
+     */
+    public static boolean onlyCreatedRoles(org.springframework.security.core.Authentication authentication) {
+        if (authentication == null) {
+            return false;
+        }
+        Set<String> roles = authentication.getAuthorities().stream()
+                .map(org.springframework.security.core.GrantedAuthority::getAuthority)
+                .filter(a -> a != null && a.startsWith(Roles.ROLE_PREFIX))
+                .map(a -> a.substring(Roles.ROLE_PREFIX.length()))
+                .collect(Collectors.toSet());
+        return !roles.isEmpty() && roles.stream().noneMatch(BUILT_IN_ROLE_CODES::contains);
+    }
 }
