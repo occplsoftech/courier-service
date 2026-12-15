@@ -29,7 +29,8 @@ class CustomerPortalAccountEmailTest {
     private final UserRepository users = mock(UserRepository.class);
     private final AuditService audit = mock(AuditService.class);
     private final CustomerPortalAccountService service =
-            new CustomerPortalAccountService(users, mock(SessionService.class), audit);
+            new CustomerPortalAccountService(users, mock(SessionService.class), audit,
+                    mock(org.springframework.security.crypto.password.PasswordEncoder.class), mock(PasswordPolicy.class));
     private final UUID company = UUID.randomUUID();
     private final UUID customer = UUID.randomUUID();
 

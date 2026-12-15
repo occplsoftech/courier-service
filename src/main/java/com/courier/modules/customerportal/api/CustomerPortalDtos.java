@@ -108,6 +108,14 @@ public final class CustomerPortalDtos {
 
     @Schema(name = "CustomerPortalAccessGranted",
             description = "temporaryPassword is shown once; the account stays PENDING until the activation link is used.")
+    /** Body of POST .../portal-access/reset-password: empty = generate a password. */
+    public record ResetPortalPasswordRequest(@jakarta.validation.constraints.Size(max = 72) String password) {
+    }
+
+    /** {@code temporaryPassword}: the generated password, shown once; null when the admin typed it. */
+    public record ResetPortalPasswordResponse(String email, String temporaryPassword) {
+    }
+
     public record GrantAccessResponse(UUID userId, String email, String temporaryPassword, boolean activationEmailSent) {
     }
 

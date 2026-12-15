@@ -87,4 +87,24 @@ class CustomerPortalAccessServiceTest {
         assertThatThrownBy(() -> service.grant(CUSTOMER, new CustomerPortalAccessService.GrantCommand(" ", null, null)))
                 .isInstanceOf(BusinessRuleException.class);
     }
+
+    @Test
+    @DisplayName("reset password: generates one when none is typed and returns it once; a typed one is not echoed")
+    void resetPassword() {
+        when(customers.findActiveBusinessCustomer(COMPANY, CUSTOMER)).thenReturn(Optional.of(business("shop@x.test")));
+        var account = new CustomerPortalAccountService.CustomerPortalAccount(UUID.randomUUID(), "shop@x.test", "ACTIVE", null);
+        when(provisioning.generateTemporaryPassword()).thenReturn("Gen3rated!pw");
+        when(accounts.resetPassword(COMPANY, CUSTOMER, "Gen3rated!pw")).thenReturn(account);
+        when(accounts.resetPassword(COMPANY, CUSTOMER, "Typed!Pass1")).thenReturn(account);
+
+        assertThat(service.resetPassword(CUSTOMER, "  ").temporaryPassword()).isEqualTo("Gen3rated!pw");
+        assertThat(service.resetPassword(CUSTOMER, "Typed!Pass1").temporaryPassword()).isNull();
+    }
+
+    @Test
+    @DisplayName("reset password: refused for a customer that is not an active business customer")
+    void resetPasswordNotBusiness() {
+        when(customers.findActiveBusinessCustomer(COMPANY, CUSTOMER)).thenReturn(Optional.empty());
+        assertThatThrownBy(() -> service.resetPassword(CUSTOMER, null)).hasMessageContaining("active business customer");
+    }
 }

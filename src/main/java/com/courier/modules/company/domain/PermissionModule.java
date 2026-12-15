@@ -124,6 +124,8 @@ public enum PermissionModule {
     DASHBOARD("Dashboard", 250),
     SETTINGS("Settings", 260),
     NOTIFICATION("Notifications", 270),
+    /** The log of every e-mail, WhatsApp and SMS sent (Communication Center → Sent Messages). Read-only. */
+    SENT_MESSAGE("Sent Messages", 272),
     AUDIT("Audit", 280);
 
     private final String displayName;

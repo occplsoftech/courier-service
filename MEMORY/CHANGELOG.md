@@ -27,6 +27,39 @@ All notable changes to this project. Format based on
   The preview returns `olderUnbilled`: unbilled bookings before `from` that this invoice leaves out.
 - Billing days are India days (Asia/Kolkata), for the cycle too: a booking at 00:30 IST on the 1st belongs to the 1st.
   Before, the cut-off was midnight UTC (05:30 IST), so a booking between 00:00 and 05:30 IST went on the previous day.
+## 2026-12-15 — Sent Messages as a permission: SENT_MESSAGE_READ (V269)
+
+- New permission `SENT_MESSAGE_READ` (module SENT_MESSAGE, READ). V269 adds it, grants it to every company's COMPANY_ADMIN role, and adds the `communication-sent` menu row so it shows in Assign Permissions / User Permissions.
+- `SentMessageService` now lets in company admins, the super admin, or anyone holding `SENT_MESSAGE_READ`. Non-super-admins still see only their own company's messages.
+- Why: the menu was fixed to company admins, so ticking it for another user (e.g. a branch user) did nothing.
+- Permissions travel in the access token: a user given the permission sees the menu after signing in again.
+
+## 2026-12-15 — Reset a business customer's portal password from the admin side
+
+### Added
+- Owner: "give me option reset customer password from admin login". Customer → Customer Portal Access card has
+  **Reset password** (company admins): type a new password, or leave it empty to generate one, shown once with Copy.
+  `POST /api/v1/customers/{id}/portal-access/reset-password {password?}` → `{email, temporaryPassword}`
+  (`temporaryPassword` null when typed). Password policy applies; a wrong-password lock is lifted; every open session
+  of the customer ends; a PENDING account becomes ACTIVE; a disabled account is refused ("Enable access first").
+  Audited as `USER_PASSWORD_RESET`. `UserProvisioningService.generateTemporaryPassword()` is the shared generator.
+- Checked live: old password 401, new password 200, the old session's refresh token 401.
+
+## 2026-12-15 — Sent-message log: every e-mail, WhatsApp and SMS (V268)
+
+- `V268__sent_messages.sql`: table `sent_messages`, one row per message handed to a provider (channel, recipient, Cc,
+  subject / WhatsApp template, text, SENT or FAILED with the error, provider, provider message id, time, company).
+- `communication.infrastructure.SentMessageLogging`: a `BeanPostProcessor` wraps every `EmailProvider`, `SmsProvider`
+  and `WhatsAppProvider` bean, so every send path is recorded (shipment notifications, daily reports, booking
+  summaries, invoices, account e-mails, one-time codes, partner applications). `SentMessageRecorder` writes in its own
+  transaction (`REQUIRES_NEW`) and never throws. Mockito mocks are left unwrapped.
+- `SentMessageContent.hidden(...)`: one-time codes and sign-in links are recorded without subject or text
+  (`content_hidden`): auth e-mails, KYC codes, partner application code, delivery dispatch OTP, manifest OTPs.
+- `GET /api/v1/communication/sent-messages` (filters channel, status, q, from, to, companyId) and `GET /{id}` (with
+  text). Company admin: own company. Super admin with no company selected: all, including platform e-mails.
+- Provider names starting `LogOnly` mean the message was only written to the server log (channel not set up).
+- No retention yet: rows are kept until removed.
+  Tests: `SentMessageLoggingTest`, `SentMessageServiceTest`.
 
 ## 2026-12-14 — Booking summary e-mail on/off and Cc in Company Settings (V267)
 
