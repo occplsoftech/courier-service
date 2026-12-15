@@ -3379,6 +3379,7 @@ public class ShipmentServiceImpl implements ShipmentService {
         if (cleanNote != null && cleanNote.length() > 255) {
             cleanNote = cleanNote.substring(0, 255);
         }
+        requireFailedAttemptPhotoIfRider(shipment, companyId);
         ShipmentStatus previous = shipment.getStatus();
         shipment.setFailedAttempts(shipment.getFailedAttempts() + 1);
         shipment.setUndeliveredReason(reason);
@@ -3398,6 +3399,24 @@ public class ShipmentServiceImpl implements ShipmentService {
         log.info("Shipment {} not delivered (attempt {}): {}", saved.getShipmentNumber(), saved.getFailedAttempts(), reason);
         eventPublisher.publishEvent(new ShipmentEvent.DeliveryFailed(saved.getId(), companyId, Instant.now()));
         return saved;
+    }
+
+    /**
+     * A rider (the app) records a failed attempt only with at least one proof photo of this attempt, taken at the door
+     * and uploaded with {@code POST /shipments/{id}/pod/proof-photos} before this call. Office staff recording it from
+     * the web, usually after the rider is back, need none.
+     */
+    private void requireFailedAttemptPhotoIfRider(Shipment shipment, UUID companyId) {
+        if (!SecurityUtils.requireCurrentUser().isRider()) {
+            return;
+        }
+        Instant dispatchedAt = deliveryAssignmentRepository.findByShipmentIdWithinCompany(shipment.getId(), companyId)
+                .map(a -> currentDispatchAt(shipment, companyId, a)).orElse(null);
+        boolean hasPhoto = shipmentAssetRepository.findAllByShipmentIdWithinCompany(shipment.getId(), companyId).stream()
+                .filter(ShipmentServiceImpl::isProofPhoto).anyMatch(a -> inAttempt(a, dispatchedAt));
+        if (!hasPhoto) {
+            throw new BusinessRuleException("Take at least one photo at the address before recording a failed delivery.");
+        }
     }
 
     @Override

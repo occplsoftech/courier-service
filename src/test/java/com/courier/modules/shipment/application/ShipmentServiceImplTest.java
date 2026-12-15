@@ -784,11 +784,55 @@ class ShipmentServiceImplTest {
         signedIn(Roles.DELIVERY_PERSON);
         Shipment s = existingShipment(ShipmentStatus.OUT_FOR_DELIVERY);
         outForDelivery(s, CALLER);
+        when(shipmentAssetRepository.findAllByShipmentIdWithinCompany(s.getId(), COMPANY))
+                .thenReturn(List.of(proofAsset(s, java.time.Instant.now())));
 
         Shipment back = service.markUndelivered(s.getId(),
                 com.courier.modules.shipment.domain.UndeliveredReason.PREMISES_CLOSED, null);
 
         assertThat(back.getStatus()).isEqualTo(ShipmentStatus.IN_SCAN);
+        assertThat(back.getFailedAttempts()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("a rider recording a failed attempt without a photo of this attempt is refused; nothing changes")
+    void riderFailedAttemptNeedsPhoto() {
+        signedIn(Roles.DELIVERY_OPERATOR);
+        Shipment s = existingShipment(ShipmentStatus.OUT_FOR_DELIVERY);
+        outForDelivery(s, CALLER);
+        when(shipmentAssetRepository.findAllByShipmentIdWithinCompany(s.getId(), COMPANY)).thenReturn(List.of());
+
+        assertThatThrownBy(() -> service.markUndelivered(s.getId(),
+                com.courier.modules.shipment.domain.UndeliveredReason.PREMISES_CLOSED, null))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("photo");
+        assertThat(s.getStatus()).isEqualTo(ShipmentStatus.OUT_FOR_DELIVERY);
+        assertThat(s.getFailedAttempts()).isZero();
+    }
+
+    @Test
+    @DisplayName("a proof photo from an earlier attempt does not count for a rider's failed attempt")
+    void riderFailedAttemptOldPhotoDoesNotCount() {
+        signedIn(Roles.DELIVERY_PERSON);
+        Shipment s = existingShipment(ShipmentStatus.OUT_FOR_DELIVERY);
+        outForDelivery(s, CALLER); // dispatched an hour ago
+        when(shipmentAssetRepository.findAllByShipmentIdWithinCompany(s.getId(), COMPANY))
+                .thenReturn(List.of(proofAsset(s, java.time.Instant.now().minusSeconds(7200))));
+
+        assertThatThrownBy(() -> service.markUndelivered(s.getId(),
+                com.courier.modules.shipment.domain.UndeliveredReason.REFUSED, null))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("photo");
+    }
+
+    @Test
+    @DisplayName("office staff record a failed attempt without a photo")
+    void officeFailedAttemptNeedsNoPhoto() {
+        signedIn(Roles.BRANCH_MANAGER);
+        Shipment s = existingShipment(ShipmentStatus.OUT_FOR_DELIVERY);
+        outForDelivery(s, RIDER);
+        when(shipmentAssetRepository.findAllByShipmentIdWithinCompany(s.getId(), COMPANY)).thenReturn(List.of());
+
+        Shipment back = service.markUndelivered(s.getId(),
+                com.courier.modules.shipment.domain.UndeliveredReason.PREMISES_CLOSED, null);
         assertThat(back.getFailedAttempts()).isEqualTo(1);
     }
 
