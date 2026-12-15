@@ -6,7 +6,6 @@ import com.courier.modules.company.application.command.CreateUserCommand;
 import com.courier.modules.company.application.command.UpdateUserCommand;
 import com.courier.modules.company.application.event.UserEvent;
 import com.courier.modules.company.domain.Branch;
-import com.courier.modules.company.domain.BranchAssignmentMemberType;
 import com.courier.modules.company.domain.BranchAssignmentRepository;
 import com.courier.modules.company.domain.BranchRepository;
 import com.courier.modules.company.domain.CompanyRole;
@@ -22,7 +21,9 @@ import com.courier.modules.company.domain.CompanyUserRepository;
 import com.courier.modules.company.domain.UserRole;
 import com.courier.modules.company.domain.UserRoleRepository;
 import com.courier.modules.company.domain.UserSpecifications;
+import com.courier.modules.company.domain.UserPlacementRule;
 import com.courier.modules.company.domain.UserStatus;
+import com.courier.modules.shipment.application.OpsMenuAccess;
 import com.courier.shared.audit.application.AuditService;
 import com.courier.shared.audit.domain.AuditAction;
 import com.courier.shared.exception.BusinessRuleException;
@@ -339,7 +340,7 @@ public class UserServiceImpl implements UserService {
 
     @Override
     @Transactional(readOnly = true)
-    @PreAuthorize(READERS)
+    @PreAuthorize(READERS + OpsMenuAccess.STAFF_PICKER)
     public java.util.Map<UUID, Integer> roleCounts(java.util.Collection<UUID> userIds) {
         denyDeliveryPerson();
         if (userIds == null || userIds.isEmpty()) {
@@ -371,7 +372,7 @@ public class UserServiceImpl implements UserService {
 
     @Override
     @Transactional(readOnly = true)
-    @PreAuthorize(READERS)
+    @PreAuthorize(READERS + OpsMenuAccess.STAFF_PICKER)
     public Page<User> search(UserCriteria criteria, Pageable pageable) {
         denyDeliveryPerson();
         UserCriteria safe = criteria == null ? UserCriteria.none() : criteria;
@@ -731,15 +732,7 @@ public class UserServiceImpl implements UserService {
             return;
         }
         User self = self(caller);
-        if (self.getBranchId() != null && Objects.equals(self.getBranchId(), user.getBranchId())) {
-            return;
-        }
-        if (self.getHubId() != null && Objects.equals(self.getHubId(), user.getHubId())) {
-            return;
-        }
-        // A delivery boy ticked for the caller's branch (V265) can be put on that branch's DRS.
-        if (self.getBranchId() != null && branchAssignments.existsByCompanyIdAndMemberTypeAndMemberIdAndBranchId(
-                user.getCompanyId(), BranchAssignmentMemberType.DELIVERY_BOY, user.getId(), self.getBranchId())) {
+        if (UserPlacementRule.visibleTo(self, user, branchAssignments)) {
             return;
         }
         throw new ResourceNotFoundException(ENTITY, user.getId());

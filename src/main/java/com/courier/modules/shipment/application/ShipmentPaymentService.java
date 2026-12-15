@@ -226,7 +226,7 @@ public class ShipmentPaymentService {
      * The QR to show: the open one while it can still be paid, else a new single-use QR for the shipment's amount.
      */
     @Transactional
-    @PreAuthorize("hasAuthority('SHIPMENT_CREATE')")
+    @PreAuthorize("hasAuthority('SHIPMENT_CREATE')" + OpsMenuAccess.BOOK)
     public ShipmentPayment openQr(UUID shipmentId) {
         UUID companyId = CompanyContext.requireCompanyId();
         ShipmentPayment p = repository.findByShipmentWithinCompany(shipmentId, companyId)
@@ -275,7 +275,7 @@ public class ShipmentPaymentService {
      * attempt is still found. Already paid: {@code orderId} is null and {@code payment} says PAID.
      */
     @Transactional
-    @PreAuthorize("hasAuthority('SHIPMENT_CREATE')")
+    @PreAuthorize("hasAuthority('SHIPMENT_CREATE')" + OpsMenuAccess.BOOK)
     public CheckoutOrder openOrder(UUID shipmentId) {
         UUID companyId = CompanyContext.requireCompanyId();
         ShipmentPayment p = requireRazorpayPayment(shipmentId, companyId);
@@ -304,7 +304,7 @@ public class ShipmentPaymentService {
      * payment, and the payment turns PAID only for a captured payment of this order covering the amount.
      */
     @Transactional
-    @PreAuthorize("hasAuthority('SHIPMENT_CREATE')")
+    @PreAuthorize("hasAuthority('SHIPMENT_CREATE')" + OpsMenuAccess.BOOK)
     public ShipmentPayment confirmCheckout(UUID shipmentId, String orderId, String paymentId, String signature) {
         UUID companyId = CompanyContext.requireCompanyId();
         ShipmentPayment p = requireRazorpayPayment(shipmentId, companyId);

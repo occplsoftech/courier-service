@@ -56,12 +56,13 @@ class EwayBillServiceImplTest {
     @Mock private CompanySettingsService companySettingsService;
     @Mock private FileStoragePort fileStoragePort;
     @Mock private AuditService auditService;
+    @Mock private com.courier.modules.shipment.application.ShipmentBranchGuard branchGuard;
 
     private EwayBillServiceImpl service;
 
     @BeforeEach
     void setUp() {
-        service = new EwayBillServiceImpl(repository, provider, companySettingsService, fileStoragePort, auditService);
+        service = new EwayBillServiceImpl(repository, provider, companySettingsService, fileStoragePort, auditService, branchGuard);
         CompanyContext.setCompanyId(COMPANY);
         AuthenticatedUser principal = new AuthenticatedUser(
                 CALLER, COMPANY, "ops@test.com", Set.of(Roles.COMPANY_ADMIN), "jti");
@@ -350,5 +351,78 @@ class EwayBillServiceImplTest {
     private ShipmentEwayBillContext sampleContext() {
         return new ShipmentEwayBillContext("Sender Co", "123 Sender St", "411001",
                 "Receiver Co", "456 Receiver St", "560001", "Electronics");
+    }
+
+    // ---------------------------------------------- created roles: own branch only (Task 8 fix)
+
+    private EwayBill storedBill() {
+        EwayBill bill = EwayBill.builder().shipmentId(SHIPMENT).status(EwayBillStatus.GENERATED).build();
+        bill.setId(UUID.randomUUID());
+        bill.setCompanyId(COMPANY);
+        when(repository.findByIdWithinCompany(bill.getId(), COMPANY)).thenReturn(java.util.Optional.of(bill));
+        return bill;
+    }
+
+    private void signedInAs(String role) {
+        AuthenticatedUser principal = new AuthenticatedUser(CALLER, COMPANY, "ops@test.com", Set.of(role), "jti");
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken(principal, null, principal.authorities()));
+    }
+
+    private void branchGuardRefuses() {
+        org.mockito.Mockito.doThrow(new com.courier.shared.exception.ResourceNotFoundException("Shipment", SHIPMENT))
+                .when(branchGuard).requireOwnBranchIfCreatedRole(SHIPMENT);
+    }
+
+    @Test
+    @DisplayName("upload is held to the caller's branch through the permission-free guard, before any file is stored")
+    void uploadIsHeldToTheCallersBranch() {
+        signedInAs("JYOTI_ROLE");
+        EwayBill bill = storedBill();
+        branchGuardRefuses();
+
+        assertThatThrownBy(() -> service.upload(bill.getId(),
+                new EwayBillService.UploadCommand(new byte[]{1}, "e.pdf", "application/pdf")))
+                .isInstanceOf(com.courier.shared.exception.ResourceNotFoundException.class);
+        verify(fileStoragePort, never()).upload(any());
+    }
+
+    @Test
+    @DisplayName("getById and detailsForShipment are held to the caller's branch")
+    void readsAreHeldToTheCallersBranch() {
+        signedInAs("JYOTI_ROLE");
+        EwayBill bill = storedBill();
+        branchGuardRefuses();
+
+        assertThatThrownBy(() -> service.getById(bill.getId()))
+                .isInstanceOf(com.courier.shared.exception.ResourceNotFoundException.class);
+        assertThatThrownBy(() -> service.detailsForShipment(SHIPMENT))
+                .isInstanceOf(com.courier.shared.exception.ResourceNotFoundException.class);
+        verify(repository, never()).findAllByShipmentIdWithinCompany(any(), any());
+    }
+
+    @Test
+    @DisplayName("a created role's search needs a shipment of their branch; with none named it is empty, never company-wide")
+    void createdRoleSearchIsHeldToAShipmentOfTheirBranch() {
+        signedInAs("JYOTI_ROLE");
+        branchGuardRefuses();
+        org.springframework.data.domain.Pageable page = org.springframework.data.domain.PageRequest.of(0, 20);
+
+        assertThat(service.search(null, null, page)).isEmpty();
+        assertThatThrownBy(() -> service.search(SHIPMENT, null, page))
+                .isInstanceOf(com.courier.shared.exception.ResourceNotFoundException.class);
+        verify(repository, never()).search(any(), any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("a built-in role's company-wide search is unchanged")
+    void builtInSearchIsUnchanged() {
+        signedInAs(Roles.BRANCH_MANAGER);
+        org.springframework.data.domain.Pageable page = org.springframework.data.domain.PageRequest.of(0, 20);
+        when(repository.search(COMPANY, null, null, page)).thenReturn(org.springframework.data.domain.Page.empty());
+
+        service.search(null, null, page);
+
+        verify(repository).search(COMPANY, null, null, page);
     }
 }

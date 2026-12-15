@@ -1205,6 +1205,131 @@ class ShipmentServiceImplTest {
     }
 
     @Test
+    @DisplayName("createdRoleSearchReadsOwnBranchWithoutUserAdminCheck: the caller's branch comes from the user lookup port")
+    void createdRoleSearchReadsOwnBranchWithoutUserAdminCheck() {
+        signedIn("JYOTI_ROLE");
+        when(userLookup.branchOf(CALLER, COMPANY)).thenReturn(java.util.Optional.of(BOOKING_BRANCH));
+        ShipmentCriteria c = new ShipmentCriteria(null, null, null, null, null, null, null, null, null, null, null, null, null, null);
+        when(shipmentRepository.findAll(org.mockito.ArgumentMatchers.<org.springframework.data.jpa.domain.Specification<Shipment>>any(),
+                any(org.springframework.data.domain.Pageable.class))).thenReturn(org.springframework.data.domain.Page.empty());
+
+        assertThat(service.search(c, org.springframework.data.domain.Pageable.unpaged())).isEmpty();
+
+        verify(userService, never()).getById(any());
+        verify(userLookup).branchOf(CALLER, COMPANY);
+    }
+
+    @Test
+    @DisplayName("builtInBranchRoleSearchStillUsesUserService: built-in callers are looked up exactly as before")
+    void builtInBranchRoleSearchStillUsesUserService() {
+        signedIn(Roles.BRANCH_MANAGER);
+        com.courier.modules.company.domain.User me = new com.courier.modules.company.domain.User();
+        me.setBranchId(BOOKING_BRANCH);
+        when(userService.getById(CALLER)).thenReturn(me);
+        ShipmentCriteria c = new ShipmentCriteria(null, null, null, null, null, null, null, null, null, null, null, null, null, null);
+        when(shipmentRepository.findAll(org.mockito.ArgumentMatchers.<org.springframework.data.jpa.domain.Specification<Shipment>>any(),
+                any(org.springframework.data.domain.Pageable.class))).thenReturn(org.springframework.data.domain.Page.empty());
+
+        assertThat(service.search(c, org.springframework.data.domain.Pageable.unpaged())).isEmpty();
+
+        verify(userService).getById(CALLER);
+        verify(userLookup, never()).branchOf(any(), any());
+    }
+
+    @Test
+    @DisplayName("createdRoleUndeliveredAndReturnsQueuesReadOwnBranchWithoutUserAdminCheck")
+    void createdRoleUndeliveredAndReturnsQueuesReadOwnBranchWithoutUserAdminCheck() {
+        signedIn("JYOTI_ROLE");
+        when(userLookup.branchOf(CALLER, COMPANY)).thenReturn(java.util.Optional.of(BOOKING_BRANCH));
+        Shipment here = new Shipment();
+        here.setCurrentLocationId(BOOKING_BRANCH);
+        Shipment elsewhere = new Shipment();
+        elsewhere.setCurrentLocationId(CROSSING_BRANCH);
+        when(shipmentRepository.findOpenUndelivered(COMPANY)).thenReturn(List.of(here, elsewhere));
+        when(shipmentRepository.findOpenReturns(COMPANY)).thenReturn(List.of(here, elsewhere));
+
+        assertThat(service.openUndelivered()).containsExactly(here);
+        assertThat(service.openReturns()).containsExactly(here);
+
+        verify(userService, never()).getById(any());
+        verify(userLookup, org.mockito.Mockito.times(2)).branchOf(CALLER, COMPANY);
+    }
+
+    @Test
+    @DisplayName("builtInUndeliveredAndReturnsQueuesStillUseUserService")
+    void builtInUndeliveredAndReturnsQueuesStillUseUserService() {
+        signedIn(Roles.BRANCH_MANAGER);
+        com.courier.modules.company.domain.User me = new com.courier.modules.company.domain.User();
+        me.setBranchId(BOOKING_BRANCH);
+        when(userService.getById(CALLER)).thenReturn(me);
+        when(shipmentRepository.findOpenUndelivered(COMPANY)).thenReturn(List.of());
+        when(shipmentRepository.findOpenReturns(COMPANY)).thenReturn(List.of());
+
+        service.openUndelivered();
+        service.openReturns();
+
+        verify(userService, org.mockito.Mockito.times(2)).getById(CALLER);
+        verify(userLookup, never()).branchOf(any(), any());
+    }
+
+    @Test
+    @DisplayName("createdRoleDrsRefusesADeliveryBoyOutsideTheirBranch: 404 before anything moves, no user admin read")
+    void createdRoleDrsRefusesADeliveryBoyOutsideTheirBranch() {
+        signedIn("JYOTI_ROLE");
+        UUID boy = UUID.randomUUID();
+        when(userLookup.contactVisibleTo(boy, CALLER, COMPANY)).thenReturn(java.util.Optional.empty());
+
+        assertThatThrownBy(() -> service.assignOutForDelivery(List.of(UUID.randomUUID()), boy, null, null, null))
+                .isInstanceOf(com.courier.shared.exception.ResourceNotFoundException.class);
+        verify(userService, never()).getById(any());
+        verify(userLookup).contactVisibleTo(boy, CALLER, COMPANY);
+        verify(shipmentRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("createdRoleDeliveryOtpReadsTheDeliveryBoyFromTheLookupPort")
+    void createdRoleDeliveryOtpReadsTheDeliveryBoyFromTheLookupPort() {
+        signedIn("JYOTI_ROLE");
+        UUID boy = UUID.randomUUID();
+        when(userLookup.contactVisibleTo(boy, CALLER, COMPANY)).thenReturn(java.util.Optional.of(
+                new com.courier.modules.shipment.domain.UserLookupPort.Contact(boy, "Sanju Boy", " ")));
+
+        assertThatThrownBy(() -> service.requestDeliveryDispatchOtp(boy))
+                .isInstanceOf(com.courier.shared.exception.BusinessRuleException.class)
+                .hasMessageContaining("Sanju Boy has no mobile number");
+        verify(userService, never()).getById(any());
+    }
+
+    @Test
+    @DisplayName("createdRoleDeliveryOtpRefusesADeliveryBoyOutsideTheirBranch: 404, no SMS")
+    void createdRoleDeliveryOtpRefusesADeliveryBoyOutsideTheirBranch() {
+        signedIn("JYOTI_ROLE");
+        UUID boy = UUID.randomUUID();
+        when(userLookup.contactVisibleTo(boy, CALLER, COMPANY)).thenReturn(java.util.Optional.empty());
+
+        assertThatThrownBy(() -> service.requestDeliveryDispatchOtp(boy))
+                .isInstanceOf(com.courier.shared.exception.ResourceNotFoundException.class);
+        verify(userService, never()).getById(any());
+        verify(smsProvider, never()).send(any(), any());
+        verify(deliveryDispatchOtpRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("builtInDeliveryOtpStillReadsTheDeliveryBoyThroughUserService")
+    void builtInDeliveryOtpStillReadsTheDeliveryBoyThroughUserService() {
+        signedIn(Roles.BRANCH_MANAGER);
+        UUID boy = UUID.randomUUID();
+        com.courier.modules.company.domain.User u = new com.courier.modules.company.domain.User();
+        u.setDisplayName("Sanju Boy");
+        when(userService.getById(boy)).thenReturn(u);
+
+        assertThatThrownBy(() -> service.requestDeliveryDispatchOtp(boy))
+                .isInstanceOf(com.courier.shared.exception.BusinessRuleException.class)
+                .hasMessageContaining("Sanju Boy has no mobile number");
+        verify(userLookup, never()).contactVisibleTo(any(), any(), any());
+    }
+
+    @Test
     @DisplayName("deliveryPersonReadsOnlyOwnShipment: by id, by number, history, charges, timeline, delivery run, items, documents, assets, e-way bill")
     void deliveryPersonReadsOnlyOwnShipment() {
         signedIn(Roles.DELIVERY_PERSON);
@@ -3678,6 +3803,322 @@ class ShipmentServiceImplTest {
         outForDelivery(theirs, RIDER);
         assertThatThrownBy(() -> service.proofPhotos(theirs.getId()))
                 .isInstanceOf(com.courier.shared.exception.ResourceNotFoundException.class);
+    }
+
+    // ------------------------------------------- created roles: own branch only (Task 8)
+
+    private static final UUID OTHER_BRANCH = UUID.randomUUID();
+
+    private Shipment stubbedShipment(ShipmentStatus status) {
+        Shipment s = existingShipment(status);
+        when(shipmentRepository.findByIdWithinCompany(s.getId(), COMPANY)).thenReturn(Optional.of(s));
+        org.mockito.Mockito.lenient().when(shipmentRepository.findByIdWithinCompanyForUpdate(s.getId(), COMPANY)).thenReturn(Optional.of(s));
+        org.mockito.Mockito.lenient().when(shipmentRepository.findByCompanyIdAndShipmentNumber(COMPANY, s.getTrackingNumber())).thenReturn(Optional.empty());
+        org.mockito.Mockito.lenient().when(shipmentRepository.findByCompanyIdAndTrackingNumber(COMPANY, s.getTrackingNumber())).thenReturn(Optional.of(s));
+        return s;
+    }
+
+    /** Runs the search spec against mocks and returns the criteria builder, to see whether it matched nothing. */
+    @SuppressWarnings("unchecked")
+    private jakarta.persistence.criteria.CriteriaBuilder searchPredicateBuilder() {
+        when(shipmentRepository.findAll(org.mockito.ArgumentMatchers.<org.springframework.data.jpa.domain.Specification<Shipment>>any(),
+                any(org.springframework.data.domain.Pageable.class))).thenReturn(org.springframework.data.domain.Page.empty());
+        ShipmentCriteria c = new ShipmentCriteria(null, null, null, null, null, null, null, null, null, null, null, null, null, null);
+        service.search(c, org.springframework.data.domain.Pageable.unpaged());
+        org.mockito.ArgumentCaptor<org.springframework.data.jpa.domain.Specification<Shipment>> spec =
+                org.mockito.ArgumentCaptor.forClass(org.springframework.data.jpa.domain.Specification.class);
+        verify(shipmentRepository).findAll(spec.capture(), any(org.springframework.data.domain.Pageable.class));
+        jakarta.persistence.criteria.Root<Shipment> root = org.mockito.Mockito.mock(jakarta.persistence.criteria.Root.class,
+                org.mockito.Mockito.RETURNS_DEEP_STUBS);
+        jakarta.persistence.criteria.CriteriaQuery<?> query = org.mockito.Mockito.mock(jakarta.persistence.criteria.CriteriaQuery.class,
+                org.mockito.Mockito.RETURNS_DEEP_STUBS);
+        jakarta.persistence.criteria.CriteriaBuilder cb = org.mockito.Mockito.mock(jakarta.persistence.criteria.CriteriaBuilder.class);
+        spec.getValue().toPredicate(root, query, cb);
+        return cb;
+    }
+
+    @Test
+    @DisplayName("createdRoleWithoutBranchSearchMatchesNothing: no own branch is never company-wide (Review Focus 1)")
+    void createdRoleWithoutBranchSearchMatchesNothing() {
+        signedIn("JYOTI_ROLE");
+        when(userLookup.branchOf(CALLER, COMPANY)).thenReturn(Optional.empty());
+
+        jakarta.persistence.criteria.CriteriaBuilder cb = searchPredicateBuilder();
+
+        verify(cb).disjunction();
+    }
+
+    @Test
+    @DisplayName("builtInBranchManagerWithoutBranchSearchIsUnchanged: still company-wide, as before")
+    void builtInBranchManagerWithoutBranchSearchIsUnchanged() {
+        signedIn(Roles.BRANCH_MANAGER);
+        when(userService.getById(CALLER)).thenReturn(new com.courier.modules.company.domain.User());
+
+        jakarta.persistence.criteria.CriteriaBuilder cb = searchPredicateBuilder();
+
+        verify(cb, never()).disjunction();
+        verify(userLookup, never()).branchOf(any(), any());
+    }
+
+    @Test
+    @DisplayName("createdRoleCannotReadAnotherBranchShipment: by number and by id, booked and delivered elsewhere (Review Focus 2)")
+    void createdRoleCannotReadAnotherBranchShipment() {
+        signedIn("JYOTI_ROLE");
+        when(userLookup.branchOf(CALLER, COMPANY)).thenReturn(Optional.of(OTHER_BRANCH));
+        Shipment s = stubbedShipment(ShipmentStatus.BOOKED);
+
+        Class<com.courier.shared.exception.ResourceNotFoundException> notFound =
+                com.courier.shared.exception.ResourceNotFoundException.class;
+        assertThatThrownBy(() -> service.getByTrackingNumber(s.getTrackingNumber())).isInstanceOf(notFound)
+                .hasMessageContaining(s.getTrackingNumber());
+        assertThatThrownBy(() -> service.getById(s.getId())).isInstanceOf(notFound);
+    }
+
+    @Test
+    @DisplayName("createdRoleReadsAShipmentTouchingTheirBranch: delivery, current or next stop counts")
+    void createdRoleReadsAShipmentTouchingTheirBranch() {
+        signedIn("JYOTI_ROLE");
+        Shipment s = stubbedShipment(ShipmentStatus.DISPATCHED);
+        s.setNextLocationId(CROSSING_BRANCH);
+
+        when(userLookup.branchOf(CALLER, COMPANY)).thenReturn(Optional.of(DELIVERY_BRANCH));
+        assertThat(service.getById(s.getId())).isSameAs(s);
+        when(userLookup.branchOf(CALLER, COMPANY)).thenReturn(Optional.of(CROSSING_BRANCH));
+        assertThat(service.getByTrackingNumber(s.getTrackingNumber())).isSameAs(s);
+        when(userLookup.branchOf(CALLER, COMPANY)).thenReturn(Optional.empty());
+        assertThatThrownBy(() -> service.getById(s.getId()))
+                .isInstanceOf(com.courier.shared.exception.ResourceNotFoundException.class);
+    }
+
+    @Test
+    @DisplayName("builtInBranchManagerWithoutBranchReadsAsBefore: no own-branch check for built-in roles")
+    void builtInBranchManagerWithoutBranchReadsAsBefore() {
+        signedIn(Roles.BRANCH_MANAGER);
+        Shipment s = stubbedShipment(ShipmentStatus.BOOKED);
+
+        assertThat(service.getById(s.getId())).isSameAs(s);
+        assertThat(service.getByTrackingNumber(s.getTrackingNumber())).isSameAs(s);
+        verify(userLookup, never()).branchOf(any(), any());
+    }
+
+    @Test
+    @DisplayName("createdRoleInScanAtAnotherBranchIsNotFound: the receiving branch must be their own")
+    void createdRoleInScanAtAnotherBranchIsNotFound() {
+        signedIn("JYOTI_ROLE");
+        Shipment s = stubbedShipment(ShipmentStatus.DISPATCHED);
+
+        when(userLookup.branchOf(CALLER, COMPANY)).thenReturn(Optional.of(BOOKING_BRANCH));
+        assertThatThrownBy(() -> service.inScan(DELIVERY_BRANCH, List.of(s.getTrackingNumber()), null, null, null, null))
+                .isInstanceOf(com.courier.shared.exception.ResourceNotFoundException.class);
+        when(userLookup.branchOf(CALLER, COMPANY)).thenReturn(Optional.empty());
+        assertThatThrownBy(() -> service.inScan(DELIVERY_BRANCH, List.of(s.getTrackingNumber()), null, null, null, null))
+                .isInstanceOf(com.courier.shared.exception.ResourceNotFoundException.class);
+        assertThat(s.getStatus()).isEqualTo(ShipmentStatus.DISPATCHED);
+        verify(shipmentRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("builtInInScanIsUnchanged: a branch manager without a branch is not held to one")
+    void builtInInScanIsUnchanged() {
+        signedIn(Roles.BRANCH_MANAGER);
+        Shipment s = stubbedShipment(ShipmentStatus.DELIVERED);
+
+        var result = service.inScan(DELIVERY_BRANCH, List.of(s.getTrackingNumber()), null, null, null, null);
+
+        assertThat(result.results()).hasSize(1);
+        verify(userLookup, never()).branchOf(any(), any());
+    }
+
+    @Test
+    @DisplayName("createdRoleCannotActOnAnotherBranchShipment: every write 404s before it changes anything")
+    void createdRoleCannotActOnAnotherBranchShipment() {
+        signedIn("JYOTI_ROLE");
+        when(userLookup.branchOf(CALLER, COMPANY)).thenReturn(Optional.of(OTHER_BRANCH));
+        when(companySettingsService.get()).thenReturn(com.courier.modules.company.domain.CompanySettings.builder()
+                .toPayCharge(BigDecimal.ZERO).manualStatusOverrideEnabled(true).build());
+        Shipment out = stubbedShipment(ShipmentStatus.OUT_FOR_DELIVERY);
+        outForDelivery(out, RIDER);
+        Shipment booked = stubbedShipment(ShipmentStatus.BOOKED);
+        Shipment rto = stubbedShipment(ShipmentStatus.IN_SCAN);
+        rto.setRto(true);
+        rto.setCurrentLocationId(BOOKING_BRANCH);
+
+        Class<com.courier.shared.exception.ResourceNotFoundException> notFound =
+                com.courier.shared.exception.ResourceNotFoundException.class;
+        assertThatThrownBy(() -> service.deliver(out.getId(), deliverCmd())).isInstanceOf(notFound);
+        assertThatThrownBy(() -> service.markUndelivered(out.getId(),
+                com.courier.modules.shipment.domain.UndeliveredReason.REFUSED, null)).isInstanceOf(notFound);
+        assertThatThrownBy(() -> service.uploadPodFile(out.getId(),
+                new ShipmentService.UploadPodFileCommand(new byte[]{1}, "p.jpg", "image/jpeg", "PHOTO"))).isInstanceOf(notFound);
+        assertThatThrownBy(() -> service.cancel(booked.getId(), "changed my mind")).isInstanceOf(notFound);
+        assertThatThrownBy(() -> service.uploadShipmentImage(booked.getId(),
+                new ShipmentService.UploadShipmentImageCommand(new byte[]{1}, "p.jpg", "image/jpeg"))).isInstanceOf(notFound);
+        assertThatThrownBy(() -> service.returnToSender(booked.getId(), "refused")).isInstanceOf(notFound);
+        assertThatThrownBy(() -> service.handBackToSender(rto.getId(), "Asha", null, null)).isInstanceOf(notFound);
+        assertThatThrownBy(() -> service.overrideStatus(booked.getId(), new ShipmentService.OverrideStatusCommand(
+                ShipmentStatus.READY_FOR_MANIFEST, "fix", null, null, null, null, null, null, null, null))).isInstanceOf(notFound);
+
+        assertThat(out.getStatus()).isEqualTo(ShipmentStatus.OUT_FOR_DELIVERY);
+        assertThat(booked.getStatus()).isEqualTo(ShipmentStatus.BOOKED);
+        assertThat(rto.getStatus()).isEqualTo(ShipmentStatus.IN_SCAN);
+        verify(shipmentRepository, never()).save(any());
+        verify(fileStoragePort, never()).upload(any());
+    }
+
+    @Test
+    @DisplayName("createdRoleCancelsTheirOwnBranchShipment: the check lets their own work through")
+    void createdRoleCancelsTheirOwnBranchShipment() {
+        signedIn("JYOTI_ROLE");
+        when(userLookup.branchOf(CALLER, COMPANY)).thenReturn(Optional.of(BOOKING_BRANCH));
+        Shipment booked = stubbedShipment(ShipmentStatus.BOOKED);
+
+        assertThat(service.cancel(booked.getId(), "changed my mind").getStatus()).isEqualTo(ShipmentStatus.CANCELLED);
+    }
+
+    @Test
+    @DisplayName("createdRoleDrsAndDateChangeSkipAnotherBranchShipment: the row reads as not found")
+    void createdRoleDrsAndDateChangeSkipAnotherBranchShipment() {
+        signedIn("JYOTI_ROLE");
+        when(userLookup.branchOf(CALLER, COMPANY)).thenReturn(Optional.of(OTHER_BRANCH));
+        UUID boy = UUID.randomUUID();
+        when(userLookup.contactVisibleTo(boy, CALLER, COMPANY)).thenReturn(Optional.of(
+                new com.courier.modules.shipment.domain.UserLookupPort.Contact(boy, "Sanju Boy", "9876543210")));
+        Shipment s = stubbedShipment(ShipmentStatus.IN_SCAN);
+
+        var drs = service.assignOutForDelivery(List.of(s.getId()), boy, null, null, null);
+        var dates = service.changeBookingDate(List.of(s.getId()), LocalDate.of(2026, 7, 29));
+
+        assertThat(drs.results()).singleElement().satisfies(o -> assertThat(o.success()).isFalse());
+        assertThat(dates).singleElement().satisfies(d -> assertThat(d.message()).isEqualTo("Shipment not found."));
+        assertThat(s.getStatus()).isEqualTo(ShipmentStatus.IN_SCAN);
+        verify(shipmentRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("createdRoleDateChangeLooksUpBranchOnce: several shipments, one branch lookup")
+    void createdRoleDateChangeLooksUpBranchOnce() {
+        signedIn("JYOTI_ROLE");
+        when(userLookup.branchOf(CALLER, COMPANY)).thenReturn(Optional.of(OTHER_BRANCH));
+        Shipment a = stubbedShipment(ShipmentStatus.BOOKED);
+        Shipment b = stubbedShipment(ShipmentStatus.BOOKED);
+
+        var dates = service.changeBookingDate(List.of(a.getId(), b.getId()), LocalDate.of(2026, 7, 29));
+
+        assertThat(dates).hasSize(2).allSatisfy(d -> assertThat(d.message()).isEqualTo("Shipment not found."));
+        verify(userLookup, org.mockito.Mockito.times(1)).branchOf(CALLER, COMPANY);
+    }
+
+    @Test
+    @DisplayName("createdRoleWithoutBranchCannotUploadAnInScanPhoto")
+    void createdRoleWithoutBranchCannotUploadAnInScanPhoto() {
+        signedIn("JYOTI_ROLE");
+        when(userLookup.branchOf(CALLER, COMPANY)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.uploadInScanPhoto(
+                new ShipmentService.UploadInScanPhotoCommand(new byte[]{1}, "p.jpg", "image/jpeg")))
+                .isInstanceOf(com.courier.shared.exception.ResourceNotFoundException.class);
+        verify(fileStoragePort, never()).upload(any());
+    }
+
+    @Test
+    @DisplayName("createdRoleWithoutBranchQueuesAreEmpty: undelivered and returns are never company-wide")
+    void createdRoleWithoutBranchQueuesAreEmpty() {
+        signedIn("JYOTI_ROLE");
+        when(userLookup.branchOf(CALLER, COMPANY)).thenReturn(Optional.empty());
+        Shipment any = existingShipment(ShipmentStatus.OUT_FOR_DELIVERY);
+        when(shipmentRepository.findOpenUndelivered(COMPANY)).thenReturn(List.of(any));
+        when(shipmentRepository.findOpenReturns(COMPANY)).thenReturn(List.of(any));
+
+        assertThat(service.openUndelivered()).isEmpty();
+        assertThat(service.openReturns()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("createdRoleCannotReadAnotherBranchShipmentDetails: every per-shipment read 404s")
+    void createdRoleCannotReadAnotherBranchShipmentDetails() {
+        signedIn("JYOTI_ROLE");
+        when(userLookup.branchOf(CALLER, COMPANY)).thenReturn(Optional.of(OTHER_BRANCH));
+        Shipment s = stubbedShipment(ShipmentStatus.OUT_FOR_DELIVERY);
+        UUID id = s.getId();
+
+        Class<com.courier.shared.exception.ResourceNotFoundException> notFound =
+                com.courier.shared.exception.ResourceNotFoundException.class;
+        assertThatThrownBy(() -> service.getHistory(id)).isInstanceOf(notFound);
+        assertThatThrownBy(() -> service.getCharges(id)).isInstanceOf(notFound);
+        assertThatThrownBy(() -> service.timeline(id)).isInstanceOf(notFound);
+        assertThatThrownBy(() -> service.getItems(id)).isInstanceOf(notFound);
+        assertThatThrownBy(() -> service.getDocuments(id)).isInstanceOf(notFound);
+        assertThatThrownBy(() -> service.getAssets(id)).isInstanceOf(notFound);
+        assertThatThrownBy(() -> service.getEwayBill(id)).isInstanceOf(notFound);
+        assertThatThrownBy(() -> service.getDeliveryAssignment(id)).isInstanceOf(notFound);
+        assertThatThrownBy(() -> service.proofPhotos(id)).isInstanceOf(notFound);
+        assertThatThrownBy(() -> service.currentAttemptProofIds(id)).isInstanceOf(notFound);
+        assertThatThrownBy(() -> service.podAttachments(id)).isInstanceOf(notFound);
+        assertThatThrownBy(() -> service.requireOwnDelivery(id)).isInstanceOf(notFound);
+        assertThatThrownBy(() -> service.attachPodAsset(id, "PHOTO", "https://x/p.jpg")).isInstanceOf(notFound);
+        assertThatThrownBy(() -> service.markPodApproved(id)).isInstanceOf(notFound);
+        assertThatThrownBy(() -> service.markDeliveredForPod(id, "Rahul", null, null)).isInstanceOf(notFound);
+        assertThatThrownBy(() -> service.recordDeliveryChoice(id,
+                com.courier.modules.shipment.domain.DeliveryChoice.values()[0], null, null, null)).isInstanceOf(notFound);
+        verify(shipmentRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("builtInBranchManagerWithoutBranchReadsDetailsAsBefore: no own-branch check")
+    void builtInBranchManagerWithoutBranchReadsDetailsAsBefore() {
+        signedIn(Roles.BRANCH_MANAGER);
+        Shipment s = stubbedShipment(ShipmentStatus.OUT_FOR_DELIVERY);
+
+        assertThat(service.getHistory(s.getId())).isEmpty();
+        assertThat(service.getItems(s.getId())).isEmpty();
+        assertThat(service.timeline(s.getId())).isNotEmpty();
+        service.requireOwnDelivery(s.getId());
+        verify(userLookup, never()).branchOf(any(), any());
+    }
+
+    @Test
+    @DisplayName("createdRoleBulkTrackHidesOtherBranchShipments: a foreign number reads as unknown")
+    void createdRoleBulkTrackHidesOtherBranchShipments() {
+        signedIn("JYOTI_ROLE");
+        when(userLookup.branchOf(CALLER, COMPANY)).thenReturn(Optional.of(DELIVERY_BRANCH));
+        Shipment mine = existingShipment(ShipmentStatus.OUT_FOR_DELIVERY);
+        Shipment theirs = existingShipment(ShipmentStatus.OUT_FOR_DELIVERY);
+        theirs.setId(UUID.randomUUID());
+        theirs.setBookingBranchId(OTHER_BRANCH);
+        theirs.setDeliveryBranchId(CROSSING_BRANCH);
+        when(shipmentRepository.findAllByCompanyIdAndTrackingNumberInOrShipmentNumberIn(COMPANY, List.of("A", "B")))
+                .thenReturn(List.of(mine, theirs));
+
+        assertThat(service.bulkTrack(List.of("A", "B"))).containsExactly(mine);
+        verify(userLookup, org.mockito.Mockito.times(1)).branchOf(CALLER, COMPANY); // once, not per row
+    }
+
+    @Test
+    @DisplayName("builtInBulkTrackIsUnchanged")
+    void builtInBulkTrackIsUnchanged() {
+        signedIn(Roles.BRANCH_MANAGER);
+        Shipment mine = existingShipment(ShipmentStatus.OUT_FOR_DELIVERY);
+        Shipment theirs = existingShipment(ShipmentStatus.OUT_FOR_DELIVERY);
+        theirs.setBookingBranchId(OTHER_BRANCH);
+        when(shipmentRepository.findAllByCompanyIdAndTrackingNumberInOrShipmentNumberIn(COMPANY, List.of("A", "B")))
+                .thenReturn(List.of(mine, theirs));
+
+        assertThat(service.bulkTrack(List.of("A", "B"))).containsExactly(mine, theirs);
+        verify(userLookup, never()).branchOf(any(), any());
+    }
+
+    @Test
+    @DisplayName("builtInBranchManagerWithoutBranchQueuesAreUnchanged: still read through UserService, still empty")
+    void builtInBranchManagerWithoutBranchQueuesAreUnchanged() {
+        signedIn(Roles.BRANCH_MANAGER);
+        when(userService.getById(CALLER)).thenReturn(new com.courier.modules.company.domain.User());
+        Shipment any = existingShipment(ShipmentStatus.OUT_FOR_DELIVERY);
+        when(shipmentRepository.findOpenUndelivered(COMPANY)).thenReturn(List.of(any));
+        when(shipmentRepository.findOpenReturns(COMPANY)).thenReturn(List.of(any));
+
+        assertThat(service.openUndelivered()).isEmpty();
+        assertThat(service.openReturns()).isEmpty();
+        verify(userLookup, never()).branchOf(any(), any());
     }
 
     // ---------------------------------------------------------------- helpers

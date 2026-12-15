@@ -203,6 +203,24 @@ public final class DefaultPermissionCatalog {
         MATRIX.put(PermissionModule.SENT_MESSAGE, EnumSet.of(READ));
         // The audit trail is append-only by design; it is read and exported, nothing more.
         MATRIX.put(PermissionModule.AUDIT, EnumSet.of(READ, SEARCH, EXPORT));
+
+        // Operations menus: one module per sidebar menu (see MenuPermissionSeeds).
+        MATRIX.put(PermissionModule.OPS_BOOKING, EnumSet.of(READ, CREATE));
+        MATRIX.put(PermissionModule.OPS_BUSINESS_BOOKING, EnumSet.of(READ, CREATE));
+        MATRIX.put(PermissionModule.OPS_SHIPMENT_SEARCH, EnumSet.of(READ, UPDATE, CANCEL, EXPORT));
+        MATRIX.put(PermissionModule.OPS_TRACK, EnumSet.of(READ));
+        MATRIX.put(PermissionModule.OPS_LOADING_SHEET, EnumSet.of(READ, CREATE, UPDATE));
+        MATRIX.put(PermissionModule.OPS_WEIGH_BOXES, EnumSet.of(READ, UPDATE));
+        MATRIX.put(PermissionModule.OPS_THC, EnumSet.of(READ, DISPATCH, UPDATE));
+        MATRIX.put(PermissionModule.OPS_IN_SCAN, EnumSet.of(READ, RECEIVE));
+        MATRIX.put(PermissionModule.OPS_PENDING_DELIVERY, EnumSet.of(READ, ASSIGN));
+        MATRIX.put(PermissionModule.OPS_DRS, EnumSet.of(READ, ASSIGN));
+        MATRIX.put(PermissionModule.OPS_DELIVERY, EnumSet.of(READ, DELIVER));
+        MATRIX.put(PermissionModule.OPS_UNDELIVERED, EnumSet.of(READ, UPDATE));
+        MATRIX.put(PermissionModule.OPS_RETURNS, EnumSet.of(READ, UPDATE));
+        MATRIX.put(PermissionModule.OPS_POD_REVIEW, EnumSet.of(READ, APPROVE));
+        MATRIX.put(PermissionModule.OPS_POD_COMPANY_UPLOAD, EnumSet.of(READ, UPLOAD));
+        MATRIX.put(PermissionModule.OPS_POD_BULK_UPLOAD, EnumSet.of(READ, UPLOAD));
     }
 
     /**

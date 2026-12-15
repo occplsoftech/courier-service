@@ -48,11 +48,11 @@ class DefaultPermissionCatalogTest {
         // (the new PDP, PDP_RATE and PDP_BILLING modules: 7 + 9 + 7), and V138 a further 9 (the new TARIFF
         // module, MASTER shape), V213 a further 1 (DELIVERY_TRACKING_READ), and V223 a further 2
         // (PARTNER_APPLICATION_READ/UPDATE), and V240 a further 1 (ATTENDANCE_READ), and V269 a further 1
-        // (SENT_MESSAGE_READ). All generated
+        // (SENT_MESSAGE_READ), and V271 a further 35 (OPS_* per-menu modules). All generated
         // from this matrix.
         // If someone adds a module or action here without a follow-up migration, this is
         // the tripwire.
-        assertThat(DefaultPermissionCatalog.size()).isEqualTo(315);
+        assertThat(DefaultPermissionCatalog.size()).isEqualTo(350);
     }
 
     @Test

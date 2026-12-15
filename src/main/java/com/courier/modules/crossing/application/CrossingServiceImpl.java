@@ -7,6 +7,7 @@ import com.courier.modules.crossing.domain.CrossingDetailCriteria;
 import com.courier.modules.crossing.domain.CrossingDetailRepository;
 import com.courier.modules.crossing.domain.CrossingDetailSpecifications;
 import com.courier.modules.crossing.domain.CrossingStatus;
+import com.courier.modules.shipment.application.OpsMenuAccess;
 import com.courier.shared.audit.application.AuditService;
 import com.courier.shared.audit.domain.AuditAction;
 import com.courier.shared.company.CompanyContext;
@@ -46,7 +47,7 @@ public class CrossingServiceImpl implements CrossingService {
 
     @Override
     @Transactional
-    @PreAuthorize(WRITERS)
+    @PreAuthorize(WRITERS + OpsMenuAccess.BOOK)
     public List<CrossingDetail> createLegs(UUID shipmentId, List<UUID> branchIds, BigDecimal charge) {
         UUID companyId = requireCompany();
         if (shipmentId == null) {
@@ -112,7 +113,7 @@ public class CrossingServiceImpl implements CrossingService {
 
     @Override
     @Transactional
-    @PreAuthorize(WRITERS)
+    @PreAuthorize(WRITERS + OpsMenuAccess.IN_SCAN)
     public Optional<UUID> arriveAt(UUID shipmentId, UUID branchId) {
         UUID companyId = requireCompany();
         List<CrossingDetail> route = repository.findByShipmentWithinCompany(shipmentId, companyId);

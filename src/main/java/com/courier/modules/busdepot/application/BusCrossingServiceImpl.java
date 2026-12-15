@@ -7,6 +7,8 @@ import com.courier.modules.busdepot.domain.BusDepotRepository;
 import com.courier.modules.busdepot.domain.BusDepotStatus;
 import com.courier.modules.busdepot.domain.ShipmentBusCrossing;
 import com.courier.modules.busdepot.domain.ShipmentBusCrossingRepository;
+import com.courier.modules.shipment.application.OpsMenuAccess;
+import com.courier.modules.shipment.application.ShipmentBranchGuard;
 import com.courier.modules.shipment.application.ShipmentService;
 import com.courier.shared.audit.application.AuditService;
 import com.courier.shared.audit.domain.AuditAction;
@@ -46,6 +48,8 @@ public class BusCrossingServiceImpl implements BusCrossingService {
     private final BusDepotRepository depots;
     private final ShipmentService shipmentService;
     private final AuditService auditService;
+    /** Holds a created-role caller to their own branch's shipments (a no-op for everyone else). */
+    private final ShipmentBranchGuard branchGuard;
 
     @Override
     @Transactional(readOnly = true)
@@ -142,7 +146,7 @@ public class BusCrossingServiceImpl implements BusCrossingService {
 
     @Override
     @Transactional
-    @PreAuthorize(WRITE)
+    @PreAuthorize(WRITE + OpsMenuAccess.BOOK)
     public ShipmentCrossingView setForShipment(UUID shipmentId, UUID fromDepotId, UUID toDepotId, List<UUID> stops,
                                                boolean saveAsRoute) {
         UUID companyId = requireCompany();
@@ -166,14 +170,16 @@ public class BusCrossingServiceImpl implements BusCrossingService {
     @PreAuthorize(READ)
     public Optional<ShipmentCrossingView> getForShipment(UUID shipmentId) {
         UUID companyId = requireCompany();
+        branchGuard.requireOwnBranchIfCreatedRole(shipmentId);
         return shipmentCrossings.findByShipment(shipmentId, companyId).map(c -> shipmentView(c, companyId));
     }
 
     @Override
     @Transactional
-    @PreAuthorize(WRITE)
+    @PreAuthorize(WRITE + OpsMenuAccess.BOOK)
     public void clearForShipment(UUID shipmentId) {
         UUID companyId = requireCompany();
+        branchGuard.requireOwnBranchIfCreatedRole(shipmentId);
         shipmentCrossings.findByShipment(shipmentId, companyId).ifPresent(c -> {
             c.softDelete(SecurityUtils.getCurrentUserId().orElse(null));
             shipmentCrossings.save(c);

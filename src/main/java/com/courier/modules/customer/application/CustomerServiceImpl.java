@@ -10,12 +10,14 @@ import com.courier.modules.customer.domain.CustomerRepository;
 import com.courier.modules.customer.domain.CustomerSpecifications;
 import com.courier.modules.customer.domain.CustomerStatus;
 import com.courier.modules.customer.domain.CustomerType;
+import com.courier.modules.shipment.application.OpsMenuAccess;
 import com.courier.shared.audit.application.AuditService;
 import com.courier.shared.audit.domain.AuditAction;
 import com.courier.shared.company.CompanyContext;
 import com.courier.shared.exception.BusinessRuleException;
 import com.courier.shared.exception.DuplicateResourceException;
 import com.courier.shared.exception.ResourceNotFoundException;
+import com.courier.shared.security.CreatedRoles;
 import com.courier.shared.security.Roles;
 import com.courier.shared.security.SecurityUtils;
 import lombok.RequiredArgsConstructor;
@@ -117,7 +119,7 @@ public class CustomerServiceImpl implements CustomerService {
 
     @Override
     @Transactional
-    @PreAuthorize(WRITERS)
+    @PreAuthorize(WRITERS + OpsMenuAccess.BOOK)
     public Customer findOrCreateForBooking(String fullName, String mobile) {
         String trimmedMobile = trimOrNull(mobile);
         // No number, or the "no number" placeholder (e.g. a credit client's): no customer is found or created from it.
@@ -230,6 +232,9 @@ public class CustomerServiceImpl implements CustomerService {
         Customer customer = loadOrThrow(id, companyId);
         // A branch user sees only the business customers assigned to their branch (V229); any other reads as not found.
         java.util.Optional<UUID> branch = restrictedToBranch(companyId);
+        if (unplacedCreatedRole(branch)) {
+            throw new ResourceNotFoundException(ENTITY, id);
+        }
         if (branch.isPresent() && customer.getCustomerType() == CustomerType.BUSINESS
                 && !branchCustomers.existsByCompanyIdAndBranchIdAndCustomerId(companyId, branch.get(), customer.getId())) {
             throw new ResourceNotFoundException(ENTITY, id);
@@ -246,6 +251,9 @@ public class CustomerServiceImpl implements CustomerService {
         org.springframework.data.jpa.domain.Specification<Customer> spec = CustomerSpecifications.matching(safe);
         UUID companyId = requireCompany();
         java.util.Optional<UUID> branch = restrictedToBranch(companyId);
+        if (unplacedCreatedRole(branch)) {
+            return Page.empty(pageable);
+        }
         if (branch.isPresent()) {
             spec = spec.and(visibleToBranch(companyId, branch.get()));
         }
@@ -275,6 +283,11 @@ public class CustomerServiceImpl implements CustomerService {
             return java.util.Optional.empty();
         }
         return homeBranches.branchOfUser(companyId, caller.userId());
+    }
+
+    /** A created-role caller (no built-in role) with no branch sees no customer at all, never every customer. */
+    private static boolean unplacedCreatedRole(java.util.Optional<UUID> branch) {
+        return branch.isEmpty() && SecurityUtils.getCurrentUser().map(CreatedRoles::onlyCreatedRoles).orElse(false);
     }
 
     /** Every individual customer, and the business customers assigned to the branch. */

@@ -1,6 +1,8 @@
 package com.courier.modules.vendorbilling.costing;
 
+import com.courier.modules.manifest.application.ManifestBranchGuard;
 import com.courier.modules.manifest.domain.ManifestCloseCheckPort;
+import com.courier.modules.shipment.application.OpsMenuAccess;
 import com.courier.modules.vendorbilling.domain.Leg;
 import com.courier.modules.vendorbilling.domain.PartnerRole;
 import com.courier.shared.company.CompanyContext;
@@ -30,6 +32,8 @@ public class ManifestCostCheck implements ManifestCloseCheckPort {
 
     private final CostSources sources;
     private final CostLineService costLines;
+    /** Holds a created-role caller to the manifests their branch may open (a no-op for everyone else). */
+    private final ManifestBranchGuard branchGuard;
 
     /** One partner's part of the estimate: the leg, who, whether billed here, totals and each unit. */
     public record LegEstimate(Leg leg, PartnerRole role, String partnerName, boolean billingPartner, BigDecimal taxable,
@@ -45,8 +49,9 @@ public class ManifestCostCheck implements ManifestCloseCheckPort {
     }
 
     @Transactional
-    @PreAuthorize("hasAuthority('MANIFEST_DISPATCH')")
+    @PreAuthorize("hasAuthority('MANIFEST_DISPATCH')" + OpsMenuAccess.DISPATCH)
     public Estimate estimate(UUID manifestId, UUID coLoaderId) {
+        branchGuard.requireVisibleIfCreatedRole(manifestId);
         LocalDate today = LocalDate.now(CostSources.INDIA);
         Map<String, List<CostLineService.Quote>> byLeg = new LinkedHashMap<>();
         for (CostWork w : sources.forwardingWork(manifestId, coLoaderId, today)) {

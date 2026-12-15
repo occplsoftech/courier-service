@@ -27,6 +27,22 @@ public interface UserLookupPort {
     /** Whether the user holds this company role code within this company. False for a foreign, unknown or null id. */
     boolean hasRole(UUID userId, UUID companyId, String roleCode);
 
+    /** The user's own branch (not their hub); empty when none is set or the user is not in this company. Unlike
+     *  {@code UserService.getById} this applies no "who may read users" check, so scoping a caller to their own
+     *  branch does not need the user admin permission. */
+    Optional<UUID> branchOf(UUID userId, UUID companyId);
+
     /** Where the user works: their branch, else their hub; empty when neither is set or the user is not found. */
     Optional<UUID> placeOf(UUID userId, UUID companyId);
+
+    /** A driver or delivery boy as the dispatch and DRS steps need them: their shown name and mobile (may be blank). */
+    record Contact(UUID userId, String name, String mobile) {
+    }
+
+    /** The user's name and mobile, when {@code callerId} may name them as a driver or delivery boy: the user is at the
+     *  caller's own branch or hub, or is a delivery boy ticked for the caller's branch (the same placement rule
+     *  {@code UserService.getById} holds a non-admin to). Empty for a foreign or unknown id, a user outside that
+     *  placement, or a caller with neither branch nor hub. No "who may read users" permission is needed, so a
+     *  created-role caller let in by an Operations menu tick can name a driver. */
+    Optional<Contact> contactVisibleTo(UUID userId, UUID callerId, UUID companyId);
 }
