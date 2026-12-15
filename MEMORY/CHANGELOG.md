@@ -8,6 +8,18 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-15 — Edit User: change the email and mobile a user signs in with
+
+### Changed
+- Owner: "option to edit user email and contact no, and that email and contact no should be used to login".
+  Edit User (web) lets a company admin change the email (`PATCH /users/{id}/email`, already there) next to the
+  mobile; both are labelled "used to sign in". Others still see the email read-only.
+- Mobile sign-in counts `phone` only while `mobile` is empty (`UserRepository.findActiveIdsByMobileDigits`). Before, a
+  user provisioned with a `phone` kept signing in with it after their mobile was changed.
+- Changing a user's mobile to a number another active user of the company signs in with is refused (409, "already
+  used by another user"): two accounts on one number cannot sign in with it. Checked only when the number changes,
+  so existing shared numbers (e.g. from the user upload) do not block other edits. Create and the upload are unchanged.
+- Checked live: old mobile and old email → 401, new ones → 200; the duplicate is refused on save.
 ## 2026-12-15 — Run billing cycle: one customer's invoice took other customers' bookings
 
 ### Fixed

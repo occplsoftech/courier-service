@@ -282,6 +282,7 @@ public class UserServiceImpl implements UserService {
             branchId = ownBranchId;
         }
 
+        requireLoginMobileAvailable(companyId, user, command.mobile());
         Map<String, Object> before = snapshot(user);
 
         user.setFirstName(command.firstName());
@@ -815,6 +816,32 @@ public class UserServiceImpl implements UserService {
         if (userRepository.isEmailTaken(companyId, email, excludeId)) {
             throw new DuplicateResourceException(ENTITY, "email", email);
         }
+    }
+
+    /**
+     * The mobile is a sign-in number: a changed mobile must not be another active user's, or neither could sign in with
+     * it ("This number belongs to more than one account"). Only checked when the number changes, so existing shared
+     * numbers do not block other edits.
+     */
+    private void requireLoginMobileAvailable(UUID companyId, User user, String newMobile) {
+        String next = last10(newMobile);
+        if (next == null || next.equals(last10(user.getMobile()))) {
+            return;
+        }
+        if (userRepository.isLoginMobileTaken(companyId, next, user.getId())) {
+            throw new DuplicateResourceException("Mobile number " + newMobile.trim()
+                    + " is already used by another user. Each user needs their own number to sign in with it.");
+        }
+    }
+
+    /** The last ten digits of a mobile number (+91 / leading 0 dropped), or null when it is not a ten-digit number. */
+    static String last10(String mobile) {
+        if (mobile == null) return null;
+        String digits = mobile.replaceAll("[\\s+\\-()]", "");
+        if (digits.isEmpty() || !digits.chars().allMatch(Character::isDigit)) return null;
+        if (digits.length() == 12 && digits.startsWith("91")) return digits.substring(2);
+        if (digits.length() == 11 && digits.startsWith("0")) return digits.substring(1);
+        return digits.length() == 10 ? digits : null;
     }
 
     private void requireUsernameAvailable(String username, UUID excludeId) {
