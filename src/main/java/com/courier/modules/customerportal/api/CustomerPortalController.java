@@ -114,8 +114,22 @@ public class CustomerPortalController {
         addressService.remove(addressId);
     }
 
+    @GetMapping("/branch-shipments")
+    @Operation(summary = "Shipments booked for the customer at an OCCPL branch, newest first",
+            description = "Shipments of the customer's portal bookings are left out (the portal lists those as bookings). "
+                    + "from/to are booking dates (yyyy-MM-dd, India time, both inclusive); size at most 50.")
+    public ApiResponse<com.courier.shared.api.PageResponse<com.courier.modules.shipment.application.ShipmentPortalQueries.PortalShipment>> branchShipments(
+            @org.springframework.web.bind.annotation.RequestParam(required = false)
+            @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE) java.time.LocalDate from,
+            @org.springframework.web.bind.annotation.RequestParam(required = false)
+            @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE) java.time.LocalDate to,
+            @org.springframework.web.bind.annotation.RequestParam(defaultValue = "0") int page,
+            @org.springframework.web.bind.annotation.RequestParam(defaultValue = "20") int size) {
+        return ApiResponse.success(com.courier.shared.api.PageResponse.from(shipmentTracking.list(from, to, page, size)));
+    }
+
     @GetMapping("/shipments/{shipmentId}/tracking")
-    @Operation(summary = "Status history of a shipment booked at an OCCPL counter (dashboard's recent shipments)")
+    @Operation(summary = "Status history and proof of delivery of a shipment booked at an OCCPL branch")
     public ApiResponse<ShipmentTracking> shipmentTracking(@PathVariable UUID shipmentId) {
         return ApiResponse.success(shipmentTracking.track(shipmentId));
     }

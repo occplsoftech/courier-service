@@ -430,8 +430,7 @@ public class OccplNetworkAdapter implements CourierProviderAdapter,
         if (shipmentId == null) {
             return null;
         }
-        return shipments.proofOfDelivery(companyId, shipmentId).map(p -> new com.courier.modules.customerportal.rates.domain.ProofOfDelivery(
-                p.shipmentNumber(), p.trackingNumber(), p.deliveredTo(), p.deliveredAt(), p.photoUrl(), p.signatureUrl(), p.photoPending()))
+        return shipments.proofOfDelivery(companyId, shipmentId).map(com.courier.modules.customerportal.rates.domain.ProofOfDelivery::of)
                 .orElse(null);
     }
 

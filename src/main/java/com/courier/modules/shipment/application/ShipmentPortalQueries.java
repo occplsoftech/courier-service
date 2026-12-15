@@ -62,6 +62,17 @@ public class ShipmentPortalQueries {
     }
 
     /**
+     * The customer's shipments booked for them at a branch (not through the portal), newest first, booked within [from, to)
+     * when given. A shipment that belongs to one of the customer's portal bookings is left out: the portal lists those as
+     * bookings.
+     */
+    @Transactional(readOnly = true)
+    public org.springframework.data.domain.Page<PortalShipment> branchBooked(UUID companyId, UUID customerId, Instant from, Instant to,
+                                                                              org.springframework.data.domain.Pageable page) {
+        return repository.findBranchBookedForBusinessCustomer(companyId, customerId, from, to, page).map(ShipmentPortalQueries::view);
+    }
+
+    /**
      * One of the customer's own shipments with its status history, oldest first. Empty when the shipment is
      * not this business customer's — the portal answers that as "not found", never as "forbidden".
      * Each step carries its branch name only; staff remarks and user ids stay internal.
@@ -96,36 +107,53 @@ public class ShipmentPortalQueries {
     }
 
     /**
-     * Proof of delivery of a delivered portal shipment: who received it and when, always; the photo and signature (short-lived links)
-     * only once the POD is approved, the same rule as public tracking. Empty until the shipment is delivered.
+     * Proof of delivery of one of the customer's shipments: who received it and when, the latest photo and signature, and every
+     * file the delivery operator or the office uploaded (photos, signature, proof photos, POD/proof attachments) as short-lived
+     * links. No POD Review gate (the customer sees what was uploaded straight away, as public tracking does after its phone
+     * check). Empty while the shipment is not delivered and has nothing uploaded.
      */
     @Transactional(readOnly = true)
     public Optional<Pod> proofOfDelivery(UUID companyId, UUID shipmentId) {
-        Optional<Shipment> found = repository.findByIdWithinCompany(shipmentId, companyId).filter(s -> s.getStatus() == ShipmentStatus.DELIVERED);
+        Optional<Shipment> found = repository.findByIdWithinCompany(shipmentId, companyId);
         if (found.isEmpty()) {
             return Optional.empty();
         }
         Shipment s = found.get();
-        var assignment = deliveries.findByShipmentIdWithinCompany(shipmentId, companyId).orElse(null);
-        var latest = podVerifications.findLatestByShipmentIdWithinCompany(shipmentId, companyId).orElse(null);
-        boolean approved = latest != null && latest.getVerificationStatus() == com.courier.modules.pod.domain.PodVerificationStatus.PASS;
-        String photo = null;
-        String signature = null;
-        var all = assets.findAllByShipmentIdWithinCompany(shipmentId, companyId);
-        boolean hasPhotoOrSignature = all.stream().anyMatch(a -> a.getAssetType() == com.courier.modules.shipment.domain.ShipmentAssetType.POD
-                && !"PROOF".equals(a.getKind()));
-        if (approved) {
-            photo = presign(latestPod(all, "PHOTO"));
-            signature = presign(latestPod(all, "SIGNATURE"));
+        var all = assets.findAllByShipmentIdWithinCompany(shipmentId, companyId).stream()
+                .filter(a -> a.getAssetType() == com.courier.modules.shipment.domain.ShipmentAssetType.POD && a.getAssetUrl() != null)
+                .toList();
+        if (s.getStatus() != ShipmentStatus.DELIVERED && all.isEmpty()) {
+            return Optional.empty();
         }
+        var assignment = deliveries.findByShipmentIdWithinCompany(shipmentId, companyId).orElse(null);
+        List<PodFile> podFiles = all.stream().map(this::podFile).toList();
         return Optional.of(new Pod(s.getShipmentNumber(), s.getTrackingNumber(),
                 assignment == null ? null : assignment.getReceiverName(),
                 assignment != null && assignment.getDeliveredAt() != null ? assignment.getDeliveredAt() : null,
-                photo, signature, hasPhotoOrSignature && !approved));
+                presign(latestPod(all, "PHOTO")), presign(latestPod(all, "SIGNATURE")), false, podFiles));
+    }
+
+    private PodFile podFile(com.courier.modules.shipment.domain.ShipmentAsset a) {
+        String kind = switch (a.getKind() == null ? "" : a.getKind()) {
+            case "PHOTO" -> "PHOTO";
+            case "SIGNATURE" -> "SIGNATURE";
+            case "PROOF", "ATT_PROOF" -> "PROOF";
+            default -> "POD";
+        };
+        String label = switch (a.getKind() == null ? "" : a.getKind()) {
+            case "PHOTO" -> "Delivery photo";
+            case "SIGNATURE" -> "Receiver's signature";
+            case "PROOF" -> "Proof photo";
+            case "ATT_PROOF" -> "Proof document";
+            default -> "POD document";
+        };
+        String path = a.getAssetUrl().toLowerCase(java.util.Locale.ROOT);
+        Instant at = a.getCapturedAt() != null ? a.getCapturedAt() : a.getCreatedAt();
+        return new PodFile(kind, label, presign(a.getAssetUrl()), path.contains(".pdf"), at);
     }
 
     private static String latestPod(java.util.List<com.courier.modules.shipment.domain.ShipmentAsset> all, String kind) {
-        return all.stream().filter(a -> a.getAssetType() == com.courier.modules.shipment.domain.ShipmentAssetType.POD && kind.equals(a.getKind()))
+        return all.stream().filter(a -> kind.equals(a.getKind()))
                 .findFirst().map(com.courier.modules.shipment.domain.ShipmentAsset::getAssetUrl).orElse(null);
     }
 
@@ -133,9 +161,13 @@ public class ShipmentPortalQueries {
         return url == null ? null : files.presignGet(url, POD_LINK_TTL);
     }
 
-    /** {@code photoPending}: a photo or signature exists but is not approved yet. */
+    /** {@code photoPending} is kept for older portal builds and is always false now. {@code files} newest first. */
     public record Pod(String shipmentNumber, String trackingNumber, String deliveredTo, Instant deliveredAt, String photoUrl,
-                      String signatureUrl, boolean photoPending) {
+                      String signatureUrl, boolean photoPending, List<PodFile> files) {
+    }
+
+    /** One uploaded POD file: kind PHOTO, SIGNATURE, PROOF or POD; a short-lived link; whether it is a PDF; when it was taken. */
+    public record PodFile(String kind, String label, String url, boolean pdf, Instant at) {
     }
 
     /** Of these shipments, the ones whose last delivery attempt failed and still wait for the customer's choice (12.2 dashboard). */

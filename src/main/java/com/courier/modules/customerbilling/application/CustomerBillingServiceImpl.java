@@ -86,25 +86,29 @@ public class CustomerBillingServiceImpl implements CustomerBillingService {
     @Override
     @Transactional(readOnly = true)
     @PreAuthorize(ADMIN)
-    public UnbilledSummary unbilled(UUID customerId, LocalDate asOf) {
+    public UnbilledSummary unbilled(UUID customerId, LocalDate from, LocalDate asOf) {
         requireCompany();
-        List<CustomerInvoiceGenerator.Unbilled> items = generator.unbilled(customerId, asOf == null ? today() : asOf);
+        List<CustomerInvoiceGenerator.Unbilled> items = generator.unbilled(customerId, from, asOf == null ? today() : asOf);
         int qty = 0;
         BigDecimal weight = BigDecimal.ZERO, amount = BigDecimal.ZERO, prepaid = BigDecimal.ZERO;
         for (CustomerInvoiceGenerator.Unbilled u : items) {
             qty += u.quantity(); weight = weight.add(u.weight()); amount = amount.add(u.amount());
             prepaid = prepaid.add(u.prepaidAmount());
         }
-        return new UnbilledSummary(customerId, items.size(), qty, weight, amount, prepaid);
+        // Unbilled bookings before the chosen start date would be left out of this invoice: say how many.
+        int before = from == null ? 0 : generator.unbilled(customerId, null, from.minusDays(1)).size();
+        return new UnbilledSummary(customerId, items.size(), qty, weight, amount, prepaid, before);
     }
 
     @Override
     @Transactional
     @PreAuthorize(ADMIN)
-    public InvoiceView generate(UUID customerId, LocalDate asOf) {
+    public InvoiceView generate(UUID customerId, LocalDate from, LocalDate asOf) {
         UUID company = requireCompany();
-        CustomerInvoice invoice = generator.generate(customerId, asOf == null ? today() : asOf, InvoiceSource.MANUAL)
-                .orElseThrow(() -> new BusinessRuleException("This customer has no unbilled bookings up to that date."));
+        CustomerInvoice invoice = generator.generate(customerId, from, asOf == null ? today() : asOf, InvoiceSource.MANUAL)
+                .orElseThrow(() -> new BusinessRuleException(from == null
+                        ? "This customer has no unbilled bookings up to that date."
+                        : "This customer has no unbilled bookings between those dates."));
         return view(company, invoice);
     }
 

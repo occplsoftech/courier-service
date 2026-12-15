@@ -27,8 +27,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class ShipmentPortalQueriesPodTest {
@@ -65,9 +63,9 @@ class ShipmentPortalQueriesPodTest {
     }
 
     @Test
-    @DisplayName("an approved POD gives who, when, and a short-lived photo link")
-    void approvedPod() {
-        pod(PodVerificationStatus.PASS);
+    @DisplayName("a delivered shipment gives who, when, the photo and every POD file, without waiting for POD approval")
+    void podWithoutApproval() {
+        pod(PodVerificationStatus.PENDING);
 
         var p = queries.proofOfDelivery(COMPANY, shipment.getId()).orElseThrow();
 
@@ -76,25 +74,55 @@ class ShipmentPortalQueriesPodTest {
         assertThat(p.photoUrl()).isEqualTo("https://signed/photo.jpg");
         assertThat(p.signatureUrl()).isNull();
         assertThat(p.photoPending()).isFalse();
+        assertThat(p.files()).singleElement().satisfies(f -> {
+            assertThat(f.kind()).isEqualTo("PHOTO");
+            assertThat(f.url()).isEqualTo("https://signed/photo.jpg");
+            assertThat(f.pdf()).isFalse();
+        });
     }
 
     @Test
-    @DisplayName("a POD not approved yet gives who and when, no photo link, and says the photo is being checked")
-    void pendingPod() {
-        pod(PodVerificationStatus.PENDING);
+    @DisplayName("signature, proof photos and attached POD/proof documents are all listed, newest first, with labels")
+    void allFiles() {
+        Instant taken = Instant.parse("2026-11-06T09:25:00Z");
+        List<ShipmentAsset> all = List.of(
+                ShipmentAsset.builder().assetType(ShipmentAssetType.POD).kind("ATT_PROOF").assetUrl("s3://pod/att-proof.pdf").build(),
+                ShipmentAsset.builder().assetType(ShipmentAssetType.POD).kind("ATT_POD").assetUrl("s3://pod/att-pod.jpg").build(),
+                ShipmentAsset.builder().assetType(ShipmentAssetType.POD).kind("PROOF").assetUrl("s3://pod/proof.jpg").capturedAt(taken).build(),
+                ShipmentAsset.builder().assetType(ShipmentAssetType.POD).kind("SIGNATURE").assetUrl("s3://pod/sign.png").build(),
+                ShipmentAsset.builder().assetType(ShipmentAssetType.POD).kind("PHOTO").assetUrl("s3://pod/photo.jpg").build(),
+                ShipmentAsset.builder().assetType(ShipmentAssetType.BOOKING).kind("PHOTO").assetUrl("s3://booking/parcel.jpg").build());
+        when(assets.findAllByShipmentIdWithinCompany(shipment.getId(), COMPANY)).thenReturn(all);
+        when(files.presignGet(any(), any())).thenAnswer(i -> "https://signed/" + i.getArgument(0, String.class).substring(5));
 
         var p = queries.proofOfDelivery(COMPANY, shipment.getId()).orElseThrow();
 
-        assertThat(p.deliveredTo()).isEqualTo("Ravi");
-        assertThat(p.photoUrl()).isNull();
-        assertThat(p.photoPending()).isTrue();
-        verify(files, never()).presignGet(any(), any());
+        assertThat(p.files()).extracting(f -> f.kind() + ":" + f.label())
+                .containsExactly("PROOF:Proof document", "POD:POD document", "PROOF:Proof photo", "SIGNATURE:Receiver's signature",
+                        "PHOTO:Delivery photo");
+        assertThat(p.files().get(0).pdf()).isTrue();
+        assertThat(p.files().get(2).at()).isEqualTo(taken);
+        assertThat(p.signatureUrl()).isEqualTo("https://signed/pod/sign.png");
     }
 
     @Test
-    @DisplayName("nothing until the shipment is delivered")
+    @DisplayName("proof photos of an attempt show before delivery too")
+    void proofBeforeDelivery() {
+        shipment.setStatus(ShipmentStatus.OUT_FOR_DELIVERY);
+        when(assets.findAllByShipmentIdWithinCompany(shipment.getId(), COMPANY)).thenReturn(List.of(
+                ShipmentAsset.builder().assetType(ShipmentAssetType.POD).kind("PROOF").assetUrl("s3://pod/proof.jpg").build()));
+
+        var p = queries.proofOfDelivery(COMPANY, shipment.getId()).orElseThrow();
+
+        assertThat(p.files()).hasSize(1);
+        assertThat(p.photoUrl()).isNull();
+    }
+
+    @Test
+    @DisplayName("nothing while the shipment is not delivered and has no POD file")
     void notDeliveredYet() {
         shipment.setStatus(ShipmentStatus.OUT_FOR_DELIVERY);
+        when(assets.findAllByShipmentIdWithinCompany(shipment.getId(), COMPANY)).thenReturn(List.of());
         assertThat(queries.proofOfDelivery(COMPANY, shipment.getId())).isEmpty();
     }
 }
