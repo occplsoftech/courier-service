@@ -2384,7 +2384,11 @@ public class ShipmentServiceImpl implements ShipmentService {
         if (caller.isPlatformTier() || caller.hasRole(Roles.COMPANY_ADMIN)) {
             return (root, query, cb) -> cb.conjunction();
         }
-        UUID ownBranchId = userService.getById(caller.userId()).getBranchId();
+        // A created-role caller is let into search by an OPS_* tick and usually lacks the user admin read that
+        // UserService.getById checks, so their branch comes from the unsecured lookup port; built-in callers as before.
+        UUID ownBranchId = com.courier.shared.security.CreatedRoles.onlyCreatedRoles(caller)
+                ? userLookup.branchOf(caller.userId(), requireCompany()).orElse(null)
+                : userService.getById(caller.userId()).getBranchId();
         if (ownBranchId == null) {
             return (root, query, cb) -> cb.conjunction();
         }

@@ -23,7 +23,6 @@ import com.courier.modules.company.domain.UserRole;
 import com.courier.modules.company.domain.UserRoleRepository;
 import com.courier.modules.company.domain.UserSpecifications;
 import com.courier.modules.company.domain.UserStatus;
-import com.courier.modules.shipment.application.OpsMenuAccess;
 import com.courier.shared.audit.application.AuditService;
 import com.courier.shared.audit.domain.AuditAction;
 import com.courier.shared.exception.BusinessRuleException;
@@ -355,7 +354,7 @@ public class UserServiceImpl implements UserService {
 
     @Override
     @Transactional(readOnly = true)
-    @PreAuthorize(READERS + OpsMenuAccess.SHIPMENT_LIST)
+    @PreAuthorize(READERS)
     public User getById(UUID id) {
         AuthenticatedUser caller = SecurityUtils.requireCurrentUser();
 

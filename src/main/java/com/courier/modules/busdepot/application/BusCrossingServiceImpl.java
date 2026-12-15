@@ -7,6 +7,7 @@ import com.courier.modules.busdepot.domain.BusDepotRepository;
 import com.courier.modules.busdepot.domain.BusDepotStatus;
 import com.courier.modules.busdepot.domain.ShipmentBusCrossing;
 import com.courier.modules.busdepot.domain.ShipmentBusCrossingRepository;
+import com.courier.modules.shipment.application.OpsMenuAccess;
 import com.courier.modules.shipment.application.ShipmentService;
 import com.courier.shared.audit.application.AuditService;
 import com.courier.shared.audit.domain.AuditAction;
@@ -142,7 +143,7 @@ public class BusCrossingServiceImpl implements BusCrossingService {
 
     @Override
     @Transactional
-    @PreAuthorize(WRITE)
+    @PreAuthorize(WRITE + OpsMenuAccess.BOOK)
     public ShipmentCrossingView setForShipment(UUID shipmentId, UUID fromDepotId, UUID toDepotId, List<UUID> stops,
                                                boolean saveAsRoute) {
         UUID companyId = requireCompany();
@@ -171,7 +172,7 @@ public class BusCrossingServiceImpl implements BusCrossingService {
 
     @Override
     @Transactional
-    @PreAuthorize(WRITE)
+    @PreAuthorize(WRITE + OpsMenuAccess.BOOK)
     public void clearForShipment(UUID shipmentId) {
         UUID companyId = requireCompany();
         shipmentCrossings.findByShipment(shipmentId, companyId).ifPresent(c -> {

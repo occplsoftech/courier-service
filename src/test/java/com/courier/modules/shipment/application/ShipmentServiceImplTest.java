@@ -1205,6 +1205,38 @@ class ShipmentServiceImplTest {
     }
 
     @Test
+    @DisplayName("createdRoleSearchReadsOwnBranchWithoutUserAdminCheck: the caller's branch comes from the user lookup port")
+    void createdRoleSearchReadsOwnBranchWithoutUserAdminCheck() {
+        signedIn("JYOTI_ROLE");
+        when(userLookup.branchOf(CALLER, COMPANY)).thenReturn(java.util.Optional.of(BOOKING_BRANCH));
+        ShipmentCriteria c = new ShipmentCriteria(null, null, null, null, null, null, null, null, null, null, null, null, null, null);
+        when(shipmentRepository.findAll(org.mockito.ArgumentMatchers.<org.springframework.data.jpa.domain.Specification<Shipment>>any(),
+                any(org.springframework.data.domain.Pageable.class))).thenReturn(org.springframework.data.domain.Page.empty());
+
+        assertThat(service.search(c, org.springframework.data.domain.Pageable.unpaged())).isEmpty();
+
+        verify(userService, never()).getById(any());
+        verify(userLookup).branchOf(CALLER, COMPANY);
+    }
+
+    @Test
+    @DisplayName("builtInBranchRoleSearchStillUsesUserService: built-in callers are looked up exactly as before")
+    void builtInBranchRoleSearchStillUsesUserService() {
+        signedIn(Roles.BRANCH_MANAGER);
+        com.courier.modules.company.domain.User me = new com.courier.modules.company.domain.User();
+        me.setBranchId(BOOKING_BRANCH);
+        when(userService.getById(CALLER)).thenReturn(me);
+        ShipmentCriteria c = new ShipmentCriteria(null, null, null, null, null, null, null, null, null, null, null, null, null, null);
+        when(shipmentRepository.findAll(org.mockito.ArgumentMatchers.<org.springframework.data.jpa.domain.Specification<Shipment>>any(),
+                any(org.springframework.data.domain.Pageable.class))).thenReturn(org.springframework.data.domain.Page.empty());
+
+        assertThat(service.search(c, org.springframework.data.domain.Pageable.unpaged())).isEmpty();
+
+        verify(userService).getById(CALLER);
+        verify(userLookup, never()).branchOf(any(), any());
+    }
+
+    @Test
     @DisplayName("deliveryPersonReadsOnlyOwnShipment: by id, by number, history, charges, timeline, delivery run, items, documents, assets, e-way bill")
     void deliveryPersonReadsOnlyOwnShipment() {
         signedIn(Roles.DELIVERY_PERSON);

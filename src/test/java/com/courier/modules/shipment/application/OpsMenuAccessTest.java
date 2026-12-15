@@ -1,5 +1,6 @@
 package com.courier.modules.shipment.application;
 
+import com.courier.modules.busdepot.application.BusCrossingServiceImpl;
 import com.courier.modules.company.application.UserServiceImpl;
 import com.courier.modules.company.domain.DefaultRoleCatalog;
 import com.courier.modules.crossing.application.CrossingServiceImpl;
@@ -9,6 +10,7 @@ import com.courier.modules.pod.application.PodVerificationServiceImpl;
 import com.courier.shared.security.Roles;
 import com.courier.testsupport.PreAuthorizeProbe;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 
@@ -41,6 +43,7 @@ class OpsMenuAccessTest {
     private static final String ORIG_REVIEWERS = "hasRole('COMPANY_ADMIN')";
     private static final String ORIG_CROSSING_WRITERS =
             "hasAnyRole('COMPANY_ADMIN', 'BRANCH_MANAGER', 'HUB_MANAGER', 'OPERATOR')";
+    private static final String ORIG_BUS_CROSSING_WRITE = "hasRole('COMPANY_ADMIN') or hasAuthority('SHIPMENT_CREATE')";
     private static final String ORIG_USER_READERS =
             "hasAnyRole('COMPANY_ADMIN', 'SUPER_ADMIN', 'BRANCH_MANAGER', 'HUB_MANAGER') or hasAuthority('USER_READ')";
     private static final String ORIG_WEIGHERS = "hasAnyAuthority('SHIPMENT_UPDATE', 'MANIFEST_DISPATCH', 'HUB_IN_SCAN')";
@@ -89,6 +92,11 @@ class OpsMenuAccessTest {
                 // Fix: inner calls of the widened flows, and the booking payment QR.
                 new Case(ShipmentPaymentService.class, "openQr", ORIG_SHIPMENT_CREATE, BOOK_CODES,
                         List.of("OPS_BOOKING_READ")),
+                // The Booking page saves / clears an MSRTC shipment's bus crossing right after booking.
+                new Case(BusCrossingServiceImpl.class, "setForShipment", ORIG_BUS_CROSSING_WRITE, BOOK_CODES,
+                        List.of("OPS_BOOKING_READ", "OPS_SHIPMENT_SEARCH_UPDATE")),
+                new Case(BusCrossingServiceImpl.class, "clearForShipment", ORIG_BUS_CROSSING_WRITE, BOOK_CODES,
+                        List.of("OPS_BOOKING_READ", "OPS_SHIPMENT_SEARCH_UPDATE")),
                 new Case(CustomerServiceImpl.class, "findOrCreateForBooking", ORIG_WRITERS, BOOK_CODES,
                         List.of("OPS_BOOKING_READ", "OPS_SHIPMENT_SEARCH_UPDATE")),
                 new Case(CrossingServiceImpl.class, "createLegs", ORIG_CROSSING_WRITERS, BOOK_CODES,
@@ -107,9 +115,6 @@ class OpsMenuAccessTest {
                 new Case(ShipmentServiceImpl.class, "markDeliveredForPod", ORIG_REVIEWERS,
                         List.of("OPS_POD_COMPANY_UPLOAD_UPLOAD"),
                         List.of("OPS_POD_COMPANY_UPLOAD_READ", "OPS_POD_BULK_UPLOAD_UPLOAD", "OPS_POD_REVIEW_APPROVE")),
-                // Shipment search's own-branch scope looks the caller up by id.
-                new Case(UserServiceImpl.class, "getById", ORIG_USER_READERS, SHIPMENT_LIST_CODES,
-                        List.of("OPS_POD_COMPANY_UPLOAD_READ", "OPS_BOOKING_CREATE")),
                 new Case(ShipmentServiceImpl.class, "cancel", ORIG_WRITERS, List.of("OPS_SHIPMENT_SEARCH_CANCEL"),
                         List.of("OPS_SHIPMENT_SEARCH_READ", "OPS_SHIPMENT_SEARCH_UPDATE")),
                 new Case(ShipmentServiceImpl.class, "changeBookingDate", ORIG_WRITERS,
@@ -157,6 +162,23 @@ class OpsMenuAccessTest {
                     .collect(Collectors.toCollection(LinkedHashSet::new)));
         }
         return roles;
+    }
+
+    @Test
+    @DisplayName("UserServiceImpl.getById is unchanged: built-ins as before, no OPS code lets a created role read users")
+    void userGetByIdUnchanged() {
+        builtInRoles().forEach((role, perms) -> {
+            for (Set<String> authorities : List.of(Set.<String>of(), perms)) {
+                assertThat(PreAuthorizeProbe.allows(UserServiceImpl.class, "getById", Set.of(role), authorities))
+                        .as("%s with %s", role, authorities)
+                        .isEqualTo(PreAuthorizeProbe.allowsExpression(ORIG_USER_READERS, Set.of(role), authorities));
+            }
+        });
+        Set<String> everyOpsCode = new LinkedHashSet<>(SHIPMENT_LIST_CODES);
+        everyOpsCode.addAll(SHIPMENT_ONE_CODES);
+        everyOpsCode.addAll(BOOK_OR_UPDATE_CODES);
+        everyOpsCode.addAll(POD_FILE_CODES);
+        assertThat(PreAuthorizeProbe.allows(UserServiceImpl.class, "getById", Set.of(CREATED), everyOpsCode)).isFalse();
     }
 
     @ParameterizedTest(name = "{0}")

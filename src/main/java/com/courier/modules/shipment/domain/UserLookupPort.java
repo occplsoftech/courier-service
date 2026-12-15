@@ -27,6 +27,11 @@ public interface UserLookupPort {
     /** Whether the user holds this company role code within this company. False for a foreign, unknown or null id. */
     boolean hasRole(UUID userId, UUID companyId, String roleCode);
 
+    /** The user's own branch (not their hub); empty when none is set or the user is not in this company. Unlike
+     *  {@code UserService.getById} this applies no "who may read users" check, so scoping a caller to their own
+     *  branch does not need the user admin permission. */
+    Optional<UUID> branchOf(UUID userId, UUID companyId);
+
     /** Where the user works: their branch, else their hub; empty when neither is set or the user is not found. */
     Optional<UUID> placeOf(UUID userId, UUID companyId);
 }

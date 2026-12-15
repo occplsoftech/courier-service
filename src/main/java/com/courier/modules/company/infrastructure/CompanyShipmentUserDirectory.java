@@ -34,6 +34,15 @@ public class CompanyShipmentUserDirectory implements UserLookupPort {
     }
 
     @Override
+    @Transactional(readOnly = true)
+    public Optional<UUID> branchOf(UUID userId, UUID companyId) {
+        if (userId == null || companyId == null) {
+            return Optional.empty();
+        }
+        return userRepository.findByIdWithinCompany(userId, companyId).map(User::getBranchId);
+    }
+
+    @Override
     public Optional<UUID> placeOf(UUID userId, UUID companyId) {
         if (userId == null || companyId == null) {
             return Optional.empty();
