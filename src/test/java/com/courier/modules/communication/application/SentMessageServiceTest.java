@@ -60,6 +60,19 @@ class SentMessageServiceTest {
     }
 
     @Test
+    void staffGivenThePermissionReadOnlyTheirOwnCompanysMessages() {
+        UUID mine = UUID.randomUUID();
+        signedIn(mine, "BRANCH_MANAGER");
+        CompanyContext.setCompanyId(mine);
+        SentMessage own = message(mine);
+        SentMessage other = message(UUID.randomUUID());
+
+        assertThat(service.get(own.getId())).isSameAs(own);
+        assertThatThrownBy(() -> service.get(other.getId())).isInstanceOf(ResourceNotFoundException.class);
+        assertThat(SentMessageService.READERS).contains("hasAuthority('SENT_MESSAGE_READ')");
+    }
+
+    @Test
     void aSuperAdminReadsEveryCompanyAndPlatformMessages() {
         // A super admin's token carries the platform's placeholder company; that must not narrow the log.
         UUID placeholder = UUID.fromString("00000000-0000-0000-0000-000000000001");

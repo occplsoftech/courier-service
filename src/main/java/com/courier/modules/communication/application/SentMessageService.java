@@ -32,7 +32,9 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class SentMessageService {
 
-    static final String READERS = "hasAnyRole('" + Roles.COMPANY_ADMIN + "', '" + Roles.SUPER_ADMIN + "')";
+    /** A company admin, the super admin, or anyone given SENT_MESSAGE_READ (Assign Permissions / User Permissions). */
+    static final String READERS = "hasAnyRole('" + Roles.COMPANY_ADMIN + "', '" + Roles.SUPER_ADMIN + "')"
+            + " or hasAuthority('SENT_MESSAGE_READ')";
 
     private final SentMessageRepository repository;
 
