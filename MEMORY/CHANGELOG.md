@@ -8,6 +8,32 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-16 — Business billing: proforma → final tax invoice, invoice series, CGST/SGST/IGST (V272)
+
+### Added
+- Generate (and the billing cycle) now raise a **proforma** (`PF/2026-27/0001`). A proforma can be edited (`PUT
+  /customer-invoices/{id}`): final invoice number, invoice date, credit days, PO no./date, vendor code, remarks. Its
+  lines follow booking edits (refreshed on open, on "Refresh from bookings" `POST /{id}/refresh`, on edit and at create);
+  cancelled bookings drop off.
+- **Create invoice** (`/approve`) makes the final tax invoice and only then takes a number from the series
+  `<FY>/<MON>/<n>` (e.g. `2026-27/DEC/104`): one running number per financial year (April–March), so the GST series
+  has no gaps. The number chosen on Edit is used if still free and its FY/month match the invoice date.
+- Invoice settings (`GET/PUT /customer-invoices/settings`, table `customer_invoice_settings`): next invoice no. (cannot
+  go at or below a number already used this FY), default credit days, MSME no., bank details, SAC (996812), service
+  description, terms. `GET /next-number?date=` suggests the number for a date.
+- GST on the invoice total: taxable × Company Settings GST % (default 18), CGST + SGST half each when the customer's
+  GSTIN state (else billing state) is the company's state, IGST otherwise; an unknown state counts as same-state.
+  Additional charges (expenses) stay without GST. Grand total rounded to the rupee (round off). Checked against the
+  owner's sample: 27,330 → CGST 2,459.70 + SGST 2,459.70, round off −0.40, 32,249.00.
+- Invoice lines carry TO (city) and MODE (e.g. `LAPTOP-SURFACE`); the invoice view returns the issuer (company name,
+  address, GSTIN, PAN, state code, bank, terms) for the printed tax invoice.
+
+### Changed
+- Invoices approved before V272 keep their numbers and totals (new amount columns stay NULL); pending ones become
+  proformas.
+
+---
+
 ## 2026-12-15 — Role menus: Operations menus per company-made role (V271)
 
 ### Added

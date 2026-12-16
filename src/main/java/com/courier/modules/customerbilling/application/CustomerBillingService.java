@@ -55,8 +55,41 @@ public interface CustomerBillingService {
     /** Stores a proof file and returns its URL, to pass into a payment / mark-paid / attach call. */
     UploadedProof uploadProof(UUID invoiceId, byte[] content, String originalName, String contentType);
 
-    /** Approves a pending invoice and e-mails it to the customer. */
+    /**
+     * "Create invoice": turns a proforma into the final tax invoice — its lines are brought up to date with the bookings,
+     * it takes the final number chosen on Edit (else the next in the series) and is e-mailed to the customer.
+     */
     InvoiceView approve(UUID invoiceId);
+
+    /** Edits a proforma: the final number and date it will take, PO details, credit period and remarks. */
+    InvoiceView updateProforma(UUID invoiceId, ProformaEdit edit);
+
+    /** Brings a proforma's lines and totals up to date with its bookings (after a booking was edited). */
+    InvoiceView refreshProforma(UUID invoiceId);
+
+    /** The next final invoice number for an invoice date, e.g. 2026-27/DEC/105. */
+    String suggestFinalNumber(LocalDate invoiceDate);
+
+    InvoiceSettingsView settings();
+
+    InvoiceSettingsView updateSettings(InvoiceSettingsView settings);
+
+    /** {@code invoiceNumber} = the final number to take (blank = the next in the series when it is created). */
+    record ProformaEdit(String invoiceNumber, LocalDate invoiceDate, String poNumber, LocalDate poDate, String vendorCode,
+                        Integer creditDays, String remarks) {
+    }
+
+    /** {@code nextInvoiceNo} applies to {@code nextInvoiceFy} (the current financial year when saved). */
+    record InvoiceSettingsView(int nextInvoiceNo, String nextInvoiceFy, int defaultCreditDays, String msmeRegNo,
+                               String bankAccountNo, String bankIfsc, String bankName, String bankBranch, String sacCode,
+                               String serviceDescription, String terms, String nextInvoiceNumber) {
+    }
+
+    /** The company as the tax invoice prints it. */
+    record Issuer(String name, String address, String gstNumber, String panNumber, String state, String stateCode,
+                  String phone, String email, String website, String msmeRegNo, String bankAccountNo, String bankIfsc,
+                  String bankName, String bankBranch, String sacCode, String serviceDescription, List<String> terms) {
+    }
 
     /** Sends the approved invoice to the customer's e-mail again (after a failure, or an address fix). */
     InvoiceView resendEmail(UUID invoiceId);
@@ -69,14 +102,27 @@ public interface CustomerBillingService {
 
     InvoiceView cancel(UUID invoiceId);
 
-    record InvoiceSummary(CustomerInvoice invoice, String customerName, BigDecimal balance) {
+    record InvoiceSummary(CustomerInvoice invoice, String customerName, BigDecimal balance, String customerCode,
+                          String customerGstNumber) {
+        public InvoiceSummary(CustomerInvoice invoice, String customerName, BigDecimal balance) {
+            this(invoice, customerName, balance, null, null);
+        }
     }
 
     record InvoiceView(CustomerInvoice invoice, BigDecimal balance, CustomerInfo customer,
-                       List<CustomerInvoiceLine> lines, List<CustomerInvoicePayment> payments) {
+                       List<CustomerInvoiceLine> lines, List<CustomerInvoicePayment> payments, Issuer issuer,
+                       String suggestedInvoiceNumber) {
+        public InvoiceView(CustomerInvoice invoice, BigDecimal balance, CustomerInfo customer,
+                           List<CustomerInvoiceLine> lines, List<CustomerInvoicePayment> payments) {
+            this(invoice, balance, customer, lines, payments, null, null);
+        }
     }
 
-    record CustomerInfo(UUID id, String code, String name, String mobile, String email, String gstNumber, String billingAddress) {
+    record CustomerInfo(UUID id, String code, String name, String mobile, String email, String gstNumber, String billingAddress,
+                        String billingState) {
+        public CustomerInfo(UUID id, String code, String name, String mobile, String email, String gstNumber, String billingAddress) {
+            this(id, code, name, mobile, email, gstNumber, billingAddress, null);
+        }
     }
 
     /** {@code olderUnbilled} = unbilled bookings before the chosen start date (left out of this invoice). */

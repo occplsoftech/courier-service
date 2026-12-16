@@ -1,0 +1,157 @@
+package com.courier.modules.customerbilling.application;
+
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.LocalDate;
+import java.time.format.TextStyle;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * The tax invoice's arithmetic and numbering, kept free of persistence so it can be tested on its own.
+ *
+ * <ul>
+ *   <li>GST is worked out on the invoice: taxable value × GST %. When the customer (place of supply) is in the company's
+ *       state it is CGST + SGST, half the rate each; otherwise IGST at the full rate. Additional charges carry no GST.
+ *       The grand total is rounded to the rupee; the difference is the round-off.</li>
+ *   <li>Final invoice numbers are {@code <FY>/<MON>/<n>}, e.g. {@code 2026-27/DEC/105}: one running number per financial
+ *       year (April–March); the month is the invoice date's. Proformas are {@code PF/<FY>/<nnnn>}.</li>
+ *   <li>A state's GST code comes from the first two digits of a GSTIN, else from the state's name.</li>
+ * </ul>
+ */
+public final class InvoiceTax {
+
+    private static final BigDecimal HUNDRED = new BigDecimal("100");
+    private static final BigDecimal TWO = new BigDecimal("2");
+    private static final Pattern SERIES = Pattern.compile("^(\\d{4})-(\\d{2})/([A-Za-z]{3})/(\\d{1,6})$");
+    private static final Pattern GSTIN = Pattern.compile("^(\\d{2})[A-Z0-9]{13}$");
+
+    private InvoiceTax() {
+    }
+
+    /** The invoice's tax figures. {@code intraState} = CGST + SGST; otherwise IGST. */
+    public record Totals(BigDecimal taxable, BigDecimal expenses, BigDecimal gstPercent, boolean intraState,
+                         BigDecimal cgst, BigDecimal sgst, BigDecimal igst, BigDecimal gst, BigDecimal roundOff,
+                         BigDecimal grandTotal) {
+    }
+
+    public static Totals compute(BigDecimal taxable, BigDecimal expenses, BigDecimal gstPercent, boolean intraState) {
+        BigDecimal base = money(taxable);
+        BigDecimal extra = money(expenses);
+        BigDecimal pct = gstPercent == null ? BigDecimal.ZERO : gstPercent.setScale(2, RoundingMode.HALF_UP);
+        BigDecimal cgst = BigDecimal.ZERO.setScale(2), sgst = BigDecimal.ZERO.setScale(2), igst = BigDecimal.ZERO.setScale(2);
+        if (intraState) {
+            BigDecimal half = pct.divide(TWO, 4, RoundingMode.HALF_UP);
+            cgst = money(base.multiply(half).divide(HUNDRED, 4, RoundingMode.HALF_UP));
+            sgst = cgst;
+        } else {
+            igst = money(base.multiply(pct).divide(HUNDRED, 4, RoundingMode.HALF_UP));
+        }
+        BigDecimal gst = cgst.add(sgst).add(igst);
+        BigDecimal gross = base.add(gst).add(extra);
+        BigDecimal grand = gross.setScale(0, RoundingMode.HALF_UP).setScale(2);
+        return new Totals(base, extra, pct, intraState, cgst, sgst, igst, gst, grand.subtract(gross), grand);
+    }
+
+    /** The financial year a date falls in, as {@code 2026-27} (April to March). */
+    public static String financialYear(LocalDate date) {
+        int start = date.getMonthValue() >= 4 ? date.getYear() : date.getYear() - 1;
+        return "%d-%02d".formatted(start, (start + 1) % 100);
+    }
+
+    public static String finalNumber(String fy, LocalDate invoiceDate, int runningNo) {
+        return fy + "/" + invoiceDate.getMonth().getDisplayName(TextStyle.SHORT, Locale.ENGLISH).toUpperCase(Locale.ROOT)
+                + "/" + runningNo;
+    }
+
+    public static String proformaNumber(String fy, long runningNo) {
+        return "PF/%s/%04d".formatted(fy, runningNo);
+    }
+
+    /** A final number typed on the proforma: its financial year and running number. */
+    public record Series(String fy, String month, int no) {
+    }
+
+    /** Reads {@code 2026-27/DEC/105}; empty when the text does not follow the series pattern or the FY is not consecutive. */
+    public static Optional<Series> parse(String number) {
+        if (number == null) {
+            return Optional.empty();
+        }
+        Matcher m = SERIES.matcher(number.trim());
+        if (!m.matches()) {
+            return Optional.empty();
+        }
+        int start = Integer.parseInt(m.group(1));
+        if ((start + 1) % 100 != Integer.parseInt(m.group(2))) {
+            return Optional.empty();
+        }
+        int no = Integer.parseInt(m.group(4));
+        if (no <= 0) {
+            return Optional.empty();
+        }
+        return Optional.of(new Series(m.group(1) + "-" + m.group(2), m.group(3).toUpperCase(Locale.ROOT), no));
+    }
+
+    /** The GST state code: the GSTIN's first two digits when it is a valid GSTIN, else the state's code by name. */
+    public static String stateCode(String gstin, String stateName) {
+        if (gstin != null) {
+            Matcher m = GSTIN.matcher(gstin.trim().toUpperCase(Locale.ROOT));
+            if (m.matches()) {
+                return m.group(1);
+            }
+        }
+        if (stateName == null || stateName.isBlank()) {
+            return null;
+        }
+        return CODES.get(normalise(stateName));
+    }
+
+    /** The state's name for a GST code (for "Place of supply"), or null. */
+    public static String stateName(String code) {
+        return code == null ? null : NAMES.get(code);
+    }
+
+    private static String normalise(String s) {
+        return s.trim().toUpperCase(Locale.ROOT).replace("&", "AND").replaceAll("[^A-Z]", "");
+    }
+
+    private static BigDecimal money(BigDecimal v) {
+        return v == null ? BigDecimal.ZERO.setScale(2) : v.setScale(2, RoundingMode.HALF_UP);
+    }
+
+    private static final Map<String, String> NAMES = Map.ofEntries(
+            Map.entry("01", "JAMMU AND KASHMIR"), Map.entry("02", "HIMACHAL PRADESH"), Map.entry("03", "PUNJAB"),
+            Map.entry("04", "CHANDIGARH"), Map.entry("05", "UTTARAKHAND"), Map.entry("06", "HARYANA"),
+            Map.entry("07", "DELHI"), Map.entry("08", "RAJASTHAN"), Map.entry("09", "UTTAR PRADESH"),
+            Map.entry("10", "BIHAR"), Map.entry("11", "SIKKIM"), Map.entry("12", "ARUNACHAL PRADESH"),
+            Map.entry("13", "NAGALAND"), Map.entry("14", "MANIPUR"), Map.entry("15", "MIZORAM"),
+            Map.entry("16", "TRIPURA"), Map.entry("17", "MEGHALAYA"), Map.entry("18", "ASSAM"),
+            Map.entry("19", "WEST BENGAL"), Map.entry("20", "JHARKHAND"), Map.entry("21", "ODISHA"),
+            Map.entry("22", "CHHATTISGARH"), Map.entry("23", "MADHYA PRADESH"), Map.entry("24", "GUJARAT"),
+            Map.entry("26", "DADRA AND NAGAR HAVELI AND DAMAN AND DIU"), Map.entry("27", "MAHARASHTRA"),
+            Map.entry("29", "KARNATAKA"), Map.entry("30", "GOA"), Map.entry("31", "LAKSHADWEEP"),
+            Map.entry("32", "KERALA"), Map.entry("33", "TAMIL NADU"), Map.entry("34", "PUDUCHERRY"),
+            Map.entry("35", "ANDAMAN AND NICOBAR ISLANDS"), Map.entry("36", "TELANGANA"),
+            Map.entry("37", "ANDHRA PRADESH"), Map.entry("38", "LADAKH"));
+
+    private static final Map<String, String> CODES;
+
+    static {
+        Map<String, String> codes = new java.util.HashMap<>();
+        NAMES.forEach((code, name) -> codes.put(normalise(name), code));
+        codes.put(normalise("Orissa"), "21");
+        codes.put(normalise("Pondicherry"), "34");
+        codes.put(normalise("Uttaranchal"), "05");
+        codes.put(normalise("New Delhi"), "07");
+        codes.put(normalise("NCT of Delhi"), "07");
+        codes.put(normalise("Jammu & Kashmir"), "01");
+        codes.put(normalise("Daman and Diu"), "26");
+        codes.put(normalise("Dadra and Nagar Haveli"), "26");
+        codes.put(normalise("Andaman & Nicobar"), "35");
+        codes.put(normalise("MH"), "27");
+        CODES = Map.copyOf(codes);
+    }
+}

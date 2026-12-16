@@ -44,8 +44,70 @@ public class CustomerInvoice extends CompanyOwnedEntity {
     @Column(name = "customer_id", columnDefinition = "BINARY(16)", nullable = false, updatable = false)
     private UUID customerId;
 
-    @Column(name = "invoice_number", nullable = false, updatable = false, length = 40)
+    /** The proforma's PF number until "Create invoice"; then the final tax invoice number (e.g. 2026-27/DEC/105). */
+    @Column(name = "invoice_number", nullable = false, length = 40)
     private String invoiceNumber;
+
+    /** The number it had as a proforma (PF/2026-27/0001). Invoices raised before V272 carry their old number here. */
+    @Column(name = "proforma_number", length = 40)
+    private String proformaNumber;
+
+    /** Financial year (2026-27) and running number of a final invoice in the series; null on a proforma. */
+    @Column(name = "series_fy", length = 7)
+    private String seriesFy;
+
+    @Column(name = "series_no")
+    private Integer seriesNo;
+
+    @Column(name = "finalized_at")
+    private Instant finalizedAt;
+
+    /** GST worked out on the invoice (V272). Null on invoices raised before, whose totals are the sum of the bookings. */
+    @Column(name = "taxable_amount", precision = 14, scale = 2)
+    private BigDecimal taxableAmount;
+
+    /** Additional charges added after booking: billed as entered, without GST. */
+    @Column(name = "expense_amount", precision = 14, scale = 2)
+    private BigDecimal expenseAmount;
+
+    @Column(name = "gst_percent", precision = 5, scale = 2)
+    private BigDecimal gstPercent;
+
+    @Column(name = "cgst_amount", precision = 14, scale = 2)
+    private BigDecimal cgstAmount;
+
+    @Column(name = "sgst_amount", precision = 14, scale = 2)
+    private BigDecimal sgstAmount;
+
+    @Column(name = "igst_amount", precision = 14, scale = 2)
+    private BigDecimal igstAmount;
+
+    @Column(name = "round_off", precision = 14, scale = 2)
+    private BigDecimal roundOff;
+
+    /** Place of supply: the customer's state and its GST state code. */
+    @Column(name = "supply_state", length = 60)
+    private String supplyState;
+
+    @Column(name = "supply_state_code", length = 2)
+    private String supplyStateCode;
+
+    @Column(name = "po_number", length = 50)
+    private String poNumber;
+
+    @Column(name = "po_date")
+    private LocalDate poDate;
+
+    @Column(name = "vendor_code", length = 50)
+    private String vendorCode;
+
+    /** The final number chosen on the proforma's Edit; used, if still free, when the final invoice is created. */
+    @Column(name = "planned_invoice_number", length = 40)
+    private String plannedInvoiceNumber;
+
+    @Column(name = "credit_days", nullable = false)
+    @Builder.Default
+    private int creditDays = 0;
 
     @Column(name = "invoice_date", nullable = false)
     private LocalDate invoiceDate;
@@ -126,6 +188,23 @@ public class CustomerInvoice extends CompanyOwnedEntity {
 
     public BigDecimal balance() {
         return totalAmount.subtract(prepaidAmount).subtract(amountPaid).max(BigDecimal.ZERO);
+    }
+
+    /** Due date: invoice date plus the credit period. */
+    public LocalDate dueDate() {
+        return invoiceDate == null ? null : invoiceDate.plusDays(Math.max(0, creditDays));
+    }
+
+    /** A proforma: generated, not yet turned into the final tax invoice. Its lines and totals can still change. */
+    public boolean isProforma() {
+        return !isApproved() && !isCancelled();
+    }
+
+    public void requireProforma() {
+        if (!isProforma()) {
+            throw new BusinessRuleException(isCancelled() ? "This invoice is cancelled."
+                    : "This is a final invoice and cannot be edited.");
+        }
     }
 
     public boolean isApproved() {
