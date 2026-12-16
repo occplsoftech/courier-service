@@ -61,4 +61,8 @@ public class ChargeRecalculationRunLine extends CompanyOwnedEntity {
 
     @Column(name = "new_invoice_number", length = 40)
     private String newInvoiceNumber;
+
+    /** The charges before and after: JSON list of {code, label, before, after}; null for older runs. */
+    @Column(name = "charge_details", columnDefinition = "TEXT")
+    private String chargeDetails;
 }

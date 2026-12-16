@@ -90,7 +90,7 @@ public class ChargeRecalculationService {
             return new Row(new ChargeRecalculation(s.shipmentId(), s.shipmentNumber(), s.bookingDate(), s.status(),
                     s.previousNet(), s.newNet(), ChargeRecalculation.SKIPPED,
                     "On approved invoice %s, already sent to the customer: it needs a debit or credit note, not a change."
-                            .formatted(invoice.number()), s.notes()), invoice);
+                            .formatted(invoice.number()), s.notes(), s.parts()), invoice);
         }
     }
 
@@ -242,6 +242,7 @@ public class ChargeRecalculationService {
                     .message(clip(messageOf(s), 500))
                     .invoiceNumber(r.invoice() == null ? null : r.invoice().number())
                     .newInvoiceNumber(moved ? replacedBy.get(r.invoice().id()) : null)
+                    .chargeDetails(detailsJson(s.parts()))
                     .build()));
         }
         for (CustomerInvoiceLine l : carried.values()) {
@@ -262,6 +263,33 @@ public class ChargeRecalculationService {
                 customerId, from, to, company, run.getShipmentsChanged(), t.previousTotal(), t.newTotal(),
                 run.getCancelledInvoices(), run.getNewInvoices());
         return new RunView(run, userName(run.getCreatedBy()), lines);
+    }
+
+    private static final com.fasterxml.jackson.databind.ObjectMapper JSON = new com.fasterxml.jackson.databind.ObjectMapper();
+
+    /** The before/after charges as JSON for the register; null when there are none. */
+    static String detailsJson(List<ShipmentService.ChargePart> parts) {
+        if (parts == null || parts.isEmpty()) {
+            return null;
+        }
+        try {
+            return JSON.writeValueAsString(parts);
+        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+            throw new IllegalStateException("Charge details could not be written", e);
+        }
+    }
+
+    /** The register's stored charges back as a list; empty for older runs or anything unreadable. */
+    public static List<ShipmentService.ChargePart> detailsOf(String json) {
+        if (json == null || json.isBlank()) {
+            return List.of();
+        }
+        try {
+            return List.of(JSON.readValue(json, ShipmentService.ChargePart[].class));
+        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+            log.warn("Unreadable charge details in the recalculation register: {}", e.getOriginalMessage());
+            return List.of();
+        }
     }
 
     @Transactional(readOnly = true)

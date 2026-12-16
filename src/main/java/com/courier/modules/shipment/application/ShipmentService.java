@@ -202,11 +202,25 @@ public interface ShipmentService {
      */
     record ChargeRecalculation(UUID shipmentId, String shipmentNumber, LocalDate bookingDate, String status,
                                java.math.BigDecimal previousNet, java.math.BigDecimal newNet, String outcome, String message,
-                               List<String> notes) {
+                               List<String> notes, List<ChargePart> parts) {
         public static final String CHANGES = "CHANGES";
         public static final String CHANGED = "CHANGED";
         public static final String UNCHANGED = "UNCHANGED";
         public static final String SKIPPED = "SKIPPED";
+
+        public ChargeRecalculation(UUID shipmentId, String shipmentNumber, LocalDate bookingDate, String status,
+                                   java.math.BigDecimal previousNet, java.math.BigDecimal newNet, String outcome, String message,
+                                   List<String> notes) {
+            this(shipmentId, shipmentNumber, bookingDate, status, previousNet, newNet, outcome, message, notes, List.of());
+        }
+    }
+
+    /**
+     * One charge of a recalculation, as booked ({@code before}) and as priced again ({@code after}); null = not
+     * priced again (a skipped booking). Freight, ODA, FOV, each Charges Master line, typed Other, COD, discount, GST,
+     * round off and the net, in that order.
+     */
+    record ChargePart(String code, String label, java.math.BigDecimal before, java.math.BigDecimal after) {
     }
 
     /**

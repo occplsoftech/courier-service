@@ -244,4 +244,17 @@ class ChargeRecalculationServiceTest {
     private static byte[] bytes(UUID id) {
         return TimeOrderedUuid.toBytes(id);
     }
+
+    @Test
+    void chargeDetailsAreStoredAsJson() {
+        var parts = java.util.List.of(new com.courier.modules.shipment.application.ShipmentService.ChargePart(
+                "FREIGHT", "Freight", new BigDecimal("60.00"), new BigDecimal("200.00")));
+        org.assertj.core.api.Assertions.assertThat(ChargeRecalculationService.detailsJson(parts))
+                .isEqualTo("[{\"code\":\"FREIGHT\",\"label\":\"Freight\",\"before\":60.00,\"after\":200.00}]");
+        org.assertj.core.api.Assertions.assertThat(ChargeRecalculationService.detailsJson(java.util.List.of())).isNull();
+        org.assertj.core.api.Assertions.assertThat(ChargeRecalculationService.detailsOf(ChargeRecalculationService.detailsJson(parts)))
+                .isEqualTo(parts);
+        org.assertj.core.api.Assertions.assertThat(ChargeRecalculationService.detailsOf(null)).isEmpty();
+        org.assertj.core.api.Assertions.assertThat(ChargeRecalculationService.detailsOf("not json")).isEmpty();
+    }
 }

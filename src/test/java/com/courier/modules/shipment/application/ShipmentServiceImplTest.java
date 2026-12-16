@@ -4809,8 +4809,25 @@ class ShipmentServiceImplTest {
         verify(chargeRepository, never()).save(any());
         verify(bookingChargeLines, never()).save(any());
         assertThat(s.isInsuranceApplicable()).isFalse();
+        // Each charge before and after: the Charges Master lines out of Other, typed Other on its own row.
+        java.util.Map<String, ShipmentService.ChargePart> parts = preview.parts().stream()
+                .collect(java.util.stream.Collectors.toMap(ShipmentService.ChargePart::code, p -> p));
+        assertThat(parts.get("FREIGHT").before()).isEqualByComparingTo("0");
+        assertThat(parts.get("FREIGHT").after()).isEqualByComparingTo("100");
+        assertThat(parts.get("HANDLING").before()).isEqualByComparingTo("40");
+        assertThat(parts.get("HANDLING").after()).isEqualByComparingTo("40");
+        assertThat(parts.get("HANDLING_RATE").after()).isEqualByComparingTo("5");
+        assertThat(parts.get("REVERSE_PICKUP").before()).isEqualByComparingTo("0");
+        assertThat(parts.get("REVERSE_PICKUP").after()).isEqualByComparingTo("300");
+        assertThat(parts.get("OTHER_TYPED").before()).isEqualByComparingTo("25");
+        assertThat(parts.get("OTHER_TYPED").after()).isEqualByComparingTo("25");
+        assertThat(parts.get("FOV").after()).isEqualByComparingTo("150");
+        assertThat(parts.get("NET").before()).isEqualByComparingTo("50");
+        assertThat(parts.get("NET").after()).isEqualByComparingTo(preview.newNet());
+        assertThat(preview.parts().get(preview.parts().size() - 1).code()).isEqualTo("NET");
 
         var done = service.recalculateCreditCharges(s.getId(), true, "Rate card set up late");
+        assertThat(done.parts()).isEqualTo(preview.parts());
 
         assertThat(done.outcome()).isEqualTo(ShipmentService.ChargeRecalculation.CHANGED);
         assertThat(done.newNet()).isEqualByComparingTo(preview.newNet());

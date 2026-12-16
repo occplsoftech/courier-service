@@ -1634,7 +1634,8 @@ public class ShipmentServiceImpl implements ShipmentService {
         ShipmentCharge stored = chargeRepository.findByShipmentIdWithinCompany(id, companyId).orElse(null);
         BigDecimal previousNet = stored == null ? null : stored.getNetAmount();
         java.util.function.Function<String, ChargeRecalculation> skip = why -> new ChargeRecalculation(id, number,
-                shipment.getBookingDate(), shipment.getStatus().name(), previousNet, previousNet, ChargeRecalculation.SKIPPED, why, List.of());
+                shipment.getBookingDate(), shipment.getStatus().name(), previousNet, previousNet, ChargeRecalculation.SKIPPED, why, List.of(),
+                stored == null ? List.of() : chargeParts(stored, bookingChargeService.linesFor(id), null, null));
         if (shipment.getStatus() == ShipmentStatus.CANCELLED) {
             return skip.apply("Cancelled.");
         }
@@ -1731,8 +1732,9 @@ public class ShipmentServiceImpl implements ShipmentService {
             notes.add("Lower than before.");
         }
         String outcome = sameAmount(previousNet, newNet) ? ChargeRecalculation.UNCHANGED : ChargeRecalculation.CHANGES;
+        List<ChargePart> parts = chargeParts(stored, previousLines, fresh, extras.lines());
         ChargeRecalculation result = new ChargeRecalculation(id, number, shipment.getBookingDate(), shipment.getStatus().name(),
-                previousNet, newNet, outcome, null, List.copyOf(notes));
+                previousNet, newNet, outcome, null, List.copyOf(notes), parts);
         if (!apply || ChargeRecalculation.UNCHANGED.equals(outcome)) {
             return result;
         }
@@ -1767,7 +1769,92 @@ public class ShipmentServiceImpl implements ShipmentService {
         log.info("Shipment {} ({}) charges recalculated {} -> {} in company {} by {}", number, id, previousNet,
                 written.getNetAmount(), companyId, currentActor());
         return new ChargeRecalculation(id, number, saved.getBookingDate(), saved.getStatus().name(), previousNet,
-                written.getNetAmount(), ChargeRecalculation.CHANGED, null, List.copyOf(notes));
+                written.getNetAmount(), ChargeRecalculation.CHANGED, null, List.copyOf(notes), parts);
+    }
+
+    /**
+     * The charges side by side, as the Account MIS splits them: the Charges Master lines out of Other Charges, the
+     * customer's fuel line with the fuel. A charge that is 0 on both sides is left out; Freight, GST and Net always show.
+     */
+    static List<ChargePart> chargeParts(ShipmentCharge before,
+                                        List<com.courier.modules.charge.application.BookingChargeService.Line> beforeLines,
+                                        ShipmentCharge after,
+                                        List<com.courier.modules.charge.application.BookingChargeService.Line> afterLines) {
+        Map<String, String> labels = new java.util.LinkedHashMap<>();
+        Map<String, BigDecimal> b = new java.util.HashMap<>();
+        Map<String, BigDecimal> a = new java.util.HashMap<>();
+        partsOf(before, beforeLines, labels, b);
+        if (after != null) {
+            partsOf(after, afterLines, labels, a);
+        }
+        java.util.Set<String> always = java.util.Set.of("FREIGHT", "GST", "NET");
+        List<ChargePart> parts = new java.util.ArrayList<>();
+        List<Map.Entry<String, String>> ordered = new java.util.ArrayList<>(labels.entrySet());
+        ordered.sort(java.util.Comparator.comparingInt(e -> partRank(e.getKey())));
+        for (Map.Entry<String, String> e : ordered) {
+            BigDecimal was = b.get(e.getKey());
+            BigDecimal now = after == null ? null : a.getOrDefault(e.getKey(), BigDecimal.ZERO);
+            if (!always.contains(e.getKey()) && nz(was).signum() == 0 && nz(now).signum() == 0) {
+                continue;
+            }
+            parts.add(new ChargePart(e.getKey(), e.getValue(), money(nz(was)), now == null ? null : money(now)));
+        }
+        return List.copyOf(parts);
+    }
+
+    private static final List<String> PARTS_BEFORE_LINES = List.of("FREIGHT", "ODA", "FOV", "FUEL", "HANDLING_RATE");
+    private static final List<String> PARTS_AFTER_LINES = List.of("OTHER_TYPED", "COD_CHARGE", "APPOINTMENT_DELIVERY",
+            "DOOR_DELIVERY", "TO_PAY_CHARGE", "DISCOUNT", "GST", "ROUND_OFF", "NET");
+
+    /** Freight and the rate-card charges first, then the Charges Master lines in their own order, then the totals. */
+    private static int partRank(String code) {
+        int i = PARTS_BEFORE_LINES.indexOf(code);
+        if (i >= 0) {
+            return i;
+        }
+        i = PARTS_AFTER_LINES.indexOf(code);
+        if (i >= 0) {
+            return 1000 + i;
+        }
+        try {
+            return 100 + com.courier.modules.charge.domain.BookingChargeCode.valueOf(code).ordinal();
+        } catch (IllegalArgumentException e) {
+            return 999;
+        }
+    }
+
+    private static void partsOf(ShipmentCharge c, List<com.courier.modules.charge.application.BookingChargeService.Line> lines,
+                                Map<String, String> labels, Map<String, BigDecimal> into) {
+        java.util.function.BiConsumer<String[], BigDecimal> add = (key, amount) -> {
+            labels.putIfAbsent(key[0], key[1]);
+            into.merge(key[0], nz(amount), BigDecimal::add);
+        };
+        List<com.courier.modules.charge.application.BookingChargeService.Line> safe = lines == null ? List.of() : lines;
+        add.accept(new String[] {"FREIGHT", "Freight"}, c.getFreight());
+        add.accept(new String[] {"ODA", "ODA"}, c.getOdaCharge());
+        add.accept(new String[] {"FOV", "FOV / Insurance"}, c.getInsuranceCharge());
+        add.accept(new String[] {"FUEL", "Fuel Surcharge"}, c.getFuelCharge());
+        add.accept(new String[] {"HANDLING_RATE", "Handling (rate card)"}, c.getHandlingCharge());
+        for (com.courier.modules.charge.application.BookingChargeService.Line l : safe) {
+            if (l.code() == com.courier.modules.charge.domain.BookingChargeCode.COD) {
+                continue;   // the COD charge column below
+            }
+            add.accept(new String[] {l.code().name(), l.code() == com.courier.modules.charge.domain.BookingChargeCode.FUEL
+                    ? "Fuel Surcharge" : l.code().label()}, l.amount());
+        }
+        add.accept(new String[] {"OTHER_TYPED", "Other Charges (typed)"}, typedOtherCharges(c, safe));
+        add.accept(new String[] {"COD_CHARGE", "COD Charge"}, c.getCodCharge());
+        add.accept(new String[] {"APPOINTMENT_DELIVERY", "Appointment Delivery"}, c.getAppointmentDeliveryCharge());
+        add.accept(new String[] {"DOOR_DELIVERY", "Door Delivery"}, c.getDoorDeliveryCharge());
+        add.accept(new String[] {"TO_PAY_CHARGE", "To-Pay Charge"}, c.getToPayCharge());
+        add.accept(new String[] {"DISCOUNT", "Discount"}, nz(c.getDiscountAmount()).negate());
+        add.accept(new String[] {"GST", "GST"}, c.getGstAmount());
+        add.accept(new String[] {"ROUND_OFF", "Round Off"}, c.getRoundOff());
+        add.accept(new String[] {"NET", "Net Amount"}, c.getNetAmount());
+    }
+
+    private static BigDecimal money(BigDecimal v) {
+        return v.setScale(2, java.math.RoundingMode.HALF_UP);
     }
 
     private static UpdateShipmentCommand pinCharges(UpdateShipmentCommand c, ShipmentCharge stored) {
