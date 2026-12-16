@@ -5,6 +5,7 @@ import com.courier.modules.customerportal.rates.domain.ConnectionTest;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpMethod;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestClient;
@@ -17,6 +18,7 @@ import static org.springframework.test.web.client.match.MockRestRequestMatchers.
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.jsonPath;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.method;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withStatus;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
 class ShipwayClientTest {
@@ -55,6 +57,31 @@ class ShipwayClientTest {
                 .andRespond(withSuccess("{\"status\":\"Success\",\"user_id\":\"49093\"}", MediaType.APPLICATION_JSON));
 
         assertThat(client.authenticate(ACCOUNT).ok()).isTrue();
+    }
+
+    @Test
+    void pushRefusedWith401KeepsShipwaysReason() {
+        // Shipway answers HTTP 401 for any failed call (its docs: "401 failed - The request is failed"), with the reason in the body.
+        server.expect(requestTo("https://shipway.test/api/pushOrders"))
+                .andRespond(withStatus(HttpStatus.UNAUTHORIZED).contentType(MediaType.APPLICATION_JSON)
+                        .body("{\"status\":\"Failed\",\"message\":\"Invalid Inputs\",\"status_code\":\"401\"}"));
+
+        assertThatThrownBy(() -> client.push(ACCOUNT, List.of(new ShipwayClient.PushOrder("OC1001", 63, "1737738525",
+                "Hdfc", "Bank", "office@example.com", "9999999999", "Parcel", "OCCPL"))))
+                .isInstanceOf(ShipwayException.class)
+                .hasMessageContaining("Invalid Inputs");
+    }
+
+    @Test
+    void trackRefusedWith401KeepsShipwaysReason() {
+        server.expect(requestTo("https://shipway.test/api/getOrderShipmentDetails"))
+                .andRespond(withStatus(HttpStatus.UNAUTHORIZED).contentType(MediaType.APPLICATION_JSON)
+                        .body("{\"status\":\"Failed\",\"msg\":\"Invalid Email address or Password\"}"));
+
+        assertThatThrownBy(() -> client.track(ACCOUNT, "OC1001"))
+                .isInstanceOf(ShipwayException.class)
+                .hasMessageContaining("Invalid Email address or Password")
+                .matches(e -> ((ShipwayException) e).credentials());
     }
 
     @Test

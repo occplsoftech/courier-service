@@ -5,6 +5,7 @@ import com.courier.modules.customerportal.rates.domain.ConnectionTest;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
@@ -147,8 +148,10 @@ public class ShipwayClient {
 
     private JsonNode post(String path, Map<String, Object> body) {
         try {
+            // Shipway answers HTTP 401 for any failed call, with the reason in the body: read it rather than throw.
             String raw = http.post().uri(path).contentType(MediaType.APPLICATION_JSON).accept(MediaType.APPLICATION_JSON)
-                    .body(body).retrieve().body(String.class);
+                    .body(body).retrieve().onStatus(HttpStatusCode::is4xxClientError, (req, res) -> { })
+                    .body(String.class);
             return parse(raw);
         } catch (RestClientException e) {
             throw new ShipwayException("Shipway could not be reached (" + e.getClass().getSimpleName() + ").", false);
@@ -159,8 +162,8 @@ public class ShipwayClient {
         try {
             // Shipway lists Username / Password as optional here; they are deliberately not sent, so the licence key never
             // lands in a URL (and so in proxy or server logs).
-            String raw = http.get().uri(path)
-                    .accept(MediaType.APPLICATION_JSON).retrieve().body(String.class);
+            String raw = http.get().uri(path).accept(MediaType.APPLICATION_JSON).retrieve()
+                    .onStatus(HttpStatusCode::is4xxClientError, (req, res) -> { }).body(String.class);
             JsonNode body = parse(raw);
             throwIfFailed(body);
             return body;
