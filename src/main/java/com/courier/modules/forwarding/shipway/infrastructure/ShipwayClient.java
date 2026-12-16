@@ -119,18 +119,54 @@ public class ShipwayClient {
         }
         request.put("shipments", shipments);
         JsonNode body = post("/pushOrders", request);
-        if (!body.isArray()) {
-            throwIfFailed(body);
-            throw new ShipwayException("Shipway answered the push in an unknown shape.", false);
+        if (body.isArray()) {
+            return pushResults(body, null);
         }
+        throwIfFailed(body);
+        // Shipway's docs show a plain list, but its live answer is an object: read the list wherever it sits.
+        JsonNode list = firstArray(body, "shipments", "result", "results", "orders");
+        if (list != null) {
+            return pushResults(list, null);
+        }
+        if (keyedByOrderId(body, orders)) {
+            List<JsonNode> items = new ArrayList<>();
+            List<String> ids = new ArrayList<>();
+            for (PushOrder o : orders) {
+                if (body.has(o.orderId())) {
+                    items.add(body.get(o.orderId()));
+                    ids.add(o.orderId());
+                }
+            }
+            return pushResults(JSON.valueToTree(items), ids);
+        }
+        if (success(body)) {
+            String msg = message(body, "Pushed to Shipway.");
+            return orders.stream().map(o -> new PushResult(o.orderId(), true, msg)).toList();
+        }
+        // Unknown: give Shipway's own words and the answer's field names (never its values, which may echo credentials).
+        List<String> keys = new ArrayList<>();
+        body.fieldNames().forEachRemaining(keys::add);
+        String said = text(body, "msg", "message", "error", "errors", "reason", "detail");
+        log.warn("Shipway answered a push in an unknown shape (fields {})", keys);
+        throw new ShipwayException("Shipway answered the push in an unknown shape"
+                + (said == null ? "" : ": " + cut(said, 200)) + " (fields: " + String.join(", ", keys) + ").", false);
+    }
+
+    private static List<PushResult> pushResults(JsonNode list, List<String> ids) {
         List<PushResult> out = new ArrayList<>();
-        for (JsonNode n : body) {
+        int i = 0;
+        for (JsonNode n : list) {
             String msg = text(n, "msg", "message");
             boolean ok = "success".equalsIgnoreCase(text(n, "status"))
                     || (msg != null && msg.toLowerCase(Locale.ROOT).contains("already exists"));
-            out.add(new PushResult(text(n, "order_id"), ok, msg));
+            out.add(new PushResult(ids != null ? ids.get(i) : text(n, "order_id"), ok, msg));
+            i++;
         }
         return out;
+    }
+
+    private static boolean keyedByOrderId(JsonNode body, List<PushOrder> orders) {
+        return orders.stream().anyMatch(o -> body.path(o.orderId()).isObject());
     }
 
     public Track track(ShipwayAccount account, String orderId) {
@@ -206,8 +242,10 @@ public class ShipwayClient {
         return m;
     }
 
-    private static JsonNode firstArray(JsonNode body) {
-        for (String key : List.of("couriers", "message", "carriers", "data", "response")) {
+    private static JsonNode firstArray(JsonNode body, String... more) {
+        List<String> keys = new ArrayList<>(List.of("couriers", "message", "carriers", "data", "response"));
+        keys.addAll(List.of(more));
+        for (String key : keys) {
             if (body.path(key).isArray()) {
                 return body.path(key);
             }
