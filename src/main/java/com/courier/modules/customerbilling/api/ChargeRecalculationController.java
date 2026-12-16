@@ -39,7 +39,8 @@ public class ChargeRecalculationController {
 
     public record RowResponse(UUID shipmentId, String shipmentNumber, LocalDate bookingDate, String status,
                               BigDecimal previousAmount, BigDecimal newAmount, BigDecimal difference, String outcome,
-                              String message, List<String> notes, String invoiceNumber, Boolean invoiceApproved) {
+                              String message, List<String> notes, String invoiceNumber, Boolean invoiceApproved,
+                              List<com.courier.modules.shipment.application.ShipmentService.ChargePart> charges) {
     }
 
     public record PreviewResponse(UUID customerId, LocalDate from, LocalDate to, int shipments, int changes, int skipped,
@@ -59,7 +60,8 @@ public class ChargeRecalculationController {
 
     public record RunLineResponse(UUID shipmentId, String shipmentNumber, LocalDate bookingDate, BigDecimal previousAmount,
                                   BigDecimal newAmount, BigDecimal difference, String outcome, String message,
-                                  String invoiceNumber, String newInvoiceNumber) {
+                                  String invoiceNumber, String newInvoiceNumber,
+                                  List<com.courier.modules.shipment.application.ShipmentService.ChargePart> charges) {
     }
 
     @GetMapping("/preview")
@@ -99,7 +101,7 @@ public class ChargeRecalculationController {
         return new RowResponse(s.shipmentId(), s.shipmentNumber(), s.bookingDate(), s.status(), s.previousNet(), s.newNet(),
                 s.previousNet() == null || s.newNet() == null ? null : s.newNet().subtract(s.previousNet()),
                 s.outcome(), s.message(), s.notes(), r.invoice() == null ? null : r.invoice().number(),
-                r.invoice() == null ? null : r.invoice().approved());
+                r.invoice() == null ? null : r.invoice().approved(), s.parts());
     }
 
     private static RunResponse run(ChargeRecalculationRun x, String by, RunView v) {
@@ -110,6 +112,7 @@ public class ChargeRecalculationController {
                 v == null ? null : v.lines().stream().map(l -> new RunLineResponse(l.getShipmentId(), l.getShipmentNumber(),
                         l.getBookingDate(), l.getPreviousAmount(), l.getNewAmount(),
                         l.getNewAmount() == null || l.getPreviousAmount() == null ? null : l.getNewAmount().subtract(l.getPreviousAmount()),
-                        l.getOutcome(), l.getMessage(), l.getInvoiceNumber(), l.getNewInvoiceNumber())).toList());
+                        l.getOutcome(), l.getMessage(), l.getInvoiceNumber(), l.getNewInvoiceNumber(),
+                        ChargeRecalculationService.detailsOf(l.getChargeDetails()))).toList());
     }
 }
