@@ -8,6 +8,8 @@ import com.courier.modules.customerbilling.domain.CustomerInvoiceLineRepository;
 import com.courier.modules.customerbilling.domain.CustomerInvoicePayment;
 import com.courier.modules.customerbilling.domain.CustomerInvoicePaymentRepository;
 import com.courier.modules.customerbilling.domain.CustomerInvoiceRepository;
+import com.courier.modules.customerbilling.domain.CustomerInvoiceSettings;
+import com.courier.modules.customerbilling.domain.CustomerInvoiceSettingsRepository;
 import com.courier.modules.customerbilling.domain.InvoiceSource;
 import com.courier.modules.customerbilling.domain.InvoiceStatus;
 import com.courier.modules.customerbilling.domain.PaymentMethod;
@@ -52,6 +54,18 @@ public class CustomerBillingServiceImpl implements CustomerBillingService {
     private static final String ADMIN = "hasRole('" + Roles.COMPANY_ADMIN + "')";
     private static final int MAX_PROOF_BYTES = 10 * 1024 * 1024;
 
+    /**
+     * Newest first in series order: final invoices by financial year and running number, then proformas by their PF
+     * number, then older invoices (before the series) by date and number.
+     */
+    static final java.util.Comparator<CustomerInvoice> SERIES_ORDER = java.util.Comparator
+            .comparing((CustomerInvoice i) -> i.getSeriesFy() == null ? "" : i.getSeriesFy())
+            .thenComparing(i -> i.getSeriesNo() == null ? 0 : i.getSeriesNo())
+            .thenComparing(i -> i.getProformaNumber() != null && i.getProformaNumber().startsWith("PF/") ? i.getProformaNumber() : "")
+            .thenComparing(CustomerInvoice::getInvoiceDate)
+            .thenComparing(CustomerInvoice::getInvoiceNumber)
+            .reversed();
+
     private final CustomerInvoiceRepository invoices;
     private final CustomerInvoiceLineRepository lines;
     private final CustomerInvoicePaymentRepository payments;
@@ -60,6 +74,7 @@ public class CustomerBillingServiceImpl implements CustomerBillingService {
     private final InvoiceEmailSender emailSender;
     private final FileStoragePort storage;
     private final AuditService auditService;
+    private final CustomerInvoiceSettingsRepository settingsRepository;
 
     @PersistenceContext
     private EntityManager em;
@@ -70,9 +85,13 @@ public class CustomerBillingServiceImpl implements CustomerBillingService {
     public List<InvoiceSummary> search(UUID customerId, InvoiceStatus status, ApprovalStatus approval, LocalDate from, LocalDate to, String search) {
         UUID company = requireCompany();
         String pattern = search == null || search.isBlank() ? null : "%" + search.trim().toLowerCase() + "%";
-        List<CustomerInvoice> found = invoices.search(company, customerId, status, approval, from, to, pattern);
-        Map<UUID, String> names = customerNames(company);
-        return found.stream().map(i -> new InvoiceSummary(i, names.get(i.getCustomerId()), i.balance())).toList();
+        List<CustomerInvoice> found = new java.util.ArrayList<>(invoices.search(company, customerId, status, approval, from, to, pattern));
+        found.sort(SERIES_ORDER);
+        Map<UUID, String[]> names = customerNames(company);
+        return found.stream().map(i -> {
+            String[] c = names.getOrDefault(i.getCustomerId(), new String[3]);
+            return new InvoiceSummary(i, c[0], i.balance(), c[1], c[2]);
+        }).toList();
     }
 
     @Override
@@ -220,13 +239,205 @@ public class CustomerBillingServiceImpl implements CustomerBillingService {
         if (invoice.isApproved()) {
             return view(company, invoice);
         }
+        invoice.requireProforma();
+        // The final invoice bills the bookings as they are now: edits made since the proforma are carried over.
+        generator.refresh(invoice);
+        String proforma = invoice.getInvoiceNumber();
+        LocalDate date = invoice.getInvoiceDate();
+        InvoiceTax.Series series;
+        if (invoice.getPlannedInvoiceNumber() != null) {
+            series = checkFinalNumber(company, invoice.getPlannedInvoiceNumber(), date, invoice.getId());
+        } else {
+            String fy = InvoiceTax.financialYear(date);
+            int no = nextSeriesNo(company, fy);
+            series = new InvoiceTax.Series(fy, null, no);
+        }
+        String number = InvoiceTax.finalNumber(series.fy(), date, series.no());
+        if (invoices.countNumber(TimeOrderedUuid.toBytes(company), number) > 0) {
+            throw new BusinessRuleException("Invoice number %s is already used. Edit the proforma to choose another.".formatted(number));
+        }
+        if (invoice.getProformaNumber() == null) {
+            invoice.setProformaNumber(proforma);
+        }
+        invoice.setInvoiceNumber(number);
+        invoice.setSeriesFy(series.fy());
+        invoice.setSeriesNo(series.no());
+        invoice.setPlannedInvoiceNumber(null);
+        invoice.setFinalizedAt(java.time.Instant.now());
         invoice.approve(SecurityUtils.getCurrentUserId().orElse(null));
         invoices.save(invoice);
-        log.info("Invoice {} approved in company {} by {}", invoice.getInvoiceNumber(), company, actor());
+        advanceSeries(company, series);
+        log.info("Proforma {} became final invoice {} in company {} by {}", proforma, number, company, actor());
         auditService.record(AuditAction.CUSTOMER_INVOICE_APPROVED, ENTITY, invoice.getId(),
-                Map.of("invoiceNumber", invoice.getInvoiceNumber()));
+                Map.of("invoiceNumber", number, "proformaNumber", invoice.getProformaNumber()));
         sendEmail(company, invoice);
         return view(company, invoice);
+    }
+
+    @Override
+    @Transactional
+    @PreAuthorize(ADMIN)
+    public InvoiceView updateProforma(UUID invoiceId, ProformaEdit edit) {
+        UUID company = requireCompany();
+        CustomerInvoice invoice = load(invoiceId, company);
+        invoice.requireProforma();
+        LocalDate date = edit.invoiceDate() == null ? invoice.getInvoiceDate() : edit.invoiceDate();
+        if (date.isAfter(today().plusDays(1))) {
+            throw new BusinessRuleException("The invoice date cannot be in the future.");
+        }
+        if (edit.creditDays() != null && (edit.creditDays() < 0 || edit.creditDays() > 365)) {
+            throw new BusinessRuleException("The credit period must be between 0 and 365 days.");
+        }
+        String planned = blankToNull(edit.invoiceNumber());
+        if (planned != null) {
+            InvoiceTax.Series series = checkFinalNumber(company, planned, date, invoice.getId());
+            planned = InvoiceTax.finalNumber(series.fy(), date, series.no());
+        }
+        invoice.setInvoiceDate(date);
+        invoice.setPlannedInvoiceNumber(planned);
+        invoice.setPoNumber(cut(blankToNull(edit.poNumber()), 50));
+        invoice.setPoDate(edit.poDate());
+        invoice.setVendorCode(cut(blankToNull(edit.vendorCode()), 50));
+        if (edit.creditDays() != null) {
+            invoice.setCreditDays(edit.creditDays());
+        }
+        invoice.setRemarks(cut(blankToNull(edit.remarks()), 255));
+        generator.refresh(invoice);
+        auditService.record(AuditAction.CUSTOMER_INVOICE_UPDATED, ENTITY, invoice.getId(),
+                Map.of("invoiceNumber", invoice.getInvoiceNumber(), "plannedNumber", planned == null ? "" : planned,
+                        "invoiceDate", date.toString()));
+        return view(company, invoice);
+    }
+
+    @Override
+    @Transactional
+    @PreAuthorize(ADMIN)
+    public InvoiceView refreshProforma(UUID invoiceId) {
+        UUID company = requireCompany();
+        CustomerInvoice invoice = load(invoiceId, company);
+        if (invoice.isProforma()) {
+            generator.refresh(invoice);
+        }
+        return view(company, invoice);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    @PreAuthorize(ADMIN)
+    public String suggestFinalNumber(LocalDate invoiceDate) {
+        UUID company = requireCompany();
+        LocalDate date = invoiceDate == null ? today() : invoiceDate;
+        String fy = InvoiceTax.financialYear(date);
+        return InvoiceTax.finalNumber(fy, date, nextSeriesNo(company, fy));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    @PreAuthorize(ADMIN)
+    public InvoiceSettingsView settings() {
+        UUID company = requireCompany();
+        CustomerInvoiceSettings s = settingsRepository.findForCompany(company).orElseGet(CustomerInvoiceSettings::new);
+        String fy = InvoiceTax.financialYear(today());
+        return settingsView(s, InvoiceTax.finalNumber(fy, today(), nextSeriesNo(company, fy)));
+    }
+
+    @Override
+    @Transactional
+    @PreAuthorize(ADMIN)
+    public InvoiceSettingsView updateSettings(InvoiceSettingsView in) {
+        UUID company = requireCompany();
+        if (in.nextInvoiceNo() < 1) {
+            throw new BusinessRuleException("The next invoice number must be 1 or more.");
+        }
+        if (in.defaultCreditDays() < 0 || in.defaultCreditDays() > 365) {
+            throw new BusinessRuleException("The credit period must be between 0 and 365 days.");
+        }
+        String fy = InvoiceTax.financialYear(today());
+        Integer used = invoices.maxSeriesNo(TimeOrderedUuid.toBytes(company), fy);
+        if (used != null && in.nextInvoiceNo() <= used) {
+            throw new BusinessRuleException("Invoice number %d is already used in %s. The next number must be %d or more."
+                    .formatted(used, fy, used + 1));
+        }
+        CustomerInvoiceSettings s = settingsRepository.findForCompany(company).orElseGet(() -> {
+            CustomerInvoiceSettings fresh = new CustomerInvoiceSettings();
+            fresh.setCompanyId(company);
+            return fresh;
+        });
+        s.setNextInvoiceNo(in.nextInvoiceNo());
+        s.setNextInvoiceFy(fy);
+        s.setDefaultCreditDays(in.defaultCreditDays());
+        s.setMsmeRegNo(cut(blankToNull(in.msmeRegNo()), 50));
+        s.setBankAccountNo(cut(blankToNull(in.bankAccountNo()), 40));
+        s.setBankIfsc(cut(blankToNull(in.bankIfsc()) == null ? null : in.bankIfsc().trim().toUpperCase(java.util.Locale.ROOT), 20));
+        s.setBankName(cut(blankToNull(in.bankName()), 100));
+        s.setBankBranch(cut(blankToNull(in.bankBranch()), 150));
+        s.setSacCode(blankToNull(in.sacCode()) == null ? CustomerInvoiceSettings.DEFAULT_SAC : cut(in.sacCode().trim(), 10));
+        s.setServiceDescription(blankToNull(in.serviceDescription()) == null ? CustomerInvoiceSettings.DEFAULT_DESCRIPTION
+                : cut(in.serviceDescription().trim(), 100));
+        s.setTerms(blankToNull(in.terms()));
+        settingsRepository.save(s);
+        auditService.record(AuditAction.CUSTOMER_INVOICE_SETTINGS_UPDATED, "CustomerInvoiceSettings", s.getId(),
+                Map.of("nextInvoiceNo", in.nextInvoiceNo(), "financialYear", fy));
+        return settingsView(s, InvoiceTax.finalNumber(fy, today(), nextSeriesNo(company, fy)));
+    }
+
+    /** The next running number in a financial year: after the highest used, and not below the number set in the settings. */
+    private int nextSeriesNo(UUID company, String fy) {
+        Integer used = invoices.maxSeriesNo(TimeOrderedUuid.toBytes(company), fy);
+        int next = used == null ? 1 : used + 1;
+        CustomerInvoiceSettings s = settingsRepository.findForCompany(company).orElse(null);
+        if (s != null && fy.equals(s.getNextInvoiceFy() == null ? InvoiceTax.financialYear(today()) : s.getNextInvoiceFy())) {
+            next = Math.max(next, s.getNextInvoiceNo());
+        }
+        return next;
+    }
+
+    /** After a final invoice takes a number, the settings' next number moves past it (same financial year). */
+    private void advanceSeries(UUID company, InvoiceTax.Series series) {
+        CustomerInvoiceSettings s = settingsRepository.findForCompany(company).orElse(null);
+        if (s == null) {
+            return;
+        }
+        String fy = s.getNextInvoiceFy() == null ? InvoiceTax.financialYear(today()) : s.getNextInvoiceFy();
+        if (fy.equals(series.fy()) && s.getNextInvoiceNo() <= series.no()) {
+            s.setNextInvoiceFy(fy);
+            s.setNextInvoiceNo(series.no() + 1);
+            settingsRepository.save(s);
+        }
+    }
+
+    /** A final number typed on a proforma: the series pattern, the invoice date's FY and month, and not used by another final invoice. */
+    private InvoiceTax.Series checkFinalNumber(UUID company, String number, LocalDate date, UUID invoiceId) {
+        InvoiceTax.Series series = InvoiceTax.parse(number).orElseThrow(() -> new BusinessRuleException(
+                "Use the invoice series format %s.".formatted(suggestFinalNumber(date))));
+        String fy = InvoiceTax.financialYear(date);
+        if (!fy.equals(series.fy())) {
+            throw new BusinessRuleException("The invoice date %s is in financial year %s; the number must start with %s/."
+                    .formatted(date, fy, fy));
+        }
+        String month = date.getMonth().getDisplayName(java.time.format.TextStyle.SHORT, java.util.Locale.ENGLISH)
+                .toUpperCase(java.util.Locale.ROOT);
+        if (series.month() != null && !month.equals(series.month())) {
+            throw new BusinessRuleException("The invoice date is in %s; the number must read %s/%s/%d."
+                    .formatted(month, fy, month, series.no()));
+        }
+        if (invoices.countSeries(TimeOrderedUuid.toBytes(company), fy, series.no()) > 0) {
+            throw new BusinessRuleException("Invoice number %d is already used in %s. The next free number is %s."
+                    .formatted(series.no(), fy, suggestFinalNumber(date)));
+        }
+        return series;
+    }
+
+    private static InvoiceSettingsView settingsView(CustomerInvoiceSettings s, String nextNumber) {
+        return new InvoiceSettingsView(s.getNextInvoiceNo(), s.getNextInvoiceFy(), s.getDefaultCreditDays(), s.getMsmeRegNo(),
+                s.getBankAccountNo(), s.getBankIfsc(), s.getBankName(), s.getBankBranch(),
+                s.getSacCode() == null ? CustomerInvoiceSettings.DEFAULT_SAC : s.getSacCode(),
+                s.getServiceDescription() == null ? CustomerInvoiceSettings.DEFAULT_DESCRIPTION : s.getServiceDescription(),
+                s.getTerms(), nextNumber);
+    }
+
+    private static String cut(String s, int max) {
+        return s == null || s.length() <= max ? s : s.substring(0, max);
     }
 
     @Override
@@ -296,33 +507,72 @@ public class CustomerBillingServiceImpl implements CustomerBillingService {
     // ------------------------------------------------------------------ helpers
 
     private InvoiceView view(UUID company, CustomerInvoice invoice) {
+        String suggestion = null;
+        if (invoice.isProforma()) {
+            suggestion = invoice.getPlannedInvoiceNumber() != null ? invoice.getPlannedInvoiceNumber()
+                    : InvoiceTax.finalNumber(InvoiceTax.financialYear(invoice.getInvoiceDate()), invoice.getInvoiceDate(),
+                            nextSeriesNo(company, InvoiceTax.financialYear(invoice.getInvoiceDate())));
+        }
         return new InvoiceView(invoice, invoice.balance(), customerInfo(company, invoice.getCustomerId()),
-                lines.findByInvoice(company, invoice.getId()), payments.findByInvoice(company, invoice.getId()));
+                lines.findByInvoice(company, invoice.getId()), payments.findByInvoice(company, invoice.getId()),
+                issuer(company), suggestion);
     }
+
+    /** The company as the tax invoice prints it: profile (name, address, GSTIN, PAN, state) plus the invoice settings. */
+    @SuppressWarnings("unchecked")
+    private Issuer issuer(UUID company) {
+        List<Object[]> rows = em.createNativeQuery("SELECT COALESCE(NULLIF(TRIM(legal_name), ''), company_name), "
+                        + "CONCAT_WS(', ', NULLIF(TRIM(address_line1), ''), NULLIF(TRIM(address_line2), ''), NULLIF(TRIM(city), ''), "
+                        + "  CONCAT_WS(' - ', NULLIF(TRIM(state), ''), NULLIF(TRIM(postal_code), ''))), "
+                        + "gst_number, pan_number, state, mobile, email, website FROM companies WHERE company_id = :c")
+                .setParameter("c", TimeOrderedUuid.toBytes(company)).getResultList();
+        Object[] r = rows.isEmpty() ? new Object[8] : rows.get(0);
+        CustomerInvoiceSettings s = settingsRepository.findForCompany(company).orElseGet(CustomerInvoiceSettings::new);
+        String gstin = str(r[2]);
+        String code = InvoiceTax.stateCode(gstin, str(r[4]));
+        String state = str(r[4]) != null ? str(r[4]) : InvoiceTax.stateName(code);
+        List<String> terms = s.getTerms() == null ? DEFAULT_TERMS
+                : java.util.Arrays.stream(s.getTerms().split("\\R")).map(String::trim).filter(t -> !t.isEmpty()).toList();
+        String name = str(r[0]);
+        return new Issuer(name, str(r[1]), gstin, str(r[3]), state, code, str(r[5]), str(r[6]), str(r[7]),
+                s.getMsmeRegNo(), s.getBankAccountNo(), s.getBankIfsc(), s.getBankName(), s.getBankBranch(),
+                s.getSacCode() == null ? CustomerInvoiceSettings.DEFAULT_SAC : s.getSacCode(),
+                s.getServiceDescription() == null ? CustomerInvoiceSettings.DEFAULT_DESCRIPTION : s.getServiceDescription(),
+                terms.stream().map(t -> t.replace("{company}", name == null ? "the company" : name)).toList());
+    }
+
+    /** The standard terms printed when none are set; {company} is the company's name. */
+    static final List<String> DEFAULT_TERMS = List.of(
+            "In case of any discrepancy in the bill, you shall report the matter to {company} in writing to their billing department within 5 days of receipt of the bill.",
+            "All bills should be settled within 7 days from the date of receipt of bills at your end.",
+            "Cheques should be drawn in favour of {company} duly mentioning A/C payee.",
+            "In case of dishonour of cheques a dishonour charge @ Rs. 500/- per cheque shall be charged.",
+            "The company reserves its right to charge interest @ 24% p.a. on all such amounts, which are not paid within 7 days from the date of receipt of the bills.");
 
     private CustomerInvoice load(UUID id, UUID company) {
         return invoices.findByIdWithinCompany(id, company).orElseThrow(() -> new ResourceNotFoundException(ENTITY, id));
     }
 
     @SuppressWarnings("unchecked")
-    private Map<UUID, String> customerNames(UUID company) {
-        List<Object[]> rows = em.createNativeQuery("SELECT id, COALESCE(NULLIF(TRIM(company_name), ''), TRIM(CONCAT_WS(' ', first_name, last_name))) "
-                + "FROM customers WHERE company_id = :c AND customer_type = 'BUSINESS'")
+    private Map<UUID, String[]> customerNames(UUID company) {
+        List<Object[]> rows = em.createNativeQuery("SELECT id, COALESCE(NULLIF(TRIM(company_name), ''), TRIM(CONCAT_WS(' ', first_name, last_name))), "
+                + "customer_code, gst_number FROM customers WHERE company_id = :c AND customer_type = 'BUSINESS'")
                 .setParameter("c", TimeOrderedUuid.toBytes(company)).getResultList();
-        return rows.stream().collect(Collectors.toMap(r -> uuid(r[0]), r -> String.valueOf(r[1]), (a, b) -> a, HashMap::new));
+        return rows.stream().collect(Collectors.toMap(r -> uuid(r[0]), r -> new String[] {String.valueOf(r[1]), str(r[2]), str(r[3])},
+                (a, b) -> a, HashMap::new));
     }
 
     @SuppressWarnings("unchecked")
     private CustomerInfo customerInfo(UUID company, UUID customerId) {
         List<Object[]> rows = em.createNativeQuery("SELECT customer_code, COALESCE(NULLIF(TRIM(company_name), ''), TRIM(CONCAT_WS(' ', first_name, last_name))), "
-                        + "mobile, email, gst_number, CONCAT_WS(', ', billing_address_line1, billing_address_line2, billing_city, billing_state, billing_pincode) "
+                        + "mobile, email, gst_number, CONCAT_WS(', ', billing_address_line1, billing_address_line2, billing_city, billing_state, billing_pincode), billing_state "
                         + "FROM customers WHERE id = :id AND company_id = :c")
                 .setParameter("id", TimeOrderedUuid.toBytes(customerId)).setParameter("c", TimeOrderedUuid.toBytes(company)).getResultList();
         if (rows.isEmpty()) {
             return new CustomerInfo(customerId, null, null, null, null, null, null);
         }
         Object[] r = rows.get(0);
-        return new CustomerInfo(customerId, str(r[0]), str(r[1]), str(r[2]), str(r[3]), str(r[4]), str(r[5]));
+        return new CustomerInfo(customerId, str(r[0]), str(r[1]), str(r[2]), str(r[3]), str(r[4]), str(r[5]), str(r[6]));
     }
 
     private static LocalDate today() { return LocalDate.now(ZoneOffset.UTC); }

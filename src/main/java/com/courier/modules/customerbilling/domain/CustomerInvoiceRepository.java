@@ -25,7 +25,7 @@ public interface CustomerInvoiceRepository extends JpaRepository<CustomerInvoice
             + " and (:status is null or i.status = :status)"
             + " and (:approval is null or i.approvalStatus = :approval)"
             + " and (:from is null or i.invoiceDate >= :from) and (:to is null or i.invoiceDate <= :to)"
-            + " and (:search is null or lower(i.invoiceNumber) like :search)"
+            + " and (:search is null or lower(i.invoiceNumber) like :search or lower(i.proformaNumber) like :search)"
             + " order by i.invoiceDate desc, i.invoiceNumber desc")
     List<CustomerInvoice> search(@Param("companyId") UUID companyId, @Param("customerId") UUID customerId,
                                  @Param("status") InvoiceStatus status,
@@ -46,4 +46,18 @@ public interface CustomerInvoiceRepository extends JpaRepository<CustomerInvoice
     @Query(value = "SELECT COUNT(*) FROM customer_invoices WHERE company_id = :companyId AND invoice_number = :number",
             nativeQuery = true)
     long countNumber(@Param("companyId") byte[] companyId, @Param("number") String number);
+
+    /** Proformas raised in a financial year, cancelled and deleted included: the next PF running number. */
+    @Query(value = "SELECT COUNT(*) FROM customer_invoices WHERE company_id = :companyId AND proforma_number LIKE :prefix",
+            nativeQuery = true)
+    long countProformas(@Param("companyId") byte[] companyId, @Param("prefix") String prefix);
+
+    /** The highest running number used in a financial year's final series (cancelled invoices keep theirs). */
+    @Query(value = "SELECT MAX(series_no) FROM customer_invoices WHERE company_id = :companyId AND series_fy = :fy",
+            nativeQuery = true)
+    Integer maxSeriesNo(@Param("companyId") byte[] companyId, @Param("fy") String fy);
+
+    @Query(value = "SELECT COUNT(*) FROM customer_invoices WHERE company_id = :companyId AND series_fy = :fy AND series_no = :no",
+            nativeQuery = true)
+    long countSeries(@Param("companyId") byte[] companyId, @Param("fy") String fy, @Param("no") int no);
 }

@@ -5,6 +5,8 @@ import com.courier.modules.customerbilling.domain.CustomerInvoice;
 import com.courier.modules.customerbilling.domain.CustomerInvoiceLine;
 import com.courier.modules.customerbilling.domain.CustomerInvoiceLineRepository;
 import com.courier.modules.customerbilling.domain.CustomerInvoiceRepository;
+import com.courier.modules.customerbilling.domain.CustomerInvoiceSettings;
+import com.courier.modules.customerbilling.domain.CustomerInvoiceSettingsRepository;
 import com.courier.modules.customerbilling.domain.InvoiceSource;
 import com.courier.shared.audit.application.AuditService;
 import com.courier.shared.audit.domain.AuditAction;
@@ -56,6 +58,7 @@ public class CustomerInvoiceGenerator {
     private final CustomerInvoiceRepository invoices;
     private final CustomerInvoiceLineRepository lines;
     private final AuditService auditService;
+    private final CustomerInvoiceSettingsRepository settingsRepository;
 
     @PersistenceContext
     private EntityManager em;
@@ -67,7 +70,15 @@ public class CustomerInvoiceGenerator {
      */
     public record Unbilled(UUID shipmentId, String shipmentNumber, LocalDate bookingDate, String consignee,
                            String destinationPincode, int quantity, BigDecimal weight, String paymentMode,
-                           boolean prepaid, BigDecimal gst, BigDecimal amount, BigDecimal expense, String expenseNote) {
+                           boolean prepaid, BigDecimal gst, BigDecimal amount, BigDecimal expense, String expenseNote,
+                           String destinationCity, String mode) {
+        public Unbilled(UUID shipmentId, String shipmentNumber, LocalDate bookingDate, String consignee,
+                        String destinationPincode, int quantity, BigDecimal weight, String paymentMode,
+                        boolean prepaid, BigDecimal gst, BigDecimal amount, BigDecimal expense, String expenseNote) {
+            this(shipmentId, shipmentNumber, bookingDate, consignee, destinationPincode, quantity, weight, paymentMode,
+                    prepaid, gst, amount, expense, expenseNote, null, null);
+        }
+
         public Unbilled(UUID shipmentId, String shipmentNumber, LocalDate bookingDate, String consignee,
                         String destinationPincode, int quantity, BigDecimal weight, String paymentMode,
                         boolean prepaid, BigDecimal gst, BigDecimal amount) {
@@ -78,6 +89,19 @@ public class CustomerInvoiceGenerator {
         /** The part already paid at the counter (a PAID booking's net charge, not its later expenses). */
         public BigDecimal prepaidAmount() {
             return prepaid ? amount.subtract(expense) : BigDecimal.ZERO;
+        }
+
+        /** The freight charge before GST: the booking's net amount less its GST (expenses excluded). */
+        public BigDecimal taxable() {
+            return amount.subtract(expense).subtract(gst).max(BigDecimal.ZERO);
+        }
+    }
+
+    /** What decides the invoice's GST: the rate, and the company's and the customer's (place of supply) states. */
+    public record TaxContext(BigDecimal gstPercent, String companyStateCode, String supplyStateCode, String supplyState) {
+        /** CGST + SGST when both are in the same state; an unknown customer state is taken as the company's. */
+        public boolean intraState() {
+            return supplyStateCode == null || companyStateCode == null || supplyStateCode.equals(companyStateCode);
         }
     }
 
@@ -117,15 +141,7 @@ public class CustomerInvoiceGenerator {
             throw new BusinessRuleException("The start date is after the end date.");
         }
         CustomerBillingInfo c = customerInfo(customerId);
-        @SuppressWarnings("unchecked")
-        var query = em.createNativeQuery(
-                "SELECT s.id, s.shipment_number, s.created_at, s.receiver_name, s.delivery_pincode, "
-                        + "s.number_of_packages, s.actual_weight, pm.name, pm.code, sc.gst_amount, sc.net_amount, "
-                        + "(SELECT COALESCE(SUM(e.amount), 0) FROM shipment_expenses e WHERE e.shipment_id = s.id AND e.deleted = 0), "
-                        + "(SELECT GROUP_CONCAT(CONCAT(e.reason, ' ₹', e.amount) ORDER BY e.created_at SEPARATOR '; ') "
-                        + "   FROM shipment_expenses e WHERE e.shipment_id = s.id AND e.deleted = 0) "
-                        + "FROM shipments s LEFT JOIN shipment_charges sc ON sc.shipment_id = s.id AND sc.deleted = 0 "
-                        + "LEFT JOIN master_payment_modes pm ON pm.id = s.payment_mode_id "
+        var query = em.createNativeQuery(SELECT
                         + "WHERE s.company_id = :c AND s.deleted = 0 AND s.status <> 'CANCELLED' AND s.legacy_order_id IS NULL "
                         + "AND (s.business_customer_id = :cid OR (s.business_customer_id IS NULL AND :mobile <> '' "
                         + "     AND s.sender_contact = :mobile)) AND s.created_at < :before "
@@ -139,18 +155,59 @@ public class CustomerInvoiceGenerator {
         if (from != null) {
             query.setParameter("after", Timestamp.from(from.atStartOfDay(BILLING_ZONE).toInstant()));
         }
-        List<Object[]> rows = query.getResultList();
+        return read(query.getResultList());
+    }
+
+    /** The current figures of these shipments (not cancelled), whatever invoice they are on: a proforma's refresh. */
+    @Transactional(readOnly = true)
+    public List<Unbilled> current(java.util.Collection<UUID> shipmentIds) {
+        if (shipmentIds.isEmpty()) {
+            return List.of();
+        }
+        UUID company = requireCompany();
+        var query = em.createNativeQuery(SELECT
+                        + "WHERE s.company_id = :c AND s.deleted = 0 AND s.status <> 'CANCELLED' AND s.id IN (:ids) "
+                        + "ORDER BY s.created_at, s.shipment_number")
+                .setParameter("c", TimeOrderedUuid.toBytes(company))
+                .setParameter("ids", shipmentIds.stream().map(TimeOrderedUuid::toBytes).toList());
+        return read(query.getResultList());
+    }
+
+    /** A booking's invoice columns. TO = the destination city (else the delivery pincode's district); MODE = service type, prefixed LAPTOP- for laptop bookings. */
+    private static final String SELECT =
+            "SELECT s.id, s.shipment_number, s.created_at, s.receiver_name, s.delivery_pincode, "
+                    + "s.number_of_packages, s.actual_weight, pm.name, pm.code, sc.gst_amount, sc.net_amount, "
+                    + "(SELECT COALESCE(SUM(e.amount), 0) FROM shipment_expenses e WHERE e.shipment_id = s.id AND e.deleted = 0), "
+                    + "(SELECT GROUP_CONCAT(CONCAT(e.reason, ' ₹', e.amount) ORDER BY e.created_at SEPARATOR '; ') "
+                    + "   FROM shipment_expenses e WHERE e.shipment_id = s.id AND e.deleted = 0), "
+                    + "COALESCE(NULLIF(TRIM(s.to_city), ''), (SELECT d.name FROM master_pincodes p JOIN master_areas a ON a.id = p.area_id "
+                    + "   JOIN master_cities ci ON ci.id = a.city_id JOIN master_districts d ON d.id = ci.district_id "
+                    + "   WHERE p.code = s.delivery_pincode AND p.deleted = 0 ORDER BY p.created_at LIMIT 1)), "
+                    + "CONCAT_WS('-', CASE WHEN UPPER(pt.code) = 'LAPTOP' THEN 'LAPTOP' END, UPPER(COALESCE(st.name, st.code))) "
+                    + "FROM shipments s LEFT JOIN shipment_charges sc ON sc.shipment_id = s.id AND sc.deleted = 0 "
+                    + "LEFT JOIN master_payment_modes pm ON pm.id = s.payment_mode_id "
+                    + "LEFT JOIN master_service_types st ON st.id = s.service_type_id "
+                    + "LEFT JOIN master_package_types pt ON pt.id = s.package_type_id ";
+
+    private static List<Unbilled> read(List<?> result) {
         List<Unbilled> out = new ArrayList<>();
-        for (Object[] r : rows) {
+        for (Object o : result) {
+            Object[] r = (Object[]) o;
             BigDecimal expense = dec(r[11], 2);
             String note = r[12] == null ? null : r[12].toString();
             if (note != null && note.length() > 500) note = note.substring(0, 497) + "...";
+            String city = r[13] == null ? null : cut(r[13].toString().trim().toUpperCase(java.util.Locale.ROOT), 100);
+            String mode = r[14] == null || r[14].toString().isBlank() ? null : cut(r[14].toString(), 60);
             out.add(new Unbilled(uuid(r[0]), String.valueOf(r[1]), ((Timestamp) r[2]).toInstant().atZone(BILLING_ZONE).toLocalDate(),
                     r[3] == null ? null : r[3].toString(), r[4] == null ? null : r[4].toString(),
                     r[5] == null ? 0 : ((Number) r[5]).intValue(), dec(r[6], 3), r[7] == null ? null : r[7].toString(),
-                    "PAID".equals(r[8]), dec(r[9], 2), dec(r[10], 2).add(expense), expense, note));
+                    "PAID".equals(r[8]), dec(r[9], 2), dec(r[10], 2).add(expense), expense, note, city, mode));
         }
         return out;
+    }
+
+    private static String cut(String s, int max) {
+        return s.length() > max ? s.substring(0, max) : s;
     }
 
     /**
@@ -190,28 +247,26 @@ public class CustomerInvoiceGenerator {
         if (items.isEmpty()) {
             return Optional.empty();
         }
-        LocalDate today = LocalDate.now(ZoneOffset.UTC);
-        BigDecimal gst = BigDecimal.ZERO, total = BigDecimal.ZERO, prepaid = BigDecimal.ZERO, weight = BigDecimal.ZERO;
-        int qty = 0;
-        for (Unbilled u : items) {
-            gst = gst.add(u.gst()); total = total.add(u.amount()); weight = weight.add(u.weight()); qty += u.quantity();
-            prepaid = prepaid.add(u.prepaidAmount());
-        }
+        LocalDate today = LocalDate.now(BILLING_ZONE);
+        CustomerInvoiceSettings settings = settingsRepository.findForCompany(company).orElse(null);
+        String proforma = nextProformaNumber(company, today);
         CustomerInvoice invoice = CustomerInvoice.builder()
-                .customerId(customerId).invoiceNumber(nextNumber(company, today)).invoiceDate(today)
+                .customerId(customerId).invoiceNumber(proforma).proformaNumber(proforma).invoiceDate(today)
                 .periodFrom(periodFrom != null ? periodFrom : items.get(0).bookingDate()).periodTo(periodTo)
                 .billingFrequency(customer.frequency()).source(source)
-                .shipmentsCount(items.size()).totalQuantity(qty).totalWeight(weight)
-                .gstAmount(gst).totalAmount(total).prepaidAmount(prepaid).remarks(remarks).build();
-        invoice.refreshStatus();
-        CustomerInvoice saved = invoices.save(invoice);
+                .creditDays(settings == null ? 0 : settings.getDefaultCreditDays())
+                .remarks(remarks).build();
+        List<CustomerInvoiceLine> built = new ArrayList<>();
         for (Unbilled u : items) {
-            lines.save(CustomerInvoiceLine.builder().invoiceId(saved.getId()).shipmentId(u.shipmentId())
-                    .shipmentNumber(u.shipmentNumber()).bookingDate(u.bookingDate()).consignee(u.consignee())
-                    .destinationPincode(u.destinationPincode()).quantity(u.quantity()).actualWeight(u.weight())
-                    .paymentMode(u.paymentMode()).prepaid(u.prepaid()).gstAmount(u.gst())
-                    .expenseAmount(u.expense()).expenseNote(u.expenseNote()).amount(u.amount()).build());
+            built.add(fill(CustomerInvoiceLine.builder().shipmentId(u.shipmentId()).build(), u));
         }
+        applyTotals(invoice, built, taxContext(company, customerId));
+        CustomerInvoice saved = invoices.save(invoice);
+        for (CustomerInvoiceLine line : built) {
+            line.setInvoiceId(saved.getId());
+            lines.save(line);
+        }
+        BigDecimal total = saved.getTotalAmount();
         log.info("Customer invoice {} ({}) generated for customer {} in company {}: {} shipment(s), total {}",
                 saved.getInvoiceNumber(), source, customerId, company, items.size(), total);
         auditService.record(AuditAction.CUSTOMER_INVOICE_GENERATED, "CustomerInvoice", saved.getId(),
@@ -220,17 +275,138 @@ public class CustomerInvoiceGenerator {
         return Optional.of(saved);
     }
 
-    private String nextNumber(UUID company, LocalDate date) {
+    /** The next proforma number in the date's financial year: PF/2026-27/0001, never reused (cancelled ones count). */
+    private String nextProformaNumber(UUID company, LocalDate date) {
         byte[] c = TimeOrderedUuid.toBytes(company);
-        long seq = invoices.countEverIssued(c);
-        String prefix = "BI%02d%02d-".formatted(date.getYear() % 100, date.getMonthValue());
+        String fy = InvoiceTax.financialYear(date);
+        long seq = invoices.countProformas(c, "PF/" + fy + "/%");
         for (int i = 0; i < NUMBER_ATTEMPTS; i++) {
-            String candidate = prefix + "%04d".formatted(++seq);
+            String candidate = InvoiceTax.proformaNumber(fy, ++seq);
             if (invoices.countNumber(c, candidate) == 0) {
                 return candidate;
             }
         }
-        throw new IllegalStateException("Could not allocate an invoice number");
+        throw new IllegalStateException("Could not allocate a proforma number");
+    }
+
+    /** Copies a booking's current figures onto an invoice line. */
+    static CustomerInvoiceLine fill(CustomerInvoiceLine line, Unbilled u) {
+        line.setShipmentNumber(u.shipmentNumber());
+        line.setBookingDate(u.bookingDate());
+        line.setConsignee(u.consignee() == null ? null : cut(u.consignee(), 150));
+        line.setDestinationPincode(u.destinationPincode());
+        line.setDestinationCity(u.destinationCity());
+        line.setMode(u.mode());
+        line.setQuantity(u.quantity());
+        line.setActualWeight(u.weight());
+        line.setPaymentMode(u.paymentMode());
+        line.setPrepaid(u.prepaid());
+        line.setGstAmount(u.gst());
+        line.setExpenseAmount(u.expense());
+        line.setExpenseNote(u.expenseNote());
+        line.setTaxableAmount(u.taxable());
+        line.setAmount(u.amount());
+        return line;
+    }
+
+    /**
+     * Totals from the lines: counts, weight, what was prepaid, and GST on the taxable total ({@link InvoiceTax}) —
+     * CGST + SGST or IGST by the place of supply. {@code totalAmount} is the rounded grand total.
+     */
+    static void applyTotals(CustomerInvoice invoice, List<CustomerInvoiceLine> lines, TaxContext tax) {
+        BigDecimal taxable = BigDecimal.ZERO, expenses = BigDecimal.ZERO, prepaid = BigDecimal.ZERO, weight = BigDecimal.ZERO;
+        int qty = 0;
+        for (CustomerInvoiceLine l : lines) {
+            BigDecimal expense = l.getExpenseAmount() == null ? BigDecimal.ZERO : l.getExpenseAmount();
+            taxable = taxable.add(l.getTaxableAmount() != null ? l.getTaxableAmount()
+                    : l.getAmount().subtract(expense).subtract(l.getGstAmount()).max(BigDecimal.ZERO));
+            expenses = expenses.add(expense);
+            weight = weight.add(l.getActualWeight());
+            qty += l.getQuantity();
+            if (l.isPrepaid()) {
+                prepaid = prepaid.add(l.getAmount().subtract(expense));
+            }
+        }
+        InvoiceTax.Totals t = InvoiceTax.compute(taxable, expenses, tax.gstPercent(), tax.intraState());
+        invoice.setShipmentsCount(lines.size());
+        invoice.setTotalQuantity(qty);
+        invoice.setTotalWeight(weight);
+        invoice.setTaxableAmount(t.taxable());
+        invoice.setExpenseAmount(t.expenses());
+        invoice.setGstPercent(t.gstPercent());
+        invoice.setCgstAmount(t.cgst());
+        invoice.setSgstAmount(t.sgst());
+        invoice.setIgstAmount(t.igst());
+        invoice.setGstAmount(t.gst());
+        invoice.setRoundOff(t.roundOff());
+        invoice.setTotalAmount(t.grandTotal());
+        invoice.setPrepaidAmount(prepaid.min(t.grandTotal()));
+        invoice.setSupplyStateCode(tax.supplyStateCode());
+        invoice.setSupplyState(tax.supplyState());
+        invoice.refreshStatus();
+    }
+
+    /**
+     * Brings a proforma up to date with its bookings as they are now (edited weight, charges, consignee…): each line is
+     * re-read, a booking cancelled since is taken off, and the totals and GST are worked out again. Final invoices never change.
+     */
+    @Transactional
+    public CustomerInvoice refresh(CustomerInvoice invoice) {
+        invoice.requireProforma();
+        UUID company = requireCompany();
+        List<CustomerInvoiceLine> current = lines.findByInvoice(company, invoice.getId());
+        Map<UUID, Unbilled> now = new java.util.HashMap<>();
+        for (Unbilled u : current(current.stream().map(CustomerInvoiceLine::getShipmentId).toList())) {
+            now.put(u.shipmentId(), u);
+        }
+        UUID actor = com.courier.shared.security.SecurityUtils.getCurrentUserId().orElse(null);
+        List<CustomerInvoiceLine> kept = new ArrayList<>();
+        for (CustomerInvoiceLine line : current) {
+            Unbilled u = now.get(line.getShipmentId());
+            if (u == null) {
+                line.softDelete(actor);
+            } else {
+                fill(line, u);
+                kept.add(line);
+            }
+            lines.save(line);
+        }
+        if (kept.isEmpty()) {
+            throw new BusinessRuleException("Every booking on this proforma has been cancelled. Cancel the proforma instead.");
+        }
+        applyTotals(invoice, kept, taxContext(company, invoice.getCustomerId()));
+        return invoices.save(invoice);
+    }
+
+    /** The GST rate (Company Settings, default 18%), the company's state code and the customer's (place of supply). */
+    @Transactional(readOnly = true)
+    @SuppressWarnings("unchecked")
+    public TaxContext taxContext(UUID company, UUID customerId) {
+        byte[] c = TimeOrderedUuid.toBytes(company);
+        BigDecimal pct = new BigDecimal("18.00");
+        List<Object> rate = em.createNativeQuery("SELECT gst_percentage FROM company_settings_config WHERE company_id = :c")
+                .setParameter("c", c).getResultList();
+        if (!rate.isEmpty() && rate.get(0) != null) {
+            pct = new BigDecimal(rate.get(0).toString());
+        }
+        List<Object[]> co = em.createNativeQuery("SELECT gst_number, state FROM companies WHERE company_id = :c")
+                .setParameter("c", c).getResultList();
+        String companyCode = co.isEmpty() ? null : InvoiceTax.stateCode(str(co.get(0)[0]), str(co.get(0)[1]));
+        List<Object[]> cu = em.createNativeQuery("SELECT gst_number, billing_state FROM customers WHERE id = :id AND company_id = :c")
+                .setParameter("id", TimeOrderedUuid.toBytes(customerId)).setParameter("c", c).getResultList();
+        String supplyCode = cu.isEmpty() ? null : InvoiceTax.stateCode(str(cu.get(0)[0]), str(cu.get(0)[1]));
+        if (supplyCode == null) {
+            supplyCode = companyCode;
+        }
+        String supplyState = InvoiceTax.stateName(supplyCode);
+        if (supplyState == null && !cu.isEmpty() && cu.get(0)[1] != null) {
+            supplyState = cu.get(0)[1].toString().trim().toUpperCase(java.util.Locale.ROOT);
+        }
+        return new TaxContext(pct, companyCode, supplyCode, supplyState);
+    }
+
+    private static String str(Object o) {
+        return o == null || o.toString().isBlank() ? null : o.toString().trim();
     }
 
     /**

@@ -56,8 +56,8 @@ class CustomerBillingProofTest {
     void setUp() {
         service = new CustomerBillingServiceImpl(invoices, mock(CustomerInvoiceLineRepository.class), payments,
                 mock(CustomerInvoiceGenerator.class), mock(BillingCycleService.class), mock(InvoiceEmailSender.class),
-                storage, mock(AuditService.class));
-        invoice = CustomerInvoice.builder().customerId(UUID.randomUUID()).invoiceNumber("BI2610-0001")
+                storage, mock(AuditService.class), mock(com.courier.modules.customerbilling.domain.CustomerInvoiceSettingsRepository.class));
+        invoice = CustomerInvoice.builder().customerId(UUID.randomUUID()).invoiceNumber("BI2610-0001").invoiceDate(java.time.LocalDate.now())
                 .totalAmount(new BigDecimal("100.00")).prepaidAmount(BigDecimal.ZERO).build();
         // view() reads customer display data with native SQL: an empty result is enough here.
         EntityManager em = mock(EntityManager.class);

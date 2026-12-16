@@ -131,10 +131,34 @@ public class InvoiceEmailSender {
                 + rows + "</tbody></table>"
                 + "<p style=\"margin-top:12px\">Bookings: <strong>" + i.getShipmentsCount() + "</strong> · Packages: <strong>" + i.getTotalQuantity()
                 + "</strong> · Weight: <strong>" + i.getTotalWeight().stripTrailingZeros().toPlainString() + " kg</strong></p>"
+                + taxLines(i)
                 + "<p>Invoice total (incl. GST): <strong>₹" + money(i.getTotalAmount()) + "</strong><br/>"
                 + "Paid at booking: ₹" + money(i.getPrepaidAmount()) + "<br/>"
                 + "<span style=\"font-size:16px\">Balance due: <strong>₹" + money(i.balance()) + "</strong></span></p>"
                 + "<p>Thank you for your business.</p></div>";
+    }
+
+    /** Taxable value and CGST/SGST or IGST, for invoices with the GST worked out on the invoice (V272). */
+    private static String taxLines(CustomerInvoice i) {
+        if (i.getTaxableAmount() == null) {
+            return "";
+        }
+        String pct = i.getGstPercent() == null ? "" : i.getGstPercent().stripTrailingZeros().toPlainString();
+        String half = i.getGstPercent() == null ? "" : i.getGstPercent().divide(new BigDecimal("2")).stripTrailingZeros().toPlainString();
+        StringBuilder b = new StringBuilder("<p>Taxable value: ₹").append(money(i.getTaxableAmount())).append("<br/>");
+        if (i.getIgstAmount() != null && i.getIgstAmount().signum() > 0) {
+            b.append("IGST ").append(pct).append("%: ₹").append(money(i.getIgstAmount())).append("<br/>");
+        } else {
+            b.append("CGST ").append(half).append("%: ₹").append(money(i.getCgstAmount())).append("<br/>")
+                    .append("SGST ").append(half).append("%: ₹").append(money(i.getSgstAmount())).append("<br/>");
+        }
+        if (i.getExpenseAmount() != null && i.getExpenseAmount().signum() > 0) {
+            b.append("Additional charges (no GST): ₹").append(money(i.getExpenseAmount())).append("<br/>");
+        }
+        if (i.getRoundOff() != null && i.getRoundOff().signum() != 0) {
+            b.append("Round off: ₹").append(money(i.getRoundOff())).append("<br/>");
+        }
+        return b.append("</p>").toString();
     }
 
     private static String money(BigDecimal v) {

@@ -12,6 +12,12 @@ import com.courier.modules.customerbilling.api.CustomerBillingDtos.UploadProofRe
 import com.courier.modules.customerbilling.api.CustomerBillingDtos.PaymentRequest;
 import com.courier.modules.customerbilling.api.CustomerBillingDtos.PaymentResponse;
 import com.courier.modules.customerbilling.api.CustomerBillingDtos.UnbilledResponse;
+import com.courier.modules.customerbilling.api.CustomerBillingDtos.InvoiceSettingsDto;
+import com.courier.modules.customerbilling.api.CustomerBillingDtos.IssuerResponse;
+import com.courier.modules.customerbilling.api.CustomerBillingDtos.NextNumberResponse;
+import com.courier.modules.customerbilling.api.CustomerBillingDtos.ProformaRequest;
+import com.courier.modules.customerbilling.api.CustomerBillingDtos.TaxResponse;
+import com.courier.modules.customerbilling.application.CustomerBillingService;
 import com.courier.modules.customerbilling.application.CustomerBillingService;
 import com.courier.modules.customerbilling.application.CustomerBillingService.InvoiceView;
 import com.courier.modules.customerbilling.domain.ApprovalStatus;
@@ -65,8 +71,49 @@ public class CustomerBillingController {
             return new InvoiceSummaryResponse(i.getId(), i.getInvoiceNumber(), i.getCustomerId(), s.customerName(),
                     i.getInvoiceDate(), i.getPeriodFrom(), i.getPeriodTo(), i.getStatus(), i.getApprovalStatus(), i.getEmailStatus(), i.getSource(),
                     i.getShipmentsCount(), i.getTotalQuantity(), i.getTotalWeight(), i.getTotalAmount(),
-                    i.getPrepaidAmount(), i.getAmountPaid(), s.balance());
+                    i.getPrepaidAmount(), i.getAmountPaid(), s.balance(),
+                    !i.isApproved(), i.getProformaNumber(), i.getPlannedInvoiceNumber(), s.customerCode(), s.customerGstNumber(),
+                    i.getSupplyState(), i.getTaxableAmount(), i.getExpenseAmount(), i.getCgstAmount(), i.getSgstAmount(),
+                    i.getIgstAmount(), i.getGstAmount(), i.getRoundOff(), i.dueDate(), i.getFinalizedAt());
         }).toList());
+    }
+
+    @GetMapping("/settings")
+    @Operation(summary = "Tax invoice settings", description = "Where the final invoice series continues from, the default credit "
+            + "period, MSME number, bank details, SAC code and terms printed on the invoice.")
+    public ApiResponse<InvoiceSettingsDto> settings() {
+        return ApiResponse.success(toDto(service.settings()));
+    }
+
+    @org.springframework.web.bind.annotation.PutMapping("/settings")
+    @Operation(summary = "Save the tax invoice settings", description = "`nextInvoiceNo` applies to the current financial year "
+            + "and cannot be at or below a number already used.")
+    public ApiResponse<InvoiceSettingsDto> saveSettings(@Valid @RequestBody InvoiceSettingsDto r) {
+        return ApiResponse.success(toDto(service.updateSettings(new CustomerBillingService.InvoiceSettingsView(r.nextInvoiceNo(),
+                null, r.defaultCreditDays(), r.msmeRegNo(), r.bankAccountNo(), r.bankIfsc(), r.bankName(), r.bankBranch(),
+                r.sacCode(), r.serviceDescription(), r.terms(), null))), "Invoice settings saved");
+    }
+
+    @GetMapping("/next-number")
+    @Operation(summary = "The next final invoice number", description = "For an invoice date (default today), e.g. 2026-27/DEC/105.")
+    public ApiResponse<NextNumberResponse> nextNumber(
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date) {
+        return ApiResponse.success(new NextNumberResponse(service.suggestFinalNumber(date)));
+    }
+
+    @org.springframework.web.bind.annotation.PutMapping("/{id}")
+    @Operation(summary = "Edit a proforma invoice", description = "The final number and date it will take (FY/MON/n, matching the "
+            + "date), PO number and date, vendor code, credit period and remarks. Its lines are refreshed from the bookings.")
+    public ApiResponse<InvoiceResponse> updateProforma(@PathVariable UUID id, @Valid @RequestBody ProformaRequest r) {
+        return ApiResponse.success(toResponse(service.updateProforma(id, new CustomerBillingService.ProformaEdit(r.invoiceNumber(),
+                r.invoiceDate(), r.poNumber(), r.poDate(), r.vendorCode(), r.creditDays(), r.remarks()))), "Proforma updated");
+    }
+
+    @PostMapping("/{id}/refresh")
+    @Operation(summary = "Refresh a proforma from its bookings", description = "Re-reads each booking (after it was edited) and "
+            + "works out the totals and GST again. A final invoice is returned unchanged.")
+    public ApiResponse<InvoiceResponse> refresh(@PathVariable UUID id) {
+        return ApiResponse.success(toResponse(service.refreshProforma(id)));
     }
 
     @GetMapping("/{id}")
@@ -141,10 +188,11 @@ public class CustomerBillingController {
     }
 
     @PostMapping("/{id}/approve")
-    @Operation(summary = "Approve an invoice", description = "Approving e-mails the invoice to the business customer's e-mail address. "
-            + "A mail failure does not undo the approval; see emailStatus / emailError and use resend-email.")
+    @Operation(summary = "Create the final invoice from a proforma", description = "Refreshes the lines from the bookings, gives "
+            + "the final number chosen on Edit (else the next in the series) and e-mails the invoice to the business customer. "
+            + "A mail failure does not undo it; see emailStatus / emailError and use resend-email.")
     public ApiResponse<InvoiceResponse> approve(@PathVariable UUID id) {
-        return ApiResponse.success(toResponse(service.approve(id)), "Invoice approved");
+        return ApiResponse.success(toResponse(service.approve(id)), "Final invoice created");
     }
 
     @PostMapping("/{id}/resend-email")
@@ -166,12 +214,32 @@ public class CustomerBillingController {
                 i.getStatus(), i.getApprovalStatus(), i.getApprovedAt(), i.getEmailStatus(), i.getEmailTo(), i.getEmailSentAt(), i.getEmailError(),
                 i.getSource(), i.getBillingFrequency().name(), i.getShipmentsCount(), i.getTotalQuantity(),
                 i.getTotalWeight(), i.getGstAmount(), i.getTotalAmount(), i.getPrepaidAmount(), i.getAmountPaid(), v.balance(),
-                new CustomerInfoResponse(c.id(), c.code(), c.name(), c.mobile(), c.email(), c.gstNumber(), c.billingAddress()),
+                new CustomerInfoResponse(c.id(), c.code(), c.name(), c.mobile(), c.email(), c.gstNumber(), c.billingAddress(), c.billingState()),
                 v.lines().stream().map(l -> new LineResponse(l.getId(), l.getShipmentId(), l.getShipmentNumber(), l.getBookingDate(),
                         l.getConsignee(), l.getDestinationPincode(), l.getQuantity(), l.getActualWeight(), l.getPaymentMode(),
-                        l.isPrepaid(), l.getGstAmount(), l.getExpenseAmount(), l.getExpenseNote(), l.getAmount())).toList(),
+                        l.isPrepaid(), l.getGstAmount(), l.getExpenseAmount(), l.getExpenseNote(), l.getAmount(),
+                        l.getDestinationCity(), l.getMode(), l.getTaxableAmount())).toList(),
                 v.payments().stream().map(p -> new PaymentResponse(p.getId(), p.getAmount(), p.getPaidOn(), p.getMethod(),
                         p.getReference(), p.getRemarks(), p.getProofName(), service.proofLink(p.getProofUrl()), p.getCreatedAt())).toList(),
-                i.getCreatedAt(), i.getVersion(), i.getRemarks());
+                i.getCreatedAt(), i.getVersion(), i.getRemarks(),
+                !i.isApproved(), i.getProformaNumber(), i.getPlannedInvoiceNumber(), v.suggestedInvoiceNumber(),
+                i.getSeriesFy(), i.getSeriesNo(), i.getFinalizedAt(), i.getPoNumber(), i.getPoDate(), i.getVendorCode(),
+                i.getCreditDays(), i.dueDate(),
+                new TaxResponse(i.getTaxableAmount(), i.getExpenseAmount(), i.getGstPercent(),
+                        i.getIgstAmount() == null || i.getIgstAmount().signum() == 0,
+                        i.getCgstAmount(), i.getSgstAmount(), i.getIgstAmount(), i.getGstAmount(), i.getRoundOff(),
+                        i.getTotalAmount(), i.getSupplyState(), i.getSupplyStateCode()),
+                v.issuer() == null ? null : toIssuer(v.issuer()));
+    }
+
+    private static IssuerResponse toIssuer(CustomerBillingService.Issuer s) {
+        return new IssuerResponse(s.name(), s.address(), s.gstNumber(), s.panNumber(), s.state(), s.stateCode(), s.phone(),
+                s.email(), s.website(), s.msmeRegNo(), s.bankAccountNo(), s.bankIfsc(), s.bankName(), s.bankBranch(), s.sacCode(),
+                s.serviceDescription(), s.terms());
+    }
+
+    private static InvoiceSettingsDto toDto(CustomerBillingService.InvoiceSettingsView s) {
+        return new InvoiceSettingsDto(s.nextInvoiceNo(), s.nextInvoiceFy(), s.defaultCreditDays(), s.msmeRegNo(), s.bankAccountNo(),
+                s.bankIfsc(), s.bankName(), s.bankBranch(), s.sacCode(), s.serviceDescription(), s.terms(), s.nextInvoiceNumber());
     }
 }
