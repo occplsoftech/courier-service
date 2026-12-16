@@ -101,72 +101,39 @@ public class ShipwayClient {
         if (orders.size() > MAX_PUSH) {
             throw new IllegalArgumentException("At most " + MAX_PUSH + " shipments per Shipway push.");
         }
-        Map<String, Object> request = credentials(account);
-        List<Map<String, Object>> shipments = new ArrayList<>();
-        for (PushOrder o : orders) {
-            Map<String, Object> m = new LinkedHashMap<>();
-            m.put("order_id", o.orderId());
-            m.put("carrier_id", o.carrierId());
-            m.put("awb", o.awb());
-            m.put("first_name", cut(o.firstName(), 35));
-            m.put("last_name", cut(o.lastName(), 35));
-            m.put("email", o.email());
-            m.put("phone", o.phone());
-            m.put("products", cut(o.products(), 35));
-            m.put("company", cut(o.company(), 35));
-            m.put("shipment_type", 1);
-            shipments.add(m);
-        }
-        request.put("shipments", shipments);
-        JsonNode body = post("/pushOrders", request);
-        if (body.isArray()) {
-            return pushResults(body, null);
-        }
-        throwIfFailed(body);
-        // Shipway's docs show a plain list, but its live answer is an object: read the list wherever it sits.
-        JsonNode list = firstArray(body, "shipments", "result", "results", "orders");
-        if (list != null) {
-            return pushResults(list, null);
-        }
-        if (keyedByOrderId(body, orders)) {
-            List<JsonNode> items = new ArrayList<>();
-            List<String> ids = new ArrayList<>();
-            for (PushOrder o : orders) {
-                if (body.has(o.orderId())) {
-                    items.add(body.get(o.orderId()));
-                    ids.add(o.orderId());
-                }
-            }
-            return pushResults(JSON.valueToTree(items), ids);
-        }
-        if (success(body)) {
-            String msg = message(body, "Pushed to Shipway.");
-            return orders.stream().map(o -> new PushResult(o.orderId(), true, msg)).toList();
-        }
-        // Unknown: give Shipway's own words and the answer's field names (never its values, which may echo credentials).
-        List<String> keys = new ArrayList<>();
-        body.fieldNames().forEachRemaining(keys::add);
-        String said = text(body, "msg", "message", "error", "errors", "reason", "detail");
-        log.warn("Shipway answered a push in an unknown shape (fields {})", keys);
-        throw new ShipwayException("Shipway answered the push in an unknown shape"
-                + (said == null ? "" : ": " + cut(said, 200)) + " (fields: " + String.join(", ", keys) + ").", false);
-    }
-
-    private static List<PushResult> pushResults(JsonNode list, List<String> ids) {
+        // One call per shipment to PushOrderData: Shipway's bulk /pushOrders answers our real login with an empty body,
+        // while PushOrderData always answers {"status","message"} as documented.
         List<PushResult> out = new ArrayList<>();
-        int i = 0;
-        for (JsonNode n : list) {
-            String msg = text(n, "msg", "message");
-            boolean ok = "success".equalsIgnoreCase(text(n, "status"))
-                    || (msg != null && msg.toLowerCase(Locale.ROOT).contains("already exists"));
-            out.add(new PushResult(ids != null ? ids.get(i) : text(n, "order_id"), ok, msg));
-            i++;
+        for (PushOrder o : orders) {
+            Map<String, Object> request = credentials(account);
+            request.put("order_id", o.orderId());
+            request.put("carrier_id", o.carrierId());
+            request.put("awb", o.awb());
+            request.put("first_name", cut(o.firstName(), 35));
+            request.put("last_name", cut(o.lastName(), 35));
+            request.put("email", o.email());
+            request.put("phone", o.phone());
+            request.put("products", cut(o.products(), 35));
+            request.put("company", cut(o.company(), 35));
+            request.put("shipment_type", 1);
+            out.add(pushOne(o.orderId(), post("/PushOrderData", request)));
         }
         return out;
     }
 
-    private static boolean keyedByOrderId(JsonNode body, List<PushOrder> orders) {
-        return orders.stream().anyMatch(o -> body.path(o.orderId()).isObject());
+    private static PushResult pushOne(String orderId, JsonNode body) {
+        if (!body.isObject() || !body.has("status")) {
+            return new PushResult(orderId, false, body.isMissingNode() || body.isNull() || body.asText("").isBlank()
+                    ? "Shipway sent an empty answer." : "Shipway answered in an unknown shape.");
+        }
+        String msg = message(body, success(body) ? "Pushed to Shipway." : "the push was refused.");
+        if (success(body) || msg.toLowerCase(Locale.ROOT).contains("already exist")) {
+            return new PushResult(orderId, true, msg);
+        }
+        if (credentialsMessage(msg)) {
+            throw new ShipwayException("Shipway: " + msg, true);
+        }
+        return new PushResult(orderId, false, msg);
     }
 
     public Track track(ShipwayAccount account, String orderId) {
@@ -219,11 +186,15 @@ public class ShipwayClient {
     private static void throwIfFailed(JsonNode body) {
         if (body.isObject() && body.has("status") && !success(body)) {
             String msg = message(body, "the call was refused.");
-            String lower = msg.toLowerCase(Locale.ROOT);
-            boolean credentials = lower.contains("password") || lower.contains("licen") || lower.contains("username")
-                    || lower.contains("email address") || lower.contains("unauthor");
-            throw new ShipwayException("Shipway: " + msg, credentials);
+            throw new ShipwayException("Shipway: " + msg, credentialsMessage(msg));
         }
+    }
+
+    private static boolean credentialsMessage(String msg) {
+        String lower = msg.toLowerCase(Locale.ROOT);
+        return lower.contains("password") || lower.contains("licen") || lower.contains("username")
+                || lower.contains("email address") || lower.contains("unauthor") || lower.contains("not aurthor")
+                || lower.contains("not author");
     }
 
     private static boolean success(JsonNode body) {
@@ -242,10 +213,8 @@ public class ShipwayClient {
         return m;
     }
 
-    private static JsonNode firstArray(JsonNode body, String... more) {
-        List<String> keys = new ArrayList<>(List.of("couriers", "message", "carriers", "data", "response"));
-        keys.addAll(List.of(more));
-        for (String key : keys) {
+    private static JsonNode firstArray(JsonNode body) {
+        for (String key : List.of("couriers", "message", "carriers", "data", "response")) {
             if (body.path(key).isArray()) {
                 return body.path(key);
             }

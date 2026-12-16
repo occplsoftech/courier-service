@@ -6,6 +6,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestClient;
@@ -60,16 +61,62 @@ class ShipwayClientTest {
     }
 
     @Test
-    void pushRefusedWith401KeepsShipwaysReason() {
-        // Shipway answers HTTP 401 for any failed call (its docs: "401 failed - The request is failed"), with the reason in the body.
-        server.expect(requestTo("https://shipway.test/api/pushOrders"))
-                .andRespond(withStatus(HttpStatus.UNAUTHORIZED).contentType(MediaType.APPLICATION_JSON)
-                        .body("{\"status\":\"Failed\",\"message\":\"Invalid Inputs\",\"status_code\":\"401\"}"));
+    void pushSendsEachShipmentToPushOrderData() {
+        server.expect(requestTo("https://shipway.test/api/PushOrderData"))
+                .andExpect(method(HttpMethod.POST))
+                .andExpect(jsonPath("$.username").value("ops@occpl.test"))
+                .andExpect(jsonPath("$.password").value("LICENCE-SECRET-123"))
+                .andExpect(jsonPath("$.order_id").value("OC1001"))
+                .andExpect(jsonPath("$.carrier_id").value(3))
+                .andExpect(jsonPath("$.awb").value("BD998877"))
+                .andExpect(jsonPath("$.phone").value("02012345678"))
+                .andExpect(jsonPath("$.shipment_type").value(1))
+                .andRespond(withSuccess("{\"status\":\"Success\",\"message\":\"Order has been pushed successfully.\"}",
+                        MediaType.APPLICATION_JSON));
+        server.expect(requestTo("https://shipway.test/api/PushOrderData"))
+                .andExpect(jsonPath("$.order_id").value("OC1002"))
+                .andRespond(withSuccess("{\"status\":\"failed\",\"message\":\"Order already exists.\"}",
+                        MediaType.APPLICATION_JSON));
+        server.expect(requestTo("https://shipway.test/api/PushOrderData"))
+                .andExpect(jsonPath("$.order_id").value("OC1003"))
+                // Shipway answers some failures with a non-standard HTTP status (seen: 701).
+                .andRespond(withStatus(HttpStatusCode.valueOf(701)).contentType(MediaType.APPLICATION_JSON)
+                        .body("{\"status\":\"Failed\",\"message\":\"carrier_id not found\"}"));
 
-        assertThatThrownBy(() -> client.push(ACCOUNT, List.of(new ShipwayClient.PushOrder("OC1001", 63, "1737738525",
-                "Hdfc", "Bank", "office@example.com", "9999999999", "Parcel", "OCCPL"))))
+        List<ShipwayClient.PushResult> results = client.push(ACCOUNT, List.of(
+                order("OC1001"), order("OC1002"), order("OC1003")));
+
+        server.verify();
+        assertThat(results).extracting(ShipwayClient.PushResult::orderId).containsExactly("OC1001", "OC1002", "OC1003");
+        assertThat(results).extracting(ShipwayClient.PushResult::ok).containsExactly(true, true, false);
+        assertThat(results.get(2).message()).isEqualTo("carrier_id not found");
+    }
+
+    @Test
+    void pushRefusedLoginStopsWithCredentialsError() {
+        // Shipway's real refusal: HTTP 401 and a misspelt "Not Aurthorized".
+        server.expect(requestTo("https://shipway.test/api/PushOrderData"))
+                .andRespond(withStatus(HttpStatus.UNAUTHORIZED).contentType(MediaType.APPLICATION_JSON)
+                        .body("{\"status\": \"Failed\", \"message\": \"Not Aurthorized\", \"status_code\": 401}"));
+
+        assertThatThrownBy(() -> client.push(ACCOUNT, List.of(order("OC1001"), order("OC1002"))))
                 .isInstanceOf(ShipwayException.class)
-                .hasMessageContaining("Invalid Inputs");
+                .hasMessageContaining("Not Aurthorized")
+                .matches(e -> ((ShipwayException) e).credentials());
+    }
+
+    @Test
+    void pushUnreadableAnswerFailsOnlyThatShipment() {
+        server.expect(requestTo("https://shipway.test/api/PushOrderData"))
+                .andRespond(withSuccess("", MediaType.APPLICATION_JSON));
+        server.expect(requestTo("https://shipway.test/api/PushOrderData"))
+                .andRespond(withSuccess("{\"status\":\"Success\",\"message\":\"Order has been pushed successfully.\"}",
+                        MediaType.APPLICATION_JSON));
+
+        List<ShipwayClient.PushResult> results = client.push(ACCOUNT, List.of(order("OC1001"), order("OC1002")));
+
+        assertThat(results).extracting(ShipwayClient.PushResult::ok).containsExactly(false, true);
+        assertThat(results.get(0).message()).contains("empty");
     }
 
     @Test
@@ -82,81 +129,6 @@ class ShipwayClientTest {
                 .isInstanceOf(ShipwayException.class)
                 .hasMessageContaining("Invalid Email address or Password")
                 .matches(e -> ((ShipwayException) e).credentials());
-    }
-
-    @Test
-    void pushReadsResultListWrappedInAnObject() {
-        server.expect(requestTo("https://shipway.test/api/pushOrders"))
-                .andRespond(withSuccess("{\"status\":\"Success\",\"message\":[{\"order_id\":\"OC1001\",\"status\":\"Success\","
-                        + "\"msg\":\"Shipment inserted successfully.\"},{\"order_id\":\"OC1002\",\"status\":\"Failed\","
-                        + "\"msg\":\"Invalid carrier\"}]}", MediaType.APPLICATION_JSON));
-
-        List<ShipwayClient.PushResult> results = client.push(ACCOUNT, List.of(order("OC1001"), order("OC1002")));
-
-        assertThat(results).extracting(ShipwayClient.PushResult::orderId).containsExactly("OC1001", "OC1002");
-        assertThat(results).extracting(ShipwayClient.PushResult::ok).containsExactly(true, false);
-        assertThat(results.get(1).message()).isEqualTo("Invalid carrier");
-    }
-
-    @Test
-    void pushReadsResultsKeyedByOrderId() {
-        server.expect(requestTo("https://shipway.test/api/pushOrders"))
-                .andRespond(withSuccess("{\"OC1001\":{\"status\":\"Success\",\"msg\":\"Shipment inserted successfully.\"},"
-                        + "\"OC1002\":{\"status\":\"Failed\",\"msg\":\"Invalid AWB\"}}", MediaType.APPLICATION_JSON));
-
-        List<ShipwayClient.PushResult> results = client.push(ACCOUNT, List.of(order("OC1001"), order("OC1002")));
-
-        assertThat(results).extracting(ShipwayClient.PushResult::orderId).containsExactly("OC1001", "OC1002");
-        assertThat(results).extracting(ShipwayClient.PushResult::ok).containsExactly(true, false);
-        assertThat(results.get(1).message()).isEqualTo("Invalid AWB");
-    }
-
-    @Test
-    void pushPlainSuccessMarksEveryShipmentRegistered() {
-        server.expect(requestTo("https://shipway.test/api/pushOrders"))
-                .andRespond(withSuccess("{\"status\":\"Success\",\"message\":\"Orders have been pushed successfully.\"}",
-                        MediaType.APPLICATION_JSON));
-
-        List<ShipwayClient.PushResult> results = client.push(ACCOUNT, List.of(order("OC1001"), order("OC1002")));
-
-        assertThat(results).extracting(ShipwayClient.PushResult::orderId).containsExactly("OC1001", "OC1002");
-        assertThat(results).extracting(ShipwayClient.PushResult::ok).containsExactly(true, true);
-    }
-
-    @Test
-    void pushUnknownAnswerShowsShipwaysWordsAndFieldNamesOnly() {
-        server.expect(requestTo("https://shipway.test/api/pushOrders"))
-                .andRespond(withStatus(HttpStatus.UNAUTHORIZED).contentType(MediaType.APPLICATION_JSON)
-                        .body("{\"error\":\"Carrier not enabled for this account\",\"code\":7,"
-                                + "\"password\":\"LICENCE-SECRET-123\"}"));
-
-        assertThatThrownBy(() -> client.push(ACCOUNT, List.of(order("OC1001"))))
-                .isInstanceOf(ShipwayException.class)
-                .hasMessageContaining("Carrier not enabled for this account")
-                .hasMessageContaining("error, code, password")
-                .satisfies(e -> assertThat(e.getMessage()).doesNotContain("LICENCE-SECRET-123"));
-    }
-
-    @Test
-    void pushSendsUsernamePasswordAndOrders() {
-        server.expect(requestTo("https://shipway.test/api/pushOrders"))
-                .andExpect(method(HttpMethod.POST))
-                .andExpect(jsonPath("$.username").value("ops@occpl.test"))
-                .andExpect(jsonPath("$.password").value("LICENCE-SECRET-123"))
-                .andExpect(jsonPath("$.shipments[0].order_id").value("OC1001"))
-                .andExpect(jsonPath("$.shipments[0].carrier_id").value(3))
-                .andExpect(jsonPath("$.shipments[0].awb").value("BD998877"))
-                .andExpect(jsonPath("$.shipments[0].phone").value("02012345678"))
-                .andRespond(withSuccess("[{\"order_id\":\"OC1001\",\"status\":\"Success\",\"msg\":\"Shipment inserted successfully.\"},"
-                        + "{\"order_id\":\"OC1002\",\"status\":\"Failed\",\"msg\":\"Record already exists\"},"
-                        + "{\"order_id\":\"OC1003\",\"status\":\"Failed\",\"msg\":\"Invalid carrier\"}]", MediaType.APPLICATION_JSON));
-
-        List<ShipwayClient.PushResult> results = client.push(ACCOUNT, List.of(
-                order("OC1001"), order("OC1002"), order("OC1003")));
-
-        assertThat(results).extracting(ShipwayClient.PushResult::orderId).containsExactly("OC1001", "OC1002", "OC1003");
-        assertThat(results).extracting(ShipwayClient.PushResult::ok).containsExactly(true, true, false);
-        assertThat(results.get(2).message()).isEqualTo("Invalid carrier");
     }
 
     @Test
