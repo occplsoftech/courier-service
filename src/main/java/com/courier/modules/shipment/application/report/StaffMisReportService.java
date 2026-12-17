@@ -365,7 +365,10 @@ public class StaffMisReportService {
                        FROM delivery_assignment da JOIN users du ON du.id = da.delivery_user_id
                       WHERE da.shipment_id = s.id AND da.deleted = FALSE ORDER BY da.assigned_at DESC LIMIT 1)"""),
             Map.entry("branch", "b.branch_name"),
-            Map.entry("outscanDate", "m.dispatched_at"),
+            Map.entry("outscanDate", """
+                    COALESCE((SELECT MAX(hc.changed_at) FROM shipment_status_history hc WHERE hc.shipment_id = s.id
+                       AND hc.status = 'DISPATCHED' AND hc.date_correction = TRUE AND hc.superseded = FALSE AND hc.deleted = FALSE),
+                      m.dispatched_at)"""),
             Map.entry("updationDate", "s.updated_at"));
 
     /** SELECT of every column but SrNo (numbered as the rows are read). */

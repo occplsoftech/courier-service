@@ -292,7 +292,7 @@ public class ShipmentActivityService {
                        v.vehicle_number, COALESCE(%s, CONCAT(HEX(h.changed_by), '|'))
                 FROM shipment_status_history h LEFT JOIN branches b ON b.id = h.branch_id LEFT JOIN manifests m ON m.id = h.manifest_id
                 LEFT JOIN vehicles v ON v.id = h.vehicle_id LEFT JOIN users u ON u.id = h.changed_by
-                WHERE h.company_id = :c AND h.shipment_id = :s AND h.deleted = 0
+                WHERE h.company_id = :c AND h.shipment_id = :s AND h.deleted = 0 AND h.superseded = 0
                 ORDER BY h.changed_at, h.id""".formatted(name("u")), c, s, r -> {
             String status = str(r[1]);
             String remarks = str(r[3]);
