@@ -404,6 +404,58 @@ class DeliveryCollectionServiceTest {
         assertThat(service.settleFromWebhook("unknown")).isFalse();
     }
 
+    private DeliveryCollection openedFor420ThenPaidAndChargesRoseTo450() {
+        toPayOutForDelivery("420.00");
+        createQrReturns("420.00", qr("qr_1", 42000));
+        DeliveryCollection c = service.openQr(SHIPMENT);
+        c.setCompanyId(COMPANY); // stamped by CompanyEntityListener when the row is persisted
+        when(gateway.fetchQrPayments("qr_1")).thenReturn(List.of(paid("pay_1", "420.00", true)));
+        charges("450.00");
+        createQrReturns("30.00", qr("qr_2", 3000));
+        return c;
+    }
+
+    @Test
+    @DisplayName("the old QR paid in full after the charges rose stays pending, and the new QR is for the difference")
+    void paidOldQrAfterAmountRoseStaysPending() {
+        DeliveryCollection c = openedFor420ThenPaidAndChargesRoseTo450();
+
+        DeliveryCollection after = service.status(SHIPMENT).orElseThrow();
+
+        assertThat(after.getStatus()).isEqualTo(DeliveryCollection.Status.PENDING);
+        assertThat(after.getAmount()).isEqualByComparingTo("450.00");
+        assertThat(after.getGatewayQrId()).isEqualTo("qr_2");
+        verify(gateway).createQr(eq(new BigDecimal("30.00")), anyString(), anyString(), any(), anyMap());
+        assertThat(c.getPreviousQrIds()).contains("qr_1");
+    }
+
+    @Test
+    @DisplayName("the top-up QR paid completes the payment at the full amount")
+    void topUpQrCompletesPayment() {
+        DeliveryCollection c = openedFor420ThenPaidAndChargesRoseTo450();
+        service.status(SHIPMENT);
+        when(gateway.fetchQrPayments("qr_2")).thenReturn(List.of(paid("pay_2", "30.00", true)));
+
+        DeliveryCollection after = service.status(SHIPMENT).orElseThrow();
+
+        assertThat(after.getStatus()).isEqualTo(DeliveryCollection.Status.PAID);
+        assertThat(after.getPaidAmount()).isEqualByComparingTo("450.00");
+        assertThat(c.getGatewayPaymentId()).isIn("pay_1", "pay_2");
+    }
+
+    @Test
+    @DisplayName("the webhook weighs payments against what is due now, not the amount the QR was opened for")
+    void webhookSettlesAgainstCurrentDue() {
+        DeliveryCollection c = openedFor420ThenPaidAndChargesRoseTo450();
+        when(repository.findFirstByGatewayQrId("qr_1")).thenReturn(Optional.of(c));
+        CompanyContext.clear();
+
+        assertThat(service.settleFromWebhook("qr_1")).isTrue();
+
+        assertThat(c.getStatus()).isEqualTo(DeliveryCollection.Status.PENDING);
+        verify(auditService, never()).record(eq(AuditAction.DELIVERY_PAYMENT_RECEIVED), anyString(), any(), anyMap());
+    }
+
     @Test
     @DisplayName("a replaced QR id is found through previous_qr_ids with LIKE wildcards escaped")
     void likeWildcardsAreEscaped() {
