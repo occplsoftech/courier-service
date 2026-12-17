@@ -6,6 +6,7 @@ import com.courier.modules.company.domain.DepartmentRepository;
 import com.courier.modules.company.domain.User;
 import com.courier.modules.partnerapplication.domain.ApprovalDecision;
 import com.courier.modules.partnerapplication.domain.ApprovalStep;
+import com.courier.modules.partnerapplication.domain.FranchiseType;
 import com.courier.modules.partnerapplication.domain.PartnerApplicationApproval;
 import com.courier.modules.partnerapplication.domain.PartnerApplicationApprovalRepository;
 import com.courier.modules.partnerapplication.domain.PartnerApplication;
@@ -28,6 +29,8 @@ import org.mockito.ArgumentCaptor;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 
+import java.io.ByteArrayInputStream;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -36,6 +39,13 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import org.apache.poi.ss.usermodel.Sheet;
+import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.domain.Specification;
+
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -229,5 +239,72 @@ class PartnerApplicationServiceTest {
         assertThat(counts).hasSize(PartnerApplicationStatus.values().length);
         assertThat(counts.get(PartnerApplicationStatus.NEW)).isEqualTo(4L);
         assertThat(counts.get(PartnerApplicationStatus.APPROVED)).isZero();
+    }
+
+    @Test
+    @DisplayName("export writes a header row and one row per application, newest first, capped at 20,000")
+    @SuppressWarnings("unchecked")
+    void export() throws Exception {
+        PartnerApplication a = new PartnerApplication();
+        a.setReferenceNo("PA-000001");
+        a.setCreatedAt(Instant.parse("2026-12-01T20:00:00Z")); // 01:30 next day IST
+        a.setOwnerName("Asha Rao");
+        a.setFirmName("Rao Logistics");
+        a.setMobile("9876543210");
+        a.setFranchiseType(FranchiseType.BOOKING_COUNTER);
+        a.setStatus(PartnerApplicationStatus.KYC_SUBMITTED);
+        a.setOfficeState("Maharashtra");
+        a.setOfficePincode("411001");
+        a.setLogisticsExperience(true);
+        a.setStaffCount(4);
+        PartnerApplication b = new PartnerApplication();
+        b.setReferenceNo("PA-000002");
+        b.setOwnerName("Ravi");
+        b.setMobile("9000000000");
+        b.setStatus(PartnerApplicationStatus.NEW);
+        when(applications.findAll(any(Specification.class), any(Pageable.class))).thenReturn(new PageImpl<>(List.of(a, b)));
+
+        byte[] file = service.export(new PartnerApplicationService.Criteria(PartnerApplicationStatus.NEW, FranchiseType.BOOKING,
+                "rao", Instant.parse("2026-12-01T00:00:00Z"), Instant.parse("2026-12-31T00:00:00Z")));
+
+        try (XSSFWorkbook wb = new XSSFWorkbook(new ByteArrayInputStream(file))) {
+            Sheet sheet = wb.getSheetAt(0);
+            var head = sheet.getRow(0);
+            assertThat(head.getLastCellNum()).isEqualTo((short) PartnerApplicationService.EXPORT_HEADERS.length);
+            for (int i = 0; i < PartnerApplicationService.EXPORT_HEADERS.length; i++) {
+                assertThat(head.getCell(i).getStringCellValue()).isEqualTo(PartnerApplicationService.EXPORT_HEADERS[i]);
+            }
+            assertThat(head.getCell(0).getStringCellValue()).isEqualTo("Reference No");
+            assertThat(wb.getFontAt(head.getCell(0).getCellStyle().getFontIndex()).getBold()).isTrue();
+            assertThat(sheet.getPaneInformation().isFreezePane()).isTrue();
+            assertThat(sheet.getLastRowNum()).isEqualTo(2);
+            var row = sheet.getRow(1);
+            assertThat(row.getCell(0).getStringCellValue()).isEqualTo("PA-000001");
+            assertThat(row.getCell(1).getStringCellValue()).isEqualTo("2026-12-02 01:30");
+            assertThat(row.getCell(2).getStringCellValue()).isEqualTo("Asha Rao");
+            assertThat(row.getCell(7).getStringCellValue()).isEqualTo("Booking counter");
+            assertThat(row.getCell(8).getStringCellValue()).isEqualTo("KYC submitted");
+            assertThat(row.getCell(9).getStringCellValue()).isEqualTo("Maharashtra");
+            assertThat(row.getCell(15).getStringCellValue()).isEqualTo("411001");
+            assertThat(row.getCell(18).getStringCellValue()).isEqualTo("Yes");
+            assertThat(row.getCell(29).getNumericCellValue()).isEqualTo(4.0);
+            assertThat(sheet.getRow(2).getCell(0).getStringCellValue()).isEqualTo("PA-000002");
+        }
+        ArgumentCaptor<Pageable> page = ArgumentCaptor.forClass(Pageable.class);
+        ArgumentCaptor<Specification<PartnerApplication>> spec = ArgumentCaptor.forClass(Specification.class);
+        verify(applications).findAll(spec.capture(), page.capture());
+        assertThat(page.getValue().getPageSize()).isEqualTo(20_000);
+        assertThat(page.getValue().getSort().getOrderFor("createdAt").isDescending()).isTrue();
+        assertThat(spec.getValue()).isNotNull();
+    }
+
+    @Test
+    @DisplayName("export with no match is just the header row")
+    @SuppressWarnings("unchecked")
+    void exportEmpty() throws Exception {
+        when(applications.findAll(any(Specification.class), any(Pageable.class))).thenReturn(Page.empty());
+        try (XSSFWorkbook wb = new XSSFWorkbook(new ByteArrayInputStream(service.export(null)))) {
+            assertThat(wb.getSheetAt(0).getLastRowNum()).isZero();
+        }
     }
 }

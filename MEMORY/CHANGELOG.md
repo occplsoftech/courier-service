@@ -8,6 +8,14 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-17 — Partner Applications: download the list as xlsx
+
+`GET /api/v1/partner-applications/export` takes the list's filters (`status`, `franchiseType`, `q`, `from`, `to`) and returns
+`partner-applications-<date>.xlsx`: newest first, at most 20,000 rows, same company scoping and `PARTNER_APPLICATION_READ` as the list
+(`PartnerApplicationService.export` reuses `matching(...)`). 33 columns (reference, submitted time in IST, applicant, firm, contact,
+franchise type and status as labels, office location, experience, turnover, GST/Udyam, office, vehicles, staff, reason, last updated);
+bold, frozen header row. Test: `PartnerApplicationServiceTest` (+2).
+
 ## 2026-12-17 — Bulk Shipment Correction: re-date steps and change status for pasted shipments (V275)
 
 `POST /api/v1/shipment-corrections/lookup {numbers}` → each shipment's status, booking date and step dates (DISPATCHED = outscan,
