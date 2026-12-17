@@ -121,7 +121,7 @@ public class ShipwayController {
     }
 
     @GetMapping("/report")
-    @PreAuthorize("hasAnyRole('COMPANY_ADMIN','BRANCH_MANAGER','OPERATOR')")
+    @PreAuthorize("hasAnyRole('COMPANY_ADMIN','BRANCH_MANAGER','HUB_MANAGER','OPERATOR','DELIVERY_OPERATOR')")
     @Operation(summary = "Shipway report: shipments handed to Shipway in a date range (India days, default last 7), "
             + "whether Shipway accepted them, their latest partner status, and what it did to the shipment")
     public ApiResponse<ShipwayReportService.Report> report(
