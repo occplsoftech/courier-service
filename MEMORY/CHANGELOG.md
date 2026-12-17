@@ -21,6 +21,31 @@ shipment never reached are refused per row. Test: `ShipmentCorrectionServiceTest
 
 ---
 
+## 2026-12-17 — Placeholder mobile no longer pulls counter bookings onto customer invoices
+
+### Fixed
+- A customer whose mobile is the placeholder `9999999999` (`Customer.PLACEHOLDER_MOBILE`) collected every walk-in
+  counter booking (no credit client, sender mobile `9999999999`) on its proforma/invoice — Polytechnic got 41
+  unrelated bookings. Invoices and proformas: superseded by #342, which bills a booking only to the business customer
+  chosen on it (no mobile matching at all). The Business Customers dashboard's per-customer booking counts/pending
+  amounts used the same mobile fallback and now skip the placeholder mobile. Proformas already raised with
+  those bookings are not changed by this fix (a refresh keeps its shipments): cancel and generate them again.
+
+## 2026-12-17 — Credit customer GST % — applied on customer invoices; booking prices unchanged (V274)
+
+### Added
+- Company Settings → Finance: **Credit customer GST %** (`customerGstPercentage`, `company_settings_config.
+  customer_gst_percentage DECIMAL(5,2) NOT NULL DEFAULT 18.00`, 0–100). In the settings request/response next to
+  `gstPercentage`; a request that omits it keeps the stored value (full PUT and Finance PATCH alike).
+
+### Changed
+- Customer (credit) invoices are taxed at Credit customer GST % instead of the company's booking GST %
+  (`CustomerInvoiceGenerator.taxContext`, default 18 when no settings row). The invoice taxable amount still excludes
+  any GST already on the booking (net − expenses − booking GST), so GST is never charged twice. Booking prices,
+  pricing engine and shipment charges are unchanged: shipments keep `gstPercentage`.
+
+---
+
 ## 2026-12-17 — Company admin edits the company address (bilty letterhead)
 
 New `PUT /api/v1/company-profile/address` (`CompanyAddressService`, COMPANY_ADMIN): address lines, city, state, 6-digit PIN code on the

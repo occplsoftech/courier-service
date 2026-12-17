@@ -1,5 +1,6 @@
 package com.courier.modules.customerpricing.application;
 
+import com.courier.modules.customer.domain.Customer;
 import com.courier.modules.customerpricing.application.BusinessCustomerDashboard.CustomerRow;
 import com.courier.modules.customerpricing.application.BusinessCustomerDashboard.Totals;
 import com.courier.shared.company.CompanyContext;
@@ -100,7 +101,9 @@ public class BusinessCustomerDashboardServiceImpl implements BusinessCustomerDas
             if ("ACTIVE".equals(c.status())) active++;
             byMode.merge(c.mode(), 1L, Long::sum);
             byFreq.merge(c.freq(), 1L, Long::sum);
-            Object[] b = merge(bookings.get("ID:" + hex(c.id())), c.mobile() == null ? null : bookings.get("M:" + c.mobile()));
+            // The placeholder mobile matches no counter booking: walk-in bookings carry it too (same rule as the invoice run).
+            Object[] b = merge(bookings.get("ID:" + hex(c.id())),
+                    c.mobile() == null || Customer.isPlaceholderMobile(c.mobile()) ? null : bookings.get("M:" + c.mobile()));
             long bTotal = b == null ? 0 : num(b[1]);
             long bMonth = b == null ? 0 : num(b[2]);
             BigDecimal amount = b == null ? BigDecimal.ZERO : money(b[4]);

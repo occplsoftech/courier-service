@@ -1,6 +1,7 @@
 package com.courier.modules.customerbilling.application;
 
 import com.courier.modules.customer.domain.BillingFrequency;
+import com.courier.modules.customer.domain.Customer;
 import com.courier.modules.customerbilling.domain.CustomerInvoice;
 import com.courier.modules.customerbilling.domain.CustomerInvoiceLine;
 import com.courier.modules.customerbilling.domain.CustomerInvoiceLineRepository;
@@ -376,13 +377,16 @@ public class CustomerInvoiceGenerator {
         return invoices.save(invoice);
     }
 
-    /** The GST rate (Company Settings, default 18%), the company's state code and the customer's (place of supply). */
+    /**
+     * The GST rate (Company Settings → Finance → Credit customer GST %, default 18%: an invoice is always for a credit
+     * customer), the company's state code and the customer's (place of supply).
+     */
     @Transactional(readOnly = true)
     @SuppressWarnings("unchecked")
     public TaxContext taxContext(UUID company, UUID customerId) {
         byte[] c = TimeOrderedUuid.toBytes(company);
         BigDecimal pct = new BigDecimal("18.00");
-        List<Object> rate = em.createNativeQuery("SELECT gst_percentage FROM company_settings_config WHERE company_id = :c")
+        List<Object> rate = em.createNativeQuery("SELECT customer_gst_percentage FROM company_settings_config WHERE company_id = :c")
                 .setParameter("c", c).getResultList();
         if (!rate.isEmpty() && rate.get(0) != null) {
             pct = new BigDecimal(rate.get(0).toString());
