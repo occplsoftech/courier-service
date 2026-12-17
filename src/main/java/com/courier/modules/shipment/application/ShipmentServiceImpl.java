@@ -359,6 +359,7 @@ public class ShipmentServiceImpl implements ShipmentService {
                 .insuranceApplicable(insuranceApplicable)
                 .deliveryType(deliveryType)
                 .bookedVia(command.bookedVia())
+                .defaultRate(freightCalc.defaultRate())
                 .build();
         shipment.setUcode(command.ucode() == null || command.ucode().isBlank() ? null : command.ucode().trim());
         shipment.setReturnPickup(command.returnPickup());
@@ -1145,6 +1146,10 @@ public class ShipmentServiceImpl implements ShipmentService {
         shipment.setAppointmentTimeSlot(command.appointmentTimeSlot());
         shipment.setInsuranceApplicable(insuranceApplicable);
         shipment.setDeliveryType(deliveryType);
+        if (!priceKept) {
+            // Priced again: marked by what priced it now. A kept price keeps its mark.
+            shipment.setDefaultRate(freightCalc.defaultRate());
+        }
         if (form != null) {
             shipment.setUcode(blankToNull(form.ucode()));
             shipment.setReturnPickup(form.returnPickup());
@@ -1744,6 +1749,7 @@ public class ShipmentServiceImpl implements ShipmentService {
         beforeAll.putAll(moneySnapshot(stored, previousLines, (ShipmentPayment) null, List.of(), items));
         boolean insuranceBefore = shipment.isInsuranceApplicable();
         shipment.setInsuranceApplicable(insuranceApplicable);
+        shipment.setDefaultRate(freightCalc.defaultRate());
         shipment.setUpdatedAt(Instant.now());
         Shipment saved = shipmentRepository.save(shipment);
         ShipmentCharge written = replaceCharges(saved, companyId, priced, extras.otherCharges(), null, bookingBranch, freightCalc,
@@ -1878,7 +1884,7 @@ public class ShipmentServiceImpl implements ShipmentService {
         requireCurrentVersion(shipment, expectedVersion);
         ShipmentCharge stored = chargeRepository.findByShipmentIdWithinCompany(id, companyId)
                 .orElseThrow(() -> new ResourceNotFoundException("ShipmentCharge", id));
-        ShipmentCharge recalculated = recalculateAtRate(shipment, stored, companyId, ratePerKg);
+        ShipmentCharge recalculated = recalculateAtRate(shipment, stored, companyId, ratePerKg, true);
 
         BigDecimal previousNet = stored.getNetAmount();
         copyChargeValues(recalculated, stored);
@@ -1969,7 +1975,7 @@ public class ShipmentServiceImpl implements ShipmentService {
         Shipment shipment = loadOrThrow(id, companyId);
         ShipmentCharge stored = chargeRepository.findByShipmentIdWithinCompany(id, companyId)
                 .orElseThrow(() -> new ResourceNotFoundException("ShipmentCharge", id));
-        ShipmentCharge preview = recalculateAtRate(shipment, stored, companyId, ratePerKg);
+        ShipmentCharge preview = recalculateAtRate(shipment, stored, companyId, ratePerKg, false);
         List<com.courier.modules.pricing.application.calculator.ApplicableChargesCalculator.Line> lines =
                 applicableChargesCalculator.resolve(shipment.getServiceTypeId(), shipment.getChargeableWeight(),
                         shipment.getActualWeight(), shipment.getNumberOfPackages(),
@@ -1980,7 +1986,7 @@ public class ShipmentServiceImpl implements ShipmentService {
     /** A fresh, unsaved charge for {@code shipment} at {@code ratePerKg} — every other input
      *  (other/ODA/appointment/door/To-Pay charges, insurance, weights) is the booked value. */
     private ShipmentCharge recalculateAtRate(Shipment shipment, ShipmentCharge stored, UUID companyId,
-                                             BigDecimal ratePerKg) {
+                                             BigDecimal ratePerKg, boolean markShipment) {
         if (!shipment.isEditable()) {
             throw new BusinessRuleException("Rate/KG can only be changed while shipment %s is BOOKED."
                     .formatted(shipment.getShipmentNumber()));
@@ -1989,20 +1995,24 @@ public class ShipmentServiceImpl implements ShipmentService {
             throw new BusinessRuleException("Rate/KG must be greater than zero.");
         }
         return recalculate(shipment, stored, companyId, shipment.getPaymentModeId(),
-                ratePerKg.setScale(2, java.math.RoundingMode.HALF_UP), stored.getToPayCharge());
+                ratePerKg.setScale(2, java.math.RoundingMode.HALF_UP), stored.getToPayCharge(), markShipment);
     }
 
     /** A fresh, unsaved charge for {@code shipment} priced under {@code paymentModeId}, with an
-     *  explicit Rate/KG override (null keeps the slab rate) and To-Pay charge. */
+     *  explicit Rate/KG override (null keeps the slab rate) and To-Pay charge. {@code markShipment}: the charge is
+     *  written, so the shipment's default-rate mark follows what priced it now (false for a preview). */
     private ShipmentCharge recalculate(Shipment shipment, ShipmentCharge stored, UUID companyId,
                                        UUID paymentModeId, BigDecimal ratePerKgOverride,
-                                       BigDecimal toPayCharge) {
+                                       BigDecimal toPayCharge, boolean markShipment) {
         List<ShipmentItem> items = itemRepository.findAllByShipmentIdWithinCompany(shipment.getId(), companyId);
         FreightCalculationResult freightCalc = freightCalculationService.calculate(
                 shipment.getBookingBranchId(), shipment.getDeliveryPincode(), shipment.getDestinationAreaId(),
                 shipment.getChargeableWeight(), shipment.getBusinessCustomerId(), shipment.getDeclaredValue(),
                 new FreightCalculationService.TariffInput(shipment.getServiceTypeId(), shipment.getPackageTypeId(),
                         totalQuantity(items), shipment.getBookingDate(), shipment.getPickupPincode()));
+        if (markShipment) {
+            shipment.setDefaultRate(freightCalc.defaultRate());
+        }
         PricingResult priced = priceIt(shipment.getBookingBranchId(), null,
                 shipment.getPickupPincode(), shipment.getDeliveryPincode(), shipment.getServiceTypeId(),
                 shipment.getPackageTypeId(), paymentModeId, shipment.getChargeableWeight(),
@@ -2040,7 +2050,7 @@ public class ShipmentServiceImpl implements ShipmentService {
         ShipmentCharge stored = chargeRepository.findByShipmentIdWithinCompany(id, companyId)
                 .orElseThrow(() -> new ResourceNotFoundException("ShipmentCharge", id));
         ShipmentCharge recalculated = recalculate(shipment, stored, companyId, target.getId(),
-                stored.getRatePerKgOverride(), toPayChargeFor(target));
+                stored.getRatePerKgOverride(), toPayChargeFor(target), true);
 
         BigDecimal previousNet = stored.getNetAmount();
         String number = shipment.getShipmentNumber();
@@ -2127,7 +2137,7 @@ public class ShipmentServiceImpl implements ShipmentService {
                 ShipmentCharge fresh;
                 try {
                     fresh = recalculate(shipment, stored, companyId, candidate.getId(),
-                            stored.getRatePerKgOverride(), toPayChargeFor(candidate));
+                            stored.getRatePerKgOverride(), toPayChargeFor(candidate), false);
                 } catch (BusinessRuleException e) {
                     // Pricing config for this lane is gone since booking — the switch can't be
                     // priced, so don't offer it (the Track page must still load).
@@ -5258,6 +5268,7 @@ public class ShipmentServiceImpl implements ShipmentService {
         m.put("COD amount", plain(s.getCodAmount()));
         m.put("U Code", s.getUcode());
         m.put("Reverse pickup", s.isReturnPickup() ? "Yes" : "No");
+        m.put("Default rate", s.isDefaultRate() ? "Yes" : "No");
         m.put("Total amount", plain(netAmount));
         return m;
     }

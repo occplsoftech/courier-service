@@ -158,7 +158,8 @@ public class FreightCalculationServiceImpl implements FreightCalculationService 
                     .map(p -> fromTariff(p, branch, coverage, chargeableWeight))
                     .orElse(null);
             if (tariffPriced != null) {
-                return tariffPriced.withTatHours(tatHours);
+                // A Business Customer priced here had no rate of their own for this service: the default rate.
+                return tariffPriced.withTatHours(tatHours).withDefaultRate(businessCustomerId != null);
             }
         }
 
@@ -187,7 +188,8 @@ public class FreightCalculationServiceImpl implements FreightCalculationService 
         return new FreightCalculationResult(freight.getId(), branch.branchId(), branch.branchCode(),
                 branch.branchName(), coverage.districtId(), coverage.districtCode(), coverage.districtName(),
                 coverage.pincodeId(), coverage.pincodeCode(), coverage.cityName(), chargeableWeight, slab.label(),
-                slab.ratePerKg(), baseFreight, odaApplies, odaCharge, totalFreight).withTatHours(tatHours);
+                slab.ratePerKg(), baseFreight, odaApplies, odaCharge, totalFreight).withTatHours(tatHours)
+                .withDefaultRate(businessCustomerId != null);
     }
 
     /**

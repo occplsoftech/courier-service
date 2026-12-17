@@ -81,7 +81,9 @@ public class DistrictLevelFreightController {
             total freight. Any authenticated company user (a booking clerk, not just
             `COMPANY_ADMIN`). The same calculation Shipment Booking itself performs and
             re-verifies server-side at Confirm Booking — this endpoint is for live preview
-            only, nothing here is trusted at booking time.
+            only, nothing here is trusted at booking time. `defaultRate` is true when a
+            Business Customer has no rate of their own for the service (priced from the
+            company zone tariff or District Level Freight); the booking still goes through.
             """)
     public ApiResponse<FreightCalculationResponse> calculate(@Valid @RequestBody FreightCalculationRequest request) {
         return ApiResponse.success(mapper.toResponse(freightCalculationService.calculate(

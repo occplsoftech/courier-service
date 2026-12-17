@@ -542,4 +542,99 @@ class FreightCalculationServiceImplTest {
                 new FreightCalculationService.TariffInput(SERVICE, PACKAGE, 1, null, "4123")).baseFreight())
                 .isEqualByComparingTo("115.00");
     }
+
+    // ------------------------------------------------------------- default rate (V276)
+
+    @Test
+    @DisplayName("default rate: a credit customer priced from their own imported rate structure is not marked")
+    void ownRateStructureIsNotDefaultRate() {
+        var structure = org.mockito.Mockito.mock(
+                com.courier.modules.customerpricing.application.CustomerRateStructureService.class);
+        service.setRateStructure(structure);
+        when(coverageLookup.findByPincode(DESTINATION_PINCODE)).thenReturn(Optional.of(SERVICEABLE_NON_ODA));
+        when(branchLookup.findPostalCode(BRANCH, COMPANY)).thenReturn(Optional.of("411030"));
+        when(structure.quote(CUSTOMER, SERVICE, "411030", DESTINATION_PINCODE, new BigDecimal("5")))
+                .thenReturn(Optional.of(new com.courier.modules.customerpricing.application.CustomerRateStructureService.Quote(
+                        new BigDecimal("20.00"), new BigDecimal("5"), new BigDecimal("100.00"), "Rate structure")));
+
+        FreightCalculationResult r = service.calculate(BRANCH, DESTINATION_PINCODE, null, new BigDecimal("5"), CUSTOMER, null,
+                new FreightCalculationService.TariffInput(SERVICE, PACKAGE, 1, null));
+
+        assertThat(r.baseFreight()).isEqualByComparingTo("100.00");
+        assertThat(r.defaultRate()).isFalse();
+        verify(zoneTariff, never()).price(any(), any(), any(), any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("default rate: a credit customer priced from their own zone rates is not marked")
+    void ownZoneRateIsNotDefaultRate() {
+        when(coverageLookup.findByPincode(DESTINATION_PINCODE)).thenReturn(Optional.of(withCity()));
+        when(zoneService.resolve(CUSTOMER, DISTRICT, CITY)).thenReturn(Optional.of(
+                new PricingZoneView(null, "Acme", java.util.List.of(), true)));
+        when(zoneRateService.calculate(any())).thenReturn(new ZoneRateService.Quote(UUID.randomUUID(), "Zone A",
+                new BigDecimal("20"), new BigDecimal("20"), new BigDecimal("6.00"), new BigDecimal("120.00"),
+                BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO,
+                new BigDecimal("120.00")));
+
+        FreightCalculationResult r = service.calculate(BRANCH, DESTINATION_PINCODE, null, new BigDecimal("20"),
+                CUSTOMER, null, TARIFF_INPUT);
+
+        assertThat(r.customerZoneName()).isEqualTo("Zone A");
+        assertThat(r.defaultRate()).isFalse();
+    }
+
+    @Test
+    @DisplayName("default rate: a credit customer with no rate of their own, priced from the company zone tariff, is marked")
+    void companyZoneTariffIsDefaultRateForCustomer() {
+        when(coverageLookup.findByPincode(DESTINATION_PINCODE)).thenReturn(Optional.of(withCity()));
+        when(zoneService.resolve(CUSTOMER, DISTRICT, CITY)).thenReturn(Optional.empty());
+        when(branchLookup.findPostalCode(BRANCH, COMPANY)).thenReturn(Optional.of("411030"));
+        when(zoneTariff.price("411030", DESTINATION_PINCODE, SERVICE, PACKAGE, new BigDecimal("5"), 1, null, null, CUSTOMER))
+                .thenReturn(Optional.of(new ZoneTariffPort.TariffPrice("Zone tariff PUNE_CASH", "y", new BigDecimal("115"),
+                        BigDecimal.ZERO)));
+
+        FreightCalculationResult r = service.calculate(BRANCH, DESTINATION_PINCODE, null, new BigDecimal("5"), CUSTOMER, null,
+                new FreightCalculationService.TariffInput(SERVICE, PACKAGE, 1, null));
+
+        assertThat(r.baseFreight()).isEqualByComparingTo("115.00");
+        assertThat(r.defaultRate()).isTrue();
+    }
+
+    @Test
+    @DisplayName("default rate: a credit customer with no rate of their own, priced from District Level Freight, is marked")
+    void districtLevelFreightIsDefaultRateForCustomer() {
+        when(coverageLookup.findByPincode(DESTINATION_PINCODE)).thenReturn(Optional.of(withCity()));
+        when(zoneService.resolve(CUSTOMER, DISTRICT, CITY)).thenReturn(Optional.empty());
+        when(branchLookup.findPostalCode(BRANCH, COMPANY)).thenReturn(Optional.of("411030"));
+        when(zoneTariff.price(any(), any(), any(), any(), any(), any(), any(), any(), any())).thenReturn(Optional.empty());
+        when(repository.findByCompanyIdAndBranchIdAndDistrictId(COMPANY, BRANCH, DISTRICT)).thenReturn(Optional.of(row()));
+
+        FreightCalculationResult r = service.calculate(BRANCH, DESTINATION_PINCODE, null, new BigDecimal("20"),
+                CUSTOMER, null, TARIFF_INPUT);
+
+        assertThat(r.baseFreight()).isEqualByComparingTo("170.00");
+        assertThat(r.defaultRate()).isTrue();
+        assertThat(r.withTatHours(48).defaultRate()).isTrue();
+    }
+
+    @Test
+    @DisplayName("default rate: a cash booking (no customer) is never marked, priced from the zone tariff or District Level Freight")
+    void cashBookingIsNeverDefaultRate() {
+        when(coverageLookup.findByPincode(DESTINATION_PINCODE)).thenReturn(Optional.of(SERVICEABLE_NON_ODA));
+        when(branchLookup.findPostalCode(BRANCH, COMPANY)).thenReturn(Optional.of("416115"));
+        when(zoneTariff.price("416115", DESTINATION_PINCODE, SERVICE, PACKAGE, new BigDecimal("2.3"), 2, null,
+                java.time.LocalDate.of(2025, 6, 1), null))
+                .thenReturn(Optional.of(new ZoneTariffPort.TariffPrice("Zone tariff PUNE_CASH", "y", new BigDecimal("600"),
+                        BigDecimal.ZERO)));
+        when(repository.findByCompanyIdAndBranchIdAndDistrictId(COMPANY, BRANCH, DISTRICT)).thenReturn(Optional.of(row()));
+
+        FreightCalculationResult tariffPriced = service.calculate(BRANCH, DESTINATION_PINCODE, null, new BigDecimal("2.3"),
+                null, null, TARIFF_INPUT);
+        FreightCalculationResult dlfPriced = service.calculate(BRANCH, DESTINATION_PINCODE, null, new BigDecimal("20"));
+
+        assertThat(tariffPriced.baseFreight()).isEqualByComparingTo("600.00");
+        assertThat(tariffPriced.defaultRate()).isFalse();
+        assertThat(dlfPriced.baseFreight()).isEqualByComparingTo("170.00");
+        assertThat(dlfPriced.defaultRate()).isFalse();
+    }
 }
