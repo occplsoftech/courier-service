@@ -275,7 +275,7 @@ public class DeliveryCollectionService {
     }
 
     /** What {@link #status} has to write, worked out without touching the row. */
-    private enum Step { NONE, CLOSE_NOTHING_DUE, SETTLE, REOPEN }
+    private enum Step { NONE, CLOSE_NOTHING_DUE, SETTLE, REOPEN, RECORD }
 
     private static Step decide(DeliveryCollection c, Shipment s, Captured got, BigDecimal due) {
         if (c.isPaid() && !shortNow(c, s, due)) {
@@ -292,7 +292,13 @@ public class DeliveryCollectionService {
                 || c.getAmount() == null || c.getAmount().compareTo(due) != 0)) {
             return Step.REOPEN;
         }
-        return Step.NONE;
+        // Not covered and no QR to reopen (e.g. a failed attempt): still keep the money captured on the row.
+        return capturedMoreThanRecorded(c, got) ? Step.RECORD : Step.NONE;
+    }
+
+    private static boolean capturedMoreThanRecorded(DeliveryCollection c, Captured got) {
+        BigDecimal recorded = c.getPaidAmount() == null ? BigDecimal.ZERO : c.getPaidAmount();
+        return got.firstId() != null && got.total().compareTo(recorded) > 0;
     }
 
     private void apply(Step step, DeliveryCollection c, Shipment s, Captured got, BigDecimal due, UUID companyId) {
@@ -321,6 +327,11 @@ public class DeliveryCollectionService {
                 c.setAmount(due);
                 ensureOpenQr(c, s, due.subtract(now.total()), true, companyId);
                 repository.save(c);
+            }
+            case RECORD -> {
+                recordCaptured(c, got);
+                repository.save(c);
+                log.info("Shipment {}: {} received online so far, {} due", c.getShipmentNumber(), got.total(), due);
             }
             case NONE -> {
             }
@@ -360,11 +371,14 @@ public class DeliveryCollectionService {
                 return;
             }
             if (s == null) {
-                settleIfCovered(c, got, due);
+                if (!settleIfCovered(c, got, due) && capturedMoreThanRecorded(c, got)) {
+                    recordCaptured(c, got);
+                    repository.save(c);
+                }
                 return;
             }
             Step step = decide(c, s, got, due);
-            if (step == Step.SETTLE || step == Step.CLOSE_NOTHING_DUE) {
+            if (step == Step.SETTLE || step == Step.CLOSE_NOTHING_DUE || step == Step.RECORD) {
                 apply(step, c, s, got, due, companyId);
             }
         }));
@@ -514,14 +528,17 @@ public class DeliveryCollectionService {
     }
 
     /**
-     * Keeps on the row the money Razorpay has captured so far, also while it is PENDING (a part payment, or a row paid
-     * online whose charges rose): the "paid online, not delivered" list shows it for a refund.
+     * Keeps on the row the money Razorpay has captured so far, never lowering what is already recorded, also while it
+     * is PENDING (a part payment, or a row paid online whose charges rose): the "paid online, not delivered" list shows
+     * it for a refund.
      */
     private static void recordCaptured(DeliveryCollection c, Captured got) {
         if (got.firstId() == null || got.total().signum() <= 0) {
             return;
         }
-        c.setPaidAmount(got.total());
+        if (c.getPaidAmount() == null || got.total().compareTo(c.getPaidAmount()) > 0) {
+            c.setPaidAmount(got.total());
+        }
         if (c.getGatewayPaymentId() == null) {
             c.setGatewayPaymentId(got.firstId());
         }

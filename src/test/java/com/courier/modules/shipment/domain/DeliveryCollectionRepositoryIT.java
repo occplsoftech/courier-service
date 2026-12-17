@@ -145,6 +145,47 @@ class DeliveryCollectionRepositoryIT {
                 String.class)).isEqualTo("pay_IT1");
     }
 
+    /** R3: a part payment arriving by webhook after a failed attempt (not out for delivery) is recorded and listed. */
+    @Test
+    void webhookRecordsPartPaymentOffDelivery() {
+        jdbc.execute("SET FOREIGN_KEY_CHECKS = 0");
+        UUID company = UUID.randomUUID();
+        UUID mode = UUID.randomUUID();
+        UUID shipment = UUID.randomUUID();
+        UUID branch = UUID.randomUUID();
+        jdbc.update("INSERT INTO master_payment_modes (id, company_id, code, name, collect_at_delivery, created_at, updated_at) "
+                + "VALUES (?,?,'TOPAY','To Pay',1,NOW(6),NOW(6))", bytes(mode), bytes(company));
+        jdbc.update("INSERT INTO shipments (id, company_id, shipment_number, tracking_number, status, actual_weight, "
+                + "chargeable_weight, booking_branch_id, booking_date, delivery_pincode, pickup_pincode, payment_mode_id, "
+                + "receiver_address, receiver_contact, receiver_name, sender_address, sender_contact, sender_name, service_type_id, "
+                + "created_at, updated_at) VALUES (?,?,?,?,'IN_SCAN',1,1,?,CURDATE(),'400001','411001',?,'a','1','r','a','1','s',?,"
+                + "NOW(6),NOW(6))", bytes(shipment), bytes(company), "PP-" + shipment.toString().substring(0, 8),
+                "T" + shipment.toString().substring(0, 12), bytes(UUID.randomUUID()), bytes(mode), bytes(UUID.randomUUID()));
+        jdbc.update("INSERT INTO shipment_charges (id, company_id, shipment_id, net_amount, created_at, updated_at) "
+                + "VALUES (?,?,?,450,NOW(6),NOW(6))", bytes(UUID.randomUUID()), bytes(company), bytes(shipment));
+        jdbc.update("INSERT INTO delivery_collections (id, company_id, shipment_id, shipment_number, branch_id, method, status, "
+                + "amount, gateway_qr_id, created_at, updated_at) VALUES (?,?,?,'PP',?,'ONLINE','PENDING',450,'qr_IT2',NOW(6),NOW(6))",
+                bytes(UUID.randomUUID()), bytes(company), bytes(shipment), bytes(branch));
+        PaymentGatewayPort gateway = mock(PaymentGatewayPort.class);
+        when(gatewayResolver.resolve(company)).thenReturn(gateway);
+        when(gateway.fetchQrPayments("qr_IT2")).thenReturn(List.of(
+                new PaymentGatewayPort.GatewayPayment("RAZORPAY", "pay_IT2", null, new BigDecimal("400.00"), "INR", true)));
+        CompanyContext.clear();
+        SecurityContextHolder.clearContext();
+
+        assertThat(deliveryCollections.settleFromWebhook("qr_IT2")).isTrue();
+        entityManager.flush();
+        entityManager.clear();
+
+        assertThat(jdbc.queryForObject("SELECT status FROM delivery_collections WHERE gateway_qr_id = 'qr_IT2'", String.class))
+                .isEqualTo("PENDING");
+        assertThat(jdbc.queryForObject("SELECT paid_amount FROM delivery_collections WHERE gateway_qr_id = 'qr_IT2'",
+                BigDecimal.class)).isEqualByComparingTo("400.00");
+        CompanyContext.setCompanyId(company);
+        assertThat(repository.findPaidOnlineByBranch(company, branch)).singleElement()
+                .satisfies(c -> assertThat(c.getPaidAmount()).isEqualByComparingTo("400.00"));
+    }
+
     private UUID row(UUID company, UUID branch, String number, String method, String status, String qrId,
                      String previous, Instant paidAt) {
         UUID shipment = UUID.randomUUID();

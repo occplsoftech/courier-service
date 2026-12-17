@@ -674,6 +674,72 @@ class DeliveryCollectionServiceTest {
     }
 
     @Test
+    @DisplayName("R3: a part payment reported by the webhook after the shipment left out-for-delivery is recorded and listed")
+    void webhookRecordsPartPaymentOffDelivery() {
+        toPayOutForDelivery("450.00");
+        createQrReturns("450.00", qr("qr_1", 45000));
+        DeliveryCollection c = service.openQr(SHIPMENT);
+        c.setCompanyId(COMPANY);
+        currentShipment().setStatus(ShipmentStatus.IN_SCAN);
+        when(repository.findFirstByGatewayQrId("qr_1")).thenReturn(Optional.of(c));
+        when(gateway.fetchQrPayments("qr_1")).thenReturn(List.of(paid("pay_1", "400.00", true)));
+        org.mockito.Mockito.clearInvocations(paymentModes);
+        CompanyContext.clear();
+        org.springframework.security.core.context.SecurityContextHolder.clearContext();
+
+        assertThat(service.settleFromWebhook("qr_1")).isTrue();
+
+        assertThat(c.getStatus()).isEqualTo(DeliveryCollection.Status.PENDING);
+        assertThat(c.getPaidAmount()).isEqualByComparingTo("400.00");
+        assertThat(c.getGatewayPaymentId()).isEqualTo("pay_1");
+        verify(repository, org.mockito.Mockito.atLeastOnce()).save(c);
+        org.mockito.Mockito.verifyNoInteractions(paymentModes);
+
+        CompanyContext.setCompanyId(COMPANY);
+        principal("COMPANY_ADMIN", UUID.randomUUID());
+        when(repository.findPaidOnlineByBranch(COMPANY, null)).thenReturn(List.of(c));
+        Shipment offDelivery = currentShipment();
+        when(shipmentRepository.findAllByCompanyIdAndIdIn(eq(COMPANY), any())).thenReturn(List.of(offDelivery));
+        var listed = service.paidNotDelivered();
+        assertThat(listed).singleElement().satisfies(r -> assertThat(r.amount()).isEqualByComparingTo("400.00"));
+    }
+
+    @Test
+    @DisplayName("R3: a status poll records a part payment even when the shipment is no longer out for delivery")
+    void statusRecordsPartPaymentOffDelivery() {
+        toPayOutForDelivery("450.00");
+        createQrReturns("450.00", qr("qr_1", 45000));
+        DeliveryCollection c = service.openQr(SHIPMENT);
+        currentShipment().setStatus(ShipmentStatus.IN_SCAN);
+        when(gateway.fetchQrPayments("qr_1")).thenReturn(List.of(paid("pay_1", "400.00", true)));
+
+        service.status(SHIPMENT);
+
+        assertThat(c.getStatus()).isEqualTo(DeliveryCollection.Status.PENDING);
+        assertThat(c.getPaidAmount()).isEqualByComparingTo("400.00");
+        verify(gateway, times(1)).createQr(any(), anyString(), anyString(), any(), anyMap());
+    }
+
+    @Test
+    @DisplayName("R3: the money recorded is never lowered by a smaller Razorpay total")
+    void recordedPaidAmountNeverShrinks() {
+        toPayOutForDelivery("420.00");
+        createQrReturns("420.00", qr("qr_1", 42000));
+        DeliveryCollection c = service.openQr(SHIPMENT);
+        c.setPaidAmount(new BigDecimal("420.00"));
+        c.setGatewayPaymentId("pay_0");
+        charges("450.00");
+        createQrReturns("50.00", qr("qr_2", 5000));
+        when(gateway.fetchQrPayments("qr_1")).thenReturn(List.of(paid("pay_1", "400.00", true)));
+
+        service.status(SHIPMENT);
+
+        assertThat(c.getGatewayQrId()).isEqualTo("qr_2");
+        assertThat(c.getPaidAmount()).isEqualByComparingTo("420.00");
+        assertThat(c.getGatewayPaymentId()).isEqualTo("pay_0");
+    }
+
+    @Test
     @DisplayName("N2: the old QR is paid between the Razorpay read and the lock: the top-up is for the remainder")
     void paymentBetweenReadAndLockTopUpIsRemainder() {
         toPayOutForDelivery("420.00");
