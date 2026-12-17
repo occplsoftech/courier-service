@@ -40,11 +40,11 @@ import java.util.UUID;
  * in {@link CompanyContext}: every query is scoped to it explicitly, since native SQL bypasses
  * the Hibernate company filter.
  *
- * <p>Shipments are matched to the customer by {@code business_customer_id} (set on business-customer bookings, including every
- * customer-portal booking) or, only for older counter bookings without it, on the consignor's mobile. A booking made for
- * another business customer is never taken on the mobile, and a blank mobile matches nothing (before 2026-12-15 the
- * run-cycle could put every booking with the same sender mobile on one customer's invoice). A booking on payment mode PAID is listed but counted as
- * {@code prepaid} — it was settled at the counter.
+ * <p>Shipments are matched to the customer only by {@code business_customer_id}: the business customer chosen on the
+ * booking (the credit client; every customer-portal booking carries it). A booking without one is never billed to a
+ * customer, whatever its sender's mobile or name: the sender's mobile is often the shared placeholder 9999999999, and
+ * matching on it put walk-in counter bookings on a business customer's invoice. A booking on payment mode PAID is listed
+ * but counted as {@code prepaid} — it was settled at the counter.
  */
 @Slf4j
 @Service
@@ -140,16 +140,14 @@ public class CustomerInvoiceGenerator {
         if (from != null && from.isAfter(upTo)) {
             throw new BusinessRuleException("The start date is after the end date.");
         }
-        CustomerBillingInfo c = customerInfo(customerId);
+        customerInfo(customerId); // the customer must exist in this company
         var query = em.createNativeQuery(SELECT
                         + "WHERE s.company_id = :c AND s.deleted = 0 AND s.status <> 'CANCELLED' AND s.legacy_order_id IS NULL "
-                        + "AND (s.business_customer_id = :cid OR (s.business_customer_id IS NULL AND :mobile <> '' "
-                        + "     AND s.sender_contact = :mobile)) AND s.created_at < :before "
+                        + "AND s.business_customer_id = :cid AND s.created_at < :before "
                         + (from == null ? "" : "AND s.created_at >= :after ")
                         + "AND NOT EXISTS (SELECT 1 FROM customer_invoice_lines l WHERE l.shipment_id = s.id AND l.deleted = 0) "
                         + "ORDER BY s.created_at, s.shipment_number")
                 .setParameter("c", TimeOrderedUuid.toBytes(company))
-                .setParameter("mobile", matchMobile(c.mobile()))
                 .setParameter("cid", TimeOrderedUuid.toBytes(customerId))
                 .setParameter("before", Timestamp.from(upTo.plusDays(1).atStartOfDay(BILLING_ZONE).toInstant()));
         if (from != null) {
@@ -407,16 +405,6 @@ public class CustomerInvoiceGenerator {
 
     private static String str(Object o) {
         return o == null || o.toString().isBlank() ? null : o.toString().trim();
-    }
-
-    /**
-     * The mobile an older counter booking (no {@code business_customer_id}) is matched on. Blank — or the "null" a missing
-     * mobile reads as — matches nothing, so a customer without a mobile never collects every booking with an empty sender.
-     */
-    static String matchMobile(String mobile) {
-        if (mobile == null) return "";
-        String m = mobile.trim();
-        return m.isEmpty() || "null".equalsIgnoreCase(m) ? "" : m;
     }
 
     private UUID requireCompany() {
