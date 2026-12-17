@@ -584,7 +584,7 @@ class FreightCalculationServiceImplTest {
     }
 
     @Test
-    @DisplayName("default rate: a credit customer with no rate of their own, priced from the company zone tariff, is marked")
+    @DisplayName("default rate: a credit customer with no rate of their own, priced from the company's zone tariff card, is marked")
     void companyZoneTariffIsDefaultRateForCustomer() {
         when(coverageLookup.findByPincode(DESTINATION_PINCODE)).thenReturn(Optional.of(withCity()));
         when(zoneService.resolve(CUSTOMER, DISTRICT, CITY)).thenReturn(Optional.empty());
@@ -598,6 +598,23 @@ class FreightCalculationServiceImplTest {
 
         assertThat(r.baseFreight()).isEqualByComparingTo("115.00");
         assertThat(r.defaultRate()).isTrue();
+    }
+
+    @Test
+    @DisplayName("default rate: a credit customer priced from their own zone tariff card (V183) is not marked")
+    void customerOwnTariffCardIsNotDefaultRate() {
+        when(coverageLookup.findByPincode(DESTINATION_PINCODE)).thenReturn(Optional.of(withCity()));
+        when(zoneService.resolve(CUSTOMER, DISTRICT, CITY)).thenReturn(Optional.empty());
+        when(branchLookup.findPostalCode(BRANCH, COMPANY)).thenReturn(Optional.of("411030"));
+        when(zoneTariff.price("411030", DESTINATION_PINCODE, SERVICE, PACKAGE, new BigDecimal("5"), 1, null, null, CUSTOMER))
+                .thenReturn(Optional.of(new ZoneTariffPort.TariffPrice("Zone tariff CUST-OCCPL0054-PUNE", "y",
+                        new BigDecimal("115"), BigDecimal.ZERO, true)));
+
+        FreightCalculationResult r = service.calculate(BRANCH, DESTINATION_PINCODE, null, new BigDecimal("5"), CUSTOMER, null,
+                new FreightCalculationService.TariffInput(SERVICE, PACKAGE, 1, null));
+
+        assertThat(r.baseFreight()).isEqualByComparingTo("115.00");
+        assertThat(r.defaultRate()).isFalse();
     }
 
     @Test

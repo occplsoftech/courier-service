@@ -152,14 +152,15 @@ public class FreightCalculationServiceImpl implements FreightCalculationService 
         // The next origin is tried only when no card applies at this one. A card that applies but has no rate for this
         // lane is the answer (its refusal says why): a credit client is never priced from another city's cash card.
         for (String originPincode : origins) {
-            FreightCalculationResult tariffPriced = zoneTariff.price(originPincode, coverage.pincodeCode(),
+            ZoneTariffPort.TariffPrice price = zoneTariff.price(originPincode, coverage.pincodeCode(),
                             tariff.serviceTypeId(), tariff.packageTypeId(), chargeableWeight, tariff.pieces(), declaredValue,
                             tariff.bookingDate(), businessCustomerId)
-                    .map(p -> fromTariff(p, branch, coverage, chargeableWeight))
                     .orElse(null);
-            if (tariffPriced != null) {
-                // A Business Customer priced here had no rate of their own for this service: the default rate.
-                return tariffPriced.withTatHours(tatHours).withDefaultRate(businessCustomerId != null);
+            if (price != null) {
+                // A Business Customer priced from the company's card had no rate of their own for this service: the
+                // default rate. Their own tariff card (V183) is their own rate.
+                return fromTariff(price, branch, coverage, chargeableWeight).withTatHours(tatHours)
+                        .withDefaultRate(businessCustomerId != null && !price.customerCard());
             }
         }
 

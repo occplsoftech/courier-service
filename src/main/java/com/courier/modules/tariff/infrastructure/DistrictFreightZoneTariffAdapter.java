@@ -34,6 +34,7 @@ public class DistrictFreightZoneTariffAdapter implements ZoneTariffPort {
                         q.price().freight().basis(),
                         q.price().freight().amount(),
                         q.price().charges().stream().map(TariffPriceCalculator.ChargeLine::amount)
-                                .reduce(BigDecimal.ZERO, BigDecimal::add)));
+                                .reduce(BigDecimal.ZERO, BigDecimal::add),
+                        q.card().isCustomerCard()));
     }
 }

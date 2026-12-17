@@ -12,14 +12,15 @@ All notable changes to this project. Format based on
 
 A Business Customer with no rate of their own for a service (no imported rate structure, no zone rate) is still priced from
 the company zone tariff or District Level Freight and may book; such a booking is now marked. `FreightCalculationResult.defaultRate`
-(+ `withDefaultRate`) is true only when `businessCustomerId != null` and step 3 (zone tariff) or 4 (DLF) priced it; false for
-the customer's own rates and for every cash booking. Exposed as `defaultRate` on `POST /api/v1/district-level-freight/calculate`
+(+ `withDefaultRate`) is true only when `businessCustomerId != null` and the company's zone tariff card (step 3) or DLF (step 4) priced it; false
+for the customer's own rates (rate structure, zone rates, or their own tariff card: `ZoneTariffPort.TariffPrice.customerCard`)
+and for every cash booking. Exposed as `defaultRate` on `POST /api/v1/district-level-freight/calculate`
 and on `GET /api/v1/shipments/{id}`. V276 adds `shipments.default_rate BOOLEAN NOT NULL DEFAULT FALSE` (no backfill). Set at
 `create` (staff, bulk booking, partner API all go through it; portal bookings keep their quote and stay false) and re-set
 whenever the price is worked again: edit (not when the price is kept), credit-charge recalculation (apply), Rate/KG change,
 payment mode change. A final-amount override leaves it. Change history logs "Default rate" on edits/recalculations.
 Tests: `FreightCalculationServiceImplTest` (+5), `ShipmentServiceImplTest` (+2), `ShipmentMapperDefaultRateTest`,
-`DistrictLevelFreightMapperDefaultRateTest`; unit suite 3331 passing.
+`DistrictLevelFreightMapperDefaultRateTest`, `DistrictFreightZoneTariffAdapterTest`; unit suite 3334 passing.
 
 ---
 
