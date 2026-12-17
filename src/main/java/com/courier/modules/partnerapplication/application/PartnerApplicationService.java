@@ -24,14 +24,27 @@ import com.courier.shared.security.Roles;
 import com.courier.shared.security.SecurityUtils;
 import jakarta.persistence.criteria.Predicate;
 import lombok.RequiredArgsConstructor;
+import org.apache.poi.ss.usermodel.Cell;
+import org.apache.poi.ss.usermodel.CellStyle;
+import org.apache.poi.ss.usermodel.Font;
+import org.apache.poi.ss.usermodel.Row;
+import org.apache.poi.ss.usermodel.Sheet;
+import org.apache.poi.ss.usermodel.Workbook;
+import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.time.Instant;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.EnumSet;
@@ -53,6 +66,16 @@ public class PartnerApplicationService {
     static final String READ = "hasAuthority('PARTNER_APPLICATION_READ')";
     static final String UPDATE = "hasAuthority('PARTNER_APPLICATION_UPDATE')";
     private static final String ENTITY = "PartnerApplication";
+    static final int MAX_EXPORT = 20_000;
+    private static final ZoneId IST = ZoneId.of("Asia/Kolkata");
+    private static final DateTimeFormatter STAMP = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
+
+    static final String[] EXPORT_HEADERS = {"Reference No", "Submitted (IST)", "Applicant Name", "Firm Name", "Mobile",
+            "WhatsApp", "Email", "Franchise Type", "Status", "State", "District", "Taluka", "Zone", "City", "Area",
+            "PIN Code", "Address", "Business Experience", "Logistics Experience", "Monthly Turnover", "Annual Income",
+            "GST Number", "Udyam Number", "Has Office", "Office Area (sq ft)", "Has Vehicles", "Two Wheelers",
+            "Three Wheelers", "Four Wheelers", "Staff Count", "Reason for Applying", "Mobile Verified (IST)",
+            "Last Updated (IST)"};
 
     private final PartnerApplicationRepository applications;
     private final PartnerApplicationPincodeRepository pincodes;
@@ -85,6 +108,118 @@ public class PartnerApplicationService {
         UUID companyId = requireCompany();
         return applications.findAll(matching(companyId, criteria == null ? new Criteria(null, null, null, null, null) : criteria),
                 pageable);
+    }
+
+    /** The same filters and company scoping as {@link #search}, newest first, as an .xlsx (at most {@value #MAX_EXPORT} rows). */
+    @Transactional(readOnly = true)
+    @PreAuthorize(READ)
+    public byte[] export(Criteria criteria) {
+        UUID companyId = requireCompany();
+        List<PartnerApplication> rows = applications.findAll(
+                matching(companyId, criteria == null ? new Criteria(null, null, null, null, null) : criteria),
+                PageRequest.of(0, MAX_EXPORT, Sort.by(Sort.Direction.DESC, "createdAt"))).getContent();
+        try (Workbook wb = new XSSFWorkbook(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            Sheet sheet = wb.createSheet("Partner applications");
+            CellStyle bold = wb.createCellStyle();
+            Font font = wb.createFont();
+            font.setBold(true);
+            bold.setFont(font);
+            Row h = sheet.createRow(0);
+            for (int i = 0; i < EXPORT_HEADERS.length; i++) {
+                Cell c = h.createCell(i);
+                c.setCellValue(EXPORT_HEADERS[i]);
+                c.setCellStyle(bold);
+            }
+            sheet.createFreezePane(0, 1);
+            int r = 1;
+            for (PartnerApplication a : rows) {
+                Row x = sheet.createRow(r++);
+                int i = 0;
+                text(x, i++, a.getReferenceNo());
+                text(x, i++, stamp(a.getCreatedAt()));
+                text(x, i++, a.getOwnerName());
+                text(x, i++, a.getFirmName());
+                text(x, i++, a.getMobile());
+                text(x, i++, a.getWhatsapp());
+                text(x, i++, a.getEmail());
+                text(x, i++, a.getFranchiseType() == null ? null : franchiseLabel(a.getFranchiseType()));
+                text(x, i++, a.getStatus() == null ? null : statusLabel(a.getStatus()));
+                text(x, i++, a.getOfficeState());
+                text(x, i++, a.getOfficeDistrict());
+                text(x, i++, a.getOfficeTaluka());
+                text(x, i++, a.getOfficeZone());
+                text(x, i++, a.getOfficeCity());
+                text(x, i++, a.getOfficeArea());
+                text(x, i++, a.getOfficePincode());
+                text(x, i++, a.getOfficeAddress());
+                text(x, i++, a.getBusinessExperience());
+                text(x, i++, yesNo(a.getLogisticsExperience()));
+                text(x, i++, a.getMonthlyTurnover());
+                text(x, i++, a.getAnnualIncome());
+                text(x, i++, a.getGstNumber());
+                text(x, i++, a.getUdyamNumber());
+                text(x, i++, yesNo(a.getHasOffice()));
+                number(x, i++, a.getOfficeAreaSqft());
+                text(x, i++, yesNo(a.getHasVehicles()));
+                number(x, i++, a.getTwoWheelers());
+                number(x, i++, a.getThreeWheelers());
+                number(x, i++, a.getFourWheelers());
+                number(x, i++, a.getStaffCount());
+                text(x, i++, a.getReason());
+                text(x, i++, stamp(a.getMobileVerifiedAt()));
+                text(x, i, stamp(a.getUpdatedAt()));
+            }
+            int[] widths = {16, 18, 24, 26, 14, 14, 28, 22, 16, 18, 18, 18, 14, 18, 20, 10, 40, 18, 14, 16, 16, 18, 18, 10,
+                    12, 12, 12, 12, 12, 10, 50, 18, 18};
+            for (int i = 0; i < EXPORT_HEADERS.length; i++) {
+                sheet.setColumnWidth(i, widths[i] * 256);
+            }
+            wb.write(out);
+            return out.toByteArray();
+        } catch (IOException e) {
+            throw new IllegalStateException("The list could not be written", e);
+        }
+    }
+
+    private static void text(Row row, int col, String value) {
+        row.createCell(col).setCellValue(value == null ? "" : value);
+    }
+
+    private static void number(Row row, int col, Integer value) {
+        Cell c = row.createCell(col);
+        if (value != null) {
+            c.setCellValue(value);
+        }
+    }
+
+    private static String yesNo(Boolean b) {
+        return b == null ? "" : b ? "Yes" : "No";
+    }
+
+    private static String stamp(Instant t) {
+        return t == null ? "" : STAMP.format(t.atZone(IST));
+    }
+
+    static String statusLabel(PartnerApplicationStatus s) {
+        return switch (s) {
+            case NEW -> "New";
+            case CONTACTED -> "Contacted";
+            case SHORTLISTED -> "Shortlisted";
+            case KYC_SUBMITTED -> "KYC submitted";
+            case APPROVED -> "Approved";
+            case ON_HOLD -> "On hold";
+            case REJECTED -> "Rejected";
+        };
+    }
+
+    static String franchiseLabel(FranchiseType t) {
+        return switch (t) {
+            case SUPER -> "Super franchise (Hub)";
+            case FRANCHISE -> "Franchise (under a Super franchise)";
+            case BOOKING -> "Booking franchise (CP)";
+            case DELIVERY -> "Delivery franchise (PDP)";
+            case BOOKING_COUNTER -> "Booking counter";
+        };
     }
 
     @Transactional(readOnly = true)
