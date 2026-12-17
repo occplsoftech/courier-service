@@ -1,5 +1,5 @@
 -- =============================================================================
--- V274 — What a delivery person collects at the door for a To-Pay / COD shipment.
+-- V276 — What a delivery person collects at the door for a To-Pay / COD shipment.
 --
 -- delivery_collections: one row per shipment, written when the delivery person chooses how the customer pays:
 --   CASH   - the money is in the delivery person's hand (cash in hand, handed over to the branch manager).
