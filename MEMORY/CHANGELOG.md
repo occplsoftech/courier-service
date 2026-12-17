@@ -13,9 +13,9 @@ All notable changes to this project. Format based on
 ### Fixed
 - A customer whose mobile is the placeholder `9999999999` (`Customer.PLACEHOLDER_MOBILE`) collected every walk-in
   counter booking (no credit client, sender mobile `9999999999`) on its proforma/invoice — Polytechnic got 41
-  unrelated bookings. `CustomerInvoiceGenerator.matchMobile` now treats the placeholder like a blank mobile: such a
-  customer gets only bookings made for it as credit client. The Business Customers dashboard's per-customer booking
-  counts/pending amounts used the same mobile fallback and are fixed the same way. Proformas already raised with
+  unrelated bookings. Invoices and proformas: superseded by #342, which bills a booking only to the business customer
+  chosen on it (no mobile matching at all). The Business Customers dashboard's per-customer booking counts/pending
+  amounts used the same mobile fallback and now skip the placeholder mobile. Proformas already raised with
   those bookings are not changed by this fix (a refresh keeps its shipments): cancel and generate them again.
 
 ## 2026-12-17 — Credit customer GST % — applied on customer invoices; booking prices unchanged (V274)
@@ -30,6 +30,17 @@ All notable changes to this project. Format based on
   (`CustomerInvoiceGenerator.taxContext`, default 18 when no settings row). The invoice taxable amount still excludes
   any GST already on the booking (net − expenses − booking GST), so GST is never charged twice. Booking prices,
   pricing engine and shipment charges are unchanged: shipments keep `gstPercentage`.
+
+---
+
+## 2026-12-17 — Company admin edits the company address (bilty letterhead)
+
+New `PUT /api/v1/company-profile/address` (`CompanyAddressService`, COMPANY_ADMIN): address lines, city, state, 6-digit PIN code on the
+company record, the same fields a super admin edits under Companies → Edit and that `GET /company-profile` prints on the consignment note,
+DRS and manifest. Blank fields are cleared; audited as COMPANY_UPDATED. No migration. Web: "Company Address" card in Settings.
+Test: `CompanyAddressServiceTest` (3); unit suite 3301 passing.
+
+---
 
 ## 2026-12-16 — Business billing: proforma → final tax invoice, invoice series, CGST/SGST/IGST (V272)
 
