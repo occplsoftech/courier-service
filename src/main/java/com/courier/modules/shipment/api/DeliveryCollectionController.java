@@ -1,0 +1,32 @@
+package com.courier.modules.shipment.api;
+
+import com.courier.modules.shipment.api.dto.DeliveryCollectionResponse;
+import com.courier.modules.shipment.application.DeliveryCollectionService;
+import com.courier.shared.api.ApiResponse;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.security.SecurityRequirement;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import lombok.RequiredArgsConstructor;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.util.UUID;
+
+@RestController
+@RequestMapping("/api/v1/shipment-movement")
+@RequiredArgsConstructor
+@Tag(name = "Delivery collection", description = "What a delivery person collects at the door: cash or online (Razorpay UPI QR)")
+@SecurityRequirement(name = "bearerAuth")
+public class DeliveryCollectionController {
+
+    private final DeliveryCollectionService service;
+
+    @GetMapping("/{shipmentId}/collection")
+    @Operation(summary = "What to collect at delivery, whether Online is on offer, and how the customer paid so far")
+    public ResponseEntity<ApiResponse<DeliveryCollectionResponse>> get(@PathVariable UUID shipmentId) {
+        return ResponseEntity.ok(ApiResponse.success(DeliveryCollectionResponse.of(service.view(shipmentId))));
+    }
+}

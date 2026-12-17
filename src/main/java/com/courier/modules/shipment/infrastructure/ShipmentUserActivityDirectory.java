@@ -5,6 +5,7 @@ import com.courier.modules.master.application.PaymentModeService;
 import com.courier.modules.master.application.PincodeGeography;
 import com.courier.modules.master.application.PincodeService;
 import com.courier.modules.master.domain.PaymentMode;
+import com.courier.modules.shipment.application.DeliveryCollectionService;
 import com.courier.modules.shipment.domain.DeliveryAssignment;
 import com.courier.modules.shipment.domain.DeliveryAssignmentRepository;
 import com.courier.modules.shipment.domain.DeliveryAssignmentStatus;
@@ -121,12 +122,8 @@ public class ShipmentUserActivityDirectory implements BranchUserActivityPort {
                     Shipment s = shipments.get(d.getShipmentId());
                     PaymentMode mode = modes.computeIfAbsent(s.getPaymentModeId(), paymentModeService::getById);
                     PaymentKind kind = kindOf(mode);
-                    BigDecimal collect = BigDecimal.ZERO;
-                    if (kind == PaymentKind.COD && s.getCodAmount() != null && s.getCodAmount().signum() > 0) {
-                        collect = s.getCodAmount();
-                    } else if (kind == PaymentKind.COD || kind == PaymentKind.TO_PAY) {
-                        collect = net.getOrDefault(s.getId(), BigDecimal.ZERO);
-                    }
+                    BigDecimal collect = DeliveryCollectionService.amountToCollect(s, kind,
+                            net.getOrDefault(s.getId(), BigDecimal.ZERO));
                     Instant deliveredAt = d.getStatus() == DeliveryAssignmentStatus.DELIVERED ? d.getDeliveredAt() : null;
                     return new Delivery(s.getId(), s.getShipmentNumber(), d.getDeliveryUserId(), d.getDrsNumber(),
                             d.getAssignedAt(), deliveredAt, s.getFailedAttempts(), mode.getName(), kind, collect);
@@ -182,11 +179,7 @@ public class ShipmentUserActivityDirectory implements BranchUserActivityPort {
     }
 
     static PaymentKind kindOf(PaymentMode mode) {
-        if (mode.isRequiresCreditAccount()) return PaymentKind.CREDIT;
-        if (mode.isCashOnDelivery()) return PaymentKind.COD;
-        if (mode.isCollectAtDelivery()) return PaymentKind.TO_PAY;
-        if (mode.isCollectAtBooking()) return PaymentKind.PAID;
-        return PaymentKind.CREDIT;
+        return DeliveryCollectionService.kindOf(mode);
     }
 
     private Map<UUID, BigDecimal> netAmounts(Collection<UUID> shipmentIds) {

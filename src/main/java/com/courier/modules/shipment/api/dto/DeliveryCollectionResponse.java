@@ -1,0 +1,29 @@
+package com.courier.modules.shipment.api.dto;
+
+import com.courier.modules.shipment.application.DeliveryCollectionService.CollectionView;
+import com.courier.modules.shipment.domain.DeliveryCollection;
+
+import java.math.BigDecimal;
+import java.time.Instant;
+
+/**
+ * What the delivery person collects at the door and how the customer paid. {@code method} and {@code status} are
+ * null until a way of paying is chosen; the QR is shown only while it can still be paid.
+ */
+public record DeliveryCollectionResponse(BigDecimal amount, String kind, boolean onlineAvailable, String method,
+                                         String status, String qrImageUrl, Instant qrCloseBy, BigDecimal paidAmount,
+                                         Instant paidAt, String paymentId) {
+
+    public static DeliveryCollectionResponse of(CollectionView v) {
+        DeliveryCollection c = v.collection();
+        if (c == null) {
+            return new DeliveryCollectionResponse(v.amount(), v.kind(), v.onlineAvailable(), null, null, null, null,
+                    null, null, null);
+        }
+        boolean open = !c.isPaid() && c.getQrImageUrl() != null && c.getQrCloseBy() != null
+                && c.getQrCloseBy().isAfter(Instant.now());
+        return new DeliveryCollectionResponse(v.amount(), v.kind(), v.onlineAvailable(), c.getMethod().name(),
+                c.getStatus().name(), open ? c.getQrImageUrl() : null, c.getQrCloseBy(), c.getPaidAmount(),
+                c.getPaidAt(), c.getGatewayPaymentId());
+    }
+}
