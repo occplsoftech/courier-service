@@ -36,6 +36,7 @@ public class CompanyProfileController {
     private final CompanyRepository companyRepository;
     private final CompanySettingsRepository settingsRepository;
     private final com.courier.modules.company.application.CompanyLogoService logoService;
+    private final com.courier.modules.company.application.CompanyAddressService addressService;
 
     @GetMapping
     @PreAuthorize("isAuthenticated()")
@@ -81,6 +82,17 @@ public class CompanyProfileController {
                                         org.springframework.web.multipart.MultipartFile file) throws java.io.IOException {
         logoService.upload(file.getBytes());
         return ApiResponse.success("Logo saved");
+    }
+
+    @org.springframework.web.bind.annotation.PutMapping("/address")
+    @Operation(summary = "Change the company address (company admin)",
+            description = "Address lines, city, state and 6-digit PIN code, as printed on every letterhead (consignment "
+                    + "note, DRS, manifest). Blank fields are cleared. The same fields a super admin edits on the company.")
+    public ApiResponse<Void> updateAddress(@jakarta.validation.Valid @org.springframework.web.bind.annotation.RequestBody
+                                           com.courier.modules.company.api.dto.CompanyAddressRequest r) {
+        addressService.update(new com.courier.modules.company.application.CompanyAddressService.Address(
+                r.addressLine1(), r.addressLine2(), r.city(), r.state(), r.postalCode()));
+        return ApiResponse.success("Address saved");
     }
 
     @org.springframework.web.bind.annotation.DeleteMapping("/logo")
