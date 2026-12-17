@@ -328,8 +328,14 @@ public class TariffQuoteServiceImpl implements TariffQuoteService {
             }
         }
         TariffRateCard shown = origin.customerCard() != null ? origin.customerCard() : origin.card();
+        // Name every zone looked up on that card: the Region, then the pincode master's Zone when the card has no rate
+        // to the Region at all ("REST_OF_INDIA or NORTH"); a card that prices the Region was never looked up past it.
+        boolean zoneTried = destination.fallback() != null
+                && !slabs.existsByCardAndToZone(origin.companyId(), shown.getId(), destination.to().zone().getId());
+        String zones = zoneTried ? destination.to().zone().getCode() + " or " + destination.fallback().zone().getCode()
+                : destination.to().zone().getCode();
         throw new BusinessRuleException("Rate card %s has no %s %s rate to zone %s."
-                .formatted(shown.getCode(), serviceType.getCode(), packageType.getCode(), destination.to().zone().getCode()));
+                .formatted(shown.getCode(), serviceType.getCode(), packageType.getCode(), zones));
     }
 
     private Quote price(Origin origin, TariffRateCard card, Destination destination, QuoteInput in, ServiceType serviceType,

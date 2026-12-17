@@ -347,11 +347,13 @@ class TariffRateCardServiceImplTest {
         assertThat(q.to().zone().getCode()).isEqualTo("CENTRAL");
         assertThat(q.price().freight().amount()).isEqualByComparingTo("600");
 
-        // A pincode whose Zone has no rate either is still refused, naming the Region's zone.
+        // A pincode whose Zone has no rate either is still refused, naming both zones looked up.
+        TariffZone south = zone("SOUTH", ZoneUsage.TO);
+        when(zones.findActiveByCode(COMPANY, "SOUTH")).thenReturn(List.of(south));
         when(pincodeService.location("462002")).thenReturn(Optional.of(new PincodeLocation(UUID.randomUUID(), null, null, null,
                 true, true, false, null, null, null, null, "SOUTH")));
         assertThatThrownBy(() -> quotes.quote(quoteInput("462002", "2.3", false)))
-                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("REST_OF_INDIA");
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("rate to zone REST_OF_INDIA or SOUTH.");
     }
 
     @Test
