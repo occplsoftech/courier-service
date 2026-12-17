@@ -8,6 +8,12 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-17 — No-rate message names the Region and the Zone looked up
+
+- `TariffQuoteServiceImpl.priceLane`: "Rate card X has no SRF DOCUMENT rate to zone REST_OF_INDIA or NORTH." when the
+  card has no rate to the pincode's Region and the pincode master's Zone was tried too (Lucknow 226019). Pricing order
+  unchanged: Region first, then Zone (owner, 2026-12-17).
+
 ## 2026-12-17 — Credit customer card: a missing service falls back to the cash card
 
 - `TariffQuoteServiceImpl.cardsInOrder`: a business customer with their own rate card is priced from it first; a service or
