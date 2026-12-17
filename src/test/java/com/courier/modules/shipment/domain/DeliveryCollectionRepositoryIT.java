@@ -80,6 +80,10 @@ class DeliveryCollectionRepositoryIT {
         row(company, branch1, "C", "CASH", "PAID", null, "qr_C", Instant.parse("2026-12-17T12:00:00Z"));
         row(company, branch1, "D", "ONLINE", "PENDING", "qr_D", "qrXAB", null);
         row(other, branch1, "E", "ONLINE", "PAID", null, null, Instant.parse("2026-12-17T13:00:00Z"));
+        // paid 420 online, charges rose, reopened to PENDING with a top-up QR: the 420 must still be listed (N1)
+        UUID f = row(company, branch1, "F", "ONLINE", "PENDING", "qr_F2", "qr_F1", Instant.parse("2026-12-17T09:00:00Z"));
+        // pending, nothing captured: never listed
+        row(company, branch1, "G", "ONLINE", "PENDING", "qr_G", null, null);
 
         assertThat(repository.findByPreviousQrId("qr_Y2")).map(DeliveryCollection::getShipmentId).contains(a);
         assertThat(repository.findByPreviousQrId("qr_X1")).map(DeliveryCollection::getShipmentId).contains(a);
@@ -93,9 +97,10 @@ class DeliveryCollectionRepositoryIT {
         assertThat(repository.findByShipmentWithinCompany(b, other)).isEmpty();
 
         assertThat(repository.findPaidOnlineByBranch(company, null)).extracting(DeliveryCollection::getShipmentId)
-                .containsExactly(b, a);
+                .containsExactly(b, a, f);
         assertThat(repository.findPaidOnlineByBranch(company, branch1)).extracting(DeliveryCollection::getShipmentId)
-                .containsExactly(a);
+                .containsExactly(a, f);
+        assertThat(repository.findPaidOnlineByBranch(company, branch1).get(1).getPaidAmount()).isEqualByComparingTo("420.00");
         assertThat(repository.findPaidOnlineByBranch(company, branch2)).extracting(DeliveryCollection::getShipmentId)
                 .containsExactly(b);
         assertThat(repository.findPaidOnlineByBranch(company, UUID.randomUUID())).isEmpty();

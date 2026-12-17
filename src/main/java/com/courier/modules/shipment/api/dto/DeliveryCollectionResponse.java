@@ -1,6 +1,5 @@
 package com.courier.modules.shipment.api.dto;
 
-import com.courier.modules.shipment.application.DeliveryCollectionService;
 import com.courier.modules.shipment.application.DeliveryCollectionService.CollectionView;
 import com.courier.modules.shipment.domain.DeliveryCollection;
 
@@ -24,7 +23,7 @@ public record DeliveryCollectionResponse(BigDecimal amount, String kind, boolean
         boolean open = !c.isPaid() && c.getQrImageUrl() != null && c.getQrCloseBy() != null
                 && c.getQrCloseBy().isAfter(Instant.now());
         // Paid online for less than is due now (the charges rose): not done, the customer owes the difference.
-        String status = DeliveryCollectionService.paidShort(c, v.amount())
+        String status = !v.delivered() && c.paidShort(v.amount())
                 ? DeliveryCollection.Status.PENDING.name() : c.getStatus().name();
         return new DeliveryCollectionResponse(v.amount(), v.kind(), v.onlineAvailable(), c.getMethod().name(),
                 status, open ? c.getQrImageUrl() : null, c.getQrCloseBy(), c.getPaidAmount(),

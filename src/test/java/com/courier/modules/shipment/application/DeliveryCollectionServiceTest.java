@@ -332,6 +332,9 @@ class DeliveryCollectionServiceTest {
         // the single-use QR took 400: a new QR is opened for the remaining 20
         assertThat(part.getGatewayQrId()).isEqualTo("qr_2");
         verify(gateway).createQr(eq(new BigDecimal("20.00")), anyString(), anyString(), any(), anyMap());
+        // N1: the money already captured stays on the row (for the refund list if the parcel is never delivered)
+        assertThat(part.getPaidAmount()).isEqualByComparingTo("400.00");
+        assertThat(part.getGatewayPaymentId()).isEqualTo("pay_1");
 
         when(gateway.fetchQrPayments("qr_1")).thenReturn(List.of(paid("pay_2", "420.00", false)));
         assertThat(service.status(SHIPMENT).orElseThrow().getStatus()).isEqualTo(DeliveryCollection.Status.PENDING);
@@ -656,6 +659,93 @@ class DeliveryCollectionServiceTest {
                     .isInstanceOf(BusinessRuleException.class).hasMessage(PART_PAID);
         }
         assertThat(stored.get().getMethod()).isEqualTo(DeliveryCollection.Method.ONLINE);
+    }
+
+    @Test
+    @DisplayName("N1: a paid-short row reopened to PENDING keeps the 420 captured")
+    void reopenedPaidShortKeepsCaptured() {
+        DeliveryCollection c = paid420ThenChargesRoseTo450();
+
+        service.status(SHIPMENT);
+
+        assertThat(c.getStatus()).isEqualTo(DeliveryCollection.Status.PENDING);
+        assertThat(c.getPaidAmount()).isEqualByComparingTo("420.00");
+        assertThat(c.getGatewayPaymentId()).isEqualTo("pay_1");
+    }
+
+    @Test
+    @DisplayName("N2: the old QR is paid between the Razorpay read and the lock: the top-up is for the remainder")
+    void paymentBetweenReadAndLockTopUpIsRemainder() {
+        toPayOutForDelivery("420.00");
+        createQrReturns("420.00", qr("qr_1", 42000));
+        DeliveryCollection c = service.openQr(SHIPMENT);
+        charges("450.00");
+        createQrReturns("30.00", qr("qr_30", 3000));
+        createQrReturns("450.00", qr("qr_450", 45000));
+        when(gateway.fetchQrPayments("qr_1")).thenReturn(List.of()).thenReturn(List.of(paid("pay_1", "420.00", true)));
+
+        service.status(SHIPMENT);
+
+        verify(gateway, never()).createQr(eq(new BigDecimal("450.00")), anyString(), anyString(), any(), anyMap());
+        verify(gateway).createQr(eq(new BigDecimal("30.00")), anyString(), anyString(), any(), anyMap());
+        assertThat(c.getGatewayQrId()).isEqualTo("qr_30");
+        assertThat(c.getPaidAmount()).isEqualByComparingTo("420.00");
+    }
+
+    @Test
+    @DisplayName("N2: the due is paid in full between the Razorpay read and the lock: the row settles, no new QR")
+    void paymentBetweenReadAndLockSettles() {
+        toPayOutForDelivery("420.00");
+        createQrReturns("420.00", qr("qr_1", 42000));
+        DeliveryCollection c = service.openQr(SHIPMENT);
+        charges("450.00");
+        createQrReturns("450.00", qr("qr_450", 45000));
+        when(gateway.fetchQrPayments("qr_1")).thenReturn(List.of()).thenReturn(List.of(paid("pay_1", "450.00", true)));
+
+        service.status(SHIPMENT);
+
+        assertThat(c.getStatus()).isEqualTo(DeliveryCollection.Status.PAID);
+        assertThat(c.getPaidAmount()).isEqualByComparingTo("450.00");
+        verify(gateway, times(1)).createQr(any(), anyString(), anyString(), any(), anyMap());
+    }
+
+    @Test
+    @DisplayName("N2: openQr on an expired QR that is paid just before the lock settles instead of opening a new QR")
+    void openQrPaymentBeforeLockSettles() {
+        toPayOutForDelivery("420.00");
+        createQrReturns("420.00", qr("qr_1", 42000));
+        DeliveryCollection c = service.openQr(SHIPMENT);
+        c.setQrCloseBy(Instant.now().minusSeconds(5));
+        when(gateway.fetchQrPayments("qr_1")).thenReturn(List.of()).thenReturn(List.of(paid("pay_1", "420.00", true)));
+
+        DeliveryCollection after = service.openQr(SHIPMENT);
+
+        assertThat(after.getStatus()).isEqualTo(DeliveryCollection.Status.PAID);
+        verify(gateway, times(1)).createQr(any(), anyString(), anyString(), any(), anyMap());
+    }
+
+    @Test
+    @DisplayName("N3: a delivered shipment's paid row is not relabelled PENDING and Razorpay is not asked")
+    void deliveredPaidShortIsLeftAlone() {
+        DeliveryCollection c = paid420ThenChargesRoseTo450();
+        currentShipment().setStatus(ShipmentStatus.DELIVERED);
+        org.mockito.Mockito.clearInvocations(gateway);
+
+        service.status(SHIPMENT);
+
+        verify(gateway, never()).fetchQrPayments(anyString());
+        assertThat(c.getStatus()).isEqualTo(DeliveryCollection.Status.PAID);
+        assertThat(com.courier.modules.shipment.api.dto.DeliveryCollectionResponse.of(service.view(SHIPMENT)).status())
+                .isEqualTo("PAID");
+    }
+
+    @Test
+    @DisplayName("N5: paid-short lives on the domain row")
+    void paidShortOnDomain() {
+        DeliveryCollection c = paidRow(SHIPMENT, "SHP-1", DeliveryCollection.Method.ONLINE);
+        assertThat(c.paidShort(new BigDecimal("450.00"))).isTrue();
+        assertThat(c.paidShort(new BigDecimal("420.00"))).isFalse();
+        assertThat(paidRow(SHIPMENT, "SHP-1", DeliveryCollection.Method.CASH).paidShort(new BigDecimal("450.00"))).isFalse();
     }
 
     @Test

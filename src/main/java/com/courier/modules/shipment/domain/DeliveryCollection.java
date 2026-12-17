@@ -65,4 +65,13 @@ public class DeliveryCollection extends CompanyOwnedEntity {
     public boolean isPaid() {
         return status == Status.PAID;
     }
+
+    /**
+     * Paid online for less than is due now (the charges rose after the customer paid): not done, the customer owes the
+     * difference. Callers leave a delivered shipment alone.
+     */
+    public boolean paidShort(BigDecimal due) {
+        return isPaid() && method == Method.ONLINE && due != null && due.signum() > 0
+                && (paidAmount == null || paidAmount.compareTo(due) < 0);
+    }
 }
