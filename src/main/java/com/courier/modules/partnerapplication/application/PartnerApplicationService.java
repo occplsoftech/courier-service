@@ -214,10 +214,10 @@ public class PartnerApplicationService {
 
     static String franchiseLabel(FranchiseType t) {
         return switch (t) {
-            case SUPER -> "Super Franchise";
-            case FRANCHISE -> "Franchise";
-            case BOOKING -> "Booking partner";
-            case DELIVERY -> "Delivery partner";
+            case SUPER -> "Super franchise (Hub)";
+            case FRANCHISE -> "Franchise (under a Super franchise)";
+            case BOOKING -> "Booking franchise (CP)";
+            case DELIVERY -> "Delivery franchise (PDP)";
             case BOOKING_COUNTER -> "Booking counter";
         };
     }
