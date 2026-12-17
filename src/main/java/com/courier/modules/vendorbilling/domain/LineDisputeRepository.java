@@ -23,4 +23,7 @@ public interface LineDisputeRepository extends JpaRepository<LineDispute, UUID> 
             + "and (:partnerId is null or d.partnerId = :partnerId) order by d.createdAt desc")
     List<LineDispute> search(@Param("companyId") UUID companyId, @Param("status") DisputeStatus status,
                              @Param("partnerId") UUID partnerId);
+
+    @Query("select count(d) > 0 from LineDispute d where d.companyId = :companyId and (d.costLineId = :lineId or d.openLineId = :lineId)")
+    boolean existsForLine(@Param("companyId") UUID companyId, @Param("lineId") UUID lineId);
 }

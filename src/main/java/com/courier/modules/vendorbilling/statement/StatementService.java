@@ -313,7 +313,7 @@ public class StatementService {
         statements.flush();
     }
 
-    private void refill(PartnerStatement s) {
+    void refill(PartnerStatement s) {
         UUID companyId = s.getCompanyId();
         BillingPartner p = partners.findWithinCompany(s.getPartnerId(), companyId).orElseThrow();
         fill(s, p, lines.findOnStatement(companyId, s.getId()), notes.findOnStatement(companyId, s.getId()));

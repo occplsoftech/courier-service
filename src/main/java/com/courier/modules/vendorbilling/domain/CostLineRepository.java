@@ -103,4 +103,13 @@ public interface CostLineRepository extends JpaRepository<CostLine, UUID> {
             + "and s.businessCustomerId = :customerId and l.eventDate between :from and :to")
     long countFixedLrs(@Param("companyId") UUID companyId, @Param("lineId") UUID lineId, @Param("customerId") UUID customerId,
                        @Param("from") LocalDate from, @Param("to") LocalDate to);
+
+    /** Lines of a period to price again (refresh rates): every line but reversed ones and monthly fixed charges. */
+    @Query("select l from CostLine l where l.companyId = :companyId and (:partnerId is null or l.partnerId = :partnerId) "
+            + "and l.eventDate between :from and :to "
+            + "and l.status <> com.courier.modules.vendorbilling.domain.CostLineStatus.REVERSED "
+            + "and l.sourceType <> com.courier.modules.vendorbilling.domain.CostSourceType.MONTHLY_FIXED "
+            + "order by l.eventDate, l.createdAt")
+    List<CostLine> findToRefresh(@Param("companyId") UUID companyId, @Param("partnerId") UUID partnerId,
+                                 @Param("from") LocalDate from, @Param("to") LocalDate to);
 }

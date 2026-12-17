@@ -79,6 +79,12 @@ public class CollectionShareService {
         return collections.saveAll(out);
     }
 
+    /** The delivery line is being priced again (refresh rates): its shares go with it and are worked out afresh. */
+    @Transactional
+    public void deleteFor(CostLine l) {
+        collections.deleteAll(collections.findByLine(l.getCompanyId(), l.getId()));
+    }
+
     /** The delivery line was reversed: its shares are no longer owed. */
     @Transactional
     public void reverseFor(CostLine l) {

@@ -58,6 +58,11 @@ public class StatementController {
     private final StatementService service;
     private final StatementQueryService query;
     private final AdjustmentNoteService notes;
+    private final com.courier.modules.vendorbilling.statement.RateRefreshService refresh;
+
+    /** A statement's refresh: what changed, and the statement as it is now. */
+    public record RefreshedStatement(com.courier.modules.vendorbilling.statement.RateRefreshService.Result result, Detail statement) {
+    }
 
     public record DisputeBody(UUID costLineId, String reason, BigDecimal partnerAmount) {
     }
@@ -91,6 +96,14 @@ public class StatementController {
     @Operation(summary = "One statement with its lines, notes, disputes, invoice and payment")
     public ApiResponse<Detail> get(@PathVariable UUID id) {
         return ApiResponse.success(query.detail(id));
+    }
+
+    @PostMapping("/api/v1/statements/{id}/refresh-rates")
+    @PreAuthorize(ADMIN)
+    @Operation(summary = "Price a draft or sent statement's lines again with today's weights and approved cards, and update its totals")
+    public ApiResponse<RefreshedStatement> refreshRates(@PathVariable UUID id) {
+        var r = refresh.refreshStatement(id);
+        return ApiResponse.success(new RefreshedStatement(r, query.detail(id)));
     }
 
     @PostMapping("/api/v1/statements/{id}/send")

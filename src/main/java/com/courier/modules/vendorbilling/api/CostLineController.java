@@ -39,6 +39,7 @@ public class CostLineController {
 
     private final CostLineQueryService query;
     private final CostLineService service;
+    private final com.courier.modules.vendorbilling.statement.RateRefreshService refresh;
 
     public record SearchView(PageResponse<LineView> page, List<StatusTotal> totals) {
     }
@@ -82,5 +83,16 @@ public class CostLineController {
     @Operation(summary = "Price past handovers from a day (at most 62 days back); work already priced is skipped")
     public ApiResponse<Backfill> backfill(@RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from) {
         return ApiResponse.success(service.backfill(from));
+    }
+
+    @PostMapping("/api/v1/cost-lines/refresh")
+    @PreAuthorize(ADMIN)
+    @Operation(summary = "Refresh rates: price past handovers again with today's weights and approved cards, and update "
+            + "draft or sent statements (lines on accepted statements, disputed or noted lines are left as they are)")
+    public ApiResponse<com.courier.modules.vendorbilling.statement.RateRefreshService.Result> refresh(
+            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
+            @RequestParam(required = false) UUID partnerId) {
+        return ApiResponse.success(refresh.refresh(from, to, partnerId));
     }
 }
