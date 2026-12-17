@@ -130,7 +130,9 @@ public class UserPerformanceServiceImpl implements UserPerformanceService {
             a.failedAttempts += d.failedAttempts();
             if (deliveredInPeriod) {
                 a.delivered++;
-                a.deliveryCash = a.deliveryCash.add(d.amountToCollect());
+                if (!d.paidOnline()) {
+                    a.deliveryCash = a.deliveryCash.add(d.amountToCollect());
+                }
             } else {
                 a.deliveryPending++;
             }
@@ -243,7 +245,8 @@ public class UserPerformanceServiceImpl implements UserPerformanceService {
                         String detail = (d.drsNumber() == null ? "" : "DRS " + d.drsNumber() + " · ")
                                 + d.paymentMode() + (d.failedAttempts() > 0 ? " · " + d.failedAttempts() + " failed attempt(s)" : "");
                         out.add(new DetailRow(day(at), at, d.shipmentNumber(), d.kind().name(), detail,
-                                d.deliveredAt() != null ? "DELIVERED" : "PENDING", money(d.amountToCollect())));
+                                d.deliveredAt() == null ? "PENDING" : d.paidOnline() ? "PAID_ONLINE" : "DELIVERED",
+                                money(d.amountToCollect())));
                     });
             case WALLET -> facts.entries.forEach(e -> {
                 WalletTransaction t = e.entry();
@@ -326,7 +329,7 @@ public class UserPerformanceServiceImpl implements UserPerformanceService {
             }
         }
         for (Delivery d : facts.deliveries) {
-            if (d.deliveredAt() != null && d.amountToCollect().signum() > 0) {
+            if (d.deliveredAt() != null && !d.paidOnline() && d.amountToCollect().signum() > 0) {
                 add.accept(d.deliveryUserId(), Map.entry(day(d.deliveredAt()), d.amountToCollect()));
             }
         }

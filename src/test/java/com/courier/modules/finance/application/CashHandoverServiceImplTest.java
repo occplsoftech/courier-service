@@ -276,15 +276,24 @@ class CashHandoverServiceImplTest {
         // RAVI (an operator) and other staff are not asked for: only the managers and the company-wide desk come back.
         recipientsAre(List.of(MANAGER), List.of(ACCOUNTS, MANAGER));
         signedInAs(RAVI);
-        assertThat(service.recipients(null)).extracting(BranchDirectoryPort.UserRef::userId).containsExactly(ACCOUNTS, MANAGER);
+        assertThat(service.recipients(null)).extracting(r -> r.user().userId()).containsExactly(ACCOUNTS, MANAGER);
         org.mockito.Mockito.verify(branchDirectory, never()).activeUsersOfBranch(any(), any());
 
         signedInAs(MANAGER, Roles.BRANCH_MANAGER);
-        assertThat(service.recipients(null)).extracting(BranchDirectoryPort.UserRef::userId).containsExactly(ACCOUNTS);
+        assertThat(service.recipients(null)).extracting(r -> r.user().userId()).containsExactly(ACCOUNTS);
         // an operator of the branch is refused as a receiver
         assertThatThrownBy(() -> service.submit(new CashHandoverService.SubmitCommand(null, new BigDecimal("1"),
                 CashHandoverMode.CASH, null, null, null, null, CashHandoverKind.HANDOVER, null, RAVI)))
                 .isInstanceOf(BusinessRuleException.class).hasMessageContaining("accounts user");
+    }
+
+    @Test
+    @DisplayName("recipients mark who holds the BRANCH_MANAGER role of the branch; admins and accounts users are not marked")
+    void recipientsMarkBranchManager() {
+        recipientsAre(List.of(MANAGER), List.of(ACCOUNTS, MANAGER));
+        signedInAs(RAVI);
+        assertThat(service.recipients(null)).extracting(r -> r.user().userId(), CashHandoverService.Recipient::branchManager)
+                .containsExactly(org.assertj.core.groups.Tuple.tuple(ACCOUNTS, false), org.assertj.core.groups.Tuple.tuple(MANAGER, true));
     }
 
     // ------------------------------------------------------------------------------------------------ submit

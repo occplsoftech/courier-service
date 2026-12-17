@@ -433,12 +433,14 @@ public class CashHandoverServiceImpl implements CashHandoverService {
     @Override
     @Transactional(readOnly = true)
     @PreAuthorize(FinanceBranchScope.COMPANY_USERS_ONLY)
-    public List<com.courier.modules.finance.domain.BranchDirectoryPort.UserRef> recipients(UUID branchId) {
+    public List<Recipient> recipients(UUID branchId) {
         UUID companyId = scope.requireCompany();
         AuthenticatedUser caller = scope.caller();
         UUID branch = scope.resolveBranch(branchId, companyId, caller);
+        java.util.Set<UUID> managers = scope.branchManagerIds(companyId, branch);
         return scope.handoverRecipients(companyId, branch).stream()
                 .filter(u -> !u.userId().equals(caller.userId()))
+                .map(u -> new Recipient(u, managers.contains(u.userId())))
                 .toList();
     }
 

@@ -335,6 +335,37 @@ class UserPerformanceServiceImplTest {
     }
 
     @Test
+    @DisplayName("an online delivery is not cash in hand: only the cash To-Pay counts toward deliveryCash and outstanding")
+    void onlineDeliveryNotInCashInHand() {
+        when(activity.deliveries(eq(COMPANY), eq(BRANCH), any(), any())).thenReturn(List.of(
+                new Delivery(UUID.randomUUID(), "D1", SURESH, "DRS2", ist(D28, 9), ist(D28, 14), 0, "To Pay",
+                        PaymentKind.TO_PAY, new BigDecimal("420"), false),
+                new Delivery(UUID.randomUUID(), "D2", SURESH, "DRS2", ist(D28, 9), ist(D28, 15), 0, "To Pay",
+                        PaymentKind.TO_PAY, new BigDecimal("380"), true)));
+        signedInAs(MANAGER, Roles.BRANCH_MANAGER);
+        Report r = service.report(null, D27, D28, null);
+
+        Row suresh = row(r, SURESH);
+        assertThat(suresh.deliveryCash()).isEqualByComparingTo("420");
+        assertThat(suresh.delivered()).as("both are delivered").isEqualTo(2);
+        assertThat(suresh.closingOutstanding()).as("the 420 cash only; the 380 paid online never reached him").isEqualByComparingTo("420");
+    }
+
+    @Test
+    @DisplayName("the delivery detail row of an online delivery reads PAID_ONLINE; a cash one reads DELIVERED")
+    void onlineDeliveryDetailRowIsPaidOnline() {
+        when(activity.deliveries(eq(COMPANY), eq(BRANCH), any(), any())).thenReturn(List.of(
+                new Delivery(UUID.randomUUID(), "D1", SURESH, "DRS2", ist(D28, 9), ist(D28, 14), 0, "To Pay",
+                        PaymentKind.TO_PAY, new BigDecimal("420"), false),
+                new Delivery(UUID.randomUUID(), "D2", SURESH, "DRS2", ist(D28, 9), ist(D28, 15), 0, "To Pay",
+                        PaymentKind.TO_PAY, new BigDecimal("380"), true)));
+        signedInAs(MANAGER, Roles.BRANCH_MANAGER);
+        List<DetailRow> rows = service.details(null, D27, D28, SURESH, Metric.DELIVERIES, null);
+        assertThat(rows).filteredOn(d -> d.reference().equals("D1")).extracting(DetailRow::status).containsExactly("DELIVERED");
+        assertThat(rows).filteredOn(d -> d.reference().equals("D2")).extracting(DetailRow::status).containsExactly("PAID_ONLINE");
+    }
+
+    @Test
     @DisplayName("drill-downs list what is behind each figure; an operator cannot read someone else's")
     void details() {
         signedInAs(MANAGER, Roles.BRANCH_MANAGER);
