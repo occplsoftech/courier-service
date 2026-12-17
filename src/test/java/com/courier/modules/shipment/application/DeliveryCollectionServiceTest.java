@@ -135,4 +135,60 @@ class DeliveryCollectionServiceTest {
         shipment(mode(true, false, false), null, "420.00");
         assertThat(service.view(SHIPMENT).onlineAvailable()).isTrue();
     }
+
+    private void principal(String role, UUID userId) {
+        var p = new com.courier.shared.security.AuthenticatedUser(userId, COMPANY, "u@test", java.util.Set.of(role), "jti");
+        org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(
+                new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(p, null, p.authorities()));
+    }
+
+    private void assignedTo(UUID rider) {
+        DeliveryAssignment run = mock(DeliveryAssignment.class);
+        when(run.getDeliveryBranchId()).thenReturn(BRANCH);
+        when(run.getDeliveryUserId()).thenReturn(rider);
+        when(assignments.findByShipmentIdWithinCompany(SHIPMENT, COMPANY)).thenReturn(Optional.of(run));
+    }
+
+    @Test
+    @DisplayName("the shipment's own delivery person may view it, without the branch wallet lookup")
+    void ownRiderAllowed() {
+        UUID rider = UUID.randomUUID();
+        principal("DELIVERY_PERSON", rider);
+        assignedTo(rider);
+        shipment(mode(true, false, false), null, "420.00");
+        assertThat(service.view(SHIPMENT).amount()).isEqualByComparingTo("420.00");
+        org.mockito.Mockito.verifyNoInteractions(walletService);
+    }
+
+    @Test
+    @DisplayName("another delivery person gets Shipment not found")
+    void otherRiderRefused() {
+        principal("DELIVERY_PERSON", UUID.randomUUID());
+        assignedTo(UUID.randomUUID());
+        shipment(mode(true, false, false), null, "420.00");
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.view(SHIPMENT))
+                .isInstanceOf(com.courier.shared.exception.ResourceNotFoundException.class);
+        org.mockito.Mockito.verifyNoInteractions(walletService);
+    }
+
+    @Test
+    @DisplayName("a shipment with no delivery run is not found")
+    void noAssignmentRefused() {
+        shipment(mode(true, false, false), null, "420.00");
+        when(assignments.findByShipmentIdWithinCompany(SHIPMENT, COMPANY)).thenReturn(Optional.empty());
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.view(SHIPMENT))
+                .isInstanceOf(com.courier.shared.exception.ResourceNotFoundException.class);
+    }
+
+    @Test
+    @DisplayName("branch staff are checked against the delivery branch, and a refusal there stops the view")
+    void staffGoesThroughBranchCheck() {
+        shipment(mode(true, false, false), null, "420.00");
+        service.view(SHIPMENT);
+        org.mockito.Mockito.verify(walletService).getForBranch(BRANCH);
+
+        when(walletService.getForBranch(BRANCH)).thenThrow(new com.courier.shared.exception.ResourceNotFoundException("Wallet", BRANCH));
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.view(SHIPMENT))
+                .isInstanceOf(com.courier.shared.exception.ResourceNotFoundException.class);
+    }
 }
