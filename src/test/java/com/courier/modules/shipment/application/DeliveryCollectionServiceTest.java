@@ -7,7 +7,12 @@ import com.courier.modules.master.application.PaymentModeService;
 import com.courier.modules.master.domain.PaymentMode;
 import com.courier.modules.shipment.domain.DeliveryAssignment;
 import com.courier.modules.shipment.domain.DeliveryAssignmentRepository;
+import com.courier.modules.shipment.domain.DeliveryCollection;
 import com.courier.modules.shipment.domain.DeliveryCollectionRepository;
+import com.courier.modules.shipment.domain.ShipmentStatus;
+import com.courier.shared.audit.application.AuditService;
+import com.courier.shared.audit.domain.AuditAction;
+import com.courier.shared.exception.BusinessRuleException;
 import com.courier.modules.shipment.domain.Shipment;
 import com.courier.modules.shipment.domain.ShipmentCharge;
 import com.courier.modules.shipment.domain.ShipmentChargeRepository;
@@ -19,11 +24,22 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyMap;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class DeliveryCollectionServiceTest {
@@ -41,19 +57,25 @@ class DeliveryCollectionServiceTest {
     private final CompanyPaymentGatewayResolver resolver = mock(CompanyPaymentGatewayResolver.class);
     private final PaymentGatewayPort gateway = mock(PaymentGatewayPort.class);
     private final WalletService walletService = mock(WalletService.class);
+    private final AuditService auditService = mock(AuditService.class);
+    private final AtomicReference<DeliveryCollection> stored = new AtomicReference<>();
     private DeliveryCollectionService service;
 
     @BeforeEach
     void setUp() {
         service = new DeliveryCollectionService(repository, shipmentRepository, chargeRepository, assignments,
-                paymentModes, resolver, walletService);
+                paymentModes, resolver, walletService, auditService);
         CompanyContext.setCompanyId(COMPANY);
         when(resolver.resolve(COMPANY)).thenReturn(gateway);
         when(gateway.name()).thenReturn("RAZORPAY");
         DeliveryAssignment run = mock(DeliveryAssignment.class);
         when(run.getDeliveryBranchId()).thenReturn(BRANCH);
         when(assignments.findByShipmentIdWithinCompany(SHIPMENT, COMPANY)).thenReturn(Optional.of(run));
-        when(repository.findByShipmentWithinCompany(SHIPMENT, COMPANY)).thenReturn(Optional.empty());
+        when(repository.findByShipmentWithinCompany(SHIPMENT, COMPANY)).thenAnswer(i -> Optional.ofNullable(stored.get()));
+        when(repository.save(any(DeliveryCollection.class))).thenAnswer(i -> {
+            stored.set(i.getArgument(0));
+            return i.getArgument(0);
+        });
         var principal = new com.courier.shared.security.AuthenticatedUser(
                 UUID.randomUUID(), COMPANY, "m@test", java.util.Set.of("BRANCH_MANAGER"), "jti");
         org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(
@@ -71,7 +93,10 @@ class DeliveryCollectionServiceTest {
         s.setId(SHIPMENT);
         s.setPaymentModeId(MODE);
         s.setCodAmount(cod);
+        s.setShipmentNumber("SHP-1");
+        s.setStatus(ShipmentStatus.OUT_FOR_DELIVERY);
         when(shipmentRepository.findByIdWithinCompany(SHIPMENT, COMPANY)).thenReturn(Optional.of(s));
+        when(shipmentRepository.findByIdWithinCompanyForUpdate(SHIPMENT, COMPANY)).thenReturn(Optional.of(s));
         when(paymentModes.getById(MODE)).thenReturn(mode);
         ShipmentCharge c = new ShipmentCharge();
         c.setShipmentId(SHIPMENT);
@@ -190,5 +215,198 @@ class DeliveryCollectionServiceTest {
         when(walletService.getForBranch(BRANCH)).thenThrow(new com.courier.shared.exception.ResourceNotFoundException("Wallet", BRANCH));
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.view(SHIPMENT))
                 .isInstanceOf(com.courier.shared.exception.ResourceNotFoundException.class);
+    }
+
+    // ------------------------------------------------------------------ Razorpay QR at delivery
+
+    private static PaymentGatewayPort.GatewayQr qr(String id, long minor) {
+        return new PaymentGatewayPort.GatewayQr("RAZORPAY", id, "https://rzp.io/i/" + id, minor,
+                Instant.now().plusSeconds(1800));
+    }
+
+    private static PaymentGatewayPort.GatewayPayment paid(String id, String amount, boolean captured) {
+        return new PaymentGatewayPort.GatewayPayment("RAZORPAY", id, null, new BigDecimal(amount), "INR", captured);
+    }
+
+    private void createQrReturns(String amount, PaymentGatewayPort.GatewayQr qr) {
+        when(gateway.createQr(eq(new BigDecimal(amount)), anyString(), anyString(), any(), anyMap())).thenReturn(qr);
+    }
+
+    private void toPayOutForDelivery(String net) {
+        shipment(mode(true, false, false), null, net);
+    }
+
+    private void charges(String net) {
+        ShipmentCharge c = new ShipmentCharge();
+        c.setShipmentId(SHIPMENT);
+        c.setNetAmount(new BigDecimal(net));
+        when(chargeRepository.findByShipmentIdWithinCompany(SHIPMENT, COMPANY)).thenReturn(Optional.of(c));
+    }
+
+    @Test
+    @DisplayName("opening the QR creates a single-use Razorpay QR for the amount to collect")
+    void openQrCreatesSingleUseQrForAmount() {
+        toPayOutForDelivery("420.00");
+        createQrReturns("420.00", qr("qr_1", 42000));
+
+        DeliveryCollection c = service.openQr(SHIPMENT);
+
+        org.mockito.ArgumentCaptor<Instant> closeBy = org.mockito.ArgumentCaptor.forClass(Instant.class);
+        org.mockito.ArgumentCaptor<java.util.Map<String, String>> notes = org.mockito.ArgumentCaptor.forClass(java.util.Map.class);
+        verify(gateway).createQr(eq(new BigDecimal("420.00")), anyString(), anyString(), closeBy.capture(), notes.capture());
+        assertThat(closeBy.getValue()).isBetween(Instant.now().plusSeconds(29 * 60), Instant.now().plusSeconds(31 * 60));
+        assertThat(notes.getValue()).containsEntry("company", COMPANY.toString())
+                .containsKey("deliveryCollection").containsEntry("shipmentNumber", "SHP-1");
+        assertThat(c.getMethod()).isEqualTo(DeliveryCollection.Method.ONLINE);
+        assertThat(c.getStatus()).isEqualTo(DeliveryCollection.Status.PENDING);
+        assertThat(c.getAmount()).isEqualByComparingTo("420.00");
+        assertThat(c.getQrImageUrl()).isEqualTo("https://rzp.io/i/qr_1");
+        assertThat(c.getGatewayQrId()).isEqualTo("qr_1");
+        assertThat(c.getShipmentId()).isEqualTo(SHIPMENT);
+        assertThat(c.getBranchId()).isEqualTo(BRANCH);
+    }
+
+    @Test
+    @DisplayName("asking twice returns the same open QR")
+    void openQrTwiceReturnsSameOpenQr() {
+        toPayOutForDelivery("420.00");
+        createQrReturns("420.00", qr("qr_1", 42000));
+
+        DeliveryCollection first = service.openQr(SHIPMENT);
+        DeliveryCollection second = service.openQr(SHIPMENT);
+
+        assertThat(second.getGatewayQrId()).isEqualTo("qr_1").isEqualTo(first.getGatewayQrId());
+        verify(gateway, times(1)).createQr(any(), anyString(), anyString(), any(), anyMap());
+    }
+
+    @Test
+    @DisplayName("Online is refused when the shipment is not out for delivery, or nothing is due, or no Razorpay keys")
+    void openQrRefusals() {
+        toPayOutForDelivery("420.00");
+        shipmentRepository.findByIdWithinCompanyForUpdate(SHIPMENT, COMPANY).get().setStatus(ShipmentStatus.DELIVERED);
+        assertThatThrownBy(() -> service.openQr(SHIPMENT)).isInstanceOf(BusinessRuleException.class);
+
+        shipmentRepository.findByIdWithinCompanyForUpdate(SHIPMENT, COMPANY).get().setStatus(ShipmentStatus.OUT_FOR_DELIVERY);
+        charges("0.00");
+        assertThatThrownBy(() -> service.openQr(SHIPMENT)).isInstanceOf(BusinessRuleException.class);
+
+        charges("420.00");
+        when(gateway.name()).thenReturn("NONE");
+        assertThatThrownBy(() -> service.openQr(SHIPMENT)).isInstanceOf(BusinessRuleException.class);
+        verify(gateway, never()).createQr(any(), anyString(), anyString(), any(), anyMap());
+    }
+
+    @Test
+    @DisplayName("captured payments covering the amount turn the collection PAID")
+    void statusTurnsPaidOnCapturedFullAmount() {
+        toPayOutForDelivery("420.00");
+        createQrReturns("420.00", qr("qr_1", 42000));
+        service.openQr(SHIPMENT);
+        when(gateway.fetchQrPayments("qr_1")).thenReturn(List.of(paid("pay_1", "420.00", true)));
+
+        DeliveryCollection c = service.status(SHIPMENT).orElseThrow();
+
+        assertThat(c.getStatus()).isEqualTo(DeliveryCollection.Status.PAID);
+        assertThat(c.getGatewayPaymentId()).isEqualTo("pay_1");
+        assertThat(c.getPaidAmount()).isEqualByComparingTo("420.00");
+        assertThat(c.getPaidAt()).isNotNull();
+        verify(auditService).record(eq(AuditAction.DELIVERY_PAYMENT_RECEIVED), anyString(), any(), anyMap());
+    }
+
+    @Test
+    @DisplayName("an underpayment or an uncaptured payment never turns PAID")
+    void underpaymentStaysPending() {
+        toPayOutForDelivery("420.00");
+        createQrReturns("420.00", qr("qr_1", 42000));
+        service.openQr(SHIPMENT);
+
+        when(gateway.fetchQrPayments("qr_1")).thenReturn(List.of(paid("pay_1", "400.00", true)));
+        assertThat(service.status(SHIPMENT).orElseThrow().getStatus()).isEqualTo(DeliveryCollection.Status.PENDING);
+
+        when(gateway.fetchQrPayments("qr_1")).thenReturn(List.of(paid("pay_2", "420.00", false)));
+        assertThat(service.status(SHIPMENT).orElseThrow().getStatus()).isEqualTo(DeliveryCollection.Status.PENDING);
+        verify(auditService, never()).record(eq(AuditAction.DELIVERY_PAYMENT_RECEIVED), anyString(), any(), anyMap());
+    }
+
+    @Test
+    @DisplayName("a payment on a QR that was replaced still settles the collection")
+    void paymentOnReplacedQrStillSettles() {
+        toPayOutForDelivery("420.00");
+        createQrReturns("420.00", qr("qr_1", 42000));
+        DeliveryCollection c = service.openQr(SHIPMENT);
+        c.setQrCloseBy(Instant.now().minusSeconds(5));
+        createQrReturns("420.00", qr("qr_2", 42000));
+
+        service.openQr(SHIPMENT);
+        assertThat(c.getGatewayQrId()).isEqualTo("qr_2");
+        assertThat(c.getPreviousQrIds()).contains("qr_1");
+        verify(gateway).closeQr("qr_1");
+
+        when(gateway.fetchQrPayments("qr_1")).thenReturn(List.of(paid("pay_old", "420.00", true)));
+        when(gateway.fetchQrPayments("qr_2")).thenReturn(List.of());
+        assertThat(service.status(SHIPMENT).orElseThrow().getStatus()).isEqualTo(DeliveryCollection.Status.PAID);
+        assertThat(c.getGatewayPaymentId()).isEqualTo("pay_old");
+    }
+
+    @Test
+    @DisplayName("charges changed after the QR was opened: the QR is closed and reopened for the new amount")
+    void amountChangedReopensQr() {
+        toPayOutForDelivery("420.00");
+        createQrReturns("420.00", qr("qr_1", 42000));
+        service.openQr(SHIPMENT);
+        charges("450.00");
+        createQrReturns("450.00", qr("qr_2", 45000));
+        when(gateway.fetchQrPayments(anyString())).thenReturn(List.of());
+
+        DeliveryCollection c = service.status(SHIPMENT).orElseThrow();
+
+        verify(gateway).closeQr("qr_1");
+        assertThat(c.getGatewayQrId()).isEqualTo("qr_2");
+        assertThat(c.getAmount()).isEqualByComparingTo("450.00");
+        assertThat(c.getPreviousQrIds()).contains("qr_1");
+        assertThat(c.getStatus()).isEqualTo(DeliveryCollection.Status.PENDING);
+    }
+
+    @Test
+    @DisplayName("a paid collection is returned as it is: no new QR")
+    void openQrOnPaidReturnsRow() {
+        toPayOutForDelivery("420.00");
+        createQrReturns("420.00", qr("qr_1", 42000));
+        service.openQr(SHIPMENT);
+        when(gateway.fetchQrPayments("qr_1")).thenReturn(List.of(paid("pay_1", "420.00", true)));
+        service.status(SHIPMENT);
+
+        DeliveryCollection c = service.openQr(SHIPMENT);
+
+        assertThat(c.isPaid()).isTrue();
+        verify(gateway, times(1)).createQr(any(), anyString(), anyString(), any(), anyMap());
+    }
+
+    @Test
+    @DisplayName("the webhook falls through from shipment payments to a delivery QR and re-checks with Razorpay")
+    void webhookSettlesDeliveryQr() {
+        toPayOutForDelivery("420.00");
+        createQrReturns("420.00", qr("q1", 42000));
+        DeliveryCollection c = service.openQr(SHIPMENT);
+        c.setCompanyId(COMPANY); // stamped by CompanyEntityListener when the row is persisted
+        when(repository.findFirstByGatewayQrId("q1")).thenReturn(Optional.of(c));
+        when(gateway.fetchQrPayments("q1")).thenReturn(List.of(paid("pay_1", "420.00", true)));
+        com.courier.modules.shipment.domain.ShipmentPaymentRepository paymentRepo =
+                mock(com.courier.modules.shipment.domain.ShipmentPaymentRepository.class);
+        when(paymentRepo.findFirstByGatewayQrId("q1")).thenReturn(Optional.empty());
+        var shipmentPayments = new ShipmentPaymentService(paymentRepo, shipmentRepository, resolver, walletService,
+                auditService, mock(com.courier.modules.finance.application.CashHandoverService.class), service);
+        CompanyContext.clear();
+
+        shipmentPayments.settleFromWebhook("q1");
+
+        assertThat(c.getStatus()).isEqualTo(DeliveryCollection.Status.PAID);
+        assertThat(service.settleFromWebhook("unknown")).isFalse();
+    }
+
+    @Test
+    @DisplayName("a replaced QR id is found through previous_qr_ids with LIKE wildcards escaped")
+    void likeWildcardsAreEscaped() {
+        assertThat(DeliveryCollectionRepository.escapeLike("qr_AB%C!")).isEqualTo("qr!_AB!%C!!");
     }
 }

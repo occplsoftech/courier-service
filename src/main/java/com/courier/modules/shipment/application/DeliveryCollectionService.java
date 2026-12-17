@@ -18,21 +18,40 @@ import com.courier.shared.exception.ResourceNotFoundException;
 import com.courier.shared.security.AuthenticatedUser;
 import com.courier.shared.security.Roles;
 import com.courier.shared.security.SecurityUtils;
+import com.courier.modules.finance.application.payment.PaymentGatewayPort;
+import com.courier.modules.shipment.domain.ShipmentStatus;
+import com.courier.shared.audit.application.AuditService;
+import com.courier.shared.audit.domain.AuditAction;
+import com.courier.shared.exception.BusinessRuleException;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 /**
  * What the delivery person collects at the door for a To-Pay / COD shipment, and how the customer paid it
  * (cash, or online through a Razorpay UPI QR).
  */
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class DeliveryCollectionService {
+
+    private static final String ENTITY = "DeliveryCollection";
+    private static final int MAX_PREVIOUS_QR_IDS_LENGTH = 450;
 
     private static final String DELIVERY_ROLES = "hasAnyRole('" + Roles.COMPANY_ADMIN + "', '"
             + Roles.BRANCH_MANAGER + "', '" + Roles.OPERATOR + "', '" + Roles.DELIVERY_PERSON + "', '"
@@ -45,6 +64,7 @@ public class DeliveryCollectionService {
     private final PaymentModeService paymentModeService;
     private final CompanyPaymentGatewayResolver gatewayResolver;
     private final WalletService walletService;
+    private final AuditService auditService;
 
     /**
      * What to collect, what kind of shipment it is, whether Online is on offer, and the collection recorded so far.
@@ -104,8 +124,222 @@ public class DeliveryCollectionService {
         return PaymentKind.CREDIT;
     }
 
+    // ------------------------------------------------------------------ Online: Razorpay UPI QR
+
+    /**
+     * The QR to show: the open one while it can still be paid for the current amount, else a new single-use QR.
+     * The amount always comes from {@link #amountToCollect}, never from the caller. Already PAID: the row, untouched.
+     * The shipment row is locked so two taps (or two phones) end up with one row and one open QR.
+     */
+    @Transactional
+    @PreAuthorize(DELIVERY_ROLES + OpsMenuAccess.DELIVER)
+    public DeliveryCollection openQr(UUID shipmentId) {
+        UUID companyId = CompanyContext.requireCompanyId();
+        Shipment shipment = lockedShipment(shipmentId, companyId);
+        DeliveryAssignment run = requireAccess(shipment, companyId);
+        Optional<DeliveryCollection> existing = repository.findByShipmentWithinCompany(shipmentId, companyId);
+        if (existing.isPresent()) {
+            DeliveryCollection c = existing.get();
+            if (c.isPaid()) {
+                return c;
+            }
+            refresh(c, companyId);
+            if (c.isPaid()) {
+                return c;
+            }
+        }
+        if (shipment.getStatus() != ShipmentStatus.OUT_FOR_DELIVERY) {
+            throw new BusinessRuleException("Shipment %s is not out for delivery.".formatted(shipment.getShipmentNumber()));
+        }
+        if (!onlineAvailable(companyId)) {
+            throw new BusinessRuleException("Online payment is not set up for this company. Take cash instead.");
+        }
+        BigDecimal amount = dueNow(shipment);
+        if (amount.signum() <= 0) {
+            throw new BusinessRuleException("Nothing to collect for shipment %s.".formatted(shipment.getShipmentNumber()));
+        }
+        DeliveryCollection c = existing.orElseGet(() -> newRow(shipment, run, amount));
+        c.setMethod(DeliveryCollection.Method.ONLINE);
+        c.setStatus(DeliveryCollection.Status.PENDING);
+        ensureOpenQr(c, shipment, amount, companyId);
+        return repository.save(c);
+    }
+
+    /**
+     * The collection, refreshed from Razorpay while an Online one is pending. It turns PAID only when Razorpay reports
+     * captured payments (on the open QR or any it replaced) adding up to the amount. Unpaid and the charges changed:
+     * the QR is reopened for the new amount. Empty when no way of paying has been chosen yet.
+     */
+    @Transactional
+    @PreAuthorize(DELIVERY_ROLES + OpsMenuAccess.DELIVER)
+    public Optional<DeliveryCollection> status(UUID shipmentId) {
+        UUID companyId = CompanyContext.requireCompanyId();
+        Shipment shipment = lockedShipment(shipmentId, companyId);
+        requireAccess(shipment, companyId);
+        Optional<DeliveryCollection> found = repository.findByShipmentWithinCompany(shipmentId, companyId);
+        found.ifPresent(c -> {
+            if (c.isPaid() || c.getMethod() != DeliveryCollection.Method.ONLINE) {
+                return;
+            }
+            refresh(c, companyId);
+            if (!c.isPaid() && shipment.getStatus() == ShipmentStatus.OUT_FOR_DELIVERY) {
+                BigDecimal amount = dueNow(shipment);
+                if (amount.signum() > 0 && amount.compareTo(c.getAmount()) != 0) {
+                    ensureOpenQr(c, shipment, amount, companyId);
+                    repository.save(c);
+                }
+            }
+        });
+        return found;
+    }
+
+    /**
+     * {@code qr_code.credited}, called by the shipment payment webhook when the QR is not a booking payment. Razorpay is
+     * asked for the QR's payments; the webhook body is never trusted. True when the QR belongs to a delivery.
+     */
+    @Transactional
+    public boolean settleFromWebhook(String qrId) {
+        if (qrId == null || qrId.isBlank()) {
+            return false;
+        }
+        Optional<DeliveryCollection> found = repository.findFirstByGatewayQrId(qrId);
+        if (found.isEmpty()) {
+            found = repository.findByPreviousQrId(qrId);
+        }
+        found.ifPresent(c -> CompanyContext.runAs(c.getCompanyId(), () -> {
+            if (!c.isPaid()) {
+                refresh(c, c.getCompanyId());
+            }
+        }));
+        return found.isPresent();
+    }
+
+    private Shipment lockedShipment(UUID shipmentId, UUID companyId) {
+        return shipmentRepository.findByIdWithinCompanyForUpdate(shipmentId, companyId)
+                .orElseThrow(() -> new ResourceNotFoundException("Shipment", shipmentId));
+    }
+
+    private BigDecimal dueNow(Shipment shipment) {
+        return amountToCollect(shipment, paymentModeService.getById(shipment.getPaymentModeId()))
+                .setScale(2, RoundingMode.HALF_UP);
+    }
+
+    private DeliveryCollection newRow(Shipment shipment, DeliveryAssignment run, BigDecimal amount) {
+        DeliveryCollection c = new DeliveryCollection();
+        c.setShipmentId(shipment.getId());
+        c.setShipmentNumber(shipment.getShipmentNumber());
+        c.setBranchId(run.getDeliveryBranchId() != null ? run.getDeliveryBranchId() : shipment.getDeliveryBranchId());
+        c.setDeliveryUserId(run.getDeliveryUserId());
+        c.setAmount(amount);
+        c.setMethod(DeliveryCollection.Method.ONLINE);
+        c.setStatus(DeliveryCollection.Status.PENDING);
+        return c;
+    }
+
+    /** Keeps the open QR while it can still be paid for {@code amount}; else closes it and opens a new one. */
+    private void ensureOpenQr(DeliveryCollection c, Shipment shipment, BigDecimal amount, UUID companyId) {
+        Instant now = Instant.now();
+        boolean sameAmount = c.getAmount() != null && c.getAmount().compareTo(amount) == 0;
+        if (sameAmount && c.getGatewayQrId() != null && c.getQrCloseBy() != null
+                && c.getQrCloseBy().isAfter(now.plusSeconds(60))) {
+            return;
+        }
+        PaymentGatewayPort gateway = gatewayResolver.resolve(companyId);
+        if (c.getGatewayQrId() != null) {
+            try {
+                gateway.closeQr(c.getGatewayQrId());
+            } catch (BusinessRuleException e) {
+                log.warn("Could not close Razorpay QR {} of shipment {}: {}", c.getGatewayQrId(),
+                        c.getShipmentNumber(), e.getMessage());
+            }
+            c.setPreviousQrIds(appendId(c.getPreviousQrIds(), c.getGatewayQrId()));
+        }
+        Map<String, String> notes = new LinkedHashMap<>();
+        notes.put("company", companyId.toString());
+        notes.put("deliveryCollection", c.getId().toString());
+        notes.put("shipmentNumber", shipment.getShipmentNumber());
+        PaymentGatewayPort.GatewayQr qr = gateway.createQr(amount, "Shipment " + shipment.getShipmentNumber(),
+                "Courier payment at delivery for shipment " + shipment.getShipmentNumber(),
+                now.plus(ShipmentPaymentService.QR_LIFETIME), notes);
+        c.setAmount(amount);
+        c.setGatewayQrId(qr.qrId());
+        c.setQrImageUrl(qr.imageUrl());
+        c.setQrCloseBy(qr.closeBy());
+        log.info("Razorpay QR {} opened for delivery of shipment {} ({})", qr.qrId(), c.getShipmentNumber(), amount);
+    }
+
+    private static String appendId(String ids, String id) {
+        List<String> all = new ArrayList<>();
+        if (ids != null && !ids.isBlank()) {
+            all.addAll(List.of(ids.split(",")));
+        }
+        all.add(id);
+        String joined = String.join(",", all);
+        while (joined.length() > MAX_PREVIOUS_QR_IDS_LENGTH && all.size() > 1) {
+            all.remove(0);
+            joined = String.join(",", all);
+        }
+        return joined;
+    }
+
+    /**
+     * Asks Razorpay for the payments of the open QR and every QR it replaced; PAID only when captured payments add up to
+     * the amount. A Razorpay error leaves the collection as it was.
+     */
+    private void refresh(DeliveryCollection c, UUID companyId) {
+        if (c.isPaid() || c.getMethod() != DeliveryCollection.Method.ONLINE) {
+            return;
+        }
+        Set<String> qrIds = new java.util.LinkedHashSet<>();
+        if (c.getGatewayQrId() != null) {
+            qrIds.add(c.getGatewayQrId());
+        }
+        if (c.getPreviousQrIds() != null && !c.getPreviousQrIds().isBlank()) {
+            qrIds.addAll(List.of(c.getPreviousQrIds().split(",")));
+        }
+        if (qrIds.isEmpty()) {
+            return;
+        }
+        PaymentGatewayPort gateway = gatewayResolver.resolve(companyId);
+        Set<String> seen = new HashSet<>();
+        BigDecimal received = BigDecimal.ZERO;
+        String firstId = null;
+        for (String qrId : qrIds) {
+            List<PaymentGatewayPort.GatewayPayment> payments;
+            try {
+                payments = gateway.fetchQrPayments(qrId);
+            } catch (BusinessRuleException e) {
+                log.warn("Could not ask Razorpay about QR {} of shipment {}: {}", qrId, c.getShipmentNumber(),
+                        e.getMessage());
+                return;
+            }
+            for (PaymentGatewayPort.GatewayPayment p : payments) {
+                if (p.captured() && seen.add(p.paymentId())) {
+                    received = received.add(p.amount());
+                    firstId = firstId == null ? p.paymentId() : firstId;
+                }
+            }
+        }
+        if (firstId == null || received.compareTo(c.getAmount()) < 0) {
+            return;
+        }
+        markPaid(c, received, firstId);
+    }
+
+    private void markPaid(DeliveryCollection c, BigDecimal received, String paymentId) {
+        c.setStatus(DeliveryCollection.Status.PAID);
+        c.setPaidAmount(received);
+        c.setPaidAt(Instant.now());
+        c.setGatewayPaymentId(paymentId);
+        repository.save(c);
+        log.info("Delivery of shipment {} paid online by Razorpay: {} ({})", c.getShipmentNumber(), received, paymentId);
+        auditService.record(AuditAction.DELIVERY_PAYMENT_RECEIVED, ENTITY, c.getId(),
+                Map.of("shipmentNumber", c.getShipmentNumber(), "amount", received.toPlainString(),
+                        "paymentId", paymentId));
+    }
+
     /** The shipment's own delivery person, or office staff of the delivery branch (the wallet lookup enforces the branch). */
-    private void requireAccess(Shipment shipment, UUID companyId) {
+    private DeliveryAssignment requireAccess(Shipment shipment, UUID companyId) {
         DeliveryAssignment run = assignmentRepository.findByShipmentIdWithinCompany(shipment.getId(), companyId)
                 .orElseThrow(() -> new ResourceNotFoundException("Shipment", shipment.getId()));
         AuthenticatedUser caller = SecurityUtils.requireCurrentUser();
@@ -113,9 +347,10 @@ public class DeliveryCollectionService {
             if (!caller.userId().equals(run.getDeliveryUserId())) {
                 throw new ResourceNotFoundException("Shipment", shipment.getId());
             }
-            return;
+            return run;
         }
         walletService.getForBranch(run.getDeliveryBranchId() != null ? run.getDeliveryBranchId()
                 : shipment.getDeliveryBranchId());
+        return run;
     }
 }

@@ -10,6 +10,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -27,6 +28,20 @@ public class DeliveryCollectionController {
     @GetMapping("/{shipmentId}/collection")
     @Operation(summary = "What to collect at delivery, whether Online is on offer, and how the customer paid so far")
     public ResponseEntity<ApiResponse<DeliveryCollectionResponse>> get(@PathVariable UUID shipmentId) {
+        return ResponseEntity.ok(ApiResponse.success(DeliveryCollectionResponse.of(service.view(shipmentId))));
+    }
+
+    @PostMapping("/{shipmentId}/collection/qr")
+    @Operation(summary = "Open (or return the open) single-use Razorpay UPI QR for the amount to collect")
+    public ResponseEntity<ApiResponse<DeliveryCollectionResponse>> openQr(@PathVariable UUID shipmentId) {
+        service.openQr(shipmentId);
+        return ResponseEntity.ok(ApiResponse.success(DeliveryCollectionResponse.of(service.view(shipmentId))));
+    }
+
+    @GetMapping("/{shipmentId}/collection/status")
+    @Operation(summary = "Ask Razorpay whether the customer has paid; reopens the QR if the amount changed")
+    public ResponseEntity<ApiResponse<DeliveryCollectionResponse>> status(@PathVariable UUID shipmentId) {
+        service.status(shipmentId);
         return ResponseEntity.ok(ApiResponse.success(DeliveryCollectionResponse.of(service.view(shipmentId))));
     }
 }
