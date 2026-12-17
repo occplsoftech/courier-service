@@ -378,6 +378,36 @@ public class CustomerInvoiceGenerator {
         return invoices.save(invoice);
     }
 
+    /**
+     * Takes shipments off a proforma: their lines are removed, the bookings become unbilled again (the next Generate picks
+     * them up) and the totals and GST are worked out again. At least one shipment must stay; to drop them all, cancel it.
+     *
+     * @return the shipment numbers taken off
+     */
+    @Transactional
+    public List<String> removeLines(CustomerInvoice invoice, java.util.Collection<UUID> lineIds) {
+        invoice.requireProforma();
+        UUID company = requireCompany();
+        List<CustomerInvoiceLine> current = lines.findByInvoice(company, invoice.getId());
+        java.util.Set<UUID> wanted = new java.util.HashSet<>(lineIds);
+        List<CustomerInvoiceLine> chosen = current.stream().filter(l -> wanted.contains(l.getId())).toList();
+        if (chosen.size() != wanted.size()) {
+            throw new BusinessRuleException("Some of these shipments are not on this proforma. Reload the page and try again.");
+        }
+        if (chosen.size() == current.size()) {
+            throw new BusinessRuleException("A proforma needs at least one shipment. To remove all of them, cancel the proforma.");
+        }
+        UUID actor = com.courier.shared.security.SecurityUtils.getCurrentUserId().orElse(null);
+        List<String> removed = new ArrayList<>();
+        for (CustomerInvoiceLine line : chosen) {
+            line.softDelete(actor);
+            lines.save(line);
+            removed.add(line.getShipmentNumber());
+        }
+        refresh(invoice);
+        return removed;
+    }
+
     /** The GST rate (Company Settings, default 18%), the company's state code and the customer's (place of supply). */
     @Transactional(readOnly = true)
     @SuppressWarnings("unchecked")

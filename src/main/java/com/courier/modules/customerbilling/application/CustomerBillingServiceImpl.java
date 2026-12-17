@@ -312,6 +312,23 @@ public class CustomerBillingServiceImpl implements CustomerBillingService {
     @Override
     @Transactional
     @PreAuthorize(ADMIN)
+    public InvoiceView removeShipments(UUID invoiceId, List<UUID> lineIds) {
+        UUID company = requireCompany();
+        if (lineIds == null || lineIds.isEmpty()) {
+            throw new BusinessRuleException("Choose the shipments to remove.");
+        }
+        CustomerInvoice invoice = load(invoiceId, company);
+        List<String> removed = generator.removeLines(invoice, lineIds);
+        auditService.record(AuditAction.CUSTOMER_INVOICE_UPDATED, ENTITY, invoice.getId(),
+                Map.of("invoiceNumber", invoice.getInvoiceNumber(), "removedShipments", String.join(", ", removed)));
+        log.info("Removed {} shipment(s) {} from proforma {} in company {}", removed.size(), removed,
+                invoice.getInvoiceNumber(), company);
+        return view(company, invoice);
+    }
+
+    @Override
+    @Transactional
+    @PreAuthorize(ADMIN)
     public InvoiceView refreshProforma(UUID invoiceId) {
         UUID company = requireCompany();
         CustomerInvoice invoice = load(invoiceId, company);

@@ -64,6 +64,12 @@ public interface CustomerBillingService {
     /** Edits a proforma: the final number and date it will take, PO details, credit period and remarks. */
     InvoiceView updateProforma(UUID invoiceId, ProformaEdit edit);
 
+    /**
+     * Takes shipments (invoice line ids) off a proforma; they become unbilled again and go on the next invoice. A final
+     * invoice cannot be changed, and at least one shipment must stay.
+     */
+    InvoiceView removeShipments(UUID invoiceId, java.util.List<UUID> lineIds);
+
     /** Brings a proforma's lines and totals up to date with its bookings (after a booking was edited). */
     InvoiceView refreshProforma(UUID invoiceId);
 

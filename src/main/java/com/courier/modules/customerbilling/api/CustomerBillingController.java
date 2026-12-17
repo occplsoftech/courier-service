@@ -10,6 +10,7 @@ import com.courier.modules.customerbilling.api.CustomerBillingDtos.MarkPaidReque
 import com.courier.modules.customerbilling.api.CustomerBillingDtos.ProofRequest;
 import com.courier.modules.customerbilling.api.CustomerBillingDtos.UploadProofResponse;
 import com.courier.modules.customerbilling.api.CustomerBillingDtos.PaymentRequest;
+import com.courier.modules.customerbilling.api.CustomerBillingDtos.RemoveShipmentsRequest;
 import com.courier.modules.customerbilling.api.CustomerBillingDtos.PaymentResponse;
 import com.courier.modules.customerbilling.api.CustomerBillingDtos.UnbilledResponse;
 import com.courier.modules.customerbilling.api.CustomerBillingDtos.InvoiceSettingsDto;
@@ -107,6 +108,14 @@ public class CustomerBillingController {
     public ApiResponse<InvoiceResponse> updateProforma(@PathVariable UUID id, @Valid @RequestBody ProformaRequest r) {
         return ApiResponse.success(toResponse(service.updateProforma(id, new CustomerBillingService.ProformaEdit(r.invoiceNumber(),
                 r.invoiceDate(), r.poNumber(), r.poDate(), r.vendorCode(), r.creditDays(), r.remarks()))), "Proforma updated");
+    }
+
+    @PostMapping("/{id}/remove-shipments")
+    @Operation(summary = "Remove shipments from a proforma", description = "Takes the chosen lines off a proforma and works out "
+            + "the totals and GST again. The bookings become unbilled and go on the next invoice. A final invoice cannot be changed; "
+            + "at least one shipment must stay (cancel the proforma to drop them all).")
+    public ApiResponse<InvoiceResponse> removeShipments(@PathVariable UUID id, @Valid @RequestBody RemoveShipmentsRequest r) {
+        return ApiResponse.success(toResponse(service.removeShipments(id, r.lineIds())), "Shipments removed");
     }
 
     @PostMapping("/{id}/refresh")

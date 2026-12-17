@@ -93,6 +93,10 @@ public final class CustomerBillingDtos {
     }
 
     /** Edit a proforma. {@code invoiceNumber} = the final number it will take (blank = the next in the series). */
+    /** Invoice line ids to take off a proforma. */
+    public record RemoveShipmentsRequest(@jakarta.validation.constraints.NotEmpty @Size(max = 1000) List<@NotNull UUID> lineIds) {
+    }
+
     public record ProformaRequest(@Size(max = 40) String invoiceNumber, LocalDate invoiceDate, @Size(max = 50) String poNumber,
                                   LocalDate poDate, @Size(max = 50) String vendorCode, Integer creditDays,
                                   @Size(max = 255) String remarks) {
