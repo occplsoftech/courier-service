@@ -177,6 +177,12 @@ public class ShipwaySyncService {
             } else if (t.getAssigneeId() == null) {
                 t.setAssigneeId(assignee); // a row from before V266
             }
+            String courierName = couriers.get(c.shipmentId()).name();
+            if (courierName != null && !courierName.isBlank() && t.getStoppedReason() == null
+                    && !courierName.equals(t.getCourier())) {
+                // The mapped courier's name, so the report shows it before Shipway sends a first status.
+                t.setCourier(courierName.length() > 80 ? courierName.substring(0, 80) : courierName);
+            }
             if (t.getStoppedReason() != null) {
                 continue;
             } else if (t.getRegisteredAt() != null && t.getRegisteredAt().plus(TRACK_FOR).isBefore(now)) {

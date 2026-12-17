@@ -145,6 +145,7 @@ class ShipwaySyncServiceTest {
         assertThat(rows).singleElement().satisfies(t -> {
             assertThat(t.getRegisteredAt()).isEqualTo(NOW);
             assertThat(t.getNextCheckAt()).isEqualTo(NOW);
+            assertThat(t.getCourier()).isEqualTo("Bluedart");
         });
     }
 
@@ -410,6 +411,7 @@ class ShipwaySyncServiceTest {
         assertThat(pushed.getValue().get(0).carrierId()).isEqualTo(3);
         assertThat(pushed.getValue().get(0).awb()).isEqualTo("21177224084");
         assertThat(pushed.getValue().get(0).phone()).isEqualTo("02012345678");
+        assertThat(rows).singleElement().extracting(ShipwayTracking::getCourier).isEqualTo("Bluedart");
     }
 
     @Test
