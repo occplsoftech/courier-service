@@ -119,6 +119,20 @@ public sealed interface ShipmentEvent {
     }
 
     /**
+     * A {@code TO_PAY} shipment was delivered with its freight paid online (Razorpay) at the door: the money is in the
+     * company's account, so the delivery branch's {@link ToPayReceivedAtDeliveryBranch} debit is credited back (once).
+     * Handled by {@code ShipmentDeliveryWalletListener}, which calls {@code WalletService.creditForOnlineToPay}.
+     */
+    record ToPayPaidOnline(
+            UUID shipmentId,
+            UUID companyId,
+            UUID deliveryBranchId,
+            String shipmentNumber,
+            Instant occurredAt
+    ) implements ShipmentEvent {
+    }
+
+    /**
      * A collect-at-delivery ({@code TO_PAY}/{@code COD}) shipment was delivered — its
      * booking branch has commission still to collect, only now that payment has actually
      * been collected. The {@link InScanCommissionEarned} trigger never fires for these

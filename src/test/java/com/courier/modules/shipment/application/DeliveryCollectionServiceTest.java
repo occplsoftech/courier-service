@@ -461,4 +461,168 @@ class DeliveryCollectionServiceTest {
     void likeWildcardsAreEscaped() {
         assertThat(DeliveryCollectionRepository.escapeLike("qr_AB%C!")).isEqualTo("qr!_AB!%C!!");
     }
+    // ------------------------------------------------------------------ settle at deliver
+
+    private static final String NOT_RECEIVED = "Payment not received yet. Wait for the customer's payment or take cash.";
+
+    private Shipment currentShipment() {
+        return shipmentRepository.findByIdWithinCompany(SHIPMENT, COMPANY).orElseThrow();
+    }
+
+    private PaymentMode toPay() {
+        return mode(true, false, false);
+    }
+
+    @Test
+    @DisplayName("nothing to collect: nothing recorded")
+    void settleNothingToCollect() {
+        shipment(mode(false, false, true), null, "420.00");
+
+        assertThat(service.settleAtDelivery(currentShipment(), mode(false, false, true), null)).isNull();
+
+        verify(repository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("no mode sent on a To-Pay shipment is cash: row CASH / PAID for the amount")
+    void settleMissingModeIsCash() {
+        toPayOutForDelivery("420.00");
+
+        assertThat(service.settleAtDelivery(currentShipment(), toPay(), null)).isEqualTo(DeliveryCollection.Method.CASH);
+
+        DeliveryCollection c = stored.get();
+        assertThat(c.getMethod()).isEqualTo(DeliveryCollection.Method.CASH);
+        assertThat(c.getStatus()).isEqualTo(DeliveryCollection.Status.PAID);
+        assertThat(c.getAmount()).isEqualByComparingTo("420.00");
+        assertThat(c.getPaidAmount()).isEqualByComparingTo("420.00");
+        assertThat(c.getPaidAt()).isNotNull();
+        assertThat(c.getBranchId()).isEqualTo(BRANCH);
+    }
+
+    @Test
+    @DisplayName("cash over an unpaid QR closes the QR first")
+    void settleCashClosesOpenQr() {
+        toPayOutForDelivery("420.00");
+        createQrReturns("420.00", qr("qr_1", 42000));
+        service.openQr(SHIPMENT);
+        when(gateway.fetchQrPayments("qr_1")).thenReturn(List.of());
+
+        assertThat(service.settleAtDelivery(currentShipment(), toPay(), DeliveryCollection.Method.CASH))
+                .isEqualTo(DeliveryCollection.Method.CASH);
+
+        verify(gateway).closeQr("qr_1");
+        DeliveryCollection c = stored.get();
+        assertThat(c.getMethod()).isEqualTo(DeliveryCollection.Method.CASH);
+        assertThat(c.getStatus()).isEqualTo(DeliveryCollection.Status.PAID);
+        assertThat(c.getGatewayQrId()).isNull();
+        assertThat(c.getPreviousQrIds()).contains("qr_1");
+    }
+
+    @Test
+    @DisplayName("Online asked but the QR is not paid: refused with the exact message")
+    void settleOnlineRefusedWhenNotPaid() {
+        toPayOutForDelivery("420.00");
+        createQrReturns("420.00", qr("qr_1", 42000));
+        service.openQr(SHIPMENT);
+        when(gateway.fetchQrPayments("qr_1")).thenReturn(List.of(paid("pay_1", "400.00", true)));
+
+        assertThatThrownBy(() -> service.settleAtDelivery(currentShipment(), toPay(), DeliveryCollection.Method.ONLINE))
+                .isInstanceOf(BusinessRuleException.class).hasMessage(NOT_RECEIVED);
+        assertThat(stored.get().getStatus()).isEqualTo(DeliveryCollection.Status.PENDING);
+    }
+
+    @Test
+    @DisplayName("Online asked with no QR ever opened: refused")
+    void settleOnlineRefusedWithoutRow() {
+        toPayOutForDelivery("420.00");
+
+        assertThatThrownBy(() -> service.settleAtDelivery(currentShipment(), toPay(), DeliveryCollection.Method.ONLINE))
+                .isInstanceOf(BusinessRuleException.class).hasMessage(NOT_RECEIVED);
+        verify(repository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("captured payment found at deliver time settles the row and records Online")
+    void settleOnlineSettlesFromRazorpay() {
+        toPayOutForDelivery("420.00");
+        createQrReturns("420.00", qr("qr_1", 42000));
+        service.openQr(SHIPMENT);
+        when(gateway.fetchQrPayments("qr_1")).thenReturn(List.of(paid("pay_1", "420.00", true)));
+
+        assertThat(service.settleAtDelivery(currentShipment(), toPay(), DeliveryCollection.Method.ONLINE))
+                .isEqualTo(DeliveryCollection.Method.ONLINE);
+        assertThat(stored.get().getStatus()).isEqualTo(DeliveryCollection.Status.PAID);
+        assertThat(stored.get().getGatewayPaymentId()).isEqualTo("pay_1");
+    }
+
+    @Test
+    @DisplayName("a row paid online wins over a missing or Cash mode")
+    void settlePaidOnlineRowWinsOverMissingMode() {
+        toPayOutForDelivery("420.00");
+        createQrReturns("420.00", qr("qr_1", 42000));
+        service.openQr(SHIPMENT);
+        when(gateway.fetchQrPayments("qr_1")).thenReturn(List.of(paid("pay_1", "420.00", true)));
+        service.status(SHIPMENT);
+
+        assertThat(service.settleAtDelivery(currentShipment(), toPay(), null)).isEqualTo(DeliveryCollection.Method.ONLINE);
+        assertThat(service.settleAtDelivery(currentShipment(), toPay(), DeliveryCollection.Method.CASH))
+                .isEqualTo(DeliveryCollection.Method.ONLINE);
+        assertThat(stored.get().getMethod()).isEqualTo(DeliveryCollection.Method.ONLINE);
+        assertThat(stored.get().getStatus()).isEqualTo(DeliveryCollection.Status.PAID);
+        verify(gateway, never()).closeQr(anyString());
+        verify(auditService, times(1)).record(eq(AuditAction.DELIVERY_PAYMENT_RECEIVED), anyString(), any(), anyMap());
+    }
+
+    @Test
+    @DisplayName("a paid-online row whose due later rose refuses Online, Cash and no mode alike")
+    void settlePaidOnlineButDueRoseRefusesAll() {
+        toPayOutForDelivery("420.00");
+        createQrReturns("420.00", qr("qr_1", 42000));
+        service.openQr(SHIPMENT);
+        when(gateway.fetchQrPayments("qr_1")).thenReturn(List.of(paid("pay_1", "420.00", true)));
+        service.status(SHIPMENT);
+        charges("450.00");
+
+        for (DeliveryCollection.Method requested : new DeliveryCollection.Method[]{null, DeliveryCollection.Method.CASH,
+                DeliveryCollection.Method.ONLINE}) {
+            assertThatThrownBy(() -> service.settleAtDelivery(currentShipment(), toPay(), requested))
+                    .isInstanceOf(BusinessRuleException.class).hasMessage(NOT_RECEIVED);
+        }
+        assertThat(stored.get().getMethod()).isEqualTo(DeliveryCollection.Method.ONLINE);
+    }
+
+    @Test
+    @DisplayName("money already captured online but short of the due: Cash is refused, never recorded over it")
+    void settlePartlyPaidOnlineRefusesCash() {
+        DeliveryCollection c = openedFor420ThenPaidAndChargesRoseTo450();
+        service.status(SHIPMENT);
+        when(gateway.fetchQrPayments("qr_2")).thenReturn(List.of());
+
+        assertThatThrownBy(() -> service.settleAtDelivery(currentShipment(), toPay(), DeliveryCollection.Method.CASH))
+                .isInstanceOf(BusinessRuleException.class).hasMessage(NOT_RECEIVED);
+        assertThat(c.getMethod()).isEqualTo(DeliveryCollection.Method.ONLINE);
+    }
+
+    @Test
+    @DisplayName("Razorpay unreachable at deliver: Online refused unless the row is already paid and covers the due")
+    void settleRazorpayDown() {
+        toPayOutForDelivery("420.00");
+        createQrReturns("420.00", qr("qr_1", 42000));
+        service.openQr(SHIPMENT);
+        when(gateway.fetchQrPayments("qr_1")).thenThrow(new BusinessRuleException("razorpay down"));
+
+        assertThatThrownBy(() -> service.settleAtDelivery(currentShipment(), toPay(), DeliveryCollection.Method.ONLINE))
+                .isInstanceOf(BusinessRuleException.class).hasMessage(NOT_RECEIVED);
+
+        DeliveryCollection c = stored.get();
+        c.setStatus(DeliveryCollection.Status.PAID);
+        c.setPaidAmount(new BigDecimal("420.00"));
+        c.setGatewayPaymentId("pay_1");
+        assertThat(service.settleAtDelivery(currentShipment(), toPay(), DeliveryCollection.Method.ONLINE))
+                .isEqualTo(DeliveryCollection.Method.ONLINE);
+
+        charges("450.00");
+        assertThatThrownBy(() -> service.settleAtDelivery(currentShipment(), toPay(), null))
+                .isInstanceOf(BusinessRuleException.class).hasMessage(NOT_RECEIVED);
+    }
 }

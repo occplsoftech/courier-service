@@ -26,6 +26,10 @@ public record DeliverRequest(
         Boolean installed,
         @io.swagger.v3.oas.annotations.media.Schema(description = "More POD photos besides photoUrl (from pod-upload), "
                 + "each kept as its own photo. At most 9.")
-        @Size(max = 9) java.util.List<@Size(max = 1000) String> morePhotoUrls
+        @Size(max = 9) java.util.List<@Size(max = 1000) String> morePhotoUrls,
+        @io.swagger.v3.oas.annotations.media.Schema(description = "How the customer paid a To-Pay / COD amount: CASH or "
+                + "ONLINE (Razorpay UPI QR, refused unless the payment was received). Omit = CASH. A shipment already "
+                + "paid online is recorded ONLINE whatever is sent.")
+        com.courier.modules.shipment.domain.DeliveryCollection.Method collectionMode
 ) {
 }

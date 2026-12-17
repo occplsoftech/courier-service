@@ -234,6 +234,90 @@ public class DeliveryCollectionService {
         return found.isPresent();
     }
 
+    static final String PAYMENT_NOT_RECEIVED = "Payment not received yet. Wait for the customer's payment or take cash.";
+
+    /**
+     * Records how the customer paid at deliver, inside the deliver transaction (the caller has already checked who may
+     * deliver). Returns the method recorded, or null when there is nothing to collect.
+     * <ul>
+     *   <li>Online money is weighed against what is due now: captured payments (open QR and every QR it replaced) are
+     *       re-read from Razorpay; when Razorpay cannot be asked, only a row already PAID for at least the due counts.</li>
+     *   <li>Covered: ONLINE, whatever was requested (the row is PAID; settled here if the webhook had not yet).</li>
+     *   <li>Not covered, and ONLINE asked, or money already received online (a PAID row whose due rose, a part
+     *       payment): refused, so cash is never recorded over money paid online.</li>
+     *   <li>Otherwise (CASH or nothing asked): the row becomes CASH / PAID for the due; an open QR is closed first.</li>
+     * </ul>
+     */
+    @Transactional
+    public DeliveryCollection.Method settleAtDelivery(Shipment s, PaymentMode mode, DeliveryCollection.Method requested) {
+        UUID companyId = CompanyContext.requireCompanyId();
+        BigDecimal due = amountToCollect(s, mode).setScale(2, RoundingMode.HALF_UP);
+        if (due.signum() <= 0) {
+            return null;
+        }
+        Optional<DeliveryCollection> existing = repository.findByShipmentWithinCompany(s.getId(), companyId);
+        DeliveryCollection c = existing.orElse(null);
+        boolean onlineRow = c != null && c.getMethod() == DeliveryCollection.Method.ONLINE;
+        boolean anyQr = c != null && (c.getGatewayQrId() != null
+                || (c.getPreviousQrIds() != null && !c.getPreviousQrIds().isBlank()));
+        Captured got = onlineRow || anyQr ? captured(c, companyId) : null;
+        boolean paidOnline = onlineRow && c.isPaid();
+        if (onlineRow || anyQr) {
+            boolean covered = got != null
+                    ? got.firstId() != null && got.total().compareTo(due) >= 0
+                    : paidOnline && c.getPaidAmount() != null && c.getPaidAmount().compareTo(due) >= 0;
+            if (covered) {
+                if (!c.isPaid() || c.getMethod() != DeliveryCollection.Method.ONLINE) {
+                    c.setMethod(DeliveryCollection.Method.ONLINE);
+                    c.setStatus(DeliveryCollection.Status.PENDING);
+                    settleIfCovered(c, got, due);
+                } else if (c.getAmount() == null || c.getAmount().compareTo(due) != 0) {
+                    c.setAmount(due);
+                    repository.save(c);
+                }
+                return DeliveryCollection.Method.ONLINE;
+            }
+            boolean moneyOnline = paidOnline || (got != null && got.total().signum() > 0);
+            if (moneyOnline) {
+                log.warn("Deliver of shipment {} refused: {} received online, {} due", s.getShipmentNumber(),
+                        got != null ? got.total() : c.getPaidAmount(), due);
+                throw new BusinessRuleException(PAYMENT_NOT_RECEIVED);
+            }
+        }
+        if (requested == DeliveryCollection.Method.ONLINE) {
+            throw new BusinessRuleException(PAYMENT_NOT_RECEIVED);
+        }
+        if (c == null) {
+            DeliveryAssignment run = assignmentRepository.findByShipmentIdWithinCompany(s.getId(), companyId)
+                    .orElseThrow(() -> new ResourceNotFoundException("DeliveryAssignment", s.getId()));
+            c = newRow(s, run, due);
+        }
+        if (c.getGatewayQrId() != null) {
+            if (got == null) {
+                log.warn("Shipment {} delivered for cash while Razorpay could not be asked about QR {}",
+                        s.getShipmentNumber(), c.getGatewayQrId());
+            }
+            try {
+                gatewayResolver.resolve(companyId).closeQr(c.getGatewayQrId());
+            } catch (BusinessRuleException e) {
+                log.warn("Could not close Razorpay QR {} of shipment {}: {}", c.getGatewayQrId(),
+                        s.getShipmentNumber(), e.getMessage());
+            }
+            c.setPreviousQrIds(appendId(c.getPreviousQrIds(), c.getGatewayQrId()));
+            c.setGatewayQrId(null);
+            c.setQrImageUrl(null);
+            c.setQrCloseBy(null);
+        }
+        c.setMethod(DeliveryCollection.Method.CASH);
+        c.setStatus(DeliveryCollection.Status.PAID);
+        c.setAmount(due);
+        c.setPaidAmount(due);
+        c.setPaidAt(Instant.now());
+        c.setGatewayPaymentId(null);
+        repository.save(c);
+        return DeliveryCollection.Method.CASH;
+    }
+
     private Shipment lockedShipment(UUID shipmentId, UUID companyId) {
         return shipmentRepository.findByIdWithinCompanyForUpdate(shipmentId, companyId)
                 .orElseThrow(() -> new ResourceNotFoundException("Shipment", shipmentId));

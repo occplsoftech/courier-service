@@ -66,9 +66,9 @@ class SubTransactionTypeTest {
     }
 
     @Test
-    @DisplayName("all nineteen codes exist and every one is labelled")
+    @DisplayName("all twenty codes exist and every one is labelled")
     void catalogueIsComplete() {
-        assertThat(SubTransactionType.values()).hasSize(19);
+        assertThat(SubTransactionType.values()).hasSize(20);
         for (SubTransactionType type : SubTransactionType.values()) {
             assertThat(type.getLabel()).as(type.name()).isNotBlank();
             assertThat(type.name()).as("code is three letters").hasSize(3);

@@ -141,6 +141,12 @@ class ShipmentServiceImplTest {
     private final com.courier.modules.manifest.application.CoLoaderService coLoaderLookup =
             org.mockito.Mockito.mock(com.courier.modules.manifest.application.CoLoaderService.class);
     private ShipmentServiceImpl service;
+    private final com.courier.modules.shipment.domain.DeliveryCollectionRepository deliveryCollections =
+            mock(com.courier.modules.shipment.domain.DeliveryCollectionRepository.class);
+    private final com.courier.modules.finance.infrastructure.CompanyPaymentGatewayResolver collectionGateways =
+            mock(com.courier.modules.finance.infrastructure.CompanyPaymentGatewayResolver.class);
+    private final com.courier.modules.finance.application.payment.PaymentGatewayPort collectionGateway =
+            mock(com.courier.modules.finance.application.payment.PaymentGatewayPort.class);
 
     private final com.courier.modules.charge.domain.BookingChargeRateRepository bookingChargeRates =
             mock(com.courier.modules.charge.domain.BookingChargeRateRepository.class);
@@ -165,7 +171,12 @@ class ShipmentServiceImplTest {
                         new com.fasterxml.jackson.databind.ObjectMapper()),
                 auditService, eventPublisher, fileStoragePort, shipmentAssetRepository,
                 deliveryDispatchOtpRepository, passwordEncoder, companySettingsService, communicationSettingService,
-                smsProvider, objectMapper, shipmentPaymentService, coLoaderLookup, podVerificationRepository, userLookup);
+                smsProvider, objectMapper, shipmentPaymentService, coLoaderLookup, podVerificationRepository, userLookup,
+                new DeliveryCollectionService(deliveryCollections, shipmentRepository, chargeRepository,
+                        deliveryAssignmentRepository, paymentModeService, collectionGateways, walletService, auditService));
+        when(collectionGateways.resolve(any())).thenReturn(collectionGateway);
+        when(collectionGateway.name()).thenReturn("RAZORPAY");
+        when(deliveryCollections.save(any())).thenAnswer(i -> i.getArgument(0));
 
         CompanyContext.setCompanyId(COMPANY);
         signedIn(Roles.COMPANY_ADMIN);
@@ -4878,5 +4889,165 @@ class ShipmentServiceImplTest {
         assertThat(service.recalculateCreditCharges(s.getId(), true, "x").outcome())
                 .isEqualTo(ShipmentService.ChargeRecalculation.SKIPPED);
         verify(chargeRepository, never()).save(any());
+    }
+    // ------------------------------------------------------------- Cash or Online at deliver
+
+    private static final String NOT_RECEIVED = "Payment not received yet. Wait for the customer's payment or take cash.";
+
+    private static ShipmentService.DeliverCommand deliverCmd(com.courier.modules.shipment.domain.DeliveryCollection.Method mode) {
+        return new ShipmentService.DeliverCommand("Rahul Verma", null, null, null, null, null, null, null, null, null,
+                null, null, mode);
+    }
+
+    /** A delivery person's TO_PAY (or the given mode) shipment out for delivery, with an app POD and this net charge. */
+    private Shipment readyToDeliver(PaymentMode mode, String net) {
+        signedIn(Roles.DELIVERY_PERSON);
+        Shipment s = existingShipment(ShipmentStatus.OUT_FOR_DELIVERY);
+        outForDelivery(s, CALLER);
+        latestPod(s, com.courier.modules.pod.domain.PodVerificationStatus.PENDING, true);
+        when(paymentModeService.getById(PAYMENT_MODE)).thenReturn(mode);
+        var c = com.courier.modules.shipment.domain.ShipmentCharge.builder().shipmentId(s.getId())
+                .freight(new BigDecimal(net)).otherCharges(BigDecimal.ZERO).gstAmount(BigDecimal.ZERO)
+                .netAmount(new BigDecimal(net)).build();
+        when(chargeRepository.findByShipmentIdWithinCompany(s.getId(), COMPANY)).thenReturn(Optional.of(c));
+        return s;
+    }
+
+    private static PaymentMode codMode() {
+        PaymentMode m = new PaymentMode();
+        m.setCode("COD");
+        m.setCollectAtDelivery(true);
+        m.setCashOnDelivery(true);
+        return m;
+    }
+
+    /** The shipment's online collection on QR qr_1, with Razorpay reporting {@code captured} as captured on it. */
+    private com.courier.modules.shipment.domain.DeliveryCollection onlineRow(Shipment s, boolean paid, String captured) {
+        var c = new com.courier.modules.shipment.domain.DeliveryCollection();
+        c.setShipmentId(s.getId());
+        c.setShipmentNumber(s.getShipmentNumber());
+        c.setBranchId(DELIVERY_BRANCH);
+        c.setMethod(com.courier.modules.shipment.domain.DeliveryCollection.Method.ONLINE);
+        c.setStatus(paid ? com.courier.modules.shipment.domain.DeliveryCollection.Status.PAID
+                : com.courier.modules.shipment.domain.DeliveryCollection.Status.PENDING);
+        c.setAmount(new BigDecimal(captured));
+        c.setGatewayQrId("qr_1");
+        if (paid) {
+            c.setPaidAmount(new BigDecimal(captured));
+            c.setGatewayPaymentId("pay_1");
+            c.setPaidAt(java.time.Instant.now());
+        }
+        when(deliveryCollections.findByShipmentWithinCompany(s.getId(), COMPANY)).thenReturn(Optional.of(c));
+        when(collectionGateway.fetchQrPayments("qr_1")).thenReturn(paid
+                ? List.of(new com.courier.modules.finance.application.payment.PaymentGatewayPort.GatewayPayment(
+                        "RAZORPAY", "pay_1", null, new BigDecimal(captured), "INR", true))
+                : List.of());
+        return c;
+    }
+
+    @Test
+    @DisplayName("Online asked but the QR is not paid: refused, and the shipment stays out for delivery")
+    void onlineRefusedWhenNotPaid() {
+        Shipment s = readyToDeliver(paymentMode(false), "420.00");
+        onlineRow(s, false, "420.00");
+
+        assertThatThrownBy(() -> service.deliver(s.getId(), deliverCmd(com.courier.modules.shipment.domain.DeliveryCollection.Method.ONLINE)))
+                .isInstanceOf(BusinessRuleException.class).hasMessage(NOT_RECEIVED);
+
+        assertThat(s.getStatus()).isEqualTo(ShipmentStatus.OUT_FOR_DELIVERY);
+        verify(eventPublisher, never()).publishEvent(any(com.courier.modules.shipment.application.event.ShipmentEvent.Delivered.class));
+    }
+
+    @Test
+    @DisplayName("no collection mode on a To-Pay shipment is cash: row CASH / PAID 420, no credit-back")
+    void missingModeIsCash() {
+        Shipment s = readyToDeliver(paymentMode(false), "420.00");
+
+        assertThat(service.deliver(s.getId(), deliverCmd()).getStatus()).isEqualTo(ShipmentStatus.DELIVERED);
+
+        var row = org.mockito.ArgumentCaptor.forClass(com.courier.modules.shipment.domain.DeliveryCollection.class);
+        verify(deliveryCollections).save(row.capture());
+        assertThat(row.getValue().getMethod()).isEqualTo(com.courier.modules.shipment.domain.DeliveryCollection.Method.CASH);
+        assertThat(row.getValue().getStatus()).isEqualTo(com.courier.modules.shipment.domain.DeliveryCollection.Status.PAID);
+        assertThat(row.getValue().getAmount()).isEqualByComparingTo("420.00");
+        verify(eventPublisher, never()).publishEvent(any(com.courier.modules.shipment.application.event.ShipmentEvent.ToPayPaidOnline.class));
+    }
+
+    @Test
+    @DisplayName("a row paid online wins over a missing mode: recorded Online")
+    void paidOnlineRowWinsOverMissingMode() {
+        Shipment s = readyToDeliver(paymentMode(false), "420.00");
+        var row = onlineRow(s, true, "420.00");
+
+        assertThat(service.deliver(s.getId(), deliverCmd()).getStatus()).isEqualTo(ShipmentStatus.DELIVERED);
+
+        assertThat(row.getMethod()).isEqualTo(com.courier.modules.shipment.domain.DeliveryCollection.Method.ONLINE);
+        assertThat(row.getStatus()).isEqualTo(com.courier.modules.shipment.domain.DeliveryCollection.Status.PAID);
+        verify(eventPublisher).publishEvent(any(com.courier.modules.shipment.application.event.ShipmentEvent.ToPayPaidOnline.class));
+    }
+
+    @Test
+    @DisplayName("a row paid online whose due later rose: Cash is refused, not recorded over the online money")
+    void paidOnlineButDueRoseRefusesCash() {
+        Shipment s = readyToDeliver(paymentMode(false), "450.00");
+        var row = onlineRow(s, true, "420.00");
+
+        assertThatThrownBy(() -> service.deliver(s.getId(), deliverCmd(com.courier.modules.shipment.domain.DeliveryCollection.Method.CASH)))
+                .isInstanceOf(BusinessRuleException.class).hasMessage(NOT_RECEIVED);
+        assertThatThrownBy(() -> service.deliver(s.getId(), deliverCmd()))
+                .isInstanceOf(BusinessRuleException.class).hasMessage(NOT_RECEIVED);
+        assertThatThrownBy(() -> service.deliver(s.getId(), deliverCmd(com.courier.modules.shipment.domain.DeliveryCollection.Method.ONLINE)))
+                .isInstanceOf(BusinessRuleException.class).hasMessage(NOT_RECEIVED);
+
+        assertThat(s.getStatus()).isEqualTo(ShipmentStatus.OUT_FOR_DELIVERY);
+        assertThat(row.getMethod()).isEqualTo(com.courier.modules.shipment.domain.DeliveryCollection.Method.ONLINE);
+    }
+
+    @Test
+    @DisplayName("COD paid online: no branch debit, the customer is still paid their COD amount")
+    void codOnlineSkipsBranchDebit() {
+        Shipment s = readyToDeliver(codMode(), "118.00");
+        UUID customer = UUID.randomUUID();
+        s.setBusinessCustomerId(customer);
+        s.setCodAmount(new BigDecimal("3500.00"));
+        onlineRow(s, true, "3500.00");
+
+        service.deliver(s.getId(), deliverCmd(com.courier.modules.shipment.domain.DeliveryCollection.Method.ONLINE));
+
+        verify(eventPublisher, never()).publishEvent(any(com.courier.modules.shipment.application.event.ShipmentEvent.CodCollectedAtDelivery.class));
+        var credit = org.mockito.ArgumentCaptor.forClass(com.courier.modules.shipment.application.event.ShipmentEvent.CodCollectedForCustomer.class);
+        verify(eventPublisher).publishEvent(credit.capture());
+        assertThat(credit.getValue().customerId()).isEqualTo(customer);
+        assertThat(credit.getValue().amount()).isEqualByComparingTo("3500.00");
+        verify(eventPublisher, never()).publishEvent(any(com.courier.modules.shipment.application.event.ShipmentEvent.ToPayPaidOnline.class));
+    }
+
+    @Test
+    @DisplayName("COD in cash still debits the delivery branch")
+    void codCashStillDebitsBranch() {
+        Shipment s = readyToDeliver(codMode(), "118.00");
+
+        service.deliver(s.getId(), deliverCmd(com.courier.modules.shipment.domain.DeliveryCollection.Method.CASH));
+
+        var debit = org.mockito.ArgumentCaptor.forClass(com.courier.modules.shipment.application.event.ShipmentEvent.CodCollectedAtDelivery.class);
+        verify(eventPublisher).publishEvent(debit.capture());
+        assertThat(debit.getValue().netAmount()).isEqualByComparingTo("118.00");
+    }
+
+    @Test
+    @DisplayName("To-Pay paid online: the delivery branch's in-scan debit is credited back (event published)")
+    void toPayOnlinePublishesCreditBack() {
+        Shipment s = readyToDeliver(paymentMode(false), "420.00");
+        onlineRow(s, true, "420.00");
+
+        service.deliver(s.getId(), deliverCmd(com.courier.modules.shipment.domain.DeliveryCollection.Method.ONLINE));
+
+        var event = org.mockito.ArgumentCaptor.forClass(com.courier.modules.shipment.application.event.ShipmentEvent.ToPayPaidOnline.class);
+        verify(eventPublisher).publishEvent(event.capture());
+        assertThat(event.getValue().shipmentId()).isEqualTo(s.getId());
+        assertThat(event.getValue().companyId()).isEqualTo(COMPANY);
+        assertThat(event.getValue().deliveryBranchId()).isEqualTo(DELIVERY_BRANCH);
+        assertThat(event.getValue().shipmentNumber()).isEqualTo(s.getShipmentNumber());
+        verify(eventPublisher, never()).publishEvent(any(com.courier.modules.shipment.application.event.ShipmentEvent.CodCollectedAtDelivery.class));
     }
 }

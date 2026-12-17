@@ -80,6 +80,24 @@ public class ShipmentDeliveryWalletListener {
         }
     }
 
+    /**
+     * A TO_PAY shipment paid online at delivery: credits back the delivery branch's in-scan TO_PAY debit (once; the
+     * wallet call is repeat-safe). A failure leaves the shipment delivered and the branch uncredited, logged.
+     */
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void on(ShipmentEvent.ToPayPaidOnline event) {
+        try {
+            CompanyContext.runAs(event.companyId(), () -> walletService.creditForOnlineToPay(
+                    new CodDeliveryDebitCommand(event.deliveryBranchId(), null, event.shipmentNumber(),
+                            "Paid online at delivery for shipment " + event.shipmentNumber())));
+        } catch (RuntimeException e) {
+            log.error("Could not credit back delivery branch {} for shipment {} ({}) paid online at delivery; the "
+                    + "shipment stays delivered, uncredited — reconcile manually", event.deliveryBranchId(),
+                    event.shipmentNumber(), event.shipmentId(), e);
+        }
+    }
+
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void on(ShipmentEvent.DrsChargeApplicable event) {

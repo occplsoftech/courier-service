@@ -947,4 +947,81 @@ class WalletServiceImplTest {
         assertThat(reversals.get(0).getAmount()).isEqualByComparingTo("260.00");
         assertThat(wallet.getAvailableBalance()).isEqualByComparingTo("1260.00");
     }
+    // ------------------------------------------------------- To-Pay paid online at delivery
+
+    @Test
+    @DisplayName("To-Pay paid online: the TPY in-scan debit is credited back once as OPY")
+    void toPayOnlineCreditBackOnce() {
+        WalletTransaction receipt = originalEntry(wallet.getId(), TransactionType.DR,
+                SubTransactionType.TPY, "420.00", "SHP-9");
+        when(transactionRepository.findSettledByReferenceWithinCompany(ReferenceType.SHIPMENT, "SHP-9", TENANT))
+                .thenReturn(List.of(receipt));
+
+        WalletTransaction credit = service.creditForOnlineToPay(new CodDeliveryDebitCommand(BRANCH, null, "SHP-9", null));
+
+        assertThat(credit).isNotNull();
+        assertThat(credit.getSubTransactionType()).isEqualTo(SubTransactionType.OPY);
+        assertThat(credit.getTransactionType()).isEqualTo(TransactionType.CR);
+        assertThat(credit.getAmount()).isEqualByComparingTo("420.00");
+        assertThat(credit.getReferenceType()).isEqualTo(ReferenceType.SHIPMENT);
+        assertThat(credit.getReferenceId()).isEqualTo("SHP-9");
+        assertThat(wallet.getAvailableBalance()).isEqualByComparingTo("1420.00");
+
+        // Asked again (the deliver answer was lost and retried, a listener re-run): no new entry.
+        when(transactionRepository.findSettledByReferenceWithinCompany(ReferenceType.SHIPMENT, "SHP-9", TENANT))
+                .thenReturn(List.of(receipt, credit));
+        assertThat(service.creditForOnlineToPay(new CodDeliveryDebitCommand(BRANCH, null, "SHP-9", null))).isNull();
+        assertThat(wallet.getAvailableBalance()).isEqualByComparingTo("1420.00");
+        verify(transactionRepository, org.mockito.Mockito.times(1)).save(any(WalletTransaction.class));
+    }
+
+    @Test
+    @DisplayName("no TPY debit on the shipment: nothing credited back")
+    void noCreditBackWithoutTpyDebit() {
+        WalletTransaction booking = originalEntry(wallet.getId(), TransactionType.DR,
+                SubTransactionType.SBK, "420.00", "SHP-10");
+        when(transactionRepository.findSettledByReferenceWithinCompany(ReferenceType.SHIPMENT, "SHP-10", TENANT))
+                .thenReturn(List.of(booking));
+
+        assertThat(service.creditForOnlineToPay(new CodDeliveryDebitCommand(BRANCH, null, "SHP-10", null))).isNull();
+
+        assertThat(wallet.getAvailableBalance()).isEqualByComparingTo("1000.00");
+        verify(transactionRepository, never()).save(any(WalletTransaction.class));
+    }
+
+    @Test
+    @DisplayName("a TPY debit already credited back (TO_PAY -> PAID switch) is not credited a second time")
+    void noCreditBackForRefundedTpy() {
+        WalletTransaction receipt = originalEntry(wallet.getId(), TransactionType.DR,
+                SubTransactionType.TPY, "420.00", "SHP-11");
+        WalletTransaction refund = WalletTransaction.builder()
+                .transactionNo("TXN-REFUND-11").walletId(wallet.getId())
+                .transactionType(TransactionType.CR).subTransactionType(SubTransactionType.SRF)
+                .amount(new BigDecimal("420.00")).balanceBefore(BigDecimal.ZERO).balanceAfter(BigDecimal.ZERO)
+                .referenceType(ReferenceType.SHIPMENT).referenceId("SHP-11")
+                .remarks("changed TO_PAY to PAID — reversing " + receipt.getTransactionNo())
+                .build();
+        when(transactionRepository.findSettledByReferenceWithinCompany(ReferenceType.SHIPMENT, "SHP-11", TENANT))
+                .thenReturn(List.of(receipt, refund));
+
+        assertThat(service.creditForOnlineToPay(new CodDeliveryDebitCommand(BRANCH, null, "SHP-11", null))).isNull();
+        verify(transactionRepository, never()).save(any(WalletTransaction.class));
+    }
+
+    @Test
+    @DisplayName("after the online credit-back, a TO_PAY -> PAID refund or a cancellation does not credit the TPY again")
+    void onlineCreditBackCountsAsTheTpyReversal() {
+        WalletTransaction receipt = originalEntry(wallet.getId(), TransactionType.DR,
+                SubTransactionType.TPY, "420.00", "SHP-12");
+        when(transactionRepository.findSettledByReferenceWithinCompany(ReferenceType.SHIPMENT, "SHP-12", TENANT))
+                .thenReturn(List.of(receipt));
+        when(walletRepository.findByIdWithinCompany(wallet.getId(), TENANT)).thenReturn(Optional.of(wallet));
+        WalletTransaction credit = service.creditForOnlineToPay(new CodDeliveryDebitCommand(BRANCH, null, "SHP-12", null));
+        when(transactionRepository.findSettledByReferenceWithinCompany(ReferenceType.SHIPMENT, "SHP-12", TENANT))
+                .thenReturn(List.of(receipt, credit));
+
+        assertThat(service.refundToPayReceiptDebit(new ShipmentReversalCommand("SHP-12", "switch"))).isEmpty();
+        assertThat(service.reverseForShipment(new ShipmentReversalCommand("SHP-12", "cancel"))).isEmpty();
+        assertThat(wallet.getAvailableBalance()).isEqualByComparingTo("1420.00");
+    }
 }

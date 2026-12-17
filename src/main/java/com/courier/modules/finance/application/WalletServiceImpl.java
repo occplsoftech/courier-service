@@ -989,6 +989,49 @@ public class WalletServiceImpl implements WalletService {
         return entry;
     }
 
+    // ------------------------------------------------- To-Pay paid online at delivery
+
+    @Override
+    @Transactional
+    @PreAuthorize(AUTHENTICATED)
+    public WalletTransaction creditForOnlineToPay(CodDeliveryDebitCommand command) {
+        UUID companyId = requireCompany();
+        UUID resolvedBranch = resolveBranchForWrite(command.branchId(), companyId);
+        // Lock first, then read the ledger: two runs for the same shipment cannot both see "no OPY yet".
+        Wallet wallet = lockOrThrow(resolvedBranch, companyId);
+        List<WalletTransaction> ledger = transactionRepository.findSettledByReferenceWithinCompany(
+                ReferenceType.SHIPMENT, command.shipmentNumber(), companyId);
+        if (ledger.stream().anyMatch(t -> t.getSubTransactionType() == SubTransactionType.OPY)) {
+            log.info("Online To-Pay credit-back for shipment {} already posted", command.shipmentNumber());
+            return null;
+        }
+        java.util.Set<UUID> reversed = reversedEntryIds(ledger);
+        WalletTransaction receipt = ledger.stream()
+                .filter(t -> t.getSubTransactionType() == SubTransactionType.TPY && !t.getTransactionType().isCredit()
+                        && java.util.Objects.equals(t.getWalletId(), wallet.getId()) && !reversed.contains(t.getId()))
+                .findFirst().orElse(null);
+        if (receipt == null) {
+            log.info("Shipment {} paid online at delivery: no standing TO_PAY receipt debit on wallet {}, nothing to "
+                    + "credit back", command.shipmentNumber(), wallet.getWalletNumber());
+            return null;
+        }
+        requireOperational(wallet);
+        SubTransactionType reason = SubTransactionType.OPY;
+        BigDecimal amount = receipt.getAmount();
+        WalletTransaction entry = post(wallet, companyId, TransactionType.CR, reason, amount,
+                ReferenceType.SHIPMENT, command.shipmentNumber(),
+                "Paid online at delivery for shipment " + command.shipmentNumber() + " — reversing "
+                        + receipt.getTransactionNo(), null, null);
+
+        log.info("Wallet {} credited {} {} for shipment {} paid online at delivery by {}", wallet.getWalletNumber(),
+                wallet.getCurrency(), amount.toPlainString(), command.shipmentNumber(), currentActor());
+        auditService.record(AuditAction.WALLET_CREDITED, ENTITY, wallet.getId(), ledgerDetails(wallet, entry));
+        eventPublisher.publishEvent(new WalletEvent.WalletCredited(
+                wallet.getId(), companyId, resolvedBranch, entry.getId(), reason, amount,
+                entry.getBalanceAfter(), Instant.now()));
+        return entry;
+    }
+
     // ------------------------------------------------------------- DRS charge credit
 
     @Override
@@ -1210,7 +1253,8 @@ public class WalletServiceImpl implements WalletService {
             // A reversal never itself gets reversed — SRF/ADJ entries this same method wrote
             // (or a manual adjustment) are not something a cancellation should undo again.
             if (original.getSubTransactionType() == SubTransactionType.SRF
-                    || original.getSubTransactionType() == SubTransactionType.ADJ) {
+                    || original.getSubTransactionType() == SubTransactionType.ADJ
+                    || original.getSubTransactionType() == SubTransactionType.OPY) {
                 continue;
             }
 
@@ -1265,7 +1309,7 @@ public class WalletServiceImpl implements WalletService {
     }
 
     /**
-     * Entries on this shipment's ledger that a reversal ({@code SRF}/{@code ADJ}) already answers. A
+     * Entries on this shipment's ledger that a reversal ({@code SRF}/{@code ADJ}, or an {@code OPY} credit-back) already answers. A
      * reversal names its original in its remarks ("reversing TXN-..."); an older refund credit that does
      * not is matched to a booking debit ({@code SBK}) of the same amount, oldest-first.
      */
@@ -1273,7 +1317,9 @@ public class WalletServiceImpl implements WalletService {
         java.util.Set<UUID> matched = new java.util.HashSet<>();
         List<WalletTransaction> unnamed = new java.util.ArrayList<>();
         for (WalletTransaction t : ledger) {
-            if (t.getSubTransactionType() != SubTransactionType.SRF && t.getSubTransactionType() != SubTransactionType.ADJ) {
+            // OPY (To-Pay paid online at delivery) answers the TPY debit it names, like a refund.
+            if (t.getSubTransactionType() != SubTransactionType.SRF && t.getSubTransactionType() != SubTransactionType.ADJ
+                    && t.getSubTransactionType() != SubTransactionType.OPY) {
                 continue;
             }
             WalletTransaction named = t.getRemarks() == null ? null : ledger.stream()
