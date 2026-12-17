@@ -8,6 +8,19 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-17 — Bulk Shipment Correction: re-date steps and change status for pasted shipments (V275)
+
+`POST /api/v1/shipment-corrections/lookup {numbers}` → each shipment's status, booking date and step dates (DISPATCHED = outscan,
+IN_SCAN, OUT_FOR_DELIVERY, DELIVERED) plus `notFound`; `POST /api/v1/shipment-corrections {reason, rows}` saves each row on its own
+(`ShipmentCorrectionService`, COMPANY_ADMIN, up to 200). A re-dated step is a new `shipment_status_history` entry (`date_correction`)
+at the chosen time; the entries it replaces get `superseded = true` (V275) and are hidden by the entity's `@SQLRestriction` and the
+activity SQL, never edited or removed. A new delivered date is also written to `delivery_assignment.delivered_at` (old value in the
+audit log); MIS "Outscan Date" prefers a corrected DISPATCHED entry over the manifest's `dispatched_at`. Status changes go through
+`overrideStatus` (setting on, reason, final statuses refused). Booking date is set on the shipment. Future dates and steps the
+shipment never reached are refused per row. Test: `ShipmentCorrectionServiceTest` (7); unit suite 3305 passing.
+
+---
+
 ## 2026-12-17 — Placeholder mobile no longer pulls counter bookings onto customer invoices
 
 ### Fixed

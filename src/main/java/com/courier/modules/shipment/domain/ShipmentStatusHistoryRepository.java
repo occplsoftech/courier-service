@@ -62,4 +62,11 @@ public interface ShipmentStatusHistoryRepository extends JpaRepository<ShipmentS
             + "and h.status = :status and h.changedAt >= :from and h.changedAt < :to")
     long countEnteredStatusBetween(@Param("companyId") UUID companyId, @Param("status") ShipmentStatus status,
                                    @Param("from") Instant from, @Param("to") Instant to);
+
+    /** Bulk Shipment Correction: hides the earlier entries of one step once a re-dated entry {@code keepId} replaces them. */
+    @org.springframework.data.jpa.repository.Modifying(flushAutomatically = true)
+    @Query("update ShipmentStatusHistory h set h.superseded = true where h.companyId = :companyId "
+            + "and h.shipmentId = :shipmentId and h.status = :status and h.id <> :keepId")
+    int supersedeStep(@Param("companyId") UUID companyId, @Param("shipmentId") UUID shipmentId,
+                      @Param("status") ShipmentStatus status, @Param("keepId") UUID keepId);
 }

@@ -36,7 +36,7 @@ import java.util.UUID;
         indexes = @Index(name = "idx_shipment_status_history_shipment",
                 columnList = "company_id, shipment_id, changed_at"))
 @Filter(name = CompanyOwnedEntity.COMPANY_FILTER, condition = "company_id = :companyId")
-@SQLRestriction("deleted = false")
+@SQLRestriction("deleted = false and superseded = false")
 public class ShipmentStatusHistory extends CompanyOwnedEntity {
 
     @JdbcTypeCode(SqlTypes.BINARY)
@@ -84,4 +84,15 @@ public class ShipmentStatusHistory extends CompanyOwnedEntity {
     @Column(name = "manual_override", nullable = false)
     @Builder.Default
     private boolean manualOverride = false;
+
+    /** True for an entry a company admin added to re-date this step (Bulk Shipment Correction, V275). */
+    @Column(name = "date_correction", nullable = false, updatable = false)
+    @Builder.Default
+    private boolean dateCorrection = false;
+
+    /** Replaced by a later {@link #dateCorrection} entry for the same step: kept for the record, hidden from every
+     *  read of the timeline (the entity's restriction). The only column of this table that is ever changed. */
+    @Column(name = "superseded", nullable = false)
+    @Builder.Default
+    private boolean superseded = false;
 }
