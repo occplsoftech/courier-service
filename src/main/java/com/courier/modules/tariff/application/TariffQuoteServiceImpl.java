@@ -82,11 +82,24 @@ public class TariffQuoteServiceImpl implements TariffQuoteService {
      * only on a card with no rate to {@code to} at all: a card that prices a Region (PUNE, MAHARASHTRA…) lists every
      * service it offers there, so a service it leaves out is not offered there (no Air inside Maharashtra), while a Region
      * the card never mentions (REST_OF_INDIA) is priced by zone. Null when the pincode has no Zone or it is {@code to}.
+     * <p>The broad Regions outside Maharashtra (REST_OF_INDIA, NORTH_EAST) are filled in per service (owner, 2026-12-17):
+     * a service the card prices to the Region takes that rate; a service it has only to the zone (Lucknow: AIR to
+     * REST_OF_INDIA, PREMIUM to NORTH) takes the zone's. Each service is offered once.
      */
+    /** The Regions whose missing services are priced from the pincode's zone (owner, 2026-12-17). Maharashtra's Regions
+     *  are not: a service a card leaves out there is not offered (no Air inside Maharashtra). */
+    private static final java.util.Set<String> ZONE_FILLED_REGIONS = java.util.Set.of("REST_OF_INDIA", "NORTH_EAST");
+
     private record Destination(TariffZoneService.Resolution to, PincodeLocation location, TariffZoneService.Resolution fallback) {
-        /** The zones a card's lanes are looked up for, in order: the zone only when the card has no rate to the Region. */
+        /** The zones a card's lanes are looked up for, in order: the Region, then the zone when the card has no rate to
+         *  the Region or the Region is filled in per service. */
         List<TariffZoneService.Resolution> zones(boolean cardPricesRegion) {
-            return fallback == null || cardPricesRegion ? List.of(to) : List.of(to, fallback);
+            return fallback == null || (cardPricesRegion && !zoneFillsRegion()) ? List.of(to) : List.of(to, fallback);
+        }
+
+        /** REST_OF_INDIA and NORTH_EAST: a service the card leaves out there is priced from the pincode's zone. */
+        boolean zoneFillsRegion() {
+            return ZONE_FILLED_REGIONS.contains(to.zone().getCode());
         }
 
         Destination at(TariffZoneService.Resolution zone) {
@@ -329,9 +342,9 @@ public class TariffQuoteServiceImpl implements TariffQuoteService {
         }
         TariffRateCard shown = origin.customerCard() != null ? origin.customerCard() : origin.card();
         // Name every zone looked up on that card: the Region, then the pincode master's Zone when the card has no rate
-        // to the Region at all ("REST_OF_INDIA or NORTH"); a card that prices the Region was never looked up past it.
-        boolean zoneTried = destination.fallback() != null
-                && !slabs.existsByCardAndToZone(origin.companyId(), shown.getId(), destination.to().zone().getId());
+        // to the Region or the Region is filled in per service ("REST_OF_INDIA or NORTH"); otherwise only the Region.
+        boolean zoneTried = destination.fallback() != null && (destination.zoneFillsRegion()
+                || !slabs.existsByCardAndToZone(origin.companyId(), shown.getId(), destination.to().zone().getId()));
         String zones = zoneTried ? destination.to().zone().getCode() + " or " + destination.fallback().zone().getCode()
                 : destination.to().zone().getCode();
         throw new BusinessRuleException("Rate card %s has no %s %s rate to zone %s."
