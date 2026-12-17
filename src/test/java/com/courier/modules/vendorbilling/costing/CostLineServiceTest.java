@@ -193,6 +193,41 @@ class CostLineServiceTest {
     }
 
     @Test
+    void repricingDeletesTheOldLineAndPricesTheNewWeight() {
+        BillingPartner p = partner();
+        when(partners.findByVendorBranch(COMPANY, vendorBranch)).thenReturn(Optional.of(p));
+        when(rateCards.applicable(p.getId(), PartnerRole.VENDOR, DAY)).thenReturn(Optional.of(card(BillingUnit.SHIPMENT_LR, GstType.NONE, "0")));
+        Shipment s = shipment("AWB1", "10", "10");
+        CostLine old = service.write(delivery(s)).get(0);
+        assertThat(old.getTaxable()).isEqualByComparingTo("100");
+        List<CostLineBox> oldBoxes = List.copyOf(savedBoxes);
+        when(lineBoxes.findByLine(COMPANY, old.getId())).thenReturn(oldBoxes);
+        s.setActualWeight(new BigDecimal("25"));
+        boxService.ensure(s.getId()).get(0).setActualKg(new BigDecimal("25"));
+        when(sources.load(CostSourceType.DELIVERY, s.getId())).thenReturn(Optional.of(delivery(s)));
+
+        List<CostLine> now = service.reprice(CostSourceType.DELIVERY, s.getId(), List.of(old)).orElseThrow();
+
+        verify(lineBoxes).deleteAll(oldBoxes);
+        verify(collections).deleteFor(old);
+        verify(lines).delete(old);
+        assertThat(now).hasSize(1);
+        assertThat(now.get(0).getBilledKg()).isEqualByComparingTo("25");
+        assertThat(now.get(0).getTaxable()).isEqualByComparingTo("250");
+        verify(collections).recordFor(now.get(0));
+    }
+
+    @Test
+    void repricingWorkThatIsNoLongerPartnerWorkChangesNothing() {
+        CostLine old = new CostLine();
+        UUID id = UUID.randomUUID();
+        when(sources.load(CostSourceType.DELIVERY, id)).thenReturn(Optional.empty());
+
+        assertThat(service.reprice(CostSourceType.DELIVERY, id, List.of(old))).isEmpty();
+        verify(lines, never()).delete(any());
+    }
+
+    @Test
     void quotePricesLikeWritingButWritesNothing() {
         BillingPartner p = partner();
         when(partners.findByVendorBranch(COMPANY, vendorBranch)).thenReturn(Optional.of(p));

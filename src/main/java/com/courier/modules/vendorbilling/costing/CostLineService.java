@@ -107,6 +107,30 @@ public class CostLineService {
         return new int[] {priced, unpriced};
     }
 
+    /**
+     * Prices one handover again with today's boxes, weights and the approved card (refresh rates). The handover's
+     * {@code live} lines are deleted with their boxes and collection shares and the work is written afresh; reversed
+     * lines are left as they are, so a cancelled unit stays cancelled. Returns empty, changing nothing, when the
+     * handover is no longer partner work (e.g. its DRS was taken off the co-loader): the old lines are then kept.
+     * The caller decides which lines may change (not on a closed statement, no dispute or note).
+     */
+    @Transactional
+    public Optional<List<CostLine>> reprice(CostSourceType type, UUID sourceId, List<CostLine> live) {
+        Optional<CostWork> work = sources.load(type, sourceId);
+        if (work.isEmpty()) return Optional.empty();
+        UUID companyId = CompanyContext.requireCompanyId();
+        for (CostLine l : live) {
+            lineBoxes.deleteAll(lineBoxes.findByLine(companyId, l.getId()));
+            collections.deleteFor(l);
+            lines.delete(l);
+        }
+        lineBoxes.flush();
+        lines.flush();
+        List<CostLine> written = write(work.get());
+        written.forEach(collections::recordFor);
+        return Optional.of(written);
+    }
+
     /** What {@link #backfill} did: lines written (priced / unpriced) and handovers looked at. */
     public record Backfill(int priced, int unpriced, int handovers) {
     }

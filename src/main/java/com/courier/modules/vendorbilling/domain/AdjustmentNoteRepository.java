@@ -38,4 +38,7 @@ public interface AdjustmentNoteRepository extends JpaRepository<AdjustmentNote, 
 
     @Query("select count(n) from AdjustmentNote n where n.companyId = :companyId and n.noteNo like :prefix")
     long countNumbered(@Param("companyId") UUID companyId, @Param("prefix") String prefix);
+
+    @Query("select count(n) > 0 from AdjustmentNote n where n.companyId = :companyId and n.costLineId = :lineId")
+    boolean existsForLine(@Param("companyId") UUID companyId, @Param("lineId") UUID lineId);
 }
