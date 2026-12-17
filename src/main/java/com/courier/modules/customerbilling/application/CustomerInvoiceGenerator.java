@@ -1,6 +1,7 @@
 package com.courier.modules.customerbilling.application;
 
 import com.courier.modules.customer.domain.BillingFrequency;
+import com.courier.modules.customer.domain.Customer;
 import com.courier.modules.customerbilling.domain.CustomerInvoice;
 import com.courier.modules.customerbilling.domain.CustomerInvoiceLine;
 import com.courier.modules.customerbilling.domain.CustomerInvoiceLineRepository;
@@ -415,11 +416,13 @@ public class CustomerInvoiceGenerator {
     /**
      * The mobile an older counter booking (no {@code business_customer_id}) is matched on. Blank — or the "null" a missing
      * mobile reads as — matches nothing, so a customer without a mobile never collects every booking with an empty sender.
+     * Nor does the placeholder mobile ({@link Customer#PLACEHOLDER_MOBILE}, given to customers whose mobile is unknown):
+     * walk-in counter bookings carry it too, and a customer with it collected every one of them (2026-12-17).
      */
     static String matchMobile(String mobile) {
         if (mobile == null) return "";
         String m = mobile.trim();
-        return m.isEmpty() || "null".equalsIgnoreCase(m) ? "" : m;
+        return m.isEmpty() || "null".equalsIgnoreCase(m) || Customer.isPlaceholderMobile(m) ? "" : m;
     }
 
     private UUID requireCompany() {

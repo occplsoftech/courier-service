@@ -8,6 +8,16 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-17 — Placeholder mobile no longer pulls counter bookings onto customer invoices
+
+### Fixed
+- A customer whose mobile is the placeholder `9999999999` (`Customer.PLACEHOLDER_MOBILE`) collected every walk-in
+  counter booking (no credit client, sender mobile `9999999999`) on its proforma/invoice — Polytechnic got 41
+  unrelated bookings. `CustomerInvoiceGenerator.matchMobile` now treats the placeholder like a blank mobile: such a
+  customer gets only bookings made for it as credit client. The Business Customers dashboard's per-customer booking
+  counts/pending amounts used the same mobile fallback and are fixed the same way. Proformas already raised with
+  those bookings are not changed by this fix (a refresh keeps its shipments): cancel and generate them again.
+
 ## 2026-12-17 — Credit customer GST % — applied on customer invoices; booking prices unchanged (V274)
 
 ### Added

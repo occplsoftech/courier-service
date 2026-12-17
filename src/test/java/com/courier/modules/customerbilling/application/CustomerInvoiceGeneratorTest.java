@@ -30,6 +30,79 @@ class CustomerInvoiceGeneratorTest {
         assertThat(CustomerInvoiceGenerator.matchMobile(" 9000000001 ")).isEqualTo("9000000001");
     }
 
+    @Test
+    @DisplayName("the placeholder mobile 9999999999 matches no counter booking")
+    void placeholderMobileMatchesNothing() {
+        assertThat(CustomerInvoiceGenerator.matchMobile(com.courier.modules.customer.domain.Customer.PLACEHOLDER_MOBILE)).isEmpty();
+        assertThat(CustomerInvoiceGenerator.matchMobile(" 9999999999 ")).isEmpty();
+    }
+
+    /** A booking as the unbilled query's customer filter sees it. */
+    private record Booking(UUID businessCustomerId, String senderContact) {
+    }
+
+    /**
+     * Runs {@code unbilled} against a mocked database and returns the bookings the query's customer filter keeps, applying
+     * the bound {@code :cid} / {@code :mobile} exactly as the SQL condition (asserted below) does.
+     */
+    private static List<Booking> pickedUp(String customerMobile, UUID customerId, List<Booking> bookings) {
+        EntityManager em = mock(EntityManager.class);
+        java.util.Map<String, Object> bound = new java.util.HashMap<>();
+        List<String> unbilledSql = new ArrayList<>();
+        when(em.createNativeQuery(anyString())).thenAnswer(inv -> {
+            String sql = inv.getArgument(0);
+            Query q = mock(Query.class);
+            boolean unbilledQuery = sql.contains("FROM shipments s");
+            if (unbilledQuery) unbilledSql.add(sql);
+            when(q.setParameter(anyString(), any())).thenAnswer(p -> {
+                if (unbilledQuery) bound.put(p.getArgument(0), p.getArgument(1));
+                return q;
+            });
+            when(q.getResultList()).thenReturn(sql.startsWith("SELECT mobile, customer_type")
+                    ? java.util.Collections.singletonList((Object) new Object[]{customerMobile, "BUSINESS", "ACTIVE", "MONTHLY"}) : List.of());
+            return q;
+        });
+        CustomerInvoiceGenerator generator = new CustomerInvoiceGenerator(null, null, null, null);
+        ReflectionTestUtils.setField(generator, "em", em);
+        com.courier.shared.company.CompanyContext.setCompanyId(UUID.randomUUID());
+        try {
+            generator.unbilled(customerId, null, java.time.LocalDate.of(2026, 12, 17));
+        } finally {
+            com.courier.shared.company.CompanyContext.clear();
+        }
+        assertThat(unbilledSql.get(0)).contains("(s.business_customer_id = :cid OR (s.business_customer_id IS NULL "
+                + "AND :mobile <> '' ").contains("AND s.sender_contact = :mobile))");
+        byte[] cid = (byte[]) bound.get("cid");
+        String mobile = (String) bound.get("mobile");
+        return bookings.stream().filter(b -> b.businessCustomerId() != null
+                ? java.util.Arrays.equals(com.courier.shared.domain.TimeOrderedUuid.toBytes(b.businessCustomerId()), cid)
+                : !mobile.isEmpty() && mobile.equals(b.senderContact())).toList();
+    }
+
+    @Test
+    @DisplayName("a customer with the placeholder mobile collects only its own credit bookings, not walk-in counter bookings")
+    void placeholderCustomerGetsNoCounterBookings() {
+        UUID customer = UUID.randomUUID();
+        Booking own = new Booking(customer, "9999999999");
+        Booking walkIn = new Booking(null, "9999999999");
+        Booking otherClient = new Booking(UUID.randomUUID(), "9999999999");
+
+        assertThat(pickedUp("9999999999", customer, List.of(own, walkIn, otherClient))).containsExactly(own);
+    }
+
+    @Test
+    @DisplayName("a customer with a real mobile still collects its no-client counter bookings, and always its credit bookings")
+    void realMobileCustomerStillGetsItsCounterBookings() {
+        UUID customer = UUID.randomUUID();
+        Booking own = new Booking(customer, "9123456789");
+        Booking counter = new Booking(null, "9000000001");
+        Booking stranger = new Booking(null, "9123456789");
+        Booking otherClient = new Booking(UUID.randomUUID(), "9000000001");
+
+        assertThat(pickedUp("9000000001", customer, List.of(own, counter, stranger, otherClient)))
+                .containsExactly(own, counter);
+    }
+
     // ------------------------------------------------ Credit customer GST % (V274)
 
     /** A generator whose native queries answer {@code settingsRow} for the company settings and nothing else. */
