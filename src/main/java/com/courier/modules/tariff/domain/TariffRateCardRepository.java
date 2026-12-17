@@ -48,6 +48,10 @@ public interface TariffRateCardRepository extends JpaRepository<TariffRateCard, 
     List<TariffRateCard> findByCustomer(@Param("companyId") UUID companyId, @Param("customerId") UUID customerId,
                                         @Param("fromZoneId") UUID fromZoneId, @Param("status") TariffStatus status);
 
+    /** Every business customer's own cards (for the export of all customers' rates). */
+    @Query("select c from TariffRateCard c where c.companyId = :companyId and c.customerId is not null order by c.code")
+    List<TariffRateCard> findAllCustomerCards(@Param("companyId") UUID companyId);
+
     @Query("select count(c) > 0 from TariffRateCard c where c.companyId = :companyId"
             + " and c.code = :code and (:excludeId is null or c.id <> :excludeId)")
     boolean existsByCode(@Param("companyId") UUID companyId, @Param("code") String code, @Param("excludeId") UUID excludeId);
