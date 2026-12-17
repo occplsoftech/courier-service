@@ -173,7 +173,8 @@ class ShipmentServiceImplTest {
                 deliveryDispatchOtpRepository, passwordEncoder, companySettingsService, communicationSettingService,
                 smsProvider, objectMapper, shipmentPaymentService, coLoaderLookup, podVerificationRepository, userLookup,
                 new DeliveryCollectionService(deliveryCollections, shipmentRepository, chargeRepository,
-                        deliveryAssignmentRepository, paymentModeService, collectionGateways, walletService, auditService));
+                        deliveryAssignmentRepository, paymentModeService, collectionGateways, walletService, auditService,
+                        paymentModeRepository, org.mockito.Mockito.mock(org.springframework.transaction.PlatformTransactionManager.class)));
         when(collectionGateways.resolve(any())).thenReturn(collectionGateway);
         when(collectionGateway.name()).thenReturn("RAZORPAY");
         when(deliveryCollections.save(any())).thenAnswer(i -> i.getArgument(0));
@@ -4893,6 +4894,7 @@ class ShipmentServiceImplTest {
     // ------------------------------------------------------------- Cash or Online at deliver
 
     private static final String NOT_RECEIVED = "Payment not received yet. Wait for the customer's payment or take cash.";
+    private static final String PART_PAID = "₹420.00 already paid online. The customer must pay the remaining ₹30.00 on the new QR.";
 
     private static ShipmentService.DeliverCommand deliverCmd(com.courier.modules.shipment.domain.DeliveryCollection.Method mode) {
         return new ShipmentService.DeliverCommand("Rahul Verma", null, null, null, null, null, null, null, null, null,
@@ -4987,17 +4989,17 @@ class ShipmentServiceImplTest {
     }
 
     @Test
-    @DisplayName("a row paid online whose due later rose: Cash is refused, not recorded over the online money")
+    @DisplayName("a row paid online whose due later rose: refused with what is still to pay, never recorded as cash")
     void paidOnlineButDueRoseRefusesCash() {
         Shipment s = readyToDeliver(paymentMode(false), "450.00");
         var row = onlineRow(s, true, "420.00");
 
         assertThatThrownBy(() -> service.deliver(s.getId(), deliverCmd(com.courier.modules.shipment.domain.DeliveryCollection.Method.CASH)))
-                .isInstanceOf(BusinessRuleException.class).hasMessage(NOT_RECEIVED);
+                .isInstanceOf(BusinessRuleException.class).hasMessage(PART_PAID);
         assertThatThrownBy(() -> service.deliver(s.getId(), deliverCmd()))
-                .isInstanceOf(BusinessRuleException.class).hasMessage(NOT_RECEIVED);
+                .isInstanceOf(BusinessRuleException.class).hasMessage(PART_PAID);
         assertThatThrownBy(() -> service.deliver(s.getId(), deliverCmd(com.courier.modules.shipment.domain.DeliveryCollection.Method.ONLINE)))
-                .isInstanceOf(BusinessRuleException.class).hasMessage(NOT_RECEIVED);
+                .isInstanceOf(BusinessRuleException.class).hasMessage(PART_PAID);
 
         assertThat(s.getStatus()).isEqualTo(ShipmentStatus.OUT_FOR_DELIVERY);
         assertThat(row.getMethod()).isEqualTo(com.courier.modules.shipment.domain.DeliveryCollection.Method.ONLINE);

@@ -58,13 +58,17 @@ class DeliveryCollectionServiceTest {
     private final PaymentGatewayPort gateway = mock(PaymentGatewayPort.class);
     private final WalletService walletService = mock(WalletService.class);
     private final AuditService auditService = mock(AuditService.class);
+    private final com.courier.modules.master.domain.PaymentModeRepository paymentModeRepository =
+            mock(com.courier.modules.master.domain.PaymentModeRepository.class);
+    private final org.springframework.transaction.PlatformTransactionManager txManager =
+            mock(org.springframework.transaction.PlatformTransactionManager.class);
     private final AtomicReference<DeliveryCollection> stored = new AtomicReference<>();
     private DeliveryCollectionService service;
 
     @BeforeEach
     void setUp() {
         service = new DeliveryCollectionService(repository, shipmentRepository, chargeRepository, assignments,
-                paymentModes, resolver, walletService, auditService);
+                paymentModes, resolver, walletService, auditService, paymentModeRepository, txManager);
         CompanyContext.setCompanyId(COMPANY);
         when(resolver.resolve(COMPANY)).thenReturn(gateway);
         when(gateway.name()).thenReturn("RAZORPAY");
@@ -98,6 +102,7 @@ class DeliveryCollectionServiceTest {
         when(shipmentRepository.findByIdWithinCompany(SHIPMENT, COMPANY)).thenReturn(Optional.of(s));
         when(shipmentRepository.findByIdWithinCompanyForUpdate(SHIPMENT, COMPANY)).thenReturn(Optional.of(s));
         when(paymentModes.getById(MODE)).thenReturn(mode);
+        when(paymentModeRepository.findByIdWithinCompany(MODE, COMPANY)).thenReturn(Optional.of(mode));
         ShipmentCharge c = new ShipmentCharge();
         c.setShipmentId(SHIPMENT);
         c.setNetAmount(new BigDecimal(net));
@@ -321,7 +326,12 @@ class DeliveryCollectionServiceTest {
         service.openQr(SHIPMENT);
 
         when(gateway.fetchQrPayments("qr_1")).thenReturn(List.of(paid("pay_1", "400.00", true)));
-        assertThat(service.status(SHIPMENT).orElseThrow().getStatus()).isEqualTo(DeliveryCollection.Status.PENDING);
+        createQrReturns("20.00", qr("qr_2", 2000));
+        DeliveryCollection part = service.status(SHIPMENT).orElseThrow();
+        assertThat(part.getStatus()).isEqualTo(DeliveryCollection.Status.PENDING);
+        // the single-use QR took 400: a new QR is opened for the remaining 20
+        assertThat(part.getGatewayQrId()).isEqualTo("qr_2");
+        verify(gateway).createQr(eq(new BigDecimal("20.00")), anyString(), anyString(), any(), anyMap());
 
         when(gateway.fetchQrPayments("qr_1")).thenReturn(List.of(paid("pay_2", "420.00", false)));
         assertThat(service.status(SHIPMENT).orElseThrow().getStatus()).isEqualTo(DeliveryCollection.Status.PENDING);
@@ -398,9 +408,13 @@ class DeliveryCollectionServiceTest {
                 auditService, mock(com.courier.modules.finance.application.CashHandoverService.class), service);
         CompanyContext.clear();
 
+        org.mockito.Mockito.clearInvocations(paymentModes);
+        org.springframework.security.core.context.SecurityContextHolder.clearContext();
+
         shipmentPayments.settleFromWebhook("q1");
 
         assertThat(c.getStatus()).isEqualTo(DeliveryCollection.Status.PAID);
+        org.mockito.Mockito.verifyNoInteractions(paymentModes);
         assertThat(service.settleFromWebhook("unknown")).isFalse();
     }
 
@@ -464,6 +478,7 @@ class DeliveryCollectionServiceTest {
     // ------------------------------------------------------------------ settle at deliver
 
     private static final String NOT_RECEIVED = "Payment not received yet. Wait for the customer's payment or take cash.";
+    private static final String PART_PAID = "₹420.00 already paid online. The customer must pay the remaining ₹30.00 on the new QR.";
 
     private Shipment currentShipment() {
         return shipmentRepository.findByIdWithinCompany(SHIPMENT, COMPANY).orElseThrow();
@@ -527,7 +542,8 @@ class DeliveryCollectionServiceTest {
         when(gateway.fetchQrPayments("qr_1")).thenReturn(List.of(paid("pay_1", "400.00", true)));
 
         assertThatThrownBy(() -> service.settleAtDelivery(currentShipment(), toPay(), DeliveryCollection.Method.ONLINE))
-                .isInstanceOf(BusinessRuleException.class).hasMessage(NOT_RECEIVED);
+                .isInstanceOf(BusinessRuleException.class)
+                .hasMessage("₹400.00 already paid online. The customer must pay the remaining ₹20.00 on the new QR.");
         assertThat(stored.get().getStatus()).isEqualTo(DeliveryCollection.Status.PENDING);
     }
 
@@ -556,7 +572,7 @@ class DeliveryCollectionServiceTest {
     }
 
     @Test
-    @DisplayName("a row paid online wins over a missing or Cash mode")
+    @DisplayName("a row paid online wins over a missing mode")
     void settlePaidOnlineRowWinsOverMissingMode() {
         toPayOutForDelivery("420.00");
         createQrReturns("420.00", qr("qr_1", 42000));
@@ -565,30 +581,207 @@ class DeliveryCollectionServiceTest {
         service.status(SHIPMENT);
 
         assertThat(service.settleAtDelivery(currentShipment(), toPay(), null)).isEqualTo(DeliveryCollection.Method.ONLINE);
-        assertThat(service.settleAtDelivery(currentShipment(), toPay(), DeliveryCollection.Method.CASH))
-                .isEqualTo(DeliveryCollection.Method.ONLINE);
         assertThat(stored.get().getMethod()).isEqualTo(DeliveryCollection.Method.ONLINE);
         assertThat(stored.get().getStatus()).isEqualTo(DeliveryCollection.Status.PAID);
         verify(gateway, never()).closeQr(anyString());
         verify(auditService, times(1)).record(eq(AuditAction.DELIVERY_PAYMENT_RECEIVED), anyString(), any(), anyMap());
     }
 
-    @Test
-    @DisplayName("a paid-online row whose due later rose refuses Online, Cash and no mode alike")
-    void settlePaidOnlineButDueRoseRefusesAll() {
+    private DeliveryCollection paid420ThenChargesRoseTo450() {
         toPayOutForDelivery("420.00");
         createQrReturns("420.00", qr("qr_1", 42000));
-        service.openQr(SHIPMENT);
+        DeliveryCollection c = service.openQr(SHIPMENT);
+        c.setCompanyId(COMPANY);
         when(gateway.fetchQrPayments("qr_1")).thenReturn(List.of(paid("pay_1", "420.00", true)));
         service.status(SHIPMENT);
+        assertThat(c.getStatus()).isEqualTo(DeliveryCollection.Status.PAID);
         charges("450.00");
+        createQrReturns("30.00", qr("qr_2", 3000));
+        when(gateway.fetchQrPayments("qr_2")).thenReturn(List.of());
+        return c;
+    }
+
+    @Test
+    @DisplayName("C2: paid 420 online, charges rose to 450: reported PENDING, status opens a 30.00 QR, paid, deliver Online")
+    void paidOnlineDueRoseTopUpThenDeliver() {
+        DeliveryCollection c = paid420ThenChargesRoseTo450();
+
+        var before = com.courier.modules.shipment.api.dto.DeliveryCollectionResponse.of(service.view(SHIPMENT));
+        assertThat(before.status()).isEqualTo("PENDING");
+        assertThat(before.amount()).isEqualByComparingTo("450.00");
+
+        service.status(SHIPMENT);
+
+        verify(gateway).createQr(eq(new BigDecimal("30.00")), anyString(), anyString(), any(), anyMap());
+        assertThat(c.getStatus()).isEqualTo(DeliveryCollection.Status.PENDING);
+        assertThat(c.getAmount()).isEqualByComparingTo("450.00");
+        assertThat(c.getGatewayQrId()).isEqualTo("qr_2");
+        assertThat(c.getPreviousQrIds()).contains("qr_1");
+        var open = com.courier.modules.shipment.api.dto.DeliveryCollectionResponse.of(service.view(SHIPMENT));
+        assertThat(open.status()).isEqualTo("PENDING");
+        assertThat(open.qrImageUrl()).isEqualTo("https://rzp.io/i/qr_2");
+
+        assertThatThrownBy(() -> service.settleAtDelivery(currentShipment(), toPay(), DeliveryCollection.Method.ONLINE))
+                .isInstanceOf(BusinessRuleException.class).hasMessage(PART_PAID);
+
+        when(gateway.fetchQrPayments("qr_2")).thenReturn(List.of(paid("pay_2", "30.00", true)));
+        assertThat(service.settleAtDelivery(currentShipment(), toPay(), DeliveryCollection.Method.ONLINE))
+                .isEqualTo(DeliveryCollection.Method.ONLINE);
+        assertThat(c.getStatus()).isEqualTo(DeliveryCollection.Status.PAID);
+        assertThat(c.getPaidAmount()).isEqualByComparingTo("450.00");
+        assertThat(c.getMethod()).isEqualTo(DeliveryCollection.Method.ONLINE);
+    }
+
+    @Test
+    @DisplayName("C2: opening the QR on a row paid online for less than is due now opens a QR for the difference")
+    void openQrOnPaidShortRowOpensTopUp() {
+        DeliveryCollection c = paid420ThenChargesRoseTo450();
+
+        DeliveryCollection after = service.openQr(SHIPMENT);
+
+        assertThat(after.getStatus()).isEqualTo(DeliveryCollection.Status.PENDING);
+        assertThat(after.getGatewayQrId()).isEqualTo("qr_2");
+        verify(gateway).createQr(eq(new BigDecimal("30.00")), anyString(), anyString(), any(), anyMap());
+        assertThat(c.getAmount()).isEqualByComparingTo("450.00");
+    }
+
+    @Test
+    @DisplayName("C2: a paid-online row whose due rose refuses Cash and no mode until the difference is paid")
+    void paidShortRefusesCashUntilTopUp() {
+        paid420ThenChargesRoseTo450();
 
         for (DeliveryCollection.Method requested : new DeliveryCollection.Method[]{null, DeliveryCollection.Method.CASH,
                 DeliveryCollection.Method.ONLINE}) {
             assertThatThrownBy(() -> service.settleAtDelivery(currentShipment(), toPay(), requested))
-                    .isInstanceOf(BusinessRuleException.class).hasMessage(NOT_RECEIVED);
+                    .isInstanceOf(BusinessRuleException.class).hasMessage(PART_PAID);
         }
         assertThat(stored.get().getMethod()).isEqualTo(DeliveryCollection.Method.ONLINE);
+    }
+
+    @Test
+    @DisplayName("I1a: Cash asked but the customer already paid the due online: refused, deliver as Online")
+    void settleCashRefusedWhenPaidOnline() {
+        toPayOutForDelivery("420.00");
+        createQrReturns("420.00", qr("qr_1", 42000));
+        service.openQr(SHIPMENT);
+        when(gateway.fetchQrPayments("qr_1")).thenReturn(List.of(paid("pay_1", "420.00", true)));
+
+        assertThatThrownBy(() -> service.settleAtDelivery(currentShipment(), toPay(), DeliveryCollection.Method.CASH))
+                .isInstanceOf(BusinessRuleException.class)
+                .hasMessage("Customer already paid ₹420.00 online. Deliver as Online and return any cash taken.");
+        assertThat(stored.get().getMethod()).isEqualTo(DeliveryCollection.Method.ONLINE);
+        verify(gateway, never()).closeQr(anyString());
+    }
+
+    @Test
+    @DisplayName("I1b: a payment on a QR after a Cash delivery is audited, and the row stays Cash")
+    void paymentAfterCashIsAudited() {
+        toPayOutForDelivery("420.00");
+        createQrReturns("420.00", qr("qr_1", 42000));
+        DeliveryCollection c = service.openQr(SHIPMENT);
+        c.setCompanyId(COMPANY);
+        when(gateway.fetchQrPayments("qr_1")).thenReturn(List.of());
+        service.settleAtDelivery(currentShipment(), toPay(), DeliveryCollection.Method.CASH);
+        when(repository.findFirstByGatewayQrId("qr_1")).thenReturn(Optional.empty());
+        when(repository.findByPreviousQrIdLike(DeliveryCollectionRepository.escapeLike("qr_1"))).thenReturn(Optional.of(c));
+        when(repository.findByPreviousQrId("qr_1")).thenCallRealMethod();
+        when(gateway.fetchQrPayments("qr_1")).thenReturn(List.of(paid("pay_late", "420.00", true)));
+        CompanyContext.clear();
+
+        assertThat(service.settleFromWebhook("qr_1")).isTrue();
+
+        org.mockito.ArgumentCaptor<java.util.Map<String, Object>> details = org.mockito.ArgumentCaptor.forClass(java.util.Map.class);
+        verify(auditService).record(eq(AuditAction.DELIVERY_PAYMENT_AFTER_CASH), anyString(), eq(c.getId()), details.capture());
+        assertThat(details.getValue()).containsEntry("amount", "420.00").containsEntry("paymentId", "pay_late");
+        assertThat(c.getMethod()).isEqualTo(DeliveryCollection.Method.CASH);
+        assertThat(c.getGatewayPaymentId()).isNull();
+        verify(auditService, never()).record(eq(AuditAction.DELIVERY_PAYMENT_RECEIVED), anyString(), any(), anyMap());
+    }
+
+    @Test
+    @DisplayName("Minor1: nothing due any more while a QR is open: status closes it and records money captured on it")
+    void statusClosesQrWhenNothingDue() {
+        toPayOutForDelivery("420.00");
+        createQrReturns("420.00", qr("qr_1", 42000));
+        DeliveryCollection c = service.openQr(SHIPMENT);
+        charges("0.00");
+        when(gateway.fetchQrPayments("qr_1")).thenReturn(List.of(paid("pay_1", "420.00", true)));
+
+        service.status(SHIPMENT);
+
+        verify(gateway).closeQr("qr_1");
+        assertThat(c.getGatewayQrId()).isNull();
+        assertThat(c.getPreviousQrIds()).contains("qr_1");
+        assertThat(c.getStatus()).isEqualTo(DeliveryCollection.Status.PAID);
+        assertThat(c.getPaidAmount()).isEqualByComparingTo("420.00");
+        assertThat(c.getGatewayPaymentId()).isEqualTo("pay_1");
+    }
+
+    @Test
+    @DisplayName("Minor1: nothing due at deliver while a QR is open: the QR is closed, nothing collected")
+    void settleClosesQrWhenNothingDue() {
+        toPayOutForDelivery("420.00");
+        createQrReturns("420.00", qr("qr_1", 42000));
+        DeliveryCollection c = service.openQr(SHIPMENT);
+        charges("0.00");
+        when(gateway.fetchQrPayments("qr_1")).thenReturn(List.of());
+
+        assertThat(service.settleAtDelivery(currentShipment(), toPay(), null)).isNull();
+
+        verify(gateway).closeQr("qr_1");
+        assertThat(c.getGatewayQrId()).isNull();
+        assertThat(c.getStatus()).isEqualTo(DeliveryCollection.Status.PENDING);
+    }
+
+    @Test
+    @DisplayName("C3: the webhook goes through no method-secured service and needs no logged-in user")
+    void webhookUsesNoSecuredService() {
+        DeliveryCollection c = paid420ThenChargesRoseTo450();
+        service.status(SHIPMENT);
+        when(gateway.fetchQrPayments("qr_2")).thenReturn(List.of(paid("pay_2", "30.00", true)));
+        when(repository.findFirstByGatewayQrId("qr_2")).thenReturn(Optional.of(c));
+        org.mockito.Mockito.clearInvocations(paymentModes, walletService);
+        CompanyContext.clear();
+        org.springframework.security.core.context.SecurityContextHolder.clearContext();
+
+        assertThat(service.settleFromWebhook("qr_2")).isTrue();
+
+        assertThat(c.getStatus()).isEqualTo(DeliveryCollection.Status.PAID);
+        assertThat(c.getPaidAmount()).isEqualByComparingTo("450.00");
+        org.mockito.Mockito.verifyNoInteractions(paymentModes, walletService);
+    }
+
+    @Test
+    @DisplayName("I4: a status poll with nothing to write never locks the shipment row")
+    void statusPollWithoutChangeTakesNoLock() {
+        toPayOutForDelivery("420.00");
+        createQrReturns("420.00", qr("qr_1", 42000));
+        service.openQr(SHIPMENT);
+        when(gateway.fetchQrPayments("qr_1")).thenReturn(List.of());
+        org.mockito.Mockito.clearInvocations(shipmentRepository);
+
+        service.status(SHIPMENT);
+
+        verify(shipmentRepository, never()).findByIdWithinCompanyForUpdate(any(), any());
+        verify(gateway).fetchQrPayments("qr_1");
+    }
+
+    @Test
+    @DisplayName("I4: Razorpay is asked before the lock is taken, never while it is held")
+    void statusAsksRazorpayBeforeLocking() {
+        toPayOutForDelivery("420.00");
+        createQrReturns("420.00", qr("qr_1", 42000));
+        service.openQr(SHIPMENT);
+        when(gateway.fetchQrPayments("qr_1")).thenReturn(List.of(paid("pay_1", "420.00", true)));
+        org.mockito.Mockito.clearInvocations(shipmentRepository, gateway);
+
+        service.status(SHIPMENT);
+
+        var order = org.mockito.Mockito.inOrder(gateway, shipmentRepository);
+        order.verify(gateway).fetchQrPayments("qr_1");
+        order.verify(shipmentRepository).findByIdWithinCompanyForUpdate(SHIPMENT, COMPANY);
+        order.verify(gateway, never()).fetchQrPayments(anyString());
+        assertThat(stored.get().getStatus()).isEqualTo(DeliveryCollection.Status.PAID);
     }
 
     @Test
@@ -599,7 +792,7 @@ class DeliveryCollectionServiceTest {
         when(gateway.fetchQrPayments("qr_2")).thenReturn(List.of());
 
         assertThatThrownBy(() -> service.settleAtDelivery(currentShipment(), toPay(), DeliveryCollection.Method.CASH))
-                .isInstanceOf(BusinessRuleException.class).hasMessage(NOT_RECEIVED);
+                .isInstanceOf(BusinessRuleException.class).hasMessage(PART_PAID);
         assertThat(c.getMethod()).isEqualTo(DeliveryCollection.Method.ONLINE);
     }
 
@@ -623,7 +816,7 @@ class DeliveryCollectionServiceTest {
 
         charges("450.00");
         assertThatThrownBy(() -> service.settleAtDelivery(currentShipment(), toPay(), null))
-                .isInstanceOf(BusinessRuleException.class).hasMessage(NOT_RECEIVED);
+                .isInstanceOf(BusinessRuleException.class).hasMessage(PART_PAID);
     }
 
     @Test
