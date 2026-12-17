@@ -164,4 +164,63 @@ class ShipmentCorrectionServiceTest {
         assertThatThrownBy(() -> service.save(List.of(new ShipmentCorrectionService.Change(shipment.getId(), null, null, null)), " "))
                 .isInstanceOf(BusinessRuleException.class);
     }
+
+    @Test
+    @DisplayName("Booked -> Delivered in the same save: the skipped outscan, inscan and out-for-delivery steps get their dates")
+    void jumpAndDateSkippedStepsInOneSave() {
+        shipment.setStatus(ShipmentStatus.BOOKED);
+        timeline.clear();
+        when(shipmentService.overrideStatus(eq(shipment.getId()), any())).thenAnswer(i -> {
+            shipment.setStatus(ShipmentStatus.DELIVERED);
+            timeline.add(step(ShipmentStatus.DELIVERED, "2026-12-17T09:00:00Z"));
+            return new ShipmentService.OverrideStatusResult(shipment, false, null);
+        });
+        Instant out = Instant.parse("2026-12-02T10:00:00Z");
+        Instant in = Instant.parse("2026-12-03T06:00:00Z");
+        Instant ofd = Instant.parse("2026-12-03T08:00:00Z");
+        Instant del = Instant.parse("2026-12-03T12:00:00Z");
+
+        var res = service.save(List.of(new ShipmentCorrectionService.Change(shipment.getId(), ShipmentStatus.DELIVERED, null,
+                Map.of(ShipmentStatus.DISPATCHED, out, ShipmentStatus.IN_SCAN, in, ShipmentStatus.OUT_FOR_DELIVERY, ofd,
+                        ShipmentStatus.DELIVERED, del))), "Old register");
+
+        assertThat(res.get(0).ok()).as(res.get(0).message()).isTrue();
+        ArgumentCaptor<ShipmentStatusHistory> saved = ArgumentCaptor.forClass(ShipmentStatusHistory.class);
+        verify(history, org.mockito.Mockito.times(4)).save(saved.capture());
+        assertThat(saved.getAllValues()).extracting(ShipmentStatusHistory::getStatus).containsExactly(ShipmentStatus.DISPATCHED,
+                ShipmentStatus.IN_SCAN, ShipmentStatus.OUT_FOR_DELIVERY, ShipmentStatus.DELIVERED);
+        assertThat(saved.getAllValues()).extracting(ShipmentStatusHistory::getChangedAt).containsExactly(out, in, ofd, del);
+        assertThat(saved.getAllValues()).allMatch(ShipmentStatusHistory::isDateCorrection);
+        assertThat(saved.getAllValues().get(1).getPreviousStatus()).isEqualTo(ShipmentStatus.DISPATCHED);
+    }
+
+    @Test
+    @DisplayName("an inscanned shipment with no outscan entry can still be given its outscan date")
+    void missingEarlierStepOfCurrentStatus() {
+        timeline.remove(0);
+        Instant at = Instant.parse("2026-12-15T10:00:00Z");
+
+        var res = service.save(List.of(new ShipmentCorrectionService.Change(shipment.getId(), null, null,
+                Map.of(ShipmentStatus.DISPATCHED, at))), "fix");
+
+        assertThat(res.get(0).ok()).as(res.get(0).message()).isTrue();
+        ArgumentCaptor<ShipmentStatusHistory> saved = ArgumentCaptor.forClass(ShipmentStatusHistory.class);
+        verify(history).save(saved.capture());
+        assertThat(saved.getValue().getStatus()).isEqualTo(ShipmentStatus.DISPATCHED);
+        assertThat(saved.getValue().getChangedAt()).isEqualTo(at);
+    }
+
+    @Test
+    @DisplayName("a booked shipment still cannot be given a delivered date without changing its status")
+    void stepAheadOfStatusStillRefused() {
+        shipment.setStatus(ShipmentStatus.BOOKED);
+        timeline.clear();
+
+        var res = service.save(List.of(new ShipmentCorrectionService.Change(shipment.getId(), null, null,
+                Map.of(ShipmentStatus.DELIVERED, NOW.minusSeconds(60)))), "fix");
+
+        assertThat(res.get(0).ok()).isFalse();
+        assertThat(res.get(0).message()).contains("change its status first");
+        verify(history, never()).save(any());
+    }
 }
