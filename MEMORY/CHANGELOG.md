@@ -8,6 +8,15 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-17 — Company admin edits the company address (bilty letterhead)
+
+New `PUT /api/v1/company-profile/address` (`CompanyAddressService`, COMPANY_ADMIN): address lines, city, state, 6-digit PIN code on the
+company record, the same fields a super admin edits under Companies → Edit and that `GET /company-profile` prints on the consignment note,
+DRS and manifest. Blank fields are cleared; audited as COMPANY_UPDATED. No migration. Web: "Company Address" card in Settings.
+Test: `CompanyAddressServiceTest` (3); unit suite 3301 passing.
+
+---
+
 ## 2026-12-16 — Business billing: proforma → final tax invoice, invoice series, CGST/SGST/IGST (V272)
 
 ### Added
