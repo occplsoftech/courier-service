@@ -1551,6 +1551,31 @@ class ShipmentServiceImplTest {
     }
 
     @Test
+    @DisplayName("default rate (V276): the booking stores the freight calculation's mark; unmarked when its own rates priced it")
+    void createStoresDefaultRateFlag() {
+        when(freightCalculationService.calculate(any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(freightCalculationResult(new BigDecimal("100.00"), BigDecimal.ZERO).withDefaultRate(true));
+        assertThat(service.create(command()).isDefaultRate()).isTrue();
+
+        when(freightCalculationService.calculate(any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(freightCalculationResult(new BigDecimal("100.00"), BigDecimal.ZERO));
+        assertThat(service.create(command()).isDefaultRate()).isFalse();
+    }
+
+    @Test
+    @DisplayName("default rate (V276): an edit that prices the shipment again sets the mark from the new calculation")
+    void editRepricingResetsDefaultRateFlag() {
+        Shipment existing = existingShipment(ShipmentStatus.BOOKED);
+        existing.setDefaultRate(true);
+        when(shipmentRepository.findByIdWithinCompany(existing.getId(), COMPANY)).thenReturn(Optional.of(existing));
+        when(chargeRepository.findByShipmentIdWithinCompany(existing.getId(), COMPANY)).thenReturn(Optional.empty());
+
+        Shipment updated = service.update(existing.getId(), updateCommand(0L));
+
+        assertThat(updated.isDefaultRate()).isFalse();
+    }
+
+    @Test
     @DisplayName("an ODA destination's freight-calculation charge becomes the shipment's own "
             + "ODA line when the booking clerk types no manual override")
     void districtFreightOdaChargeAppliesByDefault() {
@@ -3176,9 +3201,11 @@ class ShipmentServiceImplTest {
         when(chargeRepository.findByShipmentIdWithinCompany(s.getId(), COMPANY)).thenReturn(Optional.of(stored));
         when(paymentModeService.getById(PAYMENT_MODE)).thenReturn(paymentMode(true));
 
+        s.setDefaultRate(true);
         service.update(s.getId(), updateCommand(0L));
         assertThat(s.getReceiverName()).isEqualTo("Rahul Verma (updated)");
         assertThat(stored.getNetAmount()).isEqualByComparingTo("189");
+        assertThat(s.isDefaultRate()).as("a kept price keeps its default-rate mark").isTrue();
         org.mockito.Mockito.verifyNoInteractions(freightCalculationService);
 
         assertThatThrownBy(() -> service.update(s.getId(), withForm(editForm(null, null, null, "250", " ", null))))

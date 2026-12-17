@@ -29,6 +29,11 @@ public record FreightCalculationResponse(
         BigDecimal customerExtraCharges,
         @Schema(description = "Destination pincode's delivery time in hours for the booking's service "
                 + "(document, surface or air network), when the pincode master has it")
-        Integer tatHours
+        Integer tatHours,
+        @Schema(description = "True when a Business Customer has no rate of their own for this service and lane "
+                + "(no imported rate structure, no zone rate), so the company zone tariff or District Level Freight "
+                + "priced it at the default rate. The booking is still allowed; the shipment is marked. Always false "
+                + "for a cash booking (no businessCustomerId) and when the customer's own rates priced it")
+        boolean defaultRate
 ) {
 }

@@ -200,7 +200,8 @@ public class ShipmentMapper {
                 undelivered(s), s.getCodAmount(), s.getCodCollectedAt(), rto(s), s.isReturnPickup(), s.getForwarderNumber(), s.getUcode(),
                 podOverride(pod), installation(s), international(s),
                 pod != null && s.getForwarderNumber() != null && !s.getForwarderNumber().isBlank()
-                        ? partnerStatuses(List.of(s.getId())).get(s.getId()) : null);
+                        ? partnerStatuses(List.of(s.getId())).get(s.getId()) : null,
+                s.isDefaultRate());
     }
 
     static ShipmentResponse.InternationalInfo international(Shipment s) {
