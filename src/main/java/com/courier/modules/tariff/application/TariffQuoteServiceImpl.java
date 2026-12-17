@@ -234,15 +234,20 @@ public class TariffQuoteServiceImpl implements TariffQuoteService {
     }
 
     /**
-     * The cards a quote is priced from. A customer on business rates with their own card is priced from it alone (owner,
-     * 2026-11-30): a service or destination their card has no rate for is not offered, rather than quietly priced at the
-     * company's cash rates. Anyone else: the company's card.
+     * The cards a quote is priced from, in order. A customer on business rates with their own card is priced from it
+     * first; a service or destination their card has no rate for is priced from the company's cash card (owner,
+     * 2026-12-17, replacing "their card alone" of 2026-11-30). Such a booking is marked as default rate (V276).
+     * Anyone else: the company's card.
      */
     private static List<TariffRateCard> cardsInOrder(Origin origin) {
+        List<TariffRateCard> out = new ArrayList<>(2);
         if (origin.customerCard() != null) {
-            return List.of(origin.customerCard());
+            out.add(origin.customerCard());
         }
-        return origin.card() == null ? List.of() : List.of(origin.card());
+        if (origin.card() != null && origin.card() != origin.customerCard()) {
+            out.add(origin.card());
+        }
+        return out;
     }
 
     /** Metro cities (state Delhi, or these districts / cities, spelled as the geography masters do). */

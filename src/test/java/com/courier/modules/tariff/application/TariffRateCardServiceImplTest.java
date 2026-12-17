@@ -591,8 +591,8 @@ class TariffRateCardServiceImplTest {
     }
 
     @Test
-    @DisplayName("customer card: priced from it alone; a lane it lacks is not offered (no fallback to cash rates)")
-    void customerCardIsExclusive() {
+    @DisplayName("customer card: a lane it lacks is priced from the company's cash card (owner, 2026-12-17)")
+    void customerCardFallsBackToCashCard() {
         RateCardDetail company = activeCard();
         service.saveLane(company.card().getId(), new LaneInput(central.getId(), surface.getId(), nondoc.getId(), List.of(
                 new SlabInput(new BigDecimal("0.001"), new BigDecimal("5"), SlabRateType.FIXED, new BigDecimal("150"), null))));
@@ -600,12 +600,15 @@ class TariffRateCardServiceImplTest {
         businessRates(true);
         pincodes();
 
-        assertThatThrownBy(() -> quotes.quote(customerQuote(surface.getId(), nondoc.getId(), "2", null)))
-                .isInstanceOf(BusinessRuleException.class)
-                .hasMessageContaining("Rate card CUST-A-PUNE has no SURFACE");
+        // Their card has no SURFACE lane: the company's cash card prices it.
+        TariffQuoteService.Quote surfaceQuote = quotes.quote(customerQuote(surface.getId(), nondoc.getId(), "2", null));
+        assertThat(surfaceQuote.card().getCode()).isEqualTo("PUNE_CASH");
+        assertThat(surfaceQuote.price().freight().amount()).isEqualByComparingTo("150");
+        // Their own AIR lane still prices AIR; the cash card fills in SURFACE.
         TariffQuoteService.Options all = quotes.quoteAll(customerQuote(null, null, "1", null));
         assertThat(all.quotes()).extracting(x -> x.serviceTypeCode() + "/" + x.card().getCode())
-                .containsExactly("AIR/CUST-A-PUNE");
+                .contains("AIR/CUST-A-PUNE", "SURFACE/PUNE_CASH")
+                .doesNotContain("AIR/PUNE_CASH");
 
         // Without business rates the company card prices everything, as before.
         businessRates(false);
