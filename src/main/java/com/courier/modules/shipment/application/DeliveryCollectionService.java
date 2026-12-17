@@ -234,6 +234,38 @@ public class DeliveryCollectionService {
         return found.isPresent();
     }
 
+    /** One online payment whose parcel has not been delivered (the office refunds it from the Razorpay dashboard). */
+    public record PaidNotDelivered(UUID shipmentId, String shipmentNumber, BigDecimal amount, Instant paidAt,
+                                   String paymentId, String shipmentStatus) {
+    }
+
+    /**
+     * Online payments whose shipment is not DELIVERED (any other status, RTO ones included). A company admin sees every
+     * branch; anyone else only their own branch. Two bulk loads, no per-row lookups.
+     */
+    @Transactional(readOnly = true)
+    @PreAuthorize(DELIVERY_ROLES + OpsMenuAccess.DELIVER)
+    public List<PaidNotDelivered> paidNotDelivered() {
+        UUID companyId = CompanyContext.requireCompanyId();
+        boolean admin = SecurityUtils.getCurrentUser()
+                .map(u -> u.hasRole(Roles.COMPANY_ADMIN) || u.isSuperAdmin()).orElse(false);
+        UUID branchId = admin ? null : walletService.getForBranch(null).getBranchId();
+        List<DeliveryCollection> paid = repository.findPaidOnlineByBranch(companyId, branchId);
+        if (paid.isEmpty()) {
+            return List.of();
+        }
+        Map<UUID, Shipment> shipments = new LinkedHashMap<>();
+        shipmentRepository.findAllByCompanyIdAndIdIn(companyId, paid.stream().map(DeliveryCollection::getShipmentId).toList())
+                .forEach(s -> shipments.put(s.getId(), s));
+        return paid.stream()
+                .filter(c -> shipments.get(c.getShipmentId()) != null
+                        && shipments.get(c.getShipmentId()).getStatus() != ShipmentStatus.DELIVERED)
+                .map(c -> new PaidNotDelivered(c.getShipmentId(), c.getShipmentNumber(),
+                        c.getPaidAmount() != null ? c.getPaidAmount() : c.getAmount(), c.getPaidAt(),
+                        c.getGatewayPaymentId(), shipments.get(c.getShipmentId()).getStatus().name()))
+                .toList();
+    }
+
     static final String PAYMENT_NOT_RECEIVED = "Payment not received yet. Wait for the customer's payment or take cash.";
 
     /**

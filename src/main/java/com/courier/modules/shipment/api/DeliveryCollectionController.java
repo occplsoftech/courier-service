@@ -14,6 +14,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.List;
 import java.util.UUID;
 
 @RestController
@@ -24,6 +25,12 @@ import java.util.UUID;
 public class DeliveryCollectionController {
 
     private final DeliveryCollectionService service;
+
+    @GetMapping("/collections/paid-not-delivered")
+    @Operation(summary = "Online payments whose parcel was not delivered (own branch; company admin sees all)")
+    public ResponseEntity<ApiResponse<List<DeliveryCollectionService.PaidNotDelivered>>> paidNotDelivered() {
+        return ResponseEntity.ok(ApiResponse.success(service.paidNotDelivered()));
+    }
 
     @GetMapping("/{shipmentId}/collection")
     @Operation(summary = "What to collect at delivery, whether Online is on offer, and how the customer paid so far")

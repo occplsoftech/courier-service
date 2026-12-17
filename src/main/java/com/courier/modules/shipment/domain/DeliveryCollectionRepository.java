@@ -34,4 +34,19 @@ public interface DeliveryCollectionRepository extends JpaRepository<DeliveryColl
     }
 
     List<DeliveryCollection> findAllByShipmentIdIn(Collection<UUID> shipmentIds);
+
+    /** Rows paid online, newest payment first; a null branch means every branch of the company. */
+    default List<DeliveryCollection> findPaidOnlineByBranch(UUID companyId, UUID branchId) {
+        return findByMethodAndStatus(companyId, DeliveryCollection.Method.ONLINE, DeliveryCollection.Status.PAID, branchId);
+    }
+
+    @Query("""
+            select c from DeliveryCollection c where c.companyId = :companyId
+              and c.method = :method and c.status = :status
+              and (:branchId is null or c.branchId = :branchId)
+            order by c.paidAt desc""")
+    List<DeliveryCollection> findByMethodAndStatus(@Param("companyId") UUID companyId,
+                                                   @Param("method") DeliveryCollection.Method method,
+                                                   @Param("status") DeliveryCollection.Status status,
+                                                   @Param("branchId") UUID branchId);
 }

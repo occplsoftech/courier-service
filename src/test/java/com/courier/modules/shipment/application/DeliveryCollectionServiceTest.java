@@ -625,4 +625,90 @@ class DeliveryCollectionServiceTest {
         assertThatThrownBy(() -> service.settleAtDelivery(currentShipment(), toPay(), null))
                 .isInstanceOf(BusinessRuleException.class).hasMessage(NOT_RECEIVED);
     }
+
+    @Test
+    @DisplayName("a row paid online carries to the next attempt, by any delivery person")
+    void paidRowCarriesToNextAttempt() {
+        toPayOutForDelivery("420.00");
+        createQrReturns("420.00", qr("qr_1", 42000));
+        service.openQr(SHIPMENT);
+        when(gateway.fetchQrPayments("qr_1")).thenReturn(List.of(paid("pay_1", "420.00", true)));
+        service.status(SHIPMENT);
+
+        Shipment s = currentShipment();
+        s.setStatus(ShipmentStatus.IN_SCAN);
+        s.setStatus(ShipmentStatus.OUT_FOR_DELIVERY);
+        UUID otherRider = UUID.randomUUID();
+        principal("DELIVERY_PERSON", otherRider);
+        assignedTo(otherRider);
+
+        var view = service.view(SHIPMENT);
+        assertThat(view.collection().getStatus()).isEqualTo(DeliveryCollection.Status.PAID);
+        assertThat(view.collection().getMethod()).isEqualTo(DeliveryCollection.Method.ONLINE);
+        assertThat(com.courier.modules.shipment.api.dto.DeliveryCollectionResponse.of(view).status()).isEqualTo("PAID");
+        assertThat(service.settleAtDelivery(currentShipment(), toPay(), null)).isEqualTo(DeliveryCollection.Method.ONLINE);
+        assertThat(stored.get().getStatus()).isEqualTo(DeliveryCollection.Status.PAID);
+    }
+
+    private Shipment shipmentWith(UUID id, String number, ShipmentStatus status) {
+        Shipment s = new Shipment();
+        s.setId(id);
+        s.setShipmentNumber(number);
+        s.setStatus(status);
+        return s;
+    }
+
+    private DeliveryCollection paidRow(UUID shipmentId, String number, DeliveryCollection.Method method) {
+        DeliveryCollection c = new DeliveryCollection();
+        c.setShipmentId(shipmentId);
+        c.setShipmentNumber(number);
+        c.setMethod(method);
+        c.setStatus(DeliveryCollection.Status.PAID);
+        c.setAmount(new BigDecimal("420.00"));
+        c.setPaidAmount(new BigDecimal("420.00"));
+        c.setPaidAt(Instant.parse("2026-12-17T10:00:00Z"));
+        c.setGatewayPaymentId("pay_" + number);
+        return c;
+    }
+
+    @Test
+    @DisplayName("online payments whose parcel was not delivered are listed; delivered ones are not")
+    void paidNotDeliveredListed() {
+        UUID rto = UUID.randomUUID();
+        UUID delivered = UUID.randomUUID();
+        UUID inScan = UUID.randomUUID();
+        when(repository.findPaidOnlineByBranch(COMPANY, null)).thenReturn(List.of(
+                paidRow(rto, "SHP-RTO", DeliveryCollection.Method.ONLINE),
+                paidRow(delivered, "SHP-DLV", DeliveryCollection.Method.ONLINE),
+                paidRow(inScan, "SHP-SCAN", DeliveryCollection.Method.ONLINE)));
+        when(shipmentRepository.findAllByCompanyIdAndIdIn(eq(COMPANY), any())).thenReturn(List.of(
+                shipmentWith(rto, "SHP-RTO", ShipmentStatus.RETURNED),
+                shipmentWith(delivered, "SHP-DLV", ShipmentStatus.DELIVERED),
+                shipmentWith(inScan, "SHP-SCAN", ShipmentStatus.IN_SCAN)));
+        principal("COMPANY_ADMIN", UUID.randomUUID());
+
+        var rows = service.paidNotDelivered();
+
+        assertThat(rows).extracting(DeliveryCollectionService.PaidNotDelivered::shipmentNumber)
+                .containsExactlyInAnyOrder("SHP-RTO", "SHP-SCAN");
+        var row = rows.stream().filter(r -> r.shipmentId().equals(rto)).findFirst().orElseThrow();
+        assertThat(row.amount()).isEqualByComparingTo("420.00");
+        assertThat(row.paymentId()).isEqualTo("pay_SHP-RTO");
+        assertThat(row.paidAt()).isEqualTo(Instant.parse("2026-12-17T10:00:00Z"));
+        assertThat(row.shipmentStatus()).isEqualTo("RETURNED");
+        org.mockito.Mockito.verifyNoInteractions(walletService);
+    }
+
+    @Test
+    @DisplayName("a branch user sees only their own branch; Cash rows and unpaid rows never appear")
+    void paidNotDeliveredIsBranchScoped() {
+        com.courier.modules.finance.domain.Wallet wallet = mock(com.courier.modules.finance.domain.Wallet.class);
+        when(wallet.getBranchId()).thenReturn(BRANCH);
+        when(walletService.getForBranch(null)).thenReturn(wallet);
+        when(repository.findPaidOnlineByBranch(COMPANY, BRANCH)).thenReturn(List.of());
+
+        assertThat(service.paidNotDelivered()).isEmpty();
+        verify(repository).findPaidOnlineByBranch(COMPANY, BRANCH);
+        verify(shipmentRepository, never()).findAllByCompanyIdAndIdIn(any(), any());
+    }
 }
