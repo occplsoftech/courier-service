@@ -188,16 +188,17 @@ public class ShipmentCorrectionService {
             ShipmentStatusHistory latest = existing.isEmpty() ? null : existing.get(existing.size() - 1);
             Instant current = step == ShipmentStatus.DELIVERED ? deliveredAt(s.getId(), companyId, latest) : latest == null ? null : latest.getChangedAt();
             if (at.equals(current)) continue;
-            if (latest == null) {
+            if (latest == null && !reached(s.getStatus(), step)) {
                 throw new BusinessRuleException("This shipment has no " + label(step) + " step yet; change its status first.");
             }
+            // A step the shipment passed without an entry (a forced status jump, or an import) gets one at the given date.
             ShipmentStatusHistory entry = ShipmentStatusHistory.builder()
                     .shipmentId(s.getId())
-                    .branchId(latest.getBranchId())
-                    .manifestId(latest.getManifestId())
-                    .vehicleId(latest.getVehicleId())
+                    .branchId(latest != null ? latest.getBranchId() : null)
+                    .manifestId(latest != null ? latest.getManifestId() : s.getManifestId())
+                    .vehicleId(latest != null ? latest.getVehicleId() : null)
                     .status(step)
-                    .previousStatus(latest.getPreviousStatus())
+                    .previousStatus(latest != null ? latest.getPreviousStatus() : stepBefore(step))
                     .remarks(trim500(label(step) + " date corrected by hand: " + reason))
                     .changedBy(SecurityUtils.getCurrentUserId().orElse(null))
                     .changedAt(at)
@@ -211,7 +212,7 @@ public class ShipmentCorrectionService {
                         .filter(a -> a.getDeliveredAt() != null)
                         .ifPresent(a -> { a.setDeliveredAt(at); assignments.save(a); });
             }
-            done.add(label(step).toLowerCase() + " " + current + " → " + at);
+            done.add(label(step).toLowerCase() + " " + (current == null ? "none" : current) + " → " + at);
         }
 
         if (done.isEmpty()) {
@@ -224,6 +225,17 @@ public class ShipmentCorrectionService {
         auditService.record(AuditAction.SHIPMENT_UPDATED, "Shipment", s.getId(), details);
         String msg = "Saved." + (warning == null ? "" : " " + warning);
         return new Outcome(s.getId(), s.getShipmentNumber(), true, msg, row(s, companyId));
+    }
+
+    /** True when a shipment at {@code status} has gone through {@code step} (outscan, inscan, out for delivery, delivered). */
+    static boolean reached(ShipmentStatus status, ShipmentStatus step) {
+        int at = STEPS.indexOf(status);
+        return at >= 0 && at >= STEPS.indexOf(step);
+    }
+
+    private static ShipmentStatus stepBefore(ShipmentStatus step) {
+        int i = STEPS.indexOf(step);
+        return i <= 0 ? ShipmentStatus.BOOKED : STEPS.get(i - 1);
     }
 
     private Row row(Shipment s, UUID companyId) {
