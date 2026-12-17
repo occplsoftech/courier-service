@@ -8,6 +8,19 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-17 — Credit customer GST % — applied on customer invoices; booking prices unchanged (V274)
+
+### Added
+- Company Settings → Finance: **Credit customer GST %** (`customerGstPercentage`, `company_settings_config.
+  customer_gst_percentage DECIMAL(5,2) NOT NULL DEFAULT 18.00`, 0–100). In the settings request/response next to
+  `gstPercentage`; a request that omits it keeps the stored value (full PUT and Finance PATCH alike).
+
+### Changed
+- Customer (credit) invoices are taxed at Credit customer GST % instead of the company's booking GST %
+  (`CustomerInvoiceGenerator.taxContext`, default 18 when no settings row). The invoice taxable amount still excludes
+  any GST already on the booking (net − expenses − booking GST), so GST is never charged twice. Booking prices,
+  pricing engine and shipment charges are unchanged: shipments keep `gstPercentage`.
+
 ## 2026-12-16 — Business billing: proforma → final tax invoice, invoice series, CGST/SGST/IGST (V272)
 
 ### Added

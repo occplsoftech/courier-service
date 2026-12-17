@@ -191,6 +191,14 @@ public class CompanySettings extends CompanyOwnedEntity {
     @Builder.Default
     private BigDecimal gstPercentage = new BigDecimal("18.00");
 
+    /**
+     * Credit customer GST percentage, 0–100: the rate on customer (credit) invoices. Booking
+     * prices are unchanged by it — shipments are still priced at {@link #gstPercentage}.
+     */
+    @Column(name = "customer_gst_percentage", nullable = false, precision = 5, scale = 2)
+    @Builder.Default
+    private BigDecimal customerGstPercentage = new BigDecimal("18.00");
+
     @Column(name = "invoice_prefix", length = 20)
     private String invoicePrefix;
 
