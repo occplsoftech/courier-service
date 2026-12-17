@@ -54,7 +54,11 @@ public record CompanySettingsResponse(
     }
 
     @Schema(name = "FinanceSettings")
-    public record Finance(BigDecimal gstPercentage, String invoicePrefix, BigDecimal creditLimit,
+    public record Finance(
+            @Schema(description = "GST % charged on bookings") BigDecimal gstPercentage,
+            @Schema(description = "Credit customer GST %: the GST rate on customer (credit) invoices; booking "
+                    + "prices are unchanged by it") BigDecimal customerGstPercentage,
+            String invoicePrefix, BigDecimal creditLimit,
                           boolean walletEnabled, boolean codEnabled, boolean onlinePaymentEnabled,
                           boolean autoInvoiceGeneration, String roundOffRule,
                           BigDecimal netAmountMaxDecreasePercent, BigDecimal netAmountMaxIncreasePercent,

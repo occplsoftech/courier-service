@@ -200,6 +200,44 @@ class CompanySettingsServiceImplTest {
         assertThat(saved.getDefaultChargeableWeightKg()).isEqualByComparingTo("30.000");
     }
 
+    /** {@code c} with only the given finance GST fields set (null leaves one unchanged). */
+    private static CompanySettingsCommand financeGst(BigDecimal gst, BigDecimal customerGst) {
+        try {
+            CompanySettingsCommand c = empty();
+            var parts = CompanySettingsCommand.class.getRecordComponents();
+            Object[] values = new Object[parts.length];
+            Class<?>[] types = new Class<?>[parts.length];
+            for (int i = 0; i < parts.length; i++) {
+                values[i] = parts[i].getAccessor().invoke(c);
+                types[i] = parts[i].getType();
+                if (parts[i].getName().equals("gstPercentage")) values[i] = gst;
+                if (parts[i].getName().equals("customerGstPercentage")) values[i] = customerGst;
+            }
+            return CompanySettingsCommand.class.getDeclaredConstructor(types).newInstance(values);
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    @Test
+    @DisplayName("Credit customer GST %: a finance patch sets it; a patch or replace that omits it keeps the stored value")
+    void customerGstPercentagePatchAndKeep() {
+        CompanySettings settings = existing();
+        assertThat(settings.getCustomerGstPercentage()).isEqualByComparingTo("18.00");   // default
+        when(repository.findByCompanyId(TENANT)).thenReturn(Optional.of(settings));
+
+        CompanySettings saved = service.patchFinance(financeGst(BigDecimal.ZERO, new BigDecimal("12.00")));
+        assertThat(saved.getCustomerGstPercentage()).isEqualByComparingTo("12.00");
+        assertThat(saved.getGstPercentage()).isEqualByComparingTo("0");
+
+        saved = service.patchFinance(financeGst(new BigDecimal("5.00"), null));
+        assertThat(saved.getGstPercentage()).isEqualByComparingTo("5.00");
+        assertThat(saved.getCustomerGstPercentage()).isEqualByComparingTo("12.00");   // omitted: kept
+
+        saved = service.replace(empty());
+        assertThat(saved.getCustomerGstPercentage()).isEqualByComparingTo("12.00");   // older command shape: kept
+    }
+
     // ---------------------------------------------------------------------- replace
 
     @Test

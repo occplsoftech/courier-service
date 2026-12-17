@@ -257,6 +257,7 @@ public class CompanySettingsServiceImpl implements CompanySettingsService {
 
     private void applyFinance(CompanySettings s, CompanySettingsCommand c) {
         set(c.gstPercentage(), s::setGstPercentage);
+        set(c.customerGstPercentage(), s::setCustomerGstPercentage);
         set(c.invoicePrefix(), v -> s.setInvoicePrefix(v.toUpperCase()));
         set(c.creditLimit(), s::setCreditLimit);
         set(c.walletEnabled(), s::setWalletEnabled);

@@ -48,5 +48,6 @@ class CompanySettingsTest {
         assertThat(s.getSessionTimeoutMinutes()).isEqualTo(30);
         assertThat(s.getPrimaryColor()).isEqualTo("#1976D2");
         assertThat(s.getDefaultChargeableWeightKg()).isEqualByComparingTo("15.000");
+        assertThat(s.getCustomerGstPercentage()).isEqualByComparingTo(new BigDecimal("18.00"));
     }
 }
