@@ -8,6 +8,14 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-17 — Credit customer card: a missing service falls back to the cash card
+
+- `TariffQuoteServiceImpl.cardsInOrder`: a business customer with their own rate card is priced from it first; a service or
+  destination their card has no rate for (e.g. PREMIUM) is now priced from the company's cash card instead of refused
+  (owner, 2026-12-17, replacing "their card alone" of 2026-11-30). Such a booking is marked `default_rate` (V276).
+- Applies wherever tariff quotes are used (staff booking, portal quotes, public rates).
+- Test `customerCardFallsBackToCashCard` replaces `customerCardIsExclusive`.
+
 ## 2026-12-17 — Partner Applications: download the list as xlsx
 
 `GET /api/v1/partner-applications/export` takes the list's filters (`status`, `franchiseType`, `q`, `from`, `to`) and returns
