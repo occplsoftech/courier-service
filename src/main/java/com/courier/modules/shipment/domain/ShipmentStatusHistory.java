@@ -85,7 +85,7 @@ public class ShipmentStatusHistory extends CompanyOwnedEntity {
     @Builder.Default
     private boolean manualOverride = false;
 
-    /** True for an entry a company admin added to re-date this step (Bulk Shipment Correction, V274). */
+    /** True for an entry a company admin added to re-date this step (Bulk Shipment Correction, V275). */
     @Column(name = "date_correction", nullable = false, updatable = false)
     @Builder.Default
     private boolean dateCorrection = false;
