@@ -21,7 +21,14 @@ public interface ZoneTariffPort {
      * @param label   "Zone tariff PUNE_CASH: PUNE → CENTRAL", shown where the freight came from
      * @param basis   how the freight was worked out, e.g. "200 up to 1 kg + 2 × 200 per extra kg"
      * @param extras  the card's charges (fuel, hamali, docket…) before GST, carried as Other Charges
+     * @param customerCard true when the business customer's own rate card (V183) priced it, false for the company's card
+     *                     (a credit customer priced from the company's card is at the default rate, V276)
      */
-    record TariffPrice(String label, String basis, BigDecimal freight, BigDecimal extras) {
+    record TariffPrice(String label, String basis, BigDecimal freight, BigDecimal extras, boolean customerCard) {
+
+        /** Priced from the company's card. */
+        public TariffPrice(String label, String basis, BigDecimal freight, BigDecimal extras) {
+            this(label, basis, freight, extras, false);
+        }
     }
 }

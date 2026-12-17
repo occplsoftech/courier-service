@@ -350,6 +350,13 @@ public class Shipment extends CompanyOwnedEntity {
     @Column(name = "return_pickup", nullable = false)
     private boolean returnPickup = false;
 
+    /** A Business Customer's booking priced at the company's default rate (V276): they had no rate of their own for the
+     *  service, so the company zone tariff or District Level Freight priced it. Set at booking and whenever an edit
+     *  prices it again; false for a cash booking. */
+    @Builder.Default
+    @Column(name = "default_rate", nullable = false)
+    private boolean defaultRate = false;
+
     /** The co-loader's own number for this AWB, given at outscan ("With Forwarder No.", V181). */
     @Column(name = "forwarder_number", length = 60)
     private String forwarderNumber;
