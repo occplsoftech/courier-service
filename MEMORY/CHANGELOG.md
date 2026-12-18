@@ -8,6 +8,15 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-18 — POD override reason COURIER_PARTNER; Shipway deliveries use it
+
+- `PodOverrideReason.COURIER_PARTNER`: the courier partner delivered it and its tracking is the proof (fits
+  `pod_override_reason` VARCHAR(20); no migration). Office staff can pick it too ("Courier partner").
+- `ShipwayStatusApplier`: a Shipway DEL now delivers with COURIER_PARTNER and note "Delivered by <courier> per Shipway".
+  Before, rows handed to a delivery person / delivery operator with no POD photo were refused ("…has no POD photo…",
+  52 rows on dev); they deliver on their next hourly check. Owner, 2026-12-18.
+- Test `ShipwayStatusApplierTest.delCallsDeliverWithPartnerDate` asserts the reason and note.
+
 ## 2026-12-18 — Shipway: its real refusal reason is shown; forwarder numbers lose their spaces
 
 - `ShipwayClient` uses `JdkClientHttpRequestFactory` (java.net.http). HttpURLConnection returned no body for a 401 to a

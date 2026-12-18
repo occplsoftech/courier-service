@@ -77,7 +77,7 @@ public record ShipmentResponse(
 
     /** Office override of the POD rule (V209): why, the note, who and when. */
     @Schema(name = "ShipmentPodOverrideInfo")
-    public record PodOverrideInfo(@Schema(description = "PHONE_BROKEN, UPLOAD_FAILED or OTHER") String reason, String note,
+    public record PodOverrideInfo(@Schema(description = "PHONE_BROKEN, UPLOAD_FAILED, COURIER_PARTNER or OTHER") String reason, String note,
                                   UUID byUserId, String byName, Instant at) {
     }
 

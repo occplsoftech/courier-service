@@ -99,7 +99,9 @@ public class ShipwayStatusApplier {
             if ("DEL".equals(code)) {
                 shipmentService.deliver(t.getShipmentId(), new DeliverCommand("Delivered by " + courier,
                         cut("Updated from Shipway: " + (track.text() == null ? "Delivered" : track.text().trim()), 500),
-                        null, null, null, null, DeliveryProof.DROP, deliveredOn(track.time()), null, null));
+                        null, null, null, null, DeliveryProof.DROP, deliveredOn(track.time()),
+                        com.courier.modules.shipment.domain.PodOverrideReason.COURIER_PARTNER,
+                        "Delivered by " + courier + " per Shipway"));
                 t.setOutcome(ShipwayOutcome.DELIVERED);
                 t.setStoppedReason("DELIVERED");
             } else if (RETURNED.contains(code)) {

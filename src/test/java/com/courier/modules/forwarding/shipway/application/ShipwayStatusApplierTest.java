@@ -131,6 +131,9 @@ class ShipwayStatusApplierTest {
         assertThat(cmd.getValue().remarks()).isEqualTo("Updated from Shipway: Delivered");
         assertThat(cmd.getValue().proof()).isEqualTo(DeliveryProof.DROP);
         assertThat(cmd.getValue().deliveredOn()).isEqualTo(LocalDate.of(2026, 12, 13));
+        assertThat(cmd.getValue().overrideReason())
+                .isEqualTo(com.courier.modules.shipment.domain.PodOverrideReason.COURIER_PARTNER);
+        assertThat(cmd.getValue().overrideNote()).isEqualTo("Delivered by Bluedart per Shipway");
         assertThat(tracking.getOutcome()).isEqualTo(ShipwayOutcome.DELIVERED);
         assertThat(tracking.getStoppedReason()).isEqualTo("DELIVERED");
         assertThat(tracking.getStatusCode()).isEqualTo("DEL");
