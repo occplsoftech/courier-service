@@ -347,7 +347,7 @@ public class LegacyShipmentImportService {
                 .numberOfPackages(pieces)
                 .status(p.status)
                 .remarks(cut(remarks(r), 500))
-                .forwarderNumber(cut(trim(r.forwardingNumber()), 60))
+                .forwarderNumber(cut(trim(r.forwardingNumber() == null ? null : r.forwardingNumber().replaceAll("\\s+", "")), 60))
                 .commissionCredited(true)
                 .podApproved(p.status == ShipmentStatus.DELIVERED)
                 .build();

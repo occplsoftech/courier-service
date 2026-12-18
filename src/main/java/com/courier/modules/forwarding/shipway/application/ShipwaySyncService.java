@@ -153,7 +153,7 @@ public class ShipwaySyncService {
         for (ForwardedRow c : candidates.values()) {
             Integer carrier = couriers.get(c.shipmentId()).carrierId();
             ShipwayTracking t = rows.get(c.shipmentId());
-            String awb = c.forwarderNumber().trim();
+            String awb = c.forwarderNumber().replaceAll("\\s+", "");
             UUID assignee = c.coLoaderId() != null ? c.coLoaderId() : c.deliveryUserId();
             // Given to someone else (another co-loader or user) since it was registered.
             boolean moved = t != null && t.getAssigneeId() != null && !t.getAssigneeId().equals(assignee);
@@ -168,7 +168,8 @@ public class ShipwaySyncService {
                 t.setShipmentId(c.shipmentId());
                 reset(t, awb, carrier, c.shipmentNumber(), c.drsNumber(), assignee);
                 rows.put(c.shipmentId(), t);
-            } else if (moved || !awb.equals(t.getAwb()) || !carrier.equals(t.getCarrierId())
+            } else if (moved || !awb.equals(t.getAwb() == null ? null : t.getAwb().replaceAll("\\s+", ""))
+                    || !carrier.equals(t.getCarrierId())
                     || (t.getStoppedReason() != null && !Objects.equals(c.drsNumber(), t.getDrsNumber()))) {
                 // New holder, AWB or courier, or put back on a new DRS: a fresh order id so Shipway cannot keep the old AWB.
                 reset(t, awb, carrier, nextOrderId(t.getOrderId(), c.shipmentNumber()), c.drsNumber(), assignee);

@@ -8,6 +8,18 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-18 — Shipway: its real refusal reason is shown; forwarder numbers lose their spaces
+
+- `ShipwayClient` uses `JdkClientHttpRequestFactory` (java.net.http). HttpURLConnection returned no body for a 401 to a
+  POST, and Shipway answers every refusal with 401 plus the reason, so pushes showed "Shipway sent an empty answer".
+  Shipway's `details` is now preferred over its generic `message` ("Not Authorized" + "Your shipway balance is low…"
+  is shown as the balance message and no longer counts as a bad login; "Not Authorized" alone still does).
+- `Shipment.setForwarderNumber` drops all whitespace (blank = none); legacy import too. Shipway compares AWBs without
+  spaces (status applier and sync), so a number typed "MNM  1737738 555" matches Shipway's MNM1737738555 and keeps its
+  order id. Owner, 2026-12-18.
+- Tests `ShipwayClientHttpTest` (real socket, 401 with body), `ShipmentForwarderNumberTest`,
+  `ShipwayStatusApplierTest.awbWithSpacesTypedInIsTheSameAwb`.
+
 ## 2026-12-18 — Shipway updates no longer refused after a successful push
 
 - `ShipwayActor` now carries permission `SHIPMENT_READ` besides the COMPANY_ADMIN role. `ShipmentService.getById`
