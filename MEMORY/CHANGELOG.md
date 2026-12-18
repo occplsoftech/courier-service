@@ -8,6 +8,15 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-17 — Rest of India / North East: missing services priced from the pincode's zone
+
+- `TariffQuoteServiceImpl.Destination.zones`: for a pincode whose Region is REST_OF_INDIA or NORTH_EAST, each service
+  takes the card's Region rate when it has one, else the pincode master Zone's (Lucknow 226019: AIR from
+  REST_OF_INDIA, PREMIUM from NORTH). Each service is offered once. Maharashtra's Regions (PUNE, X_PUNE, MAHARASHTRA,
+  X_MAHARASHTRA, VIDHARBHA) unchanged: a card that prices the Region is not filled from WEST (no Air inside
+  Maharashtra). Owner, 2026-12-17.
+- Test `restOfIndiaFilledPerServiceFromZone`.
+
 ## 2026-12-17 — No-rate message names the Region and the Zone looked up
 
 - `TariffQuoteServiceImpl.priceLane`: "Rate card X has no SRF DOCUMENT rate to zone REST_OF_INDIA or NORTH." when the

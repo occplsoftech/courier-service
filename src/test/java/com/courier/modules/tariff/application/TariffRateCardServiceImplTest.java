@@ -378,6 +378,37 @@ class TariffRateCardServiceImplTest {
     }
 
     @Test
+    @DisplayName("quote: REST_OF_INDIA is filled in per service — a service the card has only to the zone takes the zone's rate, once")
+    void restOfIndiaFilledPerServiceFromZone() {
+        RateCardDetail company = activeCard(); // AIR DOC to CENTRAL
+        TariffZone restOfIndia = zone("REST_OF_INDIA", ZoneUsage.TO);
+        // The card prices SURFACE to REST_OF_INDIA and AIR only to CENTRAL.
+        service.saveLane(company.card().getId(), new LaneInput(restOfIndia.getId(), surface.getId(), doc.getId(), List.of(
+                new SlabInput(new BigDecimal("0.001"), new BigDecimal("5"), SlabRateType.FIXED, new BigDecimal("90"), null))));
+        pincodes();
+        when(zoneService.resolve(eq("462002"), eq(ZoneUsage.TO))).thenReturn(Optional.of(resolution(restOfIndia, MP)));
+        when(pincodeService.location("462002")).thenReturn(Optional.of(new PincodeLocation(UUID.randomUUID(), null, null, null,
+                true, true, false, null, null, null, null, "CENTRAL")));
+        when(zones.findActiveByCode(COMPANY, "CENTRAL")).thenReturn(List.of(central));
+        when(slabs.existsByCardAndToZone(eq(COMPANY), any(), eq(restOfIndia.getId()))).thenReturn(true);
+
+        // AIR: the card has no AIR to REST_OF_INDIA, so the zone's (CENTRAL) rate.
+        TariffQuoteService.Quote airQuote = quotes.quote(quoteInput("462002", "2.3", false));
+        assertThat(airQuote.to().zone().getCode()).isEqualTo("CENTRAL");
+        // SURFACE: the Region's rate.
+        TariffQuoteService.Quote surfaceQuote = quotes.quote(new TariffQuoteService.QuoteInput("411030", "462002", surface.getId(),
+                doc.getId(), new BigDecimal("1"), null, null, null, null, null, false, LocalDate.of(2025, 6, 1)));
+        assertThat(surfaceQuote.to().zone().getCode()).isEqualTo("REST_OF_INDIA");
+        assertThat(surfaceQuote.price().freight().amount()).isEqualByComparingTo("90");
+
+        // All services: each once, SURFACE from the Region and AIR from the zone.
+        TariffQuoteService.Options all = quotes.quoteAll(new TariffQuoteService.QuoteInput("411030", "462002", null, null,
+                new BigDecimal("1"), null, null, null, null, null, false, LocalDate.of(2025, 6, 1)));
+        assertThat(all.quotes()).extracting(x -> x.serviceTypeCode() + "/" + x.to().zone().getCode())
+                .containsExactlyInAnyOrder("SURFACE/REST_OF_INDIA", "AIR/CENTRAL");
+    }
+
+    @Test
     @DisplayName("quote: pickup pincode picks the card, delivery pincode the lane; freight + fuel + IGST across states")
     void quote() {
         RateCardDetail card = activeCard();
