@@ -29,7 +29,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 /**
- * The delivery_collections queries against a real MySQL: V276 applied by Flyway, the context up (Hibernate validates the
+ * The delivery_collections queries against a real MySQL: V277 applied by Flyway, the context up (Hibernate validates the
  * schema and every {@code @Query}), the previous-QR LIKE with its '!' escape, the optional branch on BINARY(16), and the
  * Razorpay webhook settling a delivery QR with real method security and no logged-in user.
  *
