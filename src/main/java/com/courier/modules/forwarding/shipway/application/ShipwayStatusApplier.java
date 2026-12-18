@@ -75,7 +75,7 @@ public class ShipwayStatusApplier {
         t.setPushError(null);
 
         if (track.awb() != null && !track.awb().isBlank() && t.getAwb() != null
-                && !track.awb().trim().equalsIgnoreCase(t.getAwb().trim())) {
+                && !noSpaces(track.awb()).equalsIgnoreCase(noSpaces(t.getAwb()))) {
             // Shipway is tracking another AWB under this order id: never act on someone else's parcel.
             t.setPushError(cut("Shipway reports AWB " + track.awb().trim() + ", not " + t.getAwb() + "; not applied.", 255));
             repository.save(t);
@@ -114,6 +114,11 @@ public class ShipwayStatusApplier {
             t.setPushError(cut(e.getMessage(), 255));
         }
         repository.save(t);
+    }
+
+    /** Shipway drops the spaces a forwarder number was typed with (MNM  1737738 555 is MNM1737738555). */
+    private static String noSpaces(String awb) {
+        return awb.replaceAll("\\s+", "");
     }
 
     /** The partner's delivery date when Shipway's time can be read and it is before today; otherwise null (today). */

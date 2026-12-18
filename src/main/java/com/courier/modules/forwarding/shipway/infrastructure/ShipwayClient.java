@@ -7,7 +7,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
-import org.springframework.http.client.SimpleClientHttpRequestFactory;
+import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
@@ -57,9 +57,12 @@ public class ShipwayClient {
         this.http = builder.baseUrl(base).build();
     }
 
-    private static SimpleClientHttpRequestFactory timeouts(int ms) {
-        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
-        factory.setConnectTimeout(ms);
+    /** java.net.http, not HttpURLConnection: on a 401 to a POST, HttpURLConnection hands back no body, and Shipway puts
+     *  the reason for every refusal (low balance, bad login, unknown carrier) in a 401's body. */
+    private static JdkClientHttpRequestFactory timeouts(int ms) {
+        java.net.http.HttpClient http = java.net.http.HttpClient.newBuilder()
+                .connectTimeout(java.time.Duration.ofMillis(ms)).build();
+        JdkClientHttpRequestFactory factory = new JdkClientHttpRequestFactory(http);
         factory.setReadTimeout(ms);
         return factory;
     }
@@ -201,7 +204,12 @@ public class ShipwayClient {
         return "success".equalsIgnoreCase(body.path("status").asText(""));
     }
 
+    /** Shipway's {@code details} when it gives one (it names the real reason under a generic "Not Authorized"). */
     private static String message(JsonNode body, String fallback) {
+        String details = text(body, "details");
+        if (details != null && !details.isBlank()) {
+            return details.trim();
+        }
         String m = text(body, "msg", "message");
         return m == null ? fallback : m;
     }

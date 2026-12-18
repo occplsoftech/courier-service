@@ -111,6 +111,17 @@ class ShipwayStatusApplierTest {
     }
 
     @Test
+    void awbWithSpacesTypedInIsTheSameAwb() {
+        tracking.setAwb("MNM        1737738 555");
+
+        applier.apply(tracking, new Track("DEL", "Delivered", "Bluedart", "2026-12-13 15:20:00", "MNM1737738555"),
+                "Bluedart", CO_LOADER, NOW);
+
+        verify(shipmentService).deliver(eq(SHIPMENT), any());
+        assertThat(tracking.getPushError()).isNull();
+    }
+
+    @Test
     void delCallsDeliverWithPartnerDate() {
         apply("DEL", "Delivered", "2026-12-13 15:20:00");
 

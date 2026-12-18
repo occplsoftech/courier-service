@@ -361,6 +361,13 @@ public class Shipment extends CompanyOwnedEntity {
     @Column(name = "forwarder_number", length = 60)
     private String forwarderNumber;
 
+    /** Stored without spaces: AWBs never contain one, and a number typed as "MNM  1737738 555" is MNM1737738555 to
+     *  the co-loader and to Shipway. Blank is no number. */
+    public void setForwarderNumber(String forwarderNumber) {
+        String v = forwarderNumber == null ? "" : forwarderNumber.replaceAll("\\s+", "");
+        this.forwarderNumber = v.isEmpty() ? null : v;
+    }
+
     // ---- return to sender (V161, Phase 12.1) ------------------------------------------------------------------------------
 
     /** On its way back (or back) to the sender: its delivery branch is now the booking branch. */
