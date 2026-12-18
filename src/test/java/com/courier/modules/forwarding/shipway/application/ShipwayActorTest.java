@@ -41,6 +41,24 @@ class ShipwayActorTest {
     }
 
     @Test
+    void mayReadShipmentsLikeACompanyAdmin() throws Exception {
+        // The status applier opens each shipment with ShipmentService.getById: its real check must let Shipway in.
+        String rule = com.courier.modules.shipment.application.ShipmentServiceImpl.class
+                .getMethod("getById", UUID.class)
+                .getAnnotation(org.springframework.security.access.prepost.PreAuthorize.class).value();
+
+        Boolean allowed = ShipwayActor.run(UUID.randomUUID(), () -> {
+            var auth = SecurityContextHolder.getContext().getAuthentication();
+            var root = new org.springframework.security.access.expression.SecurityExpressionRoot(auth) { };
+            var ctx = new org.springframework.expression.spel.support.StandardEvaluationContext(root);
+            return new org.springframework.expression.spel.standard.SpelExpressionParser()
+                    .parseExpression(rule).getValue(ctx, Boolean.class);
+        });
+
+        assertThat(allowed).isTrue();
+    }
+
+    @Test
     void restoresContextWhenActionThrows() {
         UUID company = UUID.randomUUID();
 

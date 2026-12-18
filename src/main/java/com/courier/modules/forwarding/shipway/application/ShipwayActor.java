@@ -22,13 +22,18 @@ public final class ShipwayActor {
     public static final UUID SHIPWAY_USER_ID = UUID.fromString("00000000-0000-0000-0000-00000000a5a7");
     public static final String EMAIL = "shipway@system";
 
+    /** Permission codes the shipment methods it uses check besides the role: ShipmentService.getById needs
+     *  SHIPMENT_READ (a real company admin gets it in their token; without it every update was refused). */
+    static final Set<String> PERMISSIONS = Set.of("SHIPMENT_READ");
+
     private ShipwayActor() {
     }
 
     public static <T> T run(UUID companyId, Supplier<T> action) {
         SecurityContext previous = SecurityContextHolder.getContext();
         SecurityContext scoped = SecurityContextHolder.createEmptyContext();
-        AuthenticatedUser actor = new AuthenticatedUser(SHIPWAY_USER_ID, companyId, EMAIL, Set.of(Roles.COMPANY_ADMIN), "shipway");
+        AuthenticatedUser actor = new AuthenticatedUser(SHIPWAY_USER_ID, companyId, EMAIL, Set.of(Roles.COMPANY_ADMIN),
+                PERMISSIONS, "shipway");
         scoped.setAuthentication(new UsernamePasswordAuthenticationToken(actor, null, actor.authorities()));
         SecurityContextHolder.setContext(scoped);
         try {

@@ -8,6 +8,13 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-18 — Shipway updates no longer refused after a successful push
+
+- `ShipwayActor` now carries permission `SHIPMENT_READ` besides the COMPANY_ADMIN role. `ShipmentService.getById`
+  checks that code, so once pushes started working (Shipway balance recharged) every status update failed with
+  "Could not be updated: AuthorizationDeniedException" on dev. Owner, 2026-12-18.
+- Test `ShipwayActorTest.mayReadShipmentsLikeACompanyAdmin` evaluates getById's real `@PreAuthorize`.
+
 ## 2026-12-18 — Track a shipment by the co-loader's forwarder number
 
 - Public Track Shipment (`/api/v1/track/{number}`), `GET /shipments/track/{n}`, `POST /shipments/track/bulk` and the
