@@ -47,6 +47,7 @@ import org.springframework.web.util.UriComponentsBuilder;
 
 import java.io.IOException;
 import java.math.BigDecimal;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -286,24 +287,37 @@ public class ShipmentController {
         Map<UUID, java.time.Instant> receivedAt = shipmentService.receivedAtFor(ids);
         Map<UUID, String> ewayBillNumbers = shipmentService.ewayBillNumbersFor(ids);
 
-        Map<String, ShipmentSummaryResponse> byTrackingNumber = new LinkedHashMap<>();
-        Map<String, ShipmentSummaryResponse> byShipmentNumber = new LinkedHashMap<>();
-        for (Shipment s : matches) {
-            ShipmentSummaryResponse row = mapper.toSummary(s, netAmounts.get(s.getId()),
-                    charges.get(s.getId()), deliveredAt.get(s.getId()), invoiceNumbers.get(s.getId()),
-                    receivedAt.get(s.getId()), ewayBillNumbers.get(s.getId()));
-            byTrackingNumber.put(s.getTrackingNumber(), row);
-            byShipmentNumber.put(s.getShipmentNumber(), row);
-        }
-
+        Map<String, Shipment> matched = matchNumbers(numbers, matches);
         List<BulkTrackRowResponse> results = numbers.stream()
                 .map(n -> {
-                    ShipmentSummaryResponse row = byTrackingNumber.getOrDefault(n, byShipmentNumber.get(n));
+                    Shipment s = matched.get(n);
+                    ShipmentSummaryResponse row = s == null ? null : mapper.toSummary(s, netAmounts.get(s.getId()),
+                            charges.get(s.getId()), deliveredAt.get(s.getId()), invoiceNumbers.get(s.getId()),
+                            receivedAt.get(s.getId()), ewayBillNumbers.get(s.getId()));
                     return new BulkTrackRowResponse(n, row != null, row);
                 })
                 .toList();
         long foundCount = results.stream().filter(BulkTrackRowResponse::found).count();
         return ApiResponse.success(new BulkTrackResponse(results, foundCount, results.size() - foundCount));
+    }
+
+    /** Each pasted number to its shipment: our AWB first, then our shipment number, then the co-loader's forwarder
+     *  number (first shipment carrying it). */
+    static Map<String, Shipment> matchNumbers(List<String> numbers, List<Shipment> matches) {
+        Map<String, Shipment> byTracking = new HashMap<>();
+        Map<String, Shipment> byShipment = new HashMap<>();
+        Map<String, Shipment> byForwarder = new HashMap<>();
+        for (Shipment s : matches) {
+            if (s.getTrackingNumber() != null) byTracking.putIfAbsent(s.getTrackingNumber(), s);
+            if (s.getShipmentNumber() != null) byShipment.putIfAbsent(s.getShipmentNumber(), s);
+            if (s.getForwarderNumber() != null) byForwarder.putIfAbsent(s.getForwarderNumber().trim(), s);
+        }
+        Map<String, Shipment> out = new LinkedHashMap<>();
+        for (String n : numbers) {
+            Shipment s = byTracking.getOrDefault(n, byShipment.getOrDefault(n, byForwarder.get(n)));
+            if (s != null) out.put(n, s);
+        }
+        return out;
     }
 
     @GetMapping

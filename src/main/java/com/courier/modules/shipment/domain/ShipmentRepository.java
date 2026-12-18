@@ -76,6 +76,12 @@ public interface ShipmentRepository extends JpaRepository<Shipment, UUID>,
     List<Shipment> findAllByCompanyIdAndTrackingNumberInOrShipmentNumberIn(
             @Param("companyId") UUID companyId, @Param("numbers") Collection<String> numbers);
 
+    /** Track by the co-loader's forwarder number (V181). Not unique: one number can sit on several shipments, so
+     *  callers decide what more than one match means. */
+    @Query("select s from Shipment s where s.companyId = :companyId and s.forwarderNumber in :numbers")
+    List<Shipment> findAllByCompanyIdAndForwarderNumberIn(
+            @Param("companyId") UUID companyId, @Param("numbers") Collection<String> numbers);
+
     boolean existsByCompanyIdAndShipmentNumber(UUID companyId, String shipmentNumber);
 
     boolean existsByCompanyIdAndTrackingNumber(UUID companyId, String trackingNumber);
@@ -147,6 +153,11 @@ public interface ShipmentRepository extends JpaRepository<Shipment, UUID>,
      *  {@link Shipment} entity back to an unauthenticated caller. */
     @Query("select s from Shipment s where s.trackingNumber = :number or s.shipmentNumber = :number")
     List<Shipment> findAllByTrackingNumberOrShipmentNumberForPublicTracking(@Param("number") String number);
+
+    /** Public Track Shipment fallback when no AWB or shipment number matches: the co-loader's forwarder number,
+     *  cross-company. Same redaction rule as above. */
+    @Query("select s from Shipment s where s.forwarderNumber = :number")
+    List<Shipment> findAllByForwarderNumberForPublicTracking(@Param("number") String number);
 
     /** Backs the platform-wide "Shipment Trend" chart — one row per day that had at
      *  least one booking; days with none simply don't appear (DashboardServiceImpl

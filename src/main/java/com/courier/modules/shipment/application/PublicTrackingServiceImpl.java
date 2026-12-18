@@ -300,6 +300,10 @@ public class PublicTrackingServiceImpl implements PublicTrackingService {
         List<Shipment> matches = shipmentRepository
                 .findAllByTrackingNumberOrShipmentNumberForPublicTracking(trimmed);
         if (matches.isEmpty()) {
+            // The co-loader's own number for a forwarded shipment (V181) — customers often only have that one.
+            matches = shipmentRepository.findAllByForwarderNumberForPublicTracking(trimmed);
+        }
+        if (matches.isEmpty()) {
             throw new ResourceNotFoundException(ENTITY, trimmed);
         }
         if (matches.size() > 1) {
