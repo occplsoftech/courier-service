@@ -44,6 +44,7 @@ import com.courier.modules.shipment.domain.MonthlyShipmentNumberRepository;
 import com.courier.modules.shipment.domain.CompanyDrsSequenceRepository;
 import com.courier.modules.shipment.domain.CompanyShipmentSequenceRepository;
 import com.courier.modules.shipment.domain.DeliveryAssignment;
+import com.courier.modules.shipment.domain.DeliveryCollection;
 import com.courier.modules.shipment.domain.FlowType;
 import com.courier.modules.shipment.domain.DeliveryAssignmentRepository;
 import com.courier.modules.shipment.domain.DeliveryAssignmentStatus;
@@ -242,6 +243,8 @@ public class ShipmentServiceImpl implements ShipmentService {
      *  {@code PublicTrackingServiceImpl} and {@code ShipmentPortalQueries} already make). */
     private final com.courier.modules.pod.domain.PodVerificationRepository podVerificationRepository;
     private final com.courier.modules.shipment.domain.UserLookupPort userLookup;
+    /** Records how a To-Pay / COD amount was collected at deliver (cash, or online through a Razorpay QR). */
+    private final DeliveryCollectionService deliveryCollectionService;
 
     // ------------------------------------------------------------------- create
 
@@ -3959,6 +3962,11 @@ public class ShipmentServiceImpl implements ShipmentService {
                 .findByShipmentIdWithinCompany(shipmentId, companyId)
                 .orElseThrow(() -> new ResourceNotFoundException("DeliveryAssignment", shipmentId));
         requirePod(shipment, companyId, command, assignment);
+        PaymentMode paymentMode = paymentModeService.getById(shipment.getPaymentModeId());
+        // Cash or Online (Razorpay QR): refused here, before anything changes, when Online was asked but not received.
+        DeliveryCollection.Method collected = deliveryCollectionService.settleAtDelivery(shipment, paymentMode,
+                command.collectionMode());
+        boolean paidOnline = collected == DeliveryCollection.Method.ONLINE;
         java.time.ZoneId india = java.time.ZoneId.of("Asia/Kolkata");
         Instant deliveredAt = command.deliveredOn() == null || !command.deliveredOn().isBefore(LocalDate.now(india)) ? null
                 : command.deliveredOn().atTime(12, 0).atZone(india).toInstant();
@@ -3996,7 +4004,6 @@ public class ShipmentServiceImpl implements ShipmentService {
         }
         eventPublisher.publishEvent(new ShipmentEvent.Delivered(saved.getId(), companyId, Instant.now()));
 
-        PaymentMode paymentMode = paymentModeService.getById(saved.getPaymentModeId());
         // Direct Company Delivery (no deliveryBranchId — see DeliveryMode's own doc) has no
         // delivery branch wallet to debit at all, so COD's collected-cash debit below is
         // skipped for it, same as TO_PAY's own in-scan debit already never fires for it
@@ -4009,7 +4016,8 @@ public class ShipmentServiceImpl implements ShipmentService {
             // repeat that debit on delivery. This is cash actually collected, a debit not a
             // commission, so it fires regardless of POD status, unlike the commission credits
             // creditDeliveryCommissionsIfEligible below.
-            if (paymentMode.isCashOnDelivery()) {
+            // Paid online: the money is in the company's Razorpay account, so the branch is not charged for it.
+            if (paymentMode.isCashOnDelivery() && !paidOnline) {
                 ShipmentCharge charge = chargeRepository.findByShipmentIdWithinCompany(saved.getId(), companyId)
                         .orElseThrow(() -> new ResourceNotFoundException("ShipmentCharge", saved.getId()));
                 // A portal COD shipment collects the customer's COD amount (its freight was paid online); a counter one collects its freight.
@@ -4017,6 +4025,11 @@ public class ShipmentServiceImpl implements ShipmentService {
                 eventPublisher.publishEvent(new ShipmentEvent.CodCollectedAtDelivery(
                         saved.getId(), companyId, saved.getDeliveryBranchId(), saved.getShipmentNumber(),
                         forCustomer ? saved.getCodAmount() : charge.getNetAmount(), Instant.now()));
+            }
+            // TO_PAY paid online: the freight debited from the branch at in-scan is credited back (once).
+            if (!paymentMode.isCashOnDelivery() && paidOnline) {
+                eventPublisher.publishEvent(new ShipmentEvent.ToPayPaidOnline(saved.getId(), companyId,
+                        saved.getDeliveryBranchId(), saved.getShipmentNumber(), Instant.now()));
             }
         }
         // The COD amount of a portal shipment is the customer's money: it goes into their wallet (Phase 11.3).

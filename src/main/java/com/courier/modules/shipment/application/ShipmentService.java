@@ -932,7 +932,18 @@ public interface ShipmentService {
                           /** Installation done (true) or not (false), for a shipment that needs it; null = not recorded now. */
                           Boolean installed,
                           /** More POD photos besides {@code photoUrl}, each kept as its own photo; null or empty = none. */
-                          java.util.List<String> morePhotoUrls) {
+                          java.util.List<String> morePhotoUrls,
+                          /** How the customer paid a To-Pay / COD amount: CASH or ONLINE; null = cash. */
+                          com.courier.modules.shipment.domain.DeliveryCollection.Method collectionMode) {
+
+        public DeliverCommand(String receiverName, String remarks, String otp, String signatureUrl,
+                              String photoUrl, String receiverRelation, com.courier.modules.shipment.domain.DeliveryProof proof,
+                              java.time.LocalDate deliveredOn,
+                              com.courier.modules.shipment.domain.PodOverrideReason overrideReason, String overrideNote,
+                              Boolean installed, java.util.List<String> morePhotoUrls) {
+            this(receiverName, remarks, otp, signatureUrl, photoUrl, receiverRelation, proof, deliveredOn, overrideReason, overrideNote,
+                    installed, morePhotoUrls, null);
+        }
 
         public DeliverCommand(String receiverName, String remarks, String otp, String signatureUrl,
                               String photoUrl, String receiverRelation, com.courier.modules.shipment.domain.DeliveryProof proof,

@@ -45,7 +45,13 @@ public interface BranchUserActivityPort {
      */
     record Delivery(UUID shipmentId, String shipmentNumber, UUID deliveryUserId, String drsNumber,
                     Instant assignedAt, Instant deliveredAt, int failedAttempts,
-                    String paymentMode, PaymentKind kind, BigDecimal amountToCollect) {
+                    String paymentMode, PaymentKind kind, BigDecimal amountToCollect, boolean paidOnline) {
+        public Delivery(UUID shipmentId, String shipmentNumber, UUID deliveryUserId, String drsNumber,
+                        Instant assignedAt, Instant deliveredAt, int failedAttempts,
+                        String paymentMode, PaymentKind kind, BigDecimal amountToCollect) {
+            this(shipmentId, shipmentNumber, deliveryUserId, drsNumber, assignedAt, deliveredAt, failedAttempts,
+                    paymentMode, kind, amountToCollect, false);
+        }
     }
 
     /** Who booked and who delivered a shipment, to credit its wallet entries to the right user. */

@@ -40,7 +40,12 @@ public enum SubTransactionType {
     /** The company tops a branch wallet back up when a debit would leave it below its floor (V242); owed back. */
     ACR(Direction.CREDIT, "Auto Credit"),
     /** A recharge paying back auto credit the branch owed. */
-    ACP(Direction.DEBIT, "Auto Credit Repayment");
+    ACP(Direction.DEBIT, "Auto Credit Repayment"),
+    /**
+     * A To-Pay shipment's customer paid online (Razorpay) at delivery: the money is in the company's account, so the
+     * delivery branch's {@code TPY} in-scan debit is credited back. Posted by the system only.
+     */
+    OPY(Direction.CREDIT, "Online Payment At Delivery");
 
     /** Which {@link TransactionType} a reason may be filed under. */
     public enum Direction {
@@ -73,12 +78,12 @@ public enum SubTransactionType {
 
     /** Reasons that may be used on a credit — what a manual-credit dropdown offers. */
     public static List<SubTransactionType> creditable() {
-        return Arrays.stream(values()).filter(s -> s.supports(TransactionType.CR) && !s.isAutoCredit()).toList();
+        return Arrays.stream(values()).filter(s -> s.supports(TransactionType.CR) && !s.isSystemPosted()).toList();
     }
 
     /** Reasons that may be used on a debit. */
     public static List<SubTransactionType> debitable() {
-        return Arrays.stream(values()).filter(s -> s.supports(TransactionType.DR) && !s.isAutoCredit()).toList();
+        return Arrays.stream(values()).filter(s -> s.supports(TransactionType.DR) && !s.isSystemPosted()).toList();
     }
 
     /**
@@ -90,8 +95,13 @@ public enum SubTransactionType {
         return this == ACR || this == ACP;
     }
 
+    /** Never chosen by a person: auto credit and its repayment, and the online-payment credit-back at delivery. */
+    public boolean isSystemPosted() {
+        return isAutoCredit() || this == OPY;
+    }
+
     public void requireSupports(TransactionType type) {
-        if (isAutoCredit()) {
+        if (isSystemPosted()) {
             throw new com.courier.shared.exception.BusinessRuleException(label + " is posted automatically and cannot be entered by hand.");
         }
         if (!supports(type)) {

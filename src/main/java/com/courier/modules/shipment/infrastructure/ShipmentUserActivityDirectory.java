@@ -5,6 +5,7 @@ import com.courier.modules.master.application.PaymentModeService;
 import com.courier.modules.master.application.PincodeGeography;
 import com.courier.modules.master.application.PincodeService;
 import com.courier.modules.master.domain.PaymentMode;
+import com.courier.modules.shipment.application.DeliveryCollectionService;
 import com.courier.modules.shipment.domain.DeliveryAssignment;
 import com.courier.modules.shipment.domain.DeliveryAssignmentRepository;
 import com.courier.modules.shipment.domain.DeliveryAssignmentStatus;
@@ -50,6 +51,7 @@ public class ShipmentUserActivityDirectory implements BranchUserActivityPort {
     private final DeliveryAssignmentRepository deliveryAssignmentRepository;
     private final PaymentModeService paymentModeService;
     private final PincodeService pincodeService;
+    private final com.courier.modules.shipment.domain.DeliveryCollectionRepository deliveryCollectionRepository;
 
     @Override
     @Transactional(readOnly = true)
@@ -114,6 +116,11 @@ public class ShipmentUserActivityDirectory implements BranchUserActivityPort {
                 .collect(Collectors.toMap(Shipment::getId, Function.identity()));
         Map<UUID, BigDecimal> net = netAmounts(ids);
         Map<UUID, PaymentMode> modes = new HashMap<>();
+        // Paid online = an ONLINE collection that is PAID; no row (deliveries before this feature) or CASH is cash.
+        java.util.Set<UUID> paidOnline = deliveryCollectionRepository.findAllByShipmentIdIn(ids).stream()
+                .filter(c -> c.getMethod() == com.courier.modules.shipment.domain.DeliveryCollection.Method.ONLINE && c.isPaid())
+                .map(com.courier.modules.shipment.domain.DeliveryCollection::getShipmentId)
+                .collect(Collectors.toSet());
 
         return runs.stream()
                 .filter(d -> d.getDeliveryUserId() != null && shipments.containsKey(d.getShipmentId()))
@@ -121,15 +128,12 @@ public class ShipmentUserActivityDirectory implements BranchUserActivityPort {
                     Shipment s = shipments.get(d.getShipmentId());
                     PaymentMode mode = modes.computeIfAbsent(s.getPaymentModeId(), paymentModeService::getById);
                     PaymentKind kind = kindOf(mode);
-                    BigDecimal collect = BigDecimal.ZERO;
-                    if (kind == PaymentKind.COD && s.getCodAmount() != null && s.getCodAmount().signum() > 0) {
-                        collect = s.getCodAmount();
-                    } else if (kind == PaymentKind.COD || kind == PaymentKind.TO_PAY) {
-                        collect = net.getOrDefault(s.getId(), BigDecimal.ZERO);
-                    }
+                    BigDecimal collect = DeliveryCollectionService.amountToCollect(s, kind,
+                            net.getOrDefault(s.getId(), BigDecimal.ZERO));
                     Instant deliveredAt = d.getStatus() == DeliveryAssignmentStatus.DELIVERED ? d.getDeliveredAt() : null;
                     return new Delivery(s.getId(), s.getShipmentNumber(), d.getDeliveryUserId(), d.getDrsNumber(),
-                            d.getAssignedAt(), deliveredAt, s.getFailedAttempts(), mode.getName(), kind, collect);
+                            d.getAssignedAt(), deliveredAt, s.getFailedAttempts(), mode.getName(), kind, collect,
+                            paidOnline.contains(s.getId()));
                 }).toList();
     }
 
@@ -182,11 +186,7 @@ public class ShipmentUserActivityDirectory implements BranchUserActivityPort {
     }
 
     static PaymentKind kindOf(PaymentMode mode) {
-        if (mode.isRequiresCreditAccount()) return PaymentKind.CREDIT;
-        if (mode.isCashOnDelivery()) return PaymentKind.COD;
-        if (mode.isCollectAtDelivery()) return PaymentKind.TO_PAY;
-        if (mode.isCollectAtBooking()) return PaymentKind.PAID;
-        return PaymentKind.CREDIT;
+        return DeliveryCollectionService.kindOf(mode);
     }
 
     private Map<UUID, BigDecimal> netAmounts(Collection<UUID> shipmentIds) {

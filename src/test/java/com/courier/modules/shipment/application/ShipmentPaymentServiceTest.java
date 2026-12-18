@@ -46,11 +46,12 @@ class ShipmentPaymentServiceTest {
     private final WalletService walletService = mock(WalletService.class);
     private final AuditService auditService = mock(AuditService.class);
     private final com.courier.modules.finance.application.CashHandoverService cashHandovers = mock(com.courier.modules.finance.application.CashHandoverService.class);
+    private final DeliveryCollectionService deliveryCollections = mock(DeliveryCollectionService.class);
     private ShipmentPaymentService service;
 
     @BeforeEach
     void setUp() {
-        service = new ShipmentPaymentService(repository, shipmentRepository, resolver, walletService, auditService, cashHandovers);
+        service = new ShipmentPaymentService(repository, shipmentRepository, resolver, walletService, auditService, cashHandovers, deliveryCollections);
         CompanyContext.setCompanyId(COMPANY);
         when(resolver.resolve(COMPANY)).thenReturn(gateway);
         when(gateway.name()).thenReturn("RAZORPAY");

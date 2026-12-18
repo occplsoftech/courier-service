@@ -351,6 +351,15 @@ public interface WalletService {
     List<WalletTransaction> refundToPayReceiptDebit(ShipmentReversalCommand command);
 
     /**
+     * A To-Pay shipment paid online (Razorpay) at delivery: credits back ({@code OPY}) the delivery branch's own
+     * TO_PAY receipt debit ({@code TPY}) on this shipment, for the same amount, naming it as the entry it answers, so
+     * a later TO_PAY -> PAID switch or cancellation does not credit it again. {@code command.amount()} is ignored.
+     * Once only: returns null and posts nothing when an {@code OPY} entry for the shipment already exists, or when
+     * the branch holds no TPY debit for it still standing.
+     */
+    WalletTransaction creditForOnlineToPay(CodDeliveryDebitCommand command);
+
+    /**
      * Debits back ({@code ADJ}) every booking-branch commission credit ({@code COM}) on this shipment
      * that has not already been debited back — the PAID -> TO_PAY switch seam: a TO_PAY shipment earns
      * its commission at delivery instead, so the one credited on arrival must not stay as well. May take

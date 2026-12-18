@@ -164,6 +164,10 @@ public class CashHandoverController {
     public record RecipientResponse(UUID userId, String name) {
     }
 
+    /** A colleague cash can be handed to; {@code branchManager} lets the app mark the branch manager. */
+    public record HandoverRecipientResponse(UUID userId, String name, boolean branchManager) {
+    }
+
     @GetMapping("/upi-receivers")
     @Operation(summary = "Company admins a QR/UPI cash booking can be paid into",
             description = "V235: pick one as paymentReceivedBy on a cash booking paid by QR/UPI.")
@@ -189,8 +193,8 @@ public class CashHandoverController {
     @GetMapping("/recipients")
     @Operation(summary = "Who you can hand cash to",
             description = "Active users of the branch (placed there or managing it), you left out. Pick one as toUserId.")
-    public ApiResponse<List<RecipientResponse>> recipients(@RequestParam(required = false) UUID branchId) {
+    public ApiResponse<List<HandoverRecipientResponse>> recipients(@RequestParam(required = false) UUID branchId) {
         return ApiResponse.success(service.recipients(branchId).stream()
-                .map(u -> new RecipientResponse(u.userId(), u.displayName())).toList());
+                .map(r -> new HandoverRecipientResponse(r.user().userId(), r.user().displayName(), r.branchManager())).toList());
     }
 }

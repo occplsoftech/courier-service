@@ -145,7 +145,8 @@ class ShipmentMovementServiceImplTest {
                 shipmentAssetRepository, deliveryDispatchOtpRepository, passwordEncoder, companySettingsService,
                 communicationSettingService, smsProvider, objectMapper, shipmentPaymentService, coLoaderLookup,
                 org.mockito.Mockito.mock(com.courier.modules.pod.domain.PodVerificationRepository.class),
-                userLookup);
+                userLookup,
+                org.mockito.Mockito.mock(DeliveryCollectionService.class));
         CompanyContext.setCompanyId(COMPANY);
         AuthenticatedUser principal = new AuthenticatedUser(
                 CALLER, COMPANY, "ops@test.com", Set.of(Roles.COMPANY_ADMIN), "jti");

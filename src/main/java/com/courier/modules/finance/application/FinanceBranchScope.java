@@ -124,6 +124,11 @@ public class FinanceBranchScope {
                 .toList();
     }
 
+    /** The users holding the branch-manager role of the branch (a bulk lookup, one query). */
+    public java.util.Set<UUID> branchManagerIds(UUID companyId, UUID branchId) {
+        return new java.util.HashSet<>(branchDirectory.usersWithAnyRole(companyId, branchId, java.util.Set.of(Roles.BRANCH_MANAGER)));
+    }
+
     /** Active users of the branch (placed there or managing it), by name. */
     public java.util.List<com.courier.modules.finance.domain.BranchDirectoryPort.UserRef> activeUsersOfBranch(UUID companyId, UUID branchId) {
         return branchDirectory.activeUsersOfBranch(companyId, branchId);

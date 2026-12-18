@@ -116,7 +116,11 @@ public interface CashHandoverService {
     void requireUpiReceiver(UUID userId);
 
     /** Who the caller can hand cash to (V234): the branch's active users, the caller left out. */
-    List<com.courier.modules.finance.domain.BranchDirectoryPort.UserRef> recipients(UUID branchId);
+    List<Recipient> recipients(UUID branchId);
+
+    /** Someone cash can be handed to; {@code branchManager} when they hold the branch-manager role of the branch. */
+    record Recipient(com.courier.modules.finance.domain.BranchDirectoryPort.UserRef user, boolean branchManager) {
+    }
 
     /**
      * V236: the shipment a handover may name, with what is due on it. Refused when it is not the branch's shipment,

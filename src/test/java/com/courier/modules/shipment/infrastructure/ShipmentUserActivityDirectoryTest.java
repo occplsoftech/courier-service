@@ -52,6 +52,7 @@ class ShipmentUserActivityDirectoryTest {
     @Mock private DeliveryAssignmentRepository runs;
     @Mock private PaymentModeService paymentModes;
     @Mock private com.courier.modules.master.application.PincodeService pincodes;
+    @Mock private com.courier.modules.shipment.domain.DeliveryCollectionRepository collections;
 
     private ShipmentUserActivityDirectory directory;
     private final PaymentMode paid = mode("Paid", true, false, false, false);
@@ -61,7 +62,7 @@ class ShipmentUserActivityDirectoryTest {
 
     @BeforeEach
     void setUp() {
-        directory = new ShipmentUserActivityDirectory(shipments, payments, charges, runs, paymentModes, pincodes);
+        directory = new ShipmentUserActivityDirectory(shipments, payments, charges, runs, paymentModes, pincodes, collections);
         for (PaymentMode m : List.of(paid, toPay, cod, credit)) {
             when(paymentModes.getById(m.getId())).thenReturn(m);
         }
@@ -127,6 +128,46 @@ class ShipmentUserActivityDirectoryTest {
         assertThat(byNumber.get("K1").deliveredAt()).as("still out").isNull();
         assertThat(byNumber.get("T1").deliveredAt()).isNotNull();
         assertThat(byNumber.get("T1").deliveryUserId()).isEqualTo(USER);
+    }
+
+    @Test
+    @DisplayName("a delivery is paid online only when its collection is ONLINE and PAID; no row or cash counts as cash")
+    void paidOnlineFlag() {
+        Shipment online = shipment("O1", toPay, null);
+        Shipment onlinePending = shipment("O2", toPay, null);
+        Shipment cash = shipment("O3", toPay, null);
+        Shipment legacy = shipment("O4", toPay, null);
+        List<Shipment> all = List.of(online, onlinePending, cash, legacy);
+        when(runs.findForBranchAssignedOrDeliveredBetween(any(), any(), any(), any()))
+                .thenReturn(all.stream().map(s -> run(s, true)).toList());
+        when(shipments.findAllByCompanyIdAndIdIn(any(), anyCollection())).thenReturn(all);
+        when(charges.findByShipmentIdIn(anyCollection())).thenReturn(List.of(
+                charge(online, "380"), charge(onlinePending, "100"), charge(cash, "420"), charge(legacy, "50")));
+        when(collections.findAllByShipmentIdIn(anyCollection())).thenReturn(List.of(
+                collection(online, com.courier.modules.shipment.domain.DeliveryCollection.Method.ONLINE,
+                        com.courier.modules.shipment.domain.DeliveryCollection.Status.PAID),
+                collection(onlinePending, com.courier.modules.shipment.domain.DeliveryCollection.Method.ONLINE,
+                        com.courier.modules.shipment.domain.DeliveryCollection.Status.PENDING),
+                collection(cash, com.courier.modules.shipment.domain.DeliveryCollection.Method.CASH,
+                        com.courier.modules.shipment.domain.DeliveryCollection.Status.PAID)));
+
+        Map<String, Delivery> byNumber = directory.deliveries(COMPANY, BRANCH, Instant.EPOCH, Instant.now()).stream()
+                .collect(java.util.stream.Collectors.toMap(Delivery::shipmentNumber, d -> d));
+
+        assertThat(byNumber.get("O1").paidOnline()).isTrue();
+        assertThat(byNumber.get("O2").paidOnline()).isFalse();
+        assertThat(byNumber.get("O3").paidOnline()).isFalse();
+        assertThat(byNumber.get("O4").paidOnline()).isFalse();
+        org.mockito.Mockito.verify(collections, org.mockito.Mockito.times(1)).findAllByShipmentIdIn(anyCollection());
+    }
+
+    private static com.courier.modules.shipment.domain.DeliveryCollection collection(Shipment s,
+            com.courier.modules.shipment.domain.DeliveryCollection.Method m, com.courier.modules.shipment.domain.DeliveryCollection.Status st) {
+        com.courier.modules.shipment.domain.DeliveryCollection c = new com.courier.modules.shipment.domain.DeliveryCollection();
+        c.setShipmentId(s.getId());
+        c.setMethod(m);
+        c.setStatus(st);
+        return c;
     }
 
     private static PaymentMode mode(String name, boolean atBooking, boolean atDelivery, boolean cod, boolean credit) {

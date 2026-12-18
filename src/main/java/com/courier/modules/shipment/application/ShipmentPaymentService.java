@@ -58,6 +58,7 @@ public class ShipmentPaymentService {
     private final WalletService walletService;
     private final AuditService auditService;
     private final com.courier.modules.finance.application.CashHandoverService cashHandovers;
+    private final DeliveryCollectionService deliveryCollections;
 
     /** Refuses a Razorpay booking before anything is created when the company has no Razorpay keys. */
     public void requireRazorpayReady(UUID companyId) {
@@ -346,7 +347,11 @@ public class ShipmentPaymentService {
     public void settleFromWebhook(String qrId) {
         repository.findFirstByGatewayQrId(qrId).ifPresentOrElse(
                 p -> CompanyContext.runAs(p.getCompanyId(), () -> refresh(p, p.getCompanyId())),
-                () -> log.debug("Razorpay QR {} is not a shipment payment; ignored", qrId));
+                () -> {
+                    if (!deliveryCollections.settleFromWebhook(qrId)) {
+                        log.debug("Razorpay QR {} is not a shipment payment or a delivery collection; ignored", qrId);
+                    }
+                });
     }
 
     /** Payments for the list: PENDING ones are those still to follow up. A branch user sees their branch only. */
