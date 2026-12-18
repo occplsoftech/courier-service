@@ -210,7 +210,7 @@ public class ShipmentMovementController {
             description = "Shipment must be OUT_FOR_DELIVERY. Captures receiver name (required), "
                     + "remarks, and the optional OTP/signature/photo. A delivery person needs an app-captured POD "
                     + "(not FAIL) first. Office staff closing a delivery person's shipment with no POD photo must send "
-                    + "`overrideReason` (PHONE_BROKEN, UPLOAD_FAILED or OTHER with `overrideNote`). To-Pay / COD: "
+                    + "`overrideReason` (PHONE_BROKEN, UPLOAD_FAILED, COURIER_PARTNER or OTHER with `overrideNote`). To-Pay / COD: "
                     + "`collectionMode` CASH (default) or ONLINE; ONLINE is refused (422) until the Razorpay payment "
                     + "covers what is due.")
     public ApiResponse<ShipmentResponse> deliver(@Valid @RequestBody DeliverRequest request) {

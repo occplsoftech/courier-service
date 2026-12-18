@@ -7,5 +7,7 @@ package com.courier.modules.shipment.domain;
 public enum PodOverrideReason {
     PHONE_BROKEN,
     UPLOAD_FAILED,
+    /** The courier partner (co-loader or forwarding courier) delivered it; its tracking, e.g. Shipway, is the proof. */
+    COURIER_PARTNER,
     OTHER
 }

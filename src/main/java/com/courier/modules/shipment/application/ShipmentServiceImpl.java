@@ -4645,7 +4645,7 @@ public class ShipmentServiceImpl implements ShipmentService {
                 && !usablePodPhotoOnFile(shipment, companyId, command)) {
             if (command.overrideReason() == null) {
                 throw new BusinessRuleException(("Shipment %s is with a delivery person and has no POD photo. To deliver "
-                        + "it without POD, give an overrideReason (PHONE_BROKEN, UPLOAD_FAILED or OTHER with an "
+                        + "it without POD, give an overrideReason (PHONE_BROKEN, UPLOAD_FAILED, COURIER_PARTNER or OTHER with an "
                         + "overrideNote).").formatted(shipment.getShipmentNumber()));
             }
             // An override waives the delivery-person POD rule only, never the Pickup-Delivery Partner photo rule.
