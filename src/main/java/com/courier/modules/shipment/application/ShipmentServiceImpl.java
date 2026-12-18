@@ -122,6 +122,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -2275,6 +2276,7 @@ public class ShipmentServiceImpl implements ShipmentService {
     public Shipment getByTrackingNumber(String trackingNumber) {
         UUID companyId = requireCompany();
         Shipment shipment = findByTrackingOrPackageId(companyId, trackingNumber)
+                .or(() -> byForwarderNumber(companyId, trackingNumber))
                 .orElseThrow(() -> new ResourceNotFoundException(ENTITY, trackingNumber));
         if (!ownDeliveryOrNotDeliveryPerson(shipment.getId(), companyId) || !touchesOwnBranchIfCreatedRole(shipment)) {
             throw new ResourceNotFoundException(ENTITY, trackingNumber);
@@ -2287,8 +2289,12 @@ public class ShipmentServiceImpl implements ShipmentService {
     @PreAuthorize(READERS)
     public List<Shipment> bulkTrack(Collection<String> numbers) {
         denyDeliveryPerson();
-        List<Shipment> found = shipmentRepository.findAllByCompanyIdAndTrackingNumberInOrShipmentNumberIn(
-                requireCompany(), numbers);
+        List<Shipment> found = new ArrayList<>(shipmentRepository.findAllByCompanyIdAndTrackingNumberInOrShipmentNumberIn(
+                requireCompany(), numbers));
+        Set<UUID> seen = found.stream().map(Shipment::getId).collect(Collectors.toCollection(HashSet::new));
+        for (Shipment s : shipmentRepository.findAllByCompanyIdAndForwarderNumberIn(requireCompany(), numbers)) {
+            if (seen.add(s.getId())) found.add(s);
+        }
         if (!createdRoleOnly()) {
             return found;
         }
@@ -3203,6 +3209,13 @@ public class ShipmentServiceImpl implements ShipmentService {
         return PackageId.parse(scanned)
                 .flatMap(p -> byNumber(companyId, p.awb())
                         .filter(s -> p.packageNo() <= (s.getNumberOfPackages() == null ? 1 : s.getNumberOfPackages())));
+    }
+
+    /** Track only (never scans): the co-loader's forwarder number, when exactly one shipment carries it. */
+    private Optional<Shipment> byForwarderNumber(UUID companyId, String number) {
+        if (number == null || number.isBlank()) return Optional.empty();
+        List<Shipment> matches = shipmentRepository.findAllByCompanyIdAndForwarderNumberIn(companyId, List.of(number.trim()));
+        return matches.size() == 1 ? Optional.of(matches.get(0)) : Optional.empty();
     }
 
     private Optional<Shipment> byNumber(UUID companyId, String number) {

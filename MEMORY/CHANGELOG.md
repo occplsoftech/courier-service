@@ -8,6 +8,15 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-18 — Track a shipment by the co-loader's forwarder number
+
+- Public Track Shipment (`/api/v1/track/{number}`), `GET /shipments/track/{n}`, `POST /shipments/track/bulk` and the
+  shipment list search also match `shipments.forwarder_number`. Our own AWB / shipment number wins; a forwarder
+  number is only tried when neither matches. A forwarder number on two shipments is not guessed (single and
+  public lookups say not found; bulk takes the first). Scanning is unchanged (forwarder numbers never scan).
+- `V278` index `idx_shipments_forwarder_number`. Owner, 2026-12-18.
+- Tests `PublicTrackingForwarderNumberTest`, `BulkTrackMatchTest`, `ShipmentServiceImplTest` (3 new).
+
 ## 2026-12-17 — Rest of India / North East: missing services priced from the pincode's zone
 
 - `TariffQuoteServiceImpl.Destination.zones`: for a pincode whose Region is REST_OF_INDIA or NORTH_EAST, each service

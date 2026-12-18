@@ -4133,6 +4133,48 @@ class ShipmentServiceImplTest {
     }
 
     @Test
+    @DisplayName("bulk track also finds shipments by forwarder number, once each")
+    void bulkTrackByForwarderNumber() {
+        signedIn(Roles.BRANCH_MANAGER);
+        Shipment byAwb = existingShipment(ShipmentStatus.OUT_FOR_DELIVERY);
+        Shipment byForwarder = existingShipment(ShipmentStatus.OUT_FOR_DELIVERY);
+        byForwarder.setId(UUID.randomUUID());
+        when(shipmentRepository.findAllByCompanyIdAndTrackingNumberInOrShipmentNumberIn(COMPANY, List.of("A", "F")))
+                .thenReturn(List.of(byAwb));
+        when(shipmentRepository.findAllByCompanyIdAndForwarderNumberIn(COMPANY, List.of("A", "F")))
+                .thenReturn(List.of(byForwarder, byAwb));
+
+        assertThat(service.bulkTrack(List.of("A", "F"))).containsExactly(byAwb, byForwarder);
+    }
+
+    @Test
+    @DisplayName("track finds a shipment by its forwarder number when no AWB or shipment number matches")
+    void trackByForwarderNumber() {
+        signedIn(Roles.BRANCH_MANAGER);
+        Shipment s = existingShipment(ShipmentStatus.OUT_FOR_DELIVERY);
+        when(shipmentRepository.findByCompanyIdAndShipmentNumber(COMPANY, "1737738525")).thenReturn(Optional.empty());
+        when(shipmentRepository.findByCompanyIdAndTrackingNumber(COMPANY, "1737738525")).thenReturn(Optional.empty());
+        when(shipmentRepository.findAllByCompanyIdAndForwarderNumberIn(COMPANY, List.of("1737738525"))).thenReturn(List.of(s));
+
+        assertThat(service.getByTrackingNumber(" 1737738525 ")).isSameAs(s);
+    }
+
+    @Test
+    @DisplayName("a forwarder number shared by two shipments is not guessed")
+    void sharedForwarderNumberNotFound() {
+        signedIn(Roles.BRANCH_MANAGER);
+        Shipment a = existingShipment(ShipmentStatus.OUT_FOR_DELIVERY);
+        Shipment b = existingShipment(ShipmentStatus.OUT_FOR_DELIVERY);
+        b.setId(UUID.randomUUID());
+        when(shipmentRepository.findByCompanyIdAndShipmentNumber(COMPANY, "F1")).thenReturn(Optional.empty());
+        when(shipmentRepository.findByCompanyIdAndTrackingNumber(COMPANY, "F1")).thenReturn(Optional.empty());
+        when(shipmentRepository.findAllByCompanyIdAndForwarderNumberIn(COMPANY, List.of("F1"))).thenReturn(List.of(a, b));
+
+        assertThatThrownBy(() -> service.getByTrackingNumber("F1"))
+                .isInstanceOf(com.courier.shared.exception.ResourceNotFoundException.class);
+    }
+
+    @Test
     @DisplayName("builtInBulkTrackIsUnchanged")
     void builtInBulkTrackIsUnchanged() {
         signedIn(Roles.BRANCH_MANAGER);
