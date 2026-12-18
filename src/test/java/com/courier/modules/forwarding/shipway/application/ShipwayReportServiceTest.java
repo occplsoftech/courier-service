@@ -68,6 +68,9 @@ class ShipwayReportServiceTest {
         t.setOutcome(ShipwayOutcome.DELIVERED);
         assertThat(ShipwayReportService.state(t)).isEqualTo("STOPPED");
         t.setPushError("x");
+        // A stopped row is no longer tracked: an error left from before it stopped is history, not an open error.
+        assertThat(ShipwayReportService.state(t)).isEqualTo("STOPPED");
+        t.setStoppedReason(null);
         assertThat(ShipwayReportService.state(t)).isEqualTo("ERROR");
     }
 

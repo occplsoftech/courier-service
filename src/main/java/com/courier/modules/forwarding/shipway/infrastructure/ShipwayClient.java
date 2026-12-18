@@ -130,7 +130,9 @@ public class ShipwayClient {
                     ? "Shipway sent an empty answer." : "Shipway answered in an unknown shape.");
         }
         String msg = message(body, success(body) ? "Pushed to Shipway." : "the push was refused.");
-        if (success(body) || msg.toLowerCase(Locale.ROOT).contains("already exist")) {
+        String lower = msg.toLowerCase(Locale.ROOT);
+        // Shipway already has this order ("Order already exists.", "Order is already pushed"): it is tracking it.
+        if (success(body) || lower.contains("already exist") || lower.contains("already pushed")) {
             return new PushResult(orderId, true, msg);
         }
         if (credentialsMessage(msg)) {

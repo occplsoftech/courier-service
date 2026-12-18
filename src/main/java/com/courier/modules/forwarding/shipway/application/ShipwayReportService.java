@@ -48,8 +48,9 @@ public class ShipwayReportService {
 
     /** ERROR when the push or our update failed, STOPPED when no longer asked about, TRACKING once Shipway accepted it, else WAITING. */
     static String state(ShipwayTracking t) {
-        if (t.getPushError() != null) return "ERROR";
+        // A stopped row is no longer tracked: an error left from before it stopped is history, not an open error.
         if (t.getStoppedReason() != null) return "STOPPED";
+        if (t.getPushError() != null) return "ERROR";
         return t.getRegisteredAt() != null ? "TRACKING" : "WAITING";
     }
 

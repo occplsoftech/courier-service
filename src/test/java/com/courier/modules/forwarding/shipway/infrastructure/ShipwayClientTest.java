@@ -93,6 +93,17 @@ class ShipwayClientTest {
     }
 
     @Test
+    void orderAlreadyPushedIsAccepted() {
+        // Shipway's answer for an order it already has (e.g. pushed once by hand from Postman).
+        server.expect(requestTo("https://shipway.test/api/PushOrderData"))
+                .andRespond(withStatus(HttpStatus.UNAUTHORIZED).contentType(MediaType.APPLICATION_JSON)
+                        .body("{\"status\":\"Failed\",\"message\":\"Order is already pushed\"}"));
+
+        assertThat(client.push(ACCOUNT, List.of(order("706696")))).singleElement()
+                .satisfies(r -> assertThat(r.ok()).isTrue());
+    }
+
+    @Test
     void pushRefusedLoginStopsWithCredentialsError() {
         // Shipway's real refusal: HTTP 401 and a misspelt "Not Aurthorized".
         server.expect(requestTo("https://shipway.test/api/PushOrderData"))

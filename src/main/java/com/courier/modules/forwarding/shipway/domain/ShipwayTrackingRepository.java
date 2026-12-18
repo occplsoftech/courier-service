@@ -35,7 +35,7 @@ public interface ShipwayTrackingRepository extends JpaRepository<ShipwayTracking
             + " and (:q is null or t.orderId like concat(:q, '%') or t.awb like concat(:q, '%') or t.drsNumber = :q)"
             + " and (:outcome is null or t.outcome = :outcome)"
             + " and (:state is null"
-            + "   or (:state = 'ERROR' and t.pushError is not null)"
+            + "   or (:state = 'ERROR' and t.pushError is not null and t.stoppedReason is null)"
             + "   or (:state = 'WAITING' and t.pushError is null and t.registeredAt is null and t.stoppedReason is null)"
             + "   or (:state = 'TRACKING' and t.pushError is null and t.registeredAt is not null and t.stoppedReason is null)"
             + "   or (:state = 'STOPPED' and t.stoppedReason is not null))"
@@ -45,7 +45,7 @@ public interface ShipwayTrackingRepository extends JpaRepository<ShipwayTracking
             + " and (:q is null or t.orderId like concat(:q, '%') or t.awb like concat(:q, '%') or t.drsNumber = :q)"
             + " and (:outcome is null or t.outcome = :outcome)"
             + " and (:state is null"
-            + "   or (:state = 'ERROR' and t.pushError is not null)"
+            + "   or (:state = 'ERROR' and t.pushError is not null and t.stoppedReason is null)"
             + "   or (:state = 'WAITING' and t.pushError is null and t.registeredAt is null and t.stoppedReason is null)"
             + "   or (:state = 'TRACKING' and t.pushError is null and t.registeredAt is not null and t.stoppedReason is null)"
             + "   or (:state = 'STOPPED' and t.stoppedReason is not null))")
@@ -56,7 +56,7 @@ public interface ShipwayTrackingRepository extends JpaRepository<ShipwayTracking
     /** Totals for the report header over the same window and search, ignoring the state and outcome filters. */
     @Query("select new com.courier.modules.forwarding.shipway.domain.ShipwayReportTotals(count(t),"
             + " coalesce(sum(case when t.registeredAt is not null then 1 else 0 end), 0),"
-            + " coalesce(sum(case when t.pushError is not null then 1 else 0 end), 0),"
+            + " coalesce(sum(case when t.pushError is not null and t.stoppedReason is null then 1 else 0 end), 0),"
             + " coalesce(sum(case when t.outcome = com.courier.modules.forwarding.shipway.domain.ShipwayOutcome.DELIVERED then 1 else 0 end), 0),"
             + " coalesce(sum(case when t.outcome = com.courier.modules.forwarding.shipway.domain.ShipwayOutcome.RTO then 1 else 0 end), 0),"
             + " coalesce(sum(case when t.outcome = com.courier.modules.forwarding.shipway.domain.ShipwayOutcome.FLAGGED then 1 else 0 end), 0))"
