@@ -8,6 +8,15 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-18 — Shipway: "already pushed" is accepted; stopped rows are not errors
+
+- `ShipwayClient.pushOne`: "Order is already pushed" counts as accepted, like "already exists" (706696 was pushed once
+  by hand from Postman; 708509 too), so the row starts tracking.
+- Shipway Report: a stopped row shows STOPPED even if an old push error is still saved (the shipment was delivered or
+  moved by staff before Shipway accepted it); the ERROR filter and error total count only rows still tracked. 72 such
+  rows on dev. Owner, 2026-12-18.
+- Tests `ShipwayClientTest.orderAlreadyPushedIsAccepted`, `ShipwayReportServiceTest.stateOfRows`.
+
 ## 2026-12-18 — POD override reason COURIER_PARTNER; Shipway deliveries use it
 
 - `PodOverrideReason.COURIER_PARTNER`: the courier partner delivered it and its tracking is the proof (fits
