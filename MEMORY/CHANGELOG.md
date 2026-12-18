@@ -8,6 +8,13 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-18 — Shipway updates no longer refused after a successful push
+
+- `ShipwayActor` now carries permission `SHIPMENT_READ` besides the COMPANY_ADMIN role. `ShipmentService.getById`
+  checks that code, so once pushes started working (Shipway balance recharged) every status update failed with
+  "Could not be updated: AuthorizationDeniedException" on dev. Owner, 2026-12-18.
+- Test `ShipwayActorTest.mayReadShipmentsLikeACompanyAdmin` evaluates getById's real `@PreAuthorize`.
+
 ## 2026-12-17 — Rest of India / North East: missing services priced from the pincode's zone
 
 - `TariffQuoteServiceImpl.Destination.zones`: for a pincode whose Region is REST_OF_INDIA or NORTH_EAST, each service
