@@ -8,6 +8,9 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-19 — DRS: an RTO says so
+
+- `assignOneOutForDelivery`: a READY_FOR_MANIFEST shipment that is an RTO now fails with "Being returned to the sender (RTO): put it on a Load Sheet to its booking branch, not a DRS." instead of "Cannot be assigned — currently READY_FOR_MANIFEST." (759493: Return to Sender from Out for Delivery on 18 Dec, then scanned onto a DRS at HO PUNE). Rule unchanged; message only.
 ## 2026-12-19 — Dispatch: unpriced parcels no longer stop a manifest
 
 - `ManifestCloseCheckPort.BLOCKS_UNPRICED = false` (owner: "no validation for now"). Dispatch / outscan no longer throws "Manifest … cannot leave" when a co-loader or vendor has no approved rate card for a parcel; it logs a warning and the manifest leaves. The cost estimate's `blocked` is always false.
@@ -45,7 +48,6 @@ Owner: "when we outscan shipment order from that time calculate expected deliver
   DISPATCHED step; the website shows "—".
 - Existing shipments keep their saved date until their next outscan or correction.
 
----
 
 ## 2026-12-18 — Shipway: "already pushed" is accepted; stopped rows are not errors
 

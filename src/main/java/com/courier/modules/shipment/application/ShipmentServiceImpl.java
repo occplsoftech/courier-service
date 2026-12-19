@@ -3461,6 +3461,11 @@ public class ShipmentServiceImpl implements ShipmentService {
         // Booked here for a local address: the booking branch delivers it itself, without a transfer (Scan → Assign to
         // Delivery, as on the earlier portal). It becomes its own delivery branch.
         boolean localDelivery = !atHubUnassigned && localAtBookingBranch(shipment);
+        // An RTO on its way back is READY_FOR_MANIFEST too: say what it is, not its status (owner, 2026-12-19, 759493).
+        if (shipment.isRto() && shipment.getStatus() == ShipmentStatus.READY_FOR_MANIFEST) {
+            return new MovementOutcome(shipment.getShipmentNumber(), false,
+                    "Being returned to the sender (RTO): put it on a Load Sheet to its booking branch, not a DRS.");
+        }
         if (shipment.getStatus() != ShipmentStatus.IN_SCAN && !atHubUnassigned && !localDelivery) {
             return new MovementOutcome(shipment.getShipmentNumber(), false,
                     "Cannot be assigned — currently " + shipment.getStatus() + ".");

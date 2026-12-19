@@ -717,6 +717,26 @@ class ShipmentMovementServiceImplTest {
     }
 
     @Test
+    @DisplayName("assignOutForDelivery: an RTO on its way back says so, not 'currently READY_FOR_MANIFEST' (759493)")
+    void outForDeliveryRefusesAnRtoPlainly() {
+        Shipment shipment = shipment(ShipmentStatus.READY_FOR_MANIFEST);
+        shipment.setRto(true);
+        shipment.setDeliveryBranchId(shipment.getBookingBranchId());
+        shipment.setNextLocationId(shipment.getBookingBranchId());
+        shipment.setCurrentLocationId(UUID.randomUUID());
+        when(shipmentRepository.findByIdWithinCompany(shipment.getId(), COMPANY))
+                .thenReturn(Optional.of(shipment));
+
+        var result = service.assignOutForDelivery(List.of(shipment.getId()), UUID.randomUUID(), null, null, null);
+
+        assertThat(result.results()).singleElement().satisfies(o -> {
+            assertThat(o.success()).isFalse();
+            assertThat(o.message()).isEqualTo("Being returned to the sender (RTO): put it on a Load Sheet to its booking branch, not a DRS.");
+        });
+        assertThat(shipment.getStatus()).isEqualTo(ShipmentStatus.READY_FOR_MANIFEST);
+    }
+
+    @Test
     @DisplayName("assignOutForDelivery creates a DeliveryAssignment and moves the shipment to OUT_FOR_DELIVERY")
     void outForDeliveryHappyPath() {
         Shipment shipment = shipment(ShipmentStatus.IN_SCAN);
