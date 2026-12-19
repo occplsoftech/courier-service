@@ -8,6 +8,12 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-19 — DRS: an RTO says so
+
+- `assignOneOutForDelivery`: a READY_FOR_MANIFEST shipment that is an RTO now fails with "Being returned to the sender (RTO): put it on a Load Sheet to its booking branch, not a DRS." instead of "Cannot be assigned — currently READY_FOR_MANIFEST." (759493: Return to Sender from Out for Delivery on 18 Dec, then scanned onto a DRS at HO PUNE). Rule unchanged; message only.
+
+---
+
 ## 2026-12-18 — Shipway: "already pushed" is accepted; stopped rows are not errors
 
 - `ShipwayClient.pushOne`: "Order is already pushed" counts as accepted, like "already exists" (706696 was pushed once
