@@ -400,7 +400,11 @@ public class ManifestServiceImpl implements ManifestService {
         // Close check (vendor billing phase 8): every parcel must be payable to the billing partners it is handed to.
         List<ManifestCloseCheckPort.Problem> problems = closeCheck.problems(companyId, manifest.getId(), coLoaderId);
         if (!problems.isEmpty()) {
-            throw new BusinessRuleException(closeRefusal(manifest.getManifestNumber(), problems));
+            if (ManifestCloseCheckPort.BLOCKS_UNPRICED) {
+                throw new BusinessRuleException(closeRefusal(manifest.getManifestNumber(), problems));
+            }
+            log.warn("Manifest {} leaves with {} unpriced parcel(s): {}", manifest.getManifestNumber(), problems.size(),
+                    closeRefusal(manifest.getManifestNumber(), problems));
         }
         manifest.setSealNumber(h.sealNumber() == null || h.sealNumber().isBlank() ? null : h.sealNumber().trim());
         manifest.setTransportMode(h.transportMode());

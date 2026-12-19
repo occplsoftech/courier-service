@@ -180,7 +180,7 @@ public class BookingSummaryEmailService {
         try {
             emailProvider.send(new EmailProvider.EmailMessage(recipient, subject,
                     html(identity.fromName(), logo == null ? null : logo.src(), customer.displayName(), list, services, from, until),
-                    images, cc), identity);
+                    images, cc, List.of(xlsx(list, services, d))), identity);
         } catch (RuntimeException e) {
             String message = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
             log.warn("Booking summary 'send now' failed: company={} customer={} to={} — {}", companyId, customerId, recipient, message);
@@ -219,7 +219,7 @@ public class BookingSummaryEmailService {
             List<EmailProvider.InlineImage> images = logo == null || logo.inline() == null ? List.of() : List.of(logo.inline());
             emailProvider.send(new EmailProvider.EmailMessage(row.getRecipient(), subject,
                     html(identity.fromName(), logo == null ? null : logo.src(), customer.displayName(), list, services, from, to),
-                    images, cc), identity);
+                    images, cc, List.of(xlsx(list, services, reportDate))), identity);
             row.setStatus(BookingSummaryEmailLog.SENT);
             row.setErrorMessage(null);
             row.setSentAt(Instant.now());
@@ -249,7 +249,7 @@ public class BookingSummaryEmailService {
 
     /**
      * A plain HTML e-mail: the company logo on top (when it has one), a greeting, the window, and one row per booking —
-     * AWB, consignee, destination city, pieces, service. No rate, no weight, no booking time, no pincode, no status.
+     * AWB, consignee, destination city, pieces, service (the .xlsx has the same). No rate, no weight, no booking time, no pincode, no status.
      *
      * @param logoSrc {@code cid:…} for a logo sent inside the e-mail, an https link, or null for no logo
      */
@@ -276,7 +276,7 @@ public class BookingSummaryEmailService {
                     .append("</tr>");
         }
         String head = "padding:6px 8px;background:#f3f4f6;border-bottom:1px solid #d1d5db;text-align:left;font-weight:600";
-        String header = List.of("#", "Shipment No.", "Consignee", "Destination", "Pieces", "Service").stream()
+        String header = COLUMNS.stream()
                 .map(h -> "<th style=\"" + head + "\">" + esc(h) + "</th>").collect(Collectors.joining());
         String team = company == null || company.isBlank() ? "" : company;
         String logoHtml = logoSrc == null ? "" : "<p style=\"margin:0 0 16px\"><img src=\"" + esc(logoSrc) + "\" alt=\""
@@ -288,6 +288,7 @@ public class BookingSummaryEmailService {
                 + esc(WHEN.format(from.atZone(z))) + "</b> and <b>" + esc(WHEN.format(to.atZone(z))) + "</b>.</p>"
                 + "<table cellspacing=\"0\" cellpadding=\"0\" style=\"border-collapse:collapse;font-size:13px\"><thead><tr>"
                 + header + "</tr></thead><tbody>" + rows + "</tbody></table>"
+                + "<p style=\"color:#6b7280;font-size:12px\">The full list is attached as an Excel file.</p>"
                 + "<p style=\"margin-top:16px\">Thanks,<br>Team " + esc(team) + "</p>"
                 + "<p style=\"color:#6b7280;font-size:12px\">This is an automatic daily summary of your bookings.</p>"
                 + "</body></html>";
@@ -331,6 +332,47 @@ public class BookingSummaryEmailService {
             return new Logo(link, null);
         }
         return null;
+    }
+
+    /** The e-mail's table and the attached sheet share these columns. */
+    static final List<String> COLUMNS = List.of("#", "Shipment No.", "Consignee", "Destination", "Pieces", "Service");
+
+    static final String XLSX_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+    private static final DateTimeFormatter FILE_DAY = DateTimeFormatter.ofPattern("dd-MM-yyyy", Locale.ENGLISH);
+
+    /** The day's bookings as an Excel sheet (every row, no 500 cap): the same columns as the e-mail's table. */
+    static EmailProvider.Attachment xlsx(List<Shipment> list, Map<UUID, String> services, LocalDate day) {
+        try (org.apache.poi.xssf.usermodel.XSSFWorkbook wb = new org.apache.poi.xssf.usermodel.XSSFWorkbook();
+             java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream()) {
+            var sheet = wb.createSheet("Bookings");
+            var bold = wb.createFont();
+            bold.setBold(true);
+            var headStyle = wb.createCellStyle();
+            headStyle.setFont(bold);
+            var head = sheet.createRow(0);
+            for (int c = 0; c < COLUMNS.size(); c++) {
+                var cell = head.createCell(c);
+                cell.setCellValue(COLUMNS.get(c));
+                cell.setCellStyle(headStyle);
+            }
+            int r = 1;
+            for (Shipment s : list) {
+                var row = sheet.createRow(r);
+                row.createCell(0).setCellValue(r);
+                row.createCell(1).setCellValue(awb(s));
+                row.createCell(2).setCellValue(nz(s.getReceiverName()));
+                row.createCell(3).setCellValue(nz(s.getToCity()));
+                if (s.getNumberOfPackages() != null) row.createCell(4).setCellValue(s.getNumberOfPackages());
+                row.createCell(5).setCellValue(nz(services.get(s.getServiceTypeId())));
+                r++;
+            }
+            for (int c = 0; c < COLUMNS.size(); c++) sheet.setColumnWidth(c, c == 0 ? 6 * 256 : 20 * 256);
+            sheet.createFreezePane(0, 1);
+            wb.write(out);
+            return new EmailProvider.Attachment("Bookings-" + day.format(FILE_DAY) + ".xlsx", out.toByteArray(), XLSX_TYPE);
+        } catch (java.io.IOException e) {
+            throw new IllegalStateException("Could not build the bookings sheet: " + e.getMessage(), e);
+        }
     }
 
     /** The number shown to the client: the shipment number, else the tracking number. */

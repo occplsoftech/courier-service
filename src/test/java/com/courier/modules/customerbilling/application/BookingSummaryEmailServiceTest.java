@@ -89,6 +89,11 @@ class BookingSummaryEmailServiceTest {
         assertThat(text).doesNotContain("Booked on").doesNotContain("411030").doesNotContain("Status").doesNotContain("10:22 AM");
         assertThat(text).doesNotContainIgnoringCase("weight").doesNotContainIgnoringCase("rate")
                 .doesNotContain("kg").doesNotContain("₹").doesNotContain("2.75").doesNotContain("90.00");
+        // the same list attached as an Excel file
+        assertThat(msg.getValue().attachments()).singleElement().satisfies(f -> {
+            assertThat(f.fileName()).isEqualTo("Bookings-28-11-2026.xlsx");
+            assertThat(f.contentType()).isEqualTo(BookingSummaryEmailService.XLSX_TYPE);
+        });
         ArgumentCaptor<BookingSummaryEmailLog> row = ArgumentCaptor.forClass(BookingSummaryEmailLog.class);
         verify(logs).save(row.capture());
         assertThat(row.getValue().getStatus()).isEqualTo(BookingSummaryEmailLog.SENT);
@@ -169,6 +174,27 @@ class BookingSummaryEmailServiceTest {
         c.setEmailEnabled(enabled);
         when(customers.findByIdWithinCompany(c.getId(), COMPANY)).thenReturn(Optional.of(c));
         return c;
+    }
+
+    @Test
+    @DisplayName("the attached .xlsx: every booking, the e-mail's columns")
+    void sheetContents() throws Exception {
+        UUID customerId = UUID.randomUUID();
+        Shipment a = shipment(customerId, "A1", "R1", "Pune", "411001");
+        Shipment b = shipment(customerId, "A2", "R2", "Mumbai", "400001");
+        String html = service.html("OCCPL", null, "ACME", List.of(a, b), java.util.Map.of(), FROM, TO);
+        assertThat(html).contains("attached as an Excel file").doesNotContain("Forwarding");
+
+        var file = BookingSummaryEmailService.xlsx(List.of(a, b), java.util.Map.of(surface, "Surface"), DAY);
+        try (var wb = new org.apache.poi.xssf.usermodel.XSSFWorkbook(new java.io.ByteArrayInputStream(file.bytes()))) {
+            var sheet = wb.getSheet("Bookings");
+            assertThat(sheet.getLastRowNum()).isEqualTo(2);
+            assertThat(sheet.getRow(0).getLastCellNum()).isEqualTo((short) 6);
+            assertThat(sheet.getRow(0).getCell(5).getStringCellValue()).isEqualTo("Service");
+            assertThat(sheet.getRow(1).getCell(1).getStringCellValue()).isEqualTo("TEST_BR-000014");
+            assertThat(sheet.getRow(2).getCell(3).getStringCellValue()).isEqualTo("Mumbai");
+            assertThat(sheet.getRow(1).getCell(5).getStringCellValue()).isEqualTo("Surface");
+        }
     }
 
     private Shipment shipment(UUID customerId, String awb, String receiver, String city, String pin) {

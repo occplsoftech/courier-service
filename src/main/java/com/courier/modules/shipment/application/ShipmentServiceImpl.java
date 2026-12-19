@@ -197,6 +197,7 @@ public class ShipmentServiceImpl implements ShipmentService {
         this.creditAmounts = creditAmounts;
     }
     private final ShipmentChargeRepository chargeRepository;
+    private static final java.time.ZoneId INDIA = java.time.ZoneId.of("Asia/Kolkata");
     private final ShipmentStatusHistoryRepository historyRepository;
     private final ShipmentDocumentRepository documentRepository;
     private final DeliveryAssignmentRepository deliveryAssignmentRepository;
@@ -557,7 +558,9 @@ public class ShipmentServiceImpl implements ShipmentService {
         BigDecimal appointmentDeliveryCharge = command.appointmentDeliveryCharge() == null
                 ? BigDecimal.ZERO : command.appointmentDeliveryCharge();
         boolean credit = customerBooking(command.businessCustomerId());
+        // A typed FOV amount above zero turns FOV on (Cash / Credit Booking, owner 2026-12-19).
         boolean insuranceApplicable = Boolean.TRUE.equals(command.insuranceApplicable())
+                || command.fovCharge() != null && command.fovCharge().signum() > 0
                 || credit && bookingChargeService.hasCustomerFov(command.businessCustomerId(), command.serviceTypeId());
         DeliveryType deliveryType = command.deliveryType() == null ? DeliveryType.DOOR : command.deliveryType();
         BigDecimal doorDeliveryCharge = deliveryType == DeliveryType.DOOR && command.doorDeliveryCharge() != null
@@ -567,7 +570,7 @@ public class ShipmentServiceImpl implements ShipmentService {
                 credit ? bookingChargeService.withCustomerCharges(command.businessCustomerId(), command.serviceTypeId(),
                         command.additionalCharges(), codAmount) : command.additionalCharges(), List.of(), freightCalc, command.ratePerKgOverride(), command.odaCharge(),
                 weight.chargeableWeight(), totalQuantity(items), codAmount, insuranceApplicable,
-                fovValue(command.invoiceValue(), command.declaredValue()));
+                fovValue(command.invoiceValue(), command.declaredValue()), command.fovCharge(), command.fuelCharge());
         BigDecimal otherCharges = extras.otherCharges();
         BigDecimal codCharge = extras.codCharge();
         BigDecimal fovAmount = extras.fovAmount();
@@ -1102,7 +1105,7 @@ public class ShipmentServiceImpl implements ShipmentService {
                                             pickedOnEdit(form, previousLines, codAmount), codAmount)
                                     : pickedOnEdit(form, previousLines, codAmount),
                             previousLines, freightCalc, command.ratePerKgOverride(), command.odaCharge(), weight.chargeableWeight(),
-                            totalQuantity(items), codAmount, insuranceApplicable, value)
+                            totalQuantity(items), codAmount, insuranceApplicable, value, null, null)
                     // Without the form, the Charges Master lines and the fuel ride unchanged inside Other Charges.
                     : new Extras(nz(command.otherCharges()), codChargeOnEdit(id, customerId, codAmount),
                             fovFor(customerId, command.serviceTypeId(), value), null);
@@ -1112,8 +1115,9 @@ public class ShipmentServiceImpl implements ShipmentService {
         // Before any setter below: the delivery-time lookup reads the platform's pincode master under the
         // platform company, and a query there would first flush this (by then changed) shipment under that
         // company — which the company-isolation listener refuses ("Cross-company update blocked for Shipment").
-        LocalDate expectedDelivery = expectedDeliveryDate(bookingDate, serviceType, command.deliveryPincode(),
-                command.packageTypeId());
+        LocalDate outscan = outscanDate(id, companyId);
+        LocalDate expectedDelivery = expectedDeliveryDate(outscan != null ? outscan : bookingDate, serviceType,
+                command.deliveryPincode(), command.packageTypeId());
         String toCity = priceKept ? cityOnKeptPrice(shipment, command) : freightCalc.destinationCityName();
         boolean wasPaid = previousMode.isCollectAtBooking() || counterCod(shipment, storedCharge);
         Map<String, String> before = editSnapshot(shipment);
@@ -1538,7 +1542,8 @@ public class ShipmentServiceImpl implements ShipmentService {
                           List<com.courier.modules.charge.application.BookingChargeService.Picked> picked,
                           List<com.courier.modules.charge.application.BookingChargeService.Line> booked,
                           FreightCalculationResult freightCalc, BigDecimal ratePerKgOverride, BigDecimal odaCharge,
-                          BigDecimal chargeableWeight, int pieces, BigDecimal codAmount, boolean insuranceApplicable, BigDecimal fovValue) {
+                          BigDecimal chargeableWeight, int pieces, BigDecimal codAmount, boolean insuranceApplicable, BigDecimal fovValue,
+                          BigDecimal typedFov, BigDecimal typedFuel) {
         BigDecimal freight = effectiveFreight(freightCalc, ratePerKgOverride);
         com.courier.modules.charge.application.BookingChargeService.Resolved masterCharges = bookingChargeService.resolveOnEdit(
                 customerId, serviceTypeId, picked, freight, chargeableWeight, pieces, codAmount, booked);
@@ -1546,9 +1551,10 @@ public class ShipmentServiceImpl implements ShipmentService {
         BigDecimal codCharge = masterCharges.codCharge();
         // V195: the customer's FOV rule (else 0.2%, min 100), then their fuel surcharge last — % of freight, or of the
         // total (freight, ODA, FOV, every other charge and COD, before GST) — riding as Other Charges, kept as a line.
-        BigDecimal fovAmount = fovFor(customerId, serviceTypeId, fovValue);
+        // The clerk may type the FOV and the fuel surcharge in place of these (Cash / Credit Booking): typed wins.
+        BigDecimal fovAmount = typedFov != null ? typedFov : fovFor(customerId, serviceTypeId, fovValue);
         BigDecimal oda = odaCharge != null ? odaCharge : nz(freightCalc.odaCharge());
-        BigDecimal fuel = bookingChargeService.fuel(customerId, serviceTypeId, freight,
+        BigDecimal fuel = typedFuel != null ? typedFuel : bookingChargeService.fuel(customerId, serviceTypeId, freight,
                 freight.add(oda).add(insuranceApplicable ? fovAmount : BigDecimal.ZERO).add(otherCharges).add(codCharge));
         List<com.courier.modules.charge.application.BookingChargeService.Line> lines = new java.util.ArrayList<>(masterCharges.lines());
         if (fuel.signum() > 0) {
@@ -1605,9 +1611,10 @@ public class ShipmentServiceImpl implements ShipmentService {
                 continue;
             }
             // Before any setter: the delivery-time lookup reads the platform's pincode master (see update()).
-            ServiceType serviceType = serviceTypeService.getById(shipment.getServiceTypeId());
-            LocalDate expectedDelivery = expectedDeliveryDate(bookingDate, serviceType, shipment.getDeliveryPincode(),
-                    shipment.getPackageTypeId());
+            // Once outscanned the expected delivery counts from the outscan, so a new booking date leaves it alone.
+            LocalDate expectedDelivery = outscanDate(id, companyId) != null ? shipment.getExpectedDeliveryDate()
+                    : expectedDeliveryDate(bookingDate, serviceTypeService.getById(shipment.getServiceTypeId()),
+                            shipment.getDeliveryPincode(), shipment.getPackageTypeId());
             Map<String, String> before = editSnapshot(shipment);
             Map<String, String> beforeAll = changeSnapshot(shipment, null);
             shipment.setBookingDate(bookingDate);
@@ -1728,7 +1735,7 @@ public class ShipmentServiceImpl implements ShipmentService {
         boolean insuranceApplicable = shipment.isInsuranceApplicable() || bookingChargeService.hasCustomerFov(customerId, serviceTypeId);
         Extras extras = extras(customerId, serviceTypeId, typedOther, picked, previousLines, freightCalc, ratePerKg, null,
                 shipment.getChargeableWeight(), totalQuantity(items), codAmount, insuranceApplicable,
-                fovValue(shipment.getInvoiceValue(), shipment.getDeclaredValue()));
+                fovValue(shipment.getInvoiceValue(), shipment.getDeclaredValue()), null, null);
         com.courier.modules.company.domain.Branch bookingBranch = branchService.getById(shipment.getBookingBranchId());
         ShipmentCharge fresh = toCharge(priced, extras.otherCharges(), null, bookingBranch, freightCalc, ratePerKg,
                 stored.getAppointmentDeliveryCharge(), insuranceApplicable, stored.getDoorDeliveryCharge(),
@@ -3032,10 +3039,16 @@ public class ShipmentServiceImpl implements ShipmentService {
                                                  UUID bookingBranchId) {
         UUID companyId = requireCompany();
         List<Shipment> shipments = shipmentRepository.findAllByCompanyIdAndIdIn(companyId, shipmentIds);
+        // Worked out before any shipment changes: the delivery-time lookup reads the platform's pincode master, and a
+        // query there would first flush a changed shipment under the platform company (see update()).
+        Map<UUID, LocalDate> outscanEdd = firstOutscanExpectedDelivery(shipments, companyId);
         List<Shipment> saved = new ArrayList<>(shipments.size());
         for (Shipment shipment : shipments) {
             ShipmentStatus previous = shipment.getStatus();
             shipment.transitionTo(ShipmentStatus.DISPATCHED);
+            if (outscanEdd.containsKey(shipment.getId())) {
+                shipment.setExpectedDeliveryDate(outscanEdd.get(shipment.getId()));
+            }
             Shipment s = shipmentRepository.save(shipment);
             appendHistory(s, companyId, previous, ShipmentStatus.DISPATCHED, "Manifest dispatched",
                     bookingBranchId, manifestId, vehicleId);
@@ -5274,6 +5287,52 @@ public class ShipmentServiceImpl implements ShipmentService {
         }
         Integer days = serviceType.getDeliveryDays();
         return days == null ? null : bookingDate.plusDays(days);
+    }
+
+    /**
+     * The day the shipment was first outscanned (its earliest DISPATCHED step, India time), or null before its first
+     * outscan. From then on the expected delivery date counts from this day, not the booking date (owner, 2026-12-19).
+     */
+    private LocalDate outscanDate(UUID shipmentId, UUID companyId) {
+        return historyRepository.findAllByCompanyIdAndShipmentIdInAndStatus(companyId, List.of(shipmentId),
+                        ShipmentStatus.DISPATCHED).stream()
+                .map(ShipmentStatusHistory::getChangedAt).filter(Objects::nonNull).min(Comparator.naturalOrder())
+                .map(at -> at.atZone(INDIA).toLocalDate()).orElse(null);
+    }
+
+    /** Today + delivery time for each shipment going out on its first outscan; later legs (hub to hub) keep theirs. */
+    private Map<UUID, LocalDate> firstOutscanExpectedDelivery(List<Shipment> shipments, UUID companyId) {
+        Set<UUID> outscanned = shipments.isEmpty() ? Set.of()
+                : historyRepository.findAllByCompanyIdAndShipmentIdInAndStatus(companyId,
+                                shipments.stream().map(Shipment::getId).toList(), ShipmentStatus.DISPATCHED).stream()
+                        .map(ShipmentStatusHistory::getShipmentId).collect(Collectors.toSet());
+        LocalDate today = LocalDate.now(INDIA);
+        Map<UUID, ServiceType> types = new java.util.HashMap<>();
+        Map<UUID, LocalDate> out = new java.util.HashMap<>();
+        for (Shipment shipment : shipments) {
+            if (outscanned.contains(shipment.getId()) || shipment.getServiceTypeId() == null) continue;
+            ServiceType type = types.computeIfAbsent(shipment.getServiceTypeId(), serviceTypeService::getById);
+            out.put(shipment.getId(), expectedDeliveryDate(today, type, shipment.getDeliveryPincode(),
+                    shipment.getPackageTypeId()));
+        }
+        return out;
+    }
+
+    @Override
+    @Transactional
+    @PreAuthorize("hasRole('" + Roles.COMPANY_ADMIN + "')")
+    public void refreshExpectedDelivery(UUID shipmentId) {
+        UUID companyId = requireCompany();
+        Shipment shipment = loadOrThrow(shipmentId, companyId);
+        if (shipment.getServiceTypeId() == null) return;
+        LocalDate outscan = outscanDate(shipmentId, companyId);
+        LocalDate expected = expectedDeliveryDate(outscan != null ? outscan : shipment.getBookingDate(),
+                serviceTypeService.getById(shipment.getServiceTypeId()), shipment.getDeliveryPincode(),
+                shipment.getPackageTypeId());
+        if (!Objects.equals(expected, shipment.getExpectedDeliveryDate())) {
+            shipment.setExpectedDeliveryDate(expected);
+            shipmentRepository.save(shipment);
+        }
     }
 
     /** Field-by-field edit history (V220). Optional so hand-built instances (tests) still work. */

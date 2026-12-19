@@ -168,7 +168,14 @@ public record CreateShipmentRequest(
         Boolean returnPickup,
         @Schema(description = "The booking screen this came from: SHIPMENT_BOOKING, BUSINESS_BOOKING, MSRTC, QUICK, CASH or "
                 + "CREDIT. Edit opens the same screen. Any other value is ignored.")
-        com.courier.modules.shipment.domain.BookedVia bookedVia
+        com.courier.modules.shipment.domain.BookedVia bookedVia,
+        @Schema(description = "Optional: the FOV (risk cover) amount the clerk typed in place of the system's "
+                + "(the customer's FOV rule, else 0.2% of the value, min 100). Above zero turns FOV on. "
+                + "Null: the system's amount.")
+        @DecimalMin(value = "0") BigDecimal fovCharge,
+        @Schema(description = "Optional: the fuel surcharge the clerk typed in place of the customer's fuel %. "
+                + "Can be given when the customer has no fuel %. Null: the system's amount.")
+        @DecimalMin(value = "0") BigDecimal fuelCharge
 ) {
     /** One ticked Charges Master charge. */
     public record AdditionalCharge(

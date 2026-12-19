@@ -96,15 +96,20 @@ class BookingChargeServiceImplTest {
     }
 
     @Test
-    @DisplayName("the quote lists active charges only, the customer's override first")
+    @DisplayName("the quote always lists the 8 booking charges (not set = inactive, 0, to type), the customer's override first")
     void quote() {
         customer.add(rate(CUSTOMER, BookingChargeCode.AWB, BookingChargeCalc.FIXED, "0", null, true));
         var lines = service.quote(CUSTOMER, null, d("250"), d("4"), 1, null).lines();
         assertThat(lines).extracting(BookingChargeService.QuoteLine::code).containsExactly(BookingChargeCode.HANDLING,
-                BookingChargeCode.PICKUP, BookingChargeCode.AWB, BookingChargeCode.REVERSE_PICKUP, BookingChargeCode.COD);
-        assertThat(lines.get(2).amount()).isEqualByComparingTo("0");
-        assertThat(lines.get(2).customerRate()).isTrue();
+                BookingChargeCode.PICKUP, BookingChargeCode.DELIVERY, BookingChargeCode.AWB, BookingChargeCode.GREEN_TAX,
+                BookingChargeCode.REVERSE_PICKUP, BookingChargeCode.COD, BookingChargeCode.OTHER);
+        assertThat(lines.get(3).amount()).isEqualByComparingTo("0");
+        assertThat(lines.get(3).customerRate()).isTrue();
         assertThat(lines.get(0).amount()).isEqualByComparingTo("50");
+        assertThat(lines.get(0).active()).isTrue();
+        assertThat(lines.get(2).active()).isFalse();             // Delivery: no row
+        assertThat(lines.get(4).active()).isFalse();             // Green Tax: switched off
+        assertThat(lines.get(4).amount()).isEqualByComparingTo("0");
     }
 
     @Test
@@ -122,10 +127,15 @@ class BookingChargeServiceImplTest {
     }
 
     @Test
-    @DisplayName("an inactive, repeated or COD-without-COD pick is refused")
+    @DisplayName("an untyped charge not set in the master, one outside the 8, a repeat or COD-without-COD is refused; typed is kept")
     void refused() {
         assertThatThrownBy(() -> service.resolve(null, null, List.of(new Picked(BookingChargeCode.GREEN_TAX, null)), d("1"), d("1"), 1, null))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("Type the amount for Green Tax");
+        assertThatThrownBy(() -> service.resolve(null, null, List.of(new Picked(BookingChargeCode.INSURANCE, d("10"))), d("1"), d("1"), 1, null))
                 .isInstanceOf(BusinessRuleException.class).hasMessageContaining("not active");
+        Resolved typed = service.resolve(null, null, List.of(new Picked(BookingChargeCode.GREEN_TAX, d("30")),
+                new Picked(BookingChargeCode.DELIVERY, d("45.5"))), d("1"), d("1"), 1, null);
+        assertThat(typed.othersTotal()).isEqualByComparingTo("75.5");
         assertThatThrownBy(() -> service.resolve(null, null, List.of(new Picked(BookingChargeCode.AWB, null),
                 new Picked(BookingChargeCode.AWB, null)), d("1"), d("1"), 1, null))
                 .isInstanceOf(BusinessRuleException.class).hasMessageContaining("twice");
