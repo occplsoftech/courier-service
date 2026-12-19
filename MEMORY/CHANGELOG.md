@@ -8,6 +8,10 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-19 — Dispatch: unpriced parcels no longer stop a manifest
+
+- `ManifestCloseCheckPort.BLOCKS_UNPRICED = false` (owner: "no validation for now"). Dispatch / outscan no longer throws "Manifest … cannot leave" when a co-loader or vendor has no approved rate card for a parcel; it logs a warning and the manifest leaves. The cost estimate's `blocked` is always false.
+- Those parcels are priced later (Cost Lines → price unpriced, after approving the rate card). Set the constant back to true to block again.
 ## 2026-12-19 — Daily booking e-mail: .xlsx attached
 
 - The nightly customer booking summary (and Customer → "Send now") attaches `Bookings-dd-MM-yyyy.xlsx` with every booking (no 500-row cap): #, Shipment No., Consignee, Destination, Pieces, Service (the e-mail table's columns).

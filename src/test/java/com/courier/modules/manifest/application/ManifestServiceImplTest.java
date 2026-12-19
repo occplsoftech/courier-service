@@ -569,7 +569,7 @@ class ManifestServiceImplTest {
     }
 
     @Test
-    @DisplayName("phase 8: dispatch is refused, parcels named (five at most), when a billing partner cannot be paid for them")
+    @DisplayName("unpriced parcels no longer stop dispatch (owner, 2026-12-19); the refusal text still names five at most")
     void dispatchRefusedByCloseCheck() {
         Manifest manifest = existingManifest(ManifestStatus.CREATED);
         UUID coLoader = UUID.randomUUID();
@@ -582,13 +582,15 @@ class ManifestServiceImplTest {
         }
         when(closeCheck.problems(COMPANY, manifest.getId(), coLoader)).thenReturn(problems);
 
-        assertThatThrownBy(() -> service.dispatch(manifest.getId(), null, null, null, null, null, null, null, coLoader, "LR1", 1))
-                .isInstanceOf(BusinessRuleException.class)
-                .hasMessage("Manifest MFT-250101-1234 cannot leave: AWB1: No rate for last mile to 411001.; AWB2: No rate for last "
+        assertThat(com.courier.modules.manifest.domain.ManifestCloseCheckPort.BLOCKS_UNPRICED).isFalse();
+        assertThat(ManifestServiceImpl.closeRefusal("MFT-250101-1234", problems))
+                .isEqualTo("Manifest MFT-250101-1234 cannot leave: AWB1: No rate for last mile to 411001.; AWB2: No rate for last "
                         + "mile to 411002.; AWB3: No rate for last mile to 411003.; AWB4: No rate for last mile to 411004.; AWB5: No "
                         + "rate for last mile to 411005.; and 2 more.");
-        assertThat(manifest.getStatus()).isEqualTo(ManifestStatus.CREATED);
-        verify(shipmentService, never()).transitionToDispatched(any(), any(), any(), any());
+
+        service.dispatch(manifest.getId(), null, null, null, null, null, null, null, coLoader, "LR1", 1);
+
+        verify(shipmentService).transitionToDispatched(any(), any(), any(), any());
     }
 
     @Test
