@@ -113,11 +113,14 @@ public class PublicTrackingServiceImpl implements PublicTrackingService {
                 .inTransitWithPartnerIf(withPartner(shipment));
     }
 
-    /** True when the shipment's delivery run is with a co-loader or vendor rather than our own delivery boy. */
+    /**
+     * True when the shipment's DRS names a co-loader or a vendor, whether or not it also names one of our delivery boys
+     * (a DRS may name any combination): the parcel goes on to the partner, so the customer sees "In transit".
+     */
     private boolean withPartner(Shipment shipment) {
         if (deliveryAssignments == null) return false;
         return deliveryAssignments.findByShipmentIdWithinCompany(shipment.getId(), shipment.getCompanyId())
-                .map(a -> a.getDeliveryUserId() == null && (a.getCoLoaderId() != null || a.getVendorBranchId() != null))
+                .map(a -> a.getCoLoaderId() != null || a.getVendorBranchId() != null)
                 .orElse(false);
     }
 

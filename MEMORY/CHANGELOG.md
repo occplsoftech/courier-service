@@ -14,7 +14,7 @@ Owner: out for delivery with Anjani, Bluedart or any co-loader / vendor (not our
 in transit when the customer tracks it.
 
 - Public tracking (`PublicTrackingServiceImpl.track`): when the shipment's delivery run (`DeliveryAssignment`) has a
-  co-loader or vendor and no staff delivery boy, `OUT_FOR_DELIVERY` is reported as `DISPATCHED`, and so are the
+  co-loader or vendor (also when it names one of our delivery boys too: a vendor DRS may), `OUT_FOR_DELIVERY` is reported as `DISPATCHED`, and so are the
   out-for-delivery timeline entries (`PublicTrackResponse.inTransitWithPartner`). The website already labels
   `DISPATCHED` "In transit", so no website change. Staff screens, reports and SMS are unchanged.
 

@@ -87,7 +87,14 @@ class PublicTrackingPartnerInTransitTest {
     }
 
     @Test
-    @DisplayName("our own delivery boy: out for delivery as before")
+    @DisplayName("a vendor DRS that also names our delivery boy: in transit")
+    void vendorWithDeliveryBoyShowsInTransit() {
+        outForDelivery(UUID.randomUUID(), null, UUID.randomUUID());
+        assertThat(service().track("706696").status()).isEqualTo(ShipmentStatus.DISPATCHED);
+    }
+
+    @Test
+    @DisplayName("only our own delivery boy: out for delivery as before")
     void ownDeliveryBoyStaysOutForDelivery() {
         outForDelivery(UUID.randomUUID(), null, null);
         PublicTrackResponse r = service().track("706696");
