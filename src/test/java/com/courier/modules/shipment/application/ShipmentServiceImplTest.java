@@ -59,6 +59,8 @@ import org.springframework.security.core.context.SecurityContextHolder;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.ArrayList;
+import com.courier.modules.shipment.domain.ShipmentStatusHistory;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -1884,6 +1886,62 @@ class ShipmentServiceImplTest {
         assertThat(captor.getValue().getOtherCharges()).isEqualByComparingTo("0");
     }
 
+    @Test
+    @DisplayName("Cash / Credit Booking: a typed FOV and fuel surcharge replace the system's; typed with no fuel % still applies")
+    void typedFovAndFuelReplaceTheSystems() {
+        UUID customerId = UUID.randomUUID();
+        var row = com.courier.modules.charge.domain.CustomerBookingSetting.of(customerId, null);
+        row.setFuelPercent(new BigDecimal("10"));
+        row.setFovPercent(new BigDecimal("0.2"));
+        row.setFovMin(new BigDecimal("150"));
+        when(bookingSettings.findForCustomer(any(), org.mockito.ArgumentMatchers.eq(customerId))).thenReturn(List.of(row));
+        allowWallet();
+
+        service.create(withTyped(withCustomer(command(), customerId), new BigDecimal("75"), new BigDecimal("42")));
+
+        org.mockito.ArgumentCaptor<com.courier.modules.shipment.domain.ShipmentCharge> captor =
+                org.mockito.ArgumentCaptor.forClass(com.courier.modules.shipment.domain.ShipmentCharge.class);
+        verify(chargeRepository).save(captor.capture());
+        assertThat(captor.getValue().getInsuranceCharge()).isEqualByComparingTo("75");
+        assertThat(captor.getValue().getOtherCharges()).isEqualByComparingTo("42");
+        org.mockito.ArgumentCaptor<com.courier.modules.charge.domain.ShipmentBookingCharge> line =
+                org.mockito.ArgumentCaptor.forClass(com.courier.modules.charge.domain.ShipmentBookingCharge.class);
+        verify(bookingChargeLines).save(line.capture());
+        assertThat(line.getValue().getCode()).isEqualTo(com.courier.modules.charge.domain.BookingChargeCode.FUEL);
+        assertThat(line.getValue().getAmount()).isEqualByComparingTo("42");
+
+        // A walk-in (no customer, no fuel %, FOV not ticked): typed amounts are charged all the same.
+        org.mockito.Mockito.clearInvocations(chargeRepository);
+        service.create(withTyped(command(), new BigDecimal("120"), new BigDecimal("30")));
+        verify(chargeRepository).save(captor.capture());
+        assertThat(captor.getValue().getInsuranceCharge()).isEqualByComparingTo("120");
+        assertThat(captor.getValue().getOtherCharges()).isEqualByComparingTo("30");
+
+        // Fuel typed as 0 for a customer with a fuel %: no fuel.
+        org.mockito.Mockito.clearInvocations(chargeRepository);
+        service.create(withTyped(withCustomer(command(), customerId), null, BigDecimal.ZERO));
+        verify(chargeRepository).save(captor.capture());
+        assertThat(captor.getValue().getOtherCharges()).isEqualByComparingTo("0");
+        assertThat(captor.getValue().getInsuranceCharge()).isEqualByComparingTo("150");
+    }
+
+    private static CreateShipmentCommand withTyped(CreateShipmentCommand c, BigDecimal fov, BigDecimal fuel) {
+        try {
+            var parts = CreateShipmentCommand.class.getRecordComponents();
+            Object[] values = new Object[parts.length];
+            Class<?>[] types = new Class<?>[parts.length];
+            for (int i = 0; i < parts.length; i++) {
+                values[i] = parts[i].getAccessor().invoke(c);
+                types[i] = parts[i].getType();
+                if (parts[i].getName().equals("fovCharge")) values[i] = fov;
+                if (parts[i].getName().equals("fuelCharge")) values[i] = fuel;
+            }
+            return CreateShipmentCommand.class.getDeclaredConstructor(types).newInstance(values);
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
     private static CreateShipmentCommand withCustomer(CreateShipmentCommand c, UUID customerId) {
         try {
             var parts = CreateShipmentCommand.class.getRecordComponents();
@@ -1901,10 +1959,10 @@ class ShipmentServiceImplTest {
     }
 
     @Test
-    @DisplayName("Charges Master: an inactive charge cannot be ticked")
+    @DisplayName("Charges Master: an inactive charge outside the 8 booking charges cannot be ticked")
     void inactiveChargeIsRefused() {
         var picks = List.of(new com.courier.modules.charge.application.BookingChargeService.Picked(
-                com.courier.modules.charge.domain.BookingChargeCode.GREEN_TAX, null));
+                com.courier.modules.charge.domain.BookingChargeCode.INSURANCE, java.math.BigDecimal.TEN));
         assertThatThrownBy(() -> service.create(withPicks(command(), picks)))
                 .isInstanceOf(BusinessRuleException.class).hasMessageContaining("not active");
         verify(shipmentRepository, never()).save(any());
@@ -2330,6 +2388,68 @@ class ShipmentServiceImplTest {
 
         verify(eventPublisher, never()).publishEvent(any(ShipmentEvent.InScanCommissionEarned.class));
         verify(chargeRepository, never()).findByShipmentIdIn(any());
+    }
+
+    @Test
+    @DisplayName("first outscan sets the expected delivery to outscan date + delivery time, looked up before the shipment changes")
+    void firstOutscanCountsExpectedDeliveryFromToday() {
+        Shipment shipment = existingShipment(ShipmentStatus.MANIFEST_CREATED);
+        shipment.setBookingDate(LocalDate.now(java.time.ZoneId.of("Asia/Kolkata")).minusDays(10));
+        shipment.setExpectedDeliveryDate(shipment.getBookingDate().plusDays(2));
+        when(shipmentRepository.findAllByCompanyIdAndIdIn(COMPANY, List.of(shipment.getId())))
+                .thenReturn(List.of(shipment));
+        var coverage = org.mockito.Mockito.mock(com.courier.modules.districtfreight.domain.NetworkCoveragePort.class);
+        List<ShipmentStatus> statusAtLookup = new ArrayList<>();
+        when(coverage.coverage(any(), any(), any())).thenAnswer(inv -> {
+            statusAtLookup.add(shipment.getStatus());
+            return Optional.empty();
+        });
+        service.setNetworkCoverage(coverage);
+
+        service.transitionToDispatched(List.of(shipment.getId()), UUID.randomUUID(), UUID.randomUUID(), BOOKING_BRANCH);
+
+        assertThat(statusAtLookup).containsExactly(ShipmentStatus.MANIFEST_CREATED);
+        assertThat(shipment.getExpectedDeliveryDate())
+                .isEqualTo(LocalDate.now(java.time.ZoneId.of("Asia/Kolkata")).plusDays(2));   // service type: 2 days
+    }
+
+    @Test
+    @DisplayName("a later leg (hub to hub) keeps the expected delivery set at the first outscan")
+    void laterDispatchKeepsFirstOutscanExpectedDelivery() {
+        Shipment shipment = existingShipment(ShipmentStatus.MANIFEST_CREATED);
+        LocalDate set = LocalDate.of(2026, 12, 5);
+        shipment.setExpectedDeliveryDate(set);
+        when(shipmentRepository.findAllByCompanyIdAndIdIn(COMPANY, List.of(shipment.getId())))
+                .thenReturn(List.of(shipment));
+        ShipmentStatusHistory first = ShipmentStatusHistory.builder().shipmentId(shipment.getId())
+                .status(ShipmentStatus.DISPATCHED).changedAt(java.time.Instant.parse("2026-12-03T06:00:00Z")).build();
+        when(historyRepository.findAllByCompanyIdAndShipmentIdInAndStatus(COMPANY, List.of(shipment.getId()),
+                ShipmentStatus.DISPATCHED)).thenReturn(List.of(first));
+
+        service.transitionToDispatched(List.of(shipment.getId()), UUID.randomUUID(), UUID.randomUUID(), BOOKING_BRANCH);
+
+        assertThat(shipment.getExpectedDeliveryDate()).isEqualTo(set);
+    }
+
+    @Test
+    @DisplayName("refreshExpectedDelivery counts from the first outscan once there is one, else from the booking date")
+    void refreshExpectedDeliveryCountsFromOutscan() {
+        Shipment shipment = existingShipment(ShipmentStatus.IN_SCAN);
+        shipment.setBookingDate(LocalDate.of(2026, 12, 1));
+        when(shipmentRepository.findByIdWithinCompany(shipment.getId(), COMPANY)).thenReturn(Optional.of(shipment));
+        // 23:30 UTC on 3 Dec is 4 Dec in India: the outscan day is the India date.
+        ShipmentStatusHistory outscan = ShipmentStatusHistory.builder().shipmentId(shipment.getId())
+                .status(ShipmentStatus.DISPATCHED).changedAt(java.time.Instant.parse("2026-12-03T23:30:00Z")).build();
+        when(historyRepository.findAllByCompanyIdAndShipmentIdInAndStatus(COMPANY, List.of(shipment.getId()),
+                ShipmentStatus.DISPATCHED)).thenReturn(List.of(outscan));
+
+        service.refreshExpectedDelivery(shipment.getId());
+        assertThat(shipment.getExpectedDeliveryDate()).isEqualTo(LocalDate.of(2026, 12, 6));
+
+        when(historyRepository.findAllByCompanyIdAndShipmentIdInAndStatus(COMPANY, List.of(shipment.getId()),
+                ShipmentStatus.DISPATCHED)).thenReturn(List.of());
+        service.refreshExpectedDelivery(shipment.getId());
+        assertThat(shipment.getExpectedDeliveryDate()).isEqualTo(LocalDate.of(2026, 12, 3));
     }
 
     @Test
