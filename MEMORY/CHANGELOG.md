@@ -13,6 +13,7 @@ All notable changes to this project. Format based on
 - `POST /api/v1/shipments` takes optional `fovCharge` and `fuelCharge`: the amounts the clerk typed in place of the system's (FOV: the customer's rule, else 0.2% / min 100; fuel: the customer's fuel %). Null keeps the system's. A typed FOV above zero turns FOV on; a typed fuel is charged even when the customer has no fuel %, as the FUEL line in Other Charges with GST.
 - `odaCharge` (existing) already overrides ODA, also on a pincode that is not ODA.
 - Only on create: an edit and a re-price work the FOV and fuel out again.
+- `POST /api/v1/booking-charges/quote` always lists the 8 booking charges (HANDLING, PICKUP, DELIVERY, AWB, GREEN_TAX, REVERSE_PICKUP, COD, OTHER); a line has `active`: false = not set (or off) in the Charges Master, amount 0. Picking one of those needs a typed amount, which is the charge. Other inactive codes are still refused.
 
 ---
 

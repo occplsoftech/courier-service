@@ -1957,10 +1957,10 @@ class ShipmentServiceImplTest {
     }
 
     @Test
-    @DisplayName("Charges Master: an inactive charge cannot be ticked")
+    @DisplayName("Charges Master: an inactive charge outside the 8 booking charges cannot be ticked")
     void inactiveChargeIsRefused() {
         var picks = List.of(new com.courier.modules.charge.application.BookingChargeService.Picked(
-                com.courier.modules.charge.domain.BookingChargeCode.GREEN_TAX, null));
+                com.courier.modules.charge.domain.BookingChargeCode.INSURANCE, java.math.BigDecimal.TEN));
         assertThatThrownBy(() -> service.create(withPicks(command(), picks)))
                 .isInstanceOf(BusinessRuleException.class).hasMessageContaining("not active");
         verify(shipmentRepository, never()).save(any());

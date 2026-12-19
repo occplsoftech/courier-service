@@ -47,8 +47,9 @@ public interface BookingChargeService {
     }
 
     /** What an active charge comes to on one booking, for the clerk to tick. */
+    /** {@code active} false: not set up (or switched off) in the Charges Master; offered anyway, amount 0, for the clerk to type. */
     record QuoteLine(BookingChargeCode code, String name, BookingChargeCalc calc, BigDecimal value, BigDecimal minAmount,
-                     BigDecimal amount, boolean customerRate) {
+                     BigDecimal amount, boolean customerRate, boolean active) {
     }
 
     /** The clerk's charges for a booking, and the customer's automatic settings (effective) for the booking screen. */
