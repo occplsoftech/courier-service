@@ -59,6 +59,8 @@ import org.springframework.security.core.context.SecurityContextHolder;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.ArrayList;
+import com.courier.modules.shipment.domain.ShipmentStatusHistory;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -2330,6 +2332,68 @@ class ShipmentServiceImplTest {
 
         verify(eventPublisher, never()).publishEvent(any(ShipmentEvent.InScanCommissionEarned.class));
         verify(chargeRepository, never()).findByShipmentIdIn(any());
+    }
+
+    @Test
+    @DisplayName("first outscan sets the expected delivery to outscan date + delivery time, looked up before the shipment changes")
+    void firstOutscanCountsExpectedDeliveryFromToday() {
+        Shipment shipment = existingShipment(ShipmentStatus.MANIFEST_CREATED);
+        shipment.setBookingDate(LocalDate.now(java.time.ZoneId.of("Asia/Kolkata")).minusDays(10));
+        shipment.setExpectedDeliveryDate(shipment.getBookingDate().plusDays(2));
+        when(shipmentRepository.findAllByCompanyIdAndIdIn(COMPANY, List.of(shipment.getId())))
+                .thenReturn(List.of(shipment));
+        var coverage = org.mockito.Mockito.mock(com.courier.modules.districtfreight.domain.NetworkCoveragePort.class);
+        List<ShipmentStatus> statusAtLookup = new ArrayList<>();
+        when(coverage.coverage(any(), any(), any())).thenAnswer(inv -> {
+            statusAtLookup.add(shipment.getStatus());
+            return Optional.empty();
+        });
+        service.setNetworkCoverage(coverage);
+
+        service.transitionToDispatched(List.of(shipment.getId()), UUID.randomUUID(), UUID.randomUUID(), BOOKING_BRANCH);
+
+        assertThat(statusAtLookup).containsExactly(ShipmentStatus.MANIFEST_CREATED);
+        assertThat(shipment.getExpectedDeliveryDate())
+                .isEqualTo(LocalDate.now(java.time.ZoneId.of("Asia/Kolkata")).plusDays(2));   // service type: 2 days
+    }
+
+    @Test
+    @DisplayName("a later leg (hub to hub) keeps the expected delivery set at the first outscan")
+    void laterDispatchKeepsFirstOutscanExpectedDelivery() {
+        Shipment shipment = existingShipment(ShipmentStatus.MANIFEST_CREATED);
+        LocalDate set = LocalDate.of(2026, 12, 5);
+        shipment.setExpectedDeliveryDate(set);
+        when(shipmentRepository.findAllByCompanyIdAndIdIn(COMPANY, List.of(shipment.getId())))
+                .thenReturn(List.of(shipment));
+        ShipmentStatusHistory first = ShipmentStatusHistory.builder().shipmentId(shipment.getId())
+                .status(ShipmentStatus.DISPATCHED).changedAt(java.time.Instant.parse("2026-12-03T06:00:00Z")).build();
+        when(historyRepository.findAllByCompanyIdAndShipmentIdInAndStatus(COMPANY, List.of(shipment.getId()),
+                ShipmentStatus.DISPATCHED)).thenReturn(List.of(first));
+
+        service.transitionToDispatched(List.of(shipment.getId()), UUID.randomUUID(), UUID.randomUUID(), BOOKING_BRANCH);
+
+        assertThat(shipment.getExpectedDeliveryDate()).isEqualTo(set);
+    }
+
+    @Test
+    @DisplayName("refreshExpectedDelivery counts from the first outscan once there is one, else from the booking date")
+    void refreshExpectedDeliveryCountsFromOutscan() {
+        Shipment shipment = existingShipment(ShipmentStatus.IN_SCAN);
+        shipment.setBookingDate(LocalDate.of(2026, 12, 1));
+        when(shipmentRepository.findByIdWithinCompany(shipment.getId(), COMPANY)).thenReturn(Optional.of(shipment));
+        // 23:30 UTC on 3 Dec is 4 Dec in India: the outscan day is the India date.
+        ShipmentStatusHistory outscan = ShipmentStatusHistory.builder().shipmentId(shipment.getId())
+                .status(ShipmentStatus.DISPATCHED).changedAt(java.time.Instant.parse("2026-12-03T23:30:00Z")).build();
+        when(historyRepository.findAllByCompanyIdAndShipmentIdInAndStatus(COMPANY, List.of(shipment.getId()),
+                ShipmentStatus.DISPATCHED)).thenReturn(List.of(outscan));
+
+        service.refreshExpectedDelivery(shipment.getId());
+        assertThat(shipment.getExpectedDeliveryDate()).isEqualTo(LocalDate.of(2026, 12, 6));
+
+        when(historyRepository.findAllByCompanyIdAndShipmentIdInAndStatus(COMPANY, List.of(shipment.getId()),
+                ShipmentStatus.DISPATCHED)).thenReturn(List.of());
+        service.refreshExpectedDelivery(shipment.getId());
+        assertThat(shipment.getExpectedDeliveryDate()).isEqualTo(LocalDate.of(2026, 12, 3));
     }
 
     @Test
