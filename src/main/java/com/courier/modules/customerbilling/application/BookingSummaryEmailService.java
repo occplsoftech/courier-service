@@ -249,7 +249,7 @@ public class BookingSummaryEmailService {
 
     /**
      * A plain HTML e-mail: the company logo on top (when it has one), a greeting, the window, and one row per booking —
-     * AWB, consignee, destination city, pieces, service, forwarding number (the .xlsx has the same). No rate, no weight, no booking time, no pincode, no status.
+     * AWB, consignee, destination city, pieces, service (the .xlsx has the same). No rate, no weight, no booking time, no pincode, no status.
      *
      * @param logoSrc {@code cid:…} for a logo sent inside the e-mail, an https link, or null for no logo
      */
@@ -261,7 +261,7 @@ public class BookingSummaryEmailService {
         int i = 0;
         for (Shipment s : list) {
             if (i >= MAX_ROWS) {
-                rows.append("<tr><td colspan=\"7\" style=\"").append(cell).append("\">… and ").append(list.size() - MAX_ROWS)
+                rows.append("<tr><td colspan=\"6\" style=\"").append(cell).append("\">… and ").append(list.size() - MAX_ROWS)
                         .append(" more.</td></tr>");
                 break;
             }
@@ -273,7 +273,6 @@ public class BookingSummaryEmailService {
                     .append(td(cell, nz(s.getToCity())))
                     .append(td(cell, s.getNumberOfPackages() == null ? "" : String.valueOf(s.getNumberOfPackages())))
                     .append(td(cell, nz(services.get(s.getServiceTypeId()))))
-                    .append(td(cell, forwardingNo(s)))
                     .append("</tr>");
         }
         String head = "padding:6px 8px;background:#f3f4f6;border-bottom:1px solid #d1d5db;text-align:left;font-weight:600";
@@ -336,13 +335,7 @@ public class BookingSummaryEmailService {
     }
 
     /** The e-mail's table and the attached sheet share these columns. */
-    static final List<String> COLUMNS = List.of("#", "Shipment No.", "Consignee", "Destination", "Pieces", "Service", "Forwarding No.");
-
-    /** The forwarding number: the co-loader's own number given at outscan, else the courier partner's AWB; blank before. */
-    static String forwardingNo(Shipment s) {
-        if (s.getForwarderNumber() != null && !s.getForwarderNumber().isBlank()) return s.getForwarderNumber().trim();
-        return s.getForwardAwb() == null ? "" : s.getForwardAwb().trim();
-    }
+    static final List<String> COLUMNS = List.of("#", "Shipment No.", "Consignee", "Destination", "Pieces", "Service");
 
     static final String XLSX_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
     private static final DateTimeFormatter FILE_DAY = DateTimeFormatter.ofPattern("dd-MM-yyyy", Locale.ENGLISH);
@@ -371,7 +364,6 @@ public class BookingSummaryEmailService {
                 row.createCell(3).setCellValue(nz(s.getToCity()));
                 if (s.getNumberOfPackages() != null) row.createCell(4).setCellValue(s.getNumberOfPackages());
                 row.createCell(5).setCellValue(nz(services.get(s.getServiceTypeId())));
-                row.createCell(6).setCellValue(forwardingNo(s));
                 r++;
             }
             for (int c = 0; c < COLUMNS.size(); c++) sheet.setColumnWidth(c, c == 0 ? 6 * 256 : 20 * 256);

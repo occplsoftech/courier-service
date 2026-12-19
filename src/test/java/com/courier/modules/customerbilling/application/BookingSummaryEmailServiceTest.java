@@ -177,32 +177,23 @@ class BookingSummaryEmailServiceTest {
     }
 
     @Test
-    @DisplayName("Forwarding No.: the co-loader's number, else the courier partner's AWB, blank before outscan; in the e-mail and the .xlsx")
-    void forwardingNumberInMailAndSheet() throws Exception {
+    @DisplayName("the attached .xlsx: every booking, the e-mail's columns")
+    void sheetContents() throws Exception {
         UUID customerId = UUID.randomUUID();
-        Shipment coLoader = shipment(customerId, "A1", "R1", "Pune", "411001");
-        coLoader.setForwarderNumber(" ANJ-7781 ");
-        coLoader.setForwardAwb("BD-1");
-        Shipment partner = shipment(customerId, "A2", "R2", "Mumbai", "400001");
-        partner.setForwardAwb("BD-9921");
-        Shipment none = shipment(customerId, "A3", "R3", "Nashik", "422001");
-        assertThat(BookingSummaryEmailService.forwardingNo(coLoader)).isEqualTo("ANJ-7781");
-        assertThat(BookingSummaryEmailService.forwardingNo(partner)).isEqualTo("BD-9921");
-        assertThat(BookingSummaryEmailService.forwardingNo(none)).isEmpty();
+        Shipment a = shipment(customerId, "A1", "R1", "Pune", "411001");
+        Shipment b = shipment(customerId, "A2", "R2", "Mumbai", "400001");
+        String html = service.html("OCCPL", null, "ACME", List.of(a, b), java.util.Map.of(), FROM, TO);
+        assertThat(html).contains("attached as an Excel file").doesNotContain("Forwarding");
 
-        String html = service.html("OCCPL", null, "ACME", List.of(coLoader, partner), java.util.Map.of(), FROM, TO);
-        assertThat(html).contains("Forwarding No.", "ANJ-7781", "BD-9921", "attached as an Excel file");
-
-        var file = BookingSummaryEmailService.xlsx(List.of(coLoader, partner, none), java.util.Map.of(surface, "Surface"), DAY);
+        var file = BookingSummaryEmailService.xlsx(List.of(a, b), java.util.Map.of(surface, "Surface"), DAY);
         try (var wb = new org.apache.poi.xssf.usermodel.XSSFWorkbook(new java.io.ByteArrayInputStream(file.bytes()))) {
             var sheet = wb.getSheet("Bookings");
-            assertThat(sheet.getLastRowNum()).isEqualTo(3);
-            assertThat(sheet.getRow(0).getCell(6).getStringCellValue()).isEqualTo("Forwarding No.");
+            assertThat(sheet.getLastRowNum()).isEqualTo(2);
+            assertThat(sheet.getRow(0).getLastCellNum()).isEqualTo((short) 6);
+            assertThat(sheet.getRow(0).getCell(5).getStringCellValue()).isEqualTo("Service");
             assertThat(sheet.getRow(1).getCell(1).getStringCellValue()).isEqualTo("TEST_BR-000014");
+            assertThat(sheet.getRow(2).getCell(3).getStringCellValue()).isEqualTo("Mumbai");
             assertThat(sheet.getRow(1).getCell(5).getStringCellValue()).isEqualTo("Surface");
-            assertThat(sheet.getRow(1).getCell(6).getStringCellValue()).isEqualTo("ANJ-7781");
-            assertThat(sheet.getRow(2).getCell(6).getStringCellValue()).isEqualTo("BD-9921");
-            assertThat(sheet.getRow(3).getCell(6).getStringCellValue()).isEmpty();
         }
     }
 
