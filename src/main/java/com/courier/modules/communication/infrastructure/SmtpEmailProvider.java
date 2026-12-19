@@ -32,7 +32,7 @@ public class SmtpEmailProvider implements EmailProvider {
         }
         try {
             MimeMessage mime = mailSender.createMimeMessage();
-            boolean inline = !message.inlineImages().isEmpty();
+            boolean inline = !message.inlineImages().isEmpty() || !message.attachments().isEmpty();
             MimeMessageHelper helper = new MimeMessageHelper(mime, inline, "UTF-8");
             helper.setTo(message.toEmail());
             if (!message.cc().isEmpty()) {
@@ -43,6 +43,9 @@ public class SmtpEmailProvider implements EmailProvider {
             // Inline parts go after the body (JavaMail requires the text first).
             for (EmailProvider.InlineImage img : message.inlineImages()) {
                 helper.addInline(img.contentId(), new org.springframework.core.io.ByteArrayResource(img.bytes()), img.contentType());
+            }
+            for (EmailProvider.Attachment file : message.attachments()) {
+                helper.addAttachment(file.fileName(), new org.springframework.core.io.ByteArrayResource(file.bytes()), file.contentType());
             }
             String fromEmail = identity.fromEmail() == null || identity.fromEmail().isBlank()
                     ? null : identity.fromEmail();

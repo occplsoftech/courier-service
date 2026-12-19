@@ -8,6 +8,14 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-19 — Daily booking e-mail: .xlsx attached, Forwarding No. column
+
+- The nightly customer booking summary (and Customer → "Send now") attaches `Bookings-dd-MM-yyyy.xlsx` with every booking (no 500-row cap): #, Shipment No., Consignee, Destination, Pieces, Service, Forwarding No.
+- Forwarding No. (also a new column in the e-mail's table) = the co-loader's number given at outscan (`forwarder_number`), else the courier partner's AWB (`forward_awb`); blank when not forwarded yet, which is usual for the same night's bookings.
+- `EmailProvider.EmailMessage` gains `attachments` (SMTP sends them); other e-mails unchanged.
+
+---
+
 ## 2026-12-18 — Shipway: "already pushed" is accepted; stopped rows are not errors
 
 - `ShipwayClient.pushOne`: "Order is already pushed" counts as accepted, like "already exists" (706696 was pushed once

@@ -24,12 +24,21 @@ public interface EmailProvider {
              *  such as Gmail do not show {@code data:} images. Empty for most messages. */
             java.util.List<InlineImage> inlineImages,
             /** Copied (Cc) addresses; empty for most messages. Blank entries are dropped. */
-            java.util.List<String> cc
+            java.util.List<String> cc,
+            /** Files attached to the e-mail (e.g. the daily booking summary's .xlsx); empty for most messages. */
+            java.util.List<Attachment> attachments
     ) {
         public EmailMessage {
             inlineImages = inlineImages == null ? java.util.List.of() : java.util.List.copyOf(inlineImages);
+            attachments = attachments == null ? java.util.List.of() : java.util.List.copyOf(attachments);
             cc = cc == null ? java.util.List.of()
                     : cc.stream().filter(a -> a != null && !a.isBlank()).map(String::trim).distinct().toList();
+        }
+
+        /** An HTML message with inline images and Cc, no attachments. */
+        public EmailMessage(String toEmail, String subject, String htmlBody, java.util.List<InlineImage> inlineImages,
+                            java.util.List<String> cc) {
+            this(toEmail, subject, htmlBody, inlineImages, cc, java.util.List.of());
         }
 
         /** An HTML message with inline images and no Cc. */
@@ -45,6 +54,10 @@ public interface EmailProvider {
 
     /** One image sent inside an e-mail, shown where the body says {@code cid:contentId}. */
     record InlineImage(String contentId, byte[] bytes, String contentType) {
+    }
+
+    /** One file attached to an e-mail. */
+    record Attachment(String fileName, byte[] bytes, String contentType) {
     }
 
     record EmailIdentity(String fromName, String fromEmail) {
