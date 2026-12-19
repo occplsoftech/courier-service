@@ -218,6 +218,10 @@ public class ShipmentCorrectionService {
         if (done.isEmpty()) {
             return new Outcome(s.getId(), s.getShipmentNumber(), true, "No change.", row(s, companyId));
         }
+        // A new booked or outscan date moves the expected delivery date (outscan date + delivery time once outscanned).
+        shipments.flush();
+        shipmentService.refreshExpectedDelivery(s.getId());
+        s = load(s.getId(), companyId);
         Map<String, Object> details = new LinkedHashMap<>();
         details.put("shipmentNumber", s.getShipmentNumber());
         details.put("changes", String.join("; ", done));

@@ -565,6 +565,12 @@ public interface ShipmentService {
                                           UUID bookingBranchId);
 
     /**
+     * Works the expected delivery date out again: first outscan date + delivery time once the shipment has been
+     * outscanned, else booking date + delivery time. Bulk Shipment Correction calls it after re-dating a shipment.
+     */
+    void refreshExpectedDelivery(UUID shipmentId);
+
+    /**
      * Called only by {@code ManifestServiceImpl.dispatch}, immediately after {@link
      * #transitionToDispatched}, and only for a {@code DeliveryMode.DIRECT_COMPANY_DELIVERY}
      * manifest — moves every given (already {@code DISPATCHED}) shipment straight to
