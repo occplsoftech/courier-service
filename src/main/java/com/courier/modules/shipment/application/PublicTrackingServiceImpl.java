@@ -105,11 +105,26 @@ public class PublicTrackingServiceImpl implements PublicTrackingService {
                 .map(h -> new PublicTrackEventResponse(h.getStatus(), h.getChangedAt()))
                 .toList();
 
+        // The website shows an expected delivery date only once the shipment has been outscanned (owner, 2026-12-19):
+        // from then on it is outscan date + delivery time.
+        boolean outscanned = timeline.stream().anyMatch(e -> e.status() == ShipmentStatus.DISPATCHED);
         return withBrand(new PublicTrackResponse(
                 shipment.getTrackingNumber(), shipment.getShipmentNumber(), shipment.getStatus(),
-                shipment.getBookingDate(), shipment.getExpectedDeliveryDate(),
+                shipment.getBookingDate(), outscanned ? shipment.getExpectedDeliveryDate() : null,
                 shipment.getFromCity(), shipment.getToCity(), timeline), shipment.getCompanyId())
-                .withCurrentLocation(resolveCurrentLocation(shipment, shipment.getCompanyId()));
+                .withCurrentLocation(resolveCurrentLocation(shipment, shipment.getCompanyId()))
+                .inTransitWithPartnerIf(withPartner(shipment));
+    }
+
+    /**
+     * True when the shipment's DRS names a co-loader or a vendor, whether or not it also names one of our delivery boys
+     * (a DRS may name any combination): the parcel goes on to the partner, so the customer sees "In transit".
+     */
+    private boolean withPartner(Shipment shipment) {
+        if (deliveryAssignments == null) return false;
+        return deliveryAssignments.findByShipmentIdWithinCompany(shipment.getId(), shipment.getCompanyId())
+                .map(a -> a.getCoLoaderId() != null || a.getVendorBranchId() != null)
+                .orElse(false);
     }
 
     /**

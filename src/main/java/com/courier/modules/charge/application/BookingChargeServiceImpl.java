@@ -369,11 +369,12 @@ public class BookingChargeServiceImpl implements BookingChargeService {
         List<QuoteLine> out = new ArrayList<>();
         for (BookingChargeCode c : BookingChargeCode.clerkCodes()) {
             Rate r = effective.get(c);
-            if (!r.active()) {
+            if (!r.active() && !ALWAYS_OFFERED.contains(c)) {
                 continue;
             }
             out.add(new QuoteLine(c, c.label(), r.calc(), r.value(), r.minAmount(),
-                    amount(r, s, freight, chargeableKg, pieces, codAmount), owned.contains(c)));
+                    r.active() ? amount(r, s, freight, chargeableKg, pieces, codAmount) : BigDecimal.ZERO,
+                    owned.contains(c) && r.active(), r.active()));
         }
         return new Quote(out, s);
     }
@@ -410,10 +411,16 @@ public class BookingChargeServiceImpl implements BookingChargeService {
                 throw new BusinessRuleException("%s is added twice.".formatted(p.code().label()));
             }
             Rate r = effective.get(p.code());
-            if (!r.active() && booked.stream().noneMatch(l -> l.code() == p.code())) {
+            boolean typedOnly = !r.active() && booked.stream().noneMatch(l -> l.code() == p.code());
+            if (typedOnly && !ALWAYS_OFFERED.contains(p.code())) {
                 throw new BusinessRuleException("%s is not active in the Charges Master.".formatted(p.code().label()));
             }
-            BigDecimal calculated = amount(r, s, freight, chargeableKg, pieces, codAmount);
+            // Not set in the Charges Master: the clerk's typed amount is the charge (owner, 2026-12-19).
+            if (typedOnly && p.amount() == null) {
+                throw new BusinessRuleException("Type the amount for %s: it is not set in the Charges Master.".formatted(p.code().label()));
+            }
+            BigDecimal calculated = typedOnly ? p.amount().setScale(2, RoundingMode.HALF_UP)
+                    : amount(r, s, freight, chargeableKg, pieces, codAmount);
             if (p.code() == BookingChargeCode.COD) {
                 if (codAmount == null || codAmount.signum() <= 0) {
                     throw new BusinessRuleException("The COD charge needs a Cash on Delivery booking with its COD amount.");
@@ -434,6 +441,11 @@ public class BookingChargeServiceImpl implements BookingChargeService {
         }
         return new Resolved(codCharge, others, List.copyOf(out.values()));
     }
+
+    /** The charges Cash / Credit Booking always offers (owner, 2026-12-19): one not set in the Charges Master is typed. */
+    static final Set<BookingChargeCode> ALWAYS_OFFERED = Set.of(BookingChargeCode.HANDLING, BookingChargeCode.PICKUP,
+            BookingChargeCode.DELIVERY, BookingChargeCode.AWB, BookingChargeCode.GREEN_TAX, BookingChargeCode.REVERSE_PICKUP,
+            BookingChargeCode.COD, BookingChargeCode.OTHER);
 
     /** Charges a credit booking never takes from the customer's rates on its own: each has its own rule. */
     private static final Set<BookingChargeCode> NOT_AUTOMATIC =
