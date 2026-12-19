@@ -558,7 +558,9 @@ public class ShipmentServiceImpl implements ShipmentService {
         BigDecimal appointmentDeliveryCharge = command.appointmentDeliveryCharge() == null
                 ? BigDecimal.ZERO : command.appointmentDeliveryCharge();
         boolean credit = customerBooking(command.businessCustomerId());
+        // A typed FOV amount above zero turns FOV on (Cash / Credit Booking, owner 2026-12-19).
         boolean insuranceApplicable = Boolean.TRUE.equals(command.insuranceApplicable())
+                || command.fovCharge() != null && command.fovCharge().signum() > 0
                 || credit && bookingChargeService.hasCustomerFov(command.businessCustomerId(), command.serviceTypeId());
         DeliveryType deliveryType = command.deliveryType() == null ? DeliveryType.DOOR : command.deliveryType();
         BigDecimal doorDeliveryCharge = deliveryType == DeliveryType.DOOR && command.doorDeliveryCharge() != null
@@ -568,7 +570,7 @@ public class ShipmentServiceImpl implements ShipmentService {
                 credit ? bookingChargeService.withCustomerCharges(command.businessCustomerId(), command.serviceTypeId(),
                         command.additionalCharges(), codAmount) : command.additionalCharges(), List.of(), freightCalc, command.ratePerKgOverride(), command.odaCharge(),
                 weight.chargeableWeight(), totalQuantity(items), codAmount, insuranceApplicable,
-                fovValue(command.invoiceValue(), command.declaredValue()));
+                fovValue(command.invoiceValue(), command.declaredValue()), command.fovCharge(), command.fuelCharge());
         BigDecimal otherCharges = extras.otherCharges();
         BigDecimal codCharge = extras.codCharge();
         BigDecimal fovAmount = extras.fovAmount();
@@ -1103,7 +1105,7 @@ public class ShipmentServiceImpl implements ShipmentService {
                                             pickedOnEdit(form, previousLines, codAmount), codAmount)
                                     : pickedOnEdit(form, previousLines, codAmount),
                             previousLines, freightCalc, command.ratePerKgOverride(), command.odaCharge(), weight.chargeableWeight(),
-                            totalQuantity(items), codAmount, insuranceApplicable, value)
+                            totalQuantity(items), codAmount, insuranceApplicable, value, null, null)
                     // Without the form, the Charges Master lines and the fuel ride unchanged inside Other Charges.
                     : new Extras(nz(command.otherCharges()), codChargeOnEdit(id, customerId, codAmount),
                             fovFor(customerId, command.serviceTypeId(), value), null);
@@ -1540,7 +1542,8 @@ public class ShipmentServiceImpl implements ShipmentService {
                           List<com.courier.modules.charge.application.BookingChargeService.Picked> picked,
                           List<com.courier.modules.charge.application.BookingChargeService.Line> booked,
                           FreightCalculationResult freightCalc, BigDecimal ratePerKgOverride, BigDecimal odaCharge,
-                          BigDecimal chargeableWeight, int pieces, BigDecimal codAmount, boolean insuranceApplicable, BigDecimal fovValue) {
+                          BigDecimal chargeableWeight, int pieces, BigDecimal codAmount, boolean insuranceApplicable, BigDecimal fovValue,
+                          BigDecimal typedFov, BigDecimal typedFuel) {
         BigDecimal freight = effectiveFreight(freightCalc, ratePerKgOverride);
         com.courier.modules.charge.application.BookingChargeService.Resolved masterCharges = bookingChargeService.resolveOnEdit(
                 customerId, serviceTypeId, picked, freight, chargeableWeight, pieces, codAmount, booked);
@@ -1548,9 +1551,10 @@ public class ShipmentServiceImpl implements ShipmentService {
         BigDecimal codCharge = masterCharges.codCharge();
         // V195: the customer's FOV rule (else 0.2%, min 100), then their fuel surcharge last — % of freight, or of the
         // total (freight, ODA, FOV, every other charge and COD, before GST) — riding as Other Charges, kept as a line.
-        BigDecimal fovAmount = fovFor(customerId, serviceTypeId, fovValue);
+        // The clerk may type the FOV and the fuel surcharge in place of these (Cash / Credit Booking): typed wins.
+        BigDecimal fovAmount = typedFov != null ? typedFov : fovFor(customerId, serviceTypeId, fovValue);
         BigDecimal oda = odaCharge != null ? odaCharge : nz(freightCalc.odaCharge());
-        BigDecimal fuel = bookingChargeService.fuel(customerId, serviceTypeId, freight,
+        BigDecimal fuel = typedFuel != null ? typedFuel : bookingChargeService.fuel(customerId, serviceTypeId, freight,
                 freight.add(oda).add(insuranceApplicable ? fovAmount : BigDecimal.ZERO).add(otherCharges).add(codCharge));
         List<com.courier.modules.charge.application.BookingChargeService.Line> lines = new java.util.ArrayList<>(masterCharges.lines());
         if (fuel.signum() > 0) {
@@ -1731,7 +1735,7 @@ public class ShipmentServiceImpl implements ShipmentService {
         boolean insuranceApplicable = shipment.isInsuranceApplicable() || bookingChargeService.hasCustomerFov(customerId, serviceTypeId);
         Extras extras = extras(customerId, serviceTypeId, typedOther, picked, previousLines, freightCalc, ratePerKg, null,
                 shipment.getChargeableWeight(), totalQuantity(items), codAmount, insuranceApplicable,
-                fovValue(shipment.getInvoiceValue(), shipment.getDeclaredValue()));
+                fovValue(shipment.getInvoiceValue(), shipment.getDeclaredValue()), null, null);
         com.courier.modules.company.domain.Branch bookingBranch = branchService.getById(shipment.getBookingBranchId());
         ShipmentCharge fresh = toCharge(priced, extras.otherCharges(), null, bookingBranch, freightCalc, ratePerKg,
                 stored.getAppointmentDeliveryCharge(), insuranceApplicable, stored.getDoorDeliveryCharge(),

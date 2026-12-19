@@ -121,7 +121,11 @@ public record CreateShipmentCommand(
         /** Reverse booking: the business customer is the receiver (and is billed). */
         boolean returnPickup,
         /** The booking screen it came from, or what booked it (V233); null when unknown. */
-        com.courier.modules.shipment.domain.BookedVia bookedVia
+        com.courier.modules.shipment.domain.BookedVia bookedVia,
+        /** The FOV amount the clerk typed in place of the system's (customer rule, else 0.2% / min 100). Null: the system's. */
+        BigDecimal fovCharge,
+        /** The fuel surcharge the clerk typed in place of the customer's fuel %. Null: the system's. */
+        BigDecimal fuelCharge
 ) {
     /** The same booking, marked with how it was made. */
     public CreateShipmentCommand bookedVia(com.courier.modules.shipment.domain.BookedVia via) {
@@ -132,7 +136,7 @@ public record CreateShipmentCommand(
                 crossingBranchIds, crossingCharge, invoiceValue, ewayBill, destinationAreaId, ratePerKgOverride,
                 appointmentDelivery, appointmentDate, appointmentTimeSlot, appointmentDeliveryCharge,
                 insuranceApplicable, deliveryType, doorDeliveryCharge, flowType, deliveryBranchId, businessCustomerId,
-                codAmount, finalAmount, finalAmountReason, additionalCharges, ucode, returnPickup, via);
+                codAmount, finalAmount, finalAmountReason, additionalCharges, ucode, returnPickup, via, fovCharge, fuelCharge);
     }
 
     /** Without how it was booked. */
@@ -193,7 +197,7 @@ public record CreateShipmentCommand(
                 crossingBranchIds, crossingCharge, invoiceValue, ewayBill, destinationAreaId, ratePerKgOverride,
                 appointmentDelivery, appointmentDate, appointmentTimeSlot, appointmentDeliveryCharge,
                 insuranceApplicable, deliveryType, doorDeliveryCharge, flowType, deliveryBranchId, businessCustomerId,
-                codAmount, finalAmount, finalAmountReason, additionalCharges, ucode, returnPickup, null);
+                codAmount, finalAmount, finalAmountReason, additionalCharges, ucode, returnPickup, null, null, null);
     }
 
     /** A forward booking (not a return pickup). */

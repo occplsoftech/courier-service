@@ -96,7 +96,8 @@ public class ShipmentMapper {
                 r.businessCustomerId(), r.codAmount(), r.finalAmount(), r.finalAmountReason(),
                 toPicked(r.additionalCharges()),
                 r.ucode(), Boolean.TRUE.equals(r.returnPickup()),
-                r.bookedVia() != null && r.bookedVia().isScreen() ? r.bookedVia() : null);
+                r.bookedVia() != null && r.bookedVia().isScreen() ? r.bookedVia() : null,
+                r.fovCharge(), r.fuelCharge());
     }
 
     private static List<com.courier.modules.charge.application.BookingChargeService.Picked> toPicked(
