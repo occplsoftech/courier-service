@@ -8,6 +8,10 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-19 — Daily booking e-mail: .xlsx attached
+
+- The nightly customer booking summary (and Customer → "Send now") attaches `Bookings-dd-MM-yyyy.xlsx` with every booking (no 500-row cap): #, Shipment No., Consignee, Destination, Pieces, Service (the e-mail table's columns).
+- `EmailProvider.EmailMessage` gains `attachments` (SMTP sends them); other e-mails unchanged.
 ## 2026-12-19 — Website tracking: partner delivery shows "In transit"
 
 Owner: out for delivery with Anjani, Bluedart or any co-loader / vendor (not our own delivery boy) should show as
