@@ -59,6 +59,26 @@ public record PublicTrackResponse(
                 timeline, carrier, latestStatus, latestLocation, name, logo, currentLocation);
     }
 
+    /**
+     * Out for delivery with a co-loader or vendor (Anjani, Bluedart, ...), not our own delivery boy: the customer sees
+     * "In transit" (owner, 2026-12-19). Status and the out-for-delivery timeline entries become {@code DISPATCHED},
+     * which the website labels "In transit".
+     */
+    public PublicTrackResponse inTransitWithPartner() {
+        ShipmentStatus shown = status == ShipmentStatus.OUT_FOR_DELIVERY ? ShipmentStatus.DISPATCHED : status;
+        List<PublicTrackEventResponse> events = timeline == null ? null : timeline.stream()
+                .map(e -> e.status() == ShipmentStatus.OUT_FOR_DELIVERY
+                        ? new PublicTrackEventResponse(ShipmentStatus.DISPATCHED, e.changedAt()) : e)
+                .toList();
+        return new PublicTrackResponse(trackingNumber, shipmentNumber, shown, bookingDate, expectedDeliveryDate, fromCity, toCity,
+                events, carrier, latestStatus, latestLocation, companyName, companyLogo, currentLocation);
+    }
+
+    /** {@link #inTransitWithPartner()} when {@code withPartner}, else this answer unchanged. */
+    public PublicTrackResponse inTransitWithPartnerIf(boolean withPartner) {
+        return withPartner ? inTransitWithPartner() : this;
+    }
+
     /** The same answer with the branch the shipment is at now. */
     public PublicTrackResponse withCurrentLocation(String location) {
         return new PublicTrackResponse(trackingNumber, shipmentNumber, status, bookingDate, expectedDeliveryDate, fromCity, toCity,

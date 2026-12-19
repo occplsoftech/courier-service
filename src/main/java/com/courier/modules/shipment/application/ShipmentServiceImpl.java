@@ -197,6 +197,7 @@ public class ShipmentServiceImpl implements ShipmentService {
         this.creditAmounts = creditAmounts;
     }
     private final ShipmentChargeRepository chargeRepository;
+    private static final java.time.ZoneId INDIA = java.time.ZoneId.of("Asia/Kolkata");
     private final ShipmentStatusHistoryRepository historyRepository;
     private final ShipmentDocumentRepository documentRepository;
     private final DeliveryAssignmentRepository deliveryAssignmentRepository;
@@ -1114,8 +1115,9 @@ public class ShipmentServiceImpl implements ShipmentService {
         // Before any setter below: the delivery-time lookup reads the platform's pincode master under the
         // platform company, and a query there would first flush this (by then changed) shipment under that
         // company — which the company-isolation listener refuses ("Cross-company update blocked for Shipment").
-        LocalDate expectedDelivery = expectedDeliveryDate(bookingDate, serviceType, command.deliveryPincode(),
-                command.packageTypeId());
+        LocalDate outscan = outscanDate(id, companyId);
+        LocalDate expectedDelivery = expectedDeliveryDate(outscan != null ? outscan : bookingDate, serviceType,
+                command.deliveryPincode(), command.packageTypeId());
         String toCity = priceKept ? cityOnKeptPrice(shipment, command) : freightCalc.destinationCityName();
         boolean wasPaid = previousMode.isCollectAtBooking() || counterCod(shipment, storedCharge);
         Map<String, String> before = editSnapshot(shipment);
@@ -1609,9 +1611,10 @@ public class ShipmentServiceImpl implements ShipmentService {
                 continue;
             }
             // Before any setter: the delivery-time lookup reads the platform's pincode master (see update()).
-            ServiceType serviceType = serviceTypeService.getById(shipment.getServiceTypeId());
-            LocalDate expectedDelivery = expectedDeliveryDate(bookingDate, serviceType, shipment.getDeliveryPincode(),
-                    shipment.getPackageTypeId());
+            // Once outscanned the expected delivery counts from the outscan, so a new booking date leaves it alone.
+            LocalDate expectedDelivery = outscanDate(id, companyId) != null ? shipment.getExpectedDeliveryDate()
+                    : expectedDeliveryDate(bookingDate, serviceTypeService.getById(shipment.getServiceTypeId()),
+                            shipment.getDeliveryPincode(), shipment.getPackageTypeId());
             Map<String, String> before = editSnapshot(shipment);
             Map<String, String> beforeAll = changeSnapshot(shipment, null);
             shipment.setBookingDate(bookingDate);
@@ -3036,10 +3039,16 @@ public class ShipmentServiceImpl implements ShipmentService {
                                                  UUID bookingBranchId) {
         UUID companyId = requireCompany();
         List<Shipment> shipments = shipmentRepository.findAllByCompanyIdAndIdIn(companyId, shipmentIds);
+        // Worked out before any shipment changes: the delivery-time lookup reads the platform's pincode master, and a
+        // query there would first flush a changed shipment under the platform company (see update()).
+        Map<UUID, LocalDate> outscanEdd = firstOutscanExpectedDelivery(shipments, companyId);
         List<Shipment> saved = new ArrayList<>(shipments.size());
         for (Shipment shipment : shipments) {
             ShipmentStatus previous = shipment.getStatus();
             shipment.transitionTo(ShipmentStatus.DISPATCHED);
+            if (outscanEdd.containsKey(shipment.getId())) {
+                shipment.setExpectedDeliveryDate(outscanEdd.get(shipment.getId()));
+            }
             Shipment s = shipmentRepository.save(shipment);
             appendHistory(s, companyId, previous, ShipmentStatus.DISPATCHED, "Manifest dispatched",
                     bookingBranchId, manifestId, vehicleId);
@@ -5273,6 +5282,52 @@ public class ShipmentServiceImpl implements ShipmentService {
         }
         Integer days = serviceType.getDeliveryDays();
         return days == null ? null : bookingDate.plusDays(days);
+    }
+
+    /**
+     * The day the shipment was first outscanned (its earliest DISPATCHED step, India time), or null before its first
+     * outscan. From then on the expected delivery date counts from this day, not the booking date (owner, 2026-12-19).
+     */
+    private LocalDate outscanDate(UUID shipmentId, UUID companyId) {
+        return historyRepository.findAllByCompanyIdAndShipmentIdInAndStatus(companyId, List.of(shipmentId),
+                        ShipmentStatus.DISPATCHED).stream()
+                .map(ShipmentStatusHistory::getChangedAt).filter(Objects::nonNull).min(Comparator.naturalOrder())
+                .map(at -> at.atZone(INDIA).toLocalDate()).orElse(null);
+    }
+
+    /** Today + delivery time for each shipment going out on its first outscan; later legs (hub to hub) keep theirs. */
+    private Map<UUID, LocalDate> firstOutscanExpectedDelivery(List<Shipment> shipments, UUID companyId) {
+        Set<UUID> outscanned = shipments.isEmpty() ? Set.of()
+                : historyRepository.findAllByCompanyIdAndShipmentIdInAndStatus(companyId,
+                                shipments.stream().map(Shipment::getId).toList(), ShipmentStatus.DISPATCHED).stream()
+                        .map(ShipmentStatusHistory::getShipmentId).collect(Collectors.toSet());
+        LocalDate today = LocalDate.now(INDIA);
+        Map<UUID, ServiceType> types = new java.util.HashMap<>();
+        Map<UUID, LocalDate> out = new java.util.HashMap<>();
+        for (Shipment shipment : shipments) {
+            if (outscanned.contains(shipment.getId()) || shipment.getServiceTypeId() == null) continue;
+            ServiceType type = types.computeIfAbsent(shipment.getServiceTypeId(), serviceTypeService::getById);
+            out.put(shipment.getId(), expectedDeliveryDate(today, type, shipment.getDeliveryPincode(),
+                    shipment.getPackageTypeId()));
+        }
+        return out;
+    }
+
+    @Override
+    @Transactional
+    @PreAuthorize("hasRole('" + Roles.COMPANY_ADMIN + "')")
+    public void refreshExpectedDelivery(UUID shipmentId) {
+        UUID companyId = requireCompany();
+        Shipment shipment = loadOrThrow(shipmentId, companyId);
+        if (shipment.getServiceTypeId() == null) return;
+        LocalDate outscan = outscanDate(shipmentId, companyId);
+        LocalDate expected = expectedDeliveryDate(outscan != null ? outscan : shipment.getBookingDate(),
+                serviceTypeService.getById(shipment.getServiceTypeId()), shipment.getDeliveryPincode(),
+                shipment.getPackageTypeId());
+        if (!Objects.equals(expected, shipment.getExpectedDeliveryDate())) {
+            shipment.setExpectedDeliveryDate(expected);
+            shipmentRepository.save(shipment);
+        }
     }
 
     /** Field-by-field edit history (V220). Optional so hand-built instances (tests) still work. */

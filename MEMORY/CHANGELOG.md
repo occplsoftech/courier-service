@@ -8,12 +8,34 @@ All notable changes to this project. Format based on
 
 ---
 
-## 2026-12-19 — Booking: typed FOV and fuel surcharge (Cash / Credit Booking)
+## 2026-12-19 — Website tracking: partner delivery shows "In transit"
 
-- `POST /api/v1/shipments` takes optional `fovCharge` and `fuelCharge`: the amounts the clerk typed in place of the system's (FOV: the customer's rule, else 0.2% / min 100; fuel: the customer's fuel %). Null keeps the system's. A typed FOV above zero turns FOV on; a typed fuel is charged even when the customer has no fuel %, as the FUEL line in Other Charges with GST.
-- `odaCharge` (existing) already overrides ODA, also on a pincode that is not ODA.
-- Only on create: an edit and a re-price work the FOV and fuel out again.
-- `POST /api/v1/booking-charges/quote` always lists the 8 booking charges (HANDLING, PICKUP, DELIVERY, AWB, GREEN_TAX, REVERSE_PICKUP, COD, OTHER); a line has `active`: false = not set (or off) in the Charges Master, amount 0. Picking one of those needs a typed amount, which is the charge. Other inactive codes are still refused.
+Owner: out for delivery with Anjani, Bluedart or any co-loader / vendor (not our own delivery boy) should show as
+in transit when the customer tracks it.
+
+- Public tracking (`PublicTrackingServiceImpl.track`): when the shipment's delivery run (`DeliveryAssignment`) has a
+  co-loader or vendor (also when it names one of our delivery boys too: a vendor DRS may), `OUT_FOR_DELIVERY` is reported as `DISPATCHED`, and so are the
+  out-for-delivery timeline entries (`PublicTrackResponse.inTransitWithPartner`). The website already labels
+  `DISPATCHED` "In transit", so no website change. Staff screens, reports and SMS are unchanged.
+
+---
+
+## 2026-12-19 — Expected delivery counts from outscan
+
+Owner: "when we outscan shipment order from that time calculate expected delivery date".
+
+- At booking the expected delivery date is still booking date + delivery time (pincode master hours for the
+  service, else the service type's days); staff screens show it as before.
+- On the **first outscan** (manifest dispatch, `transitionToDispatched`) it becomes **outscan date (India) +
+  the same delivery time**, saved on the shipment, so staff screens, MIS, SMS and the website all show the same
+  date. Later legs (hub to hub) do not move it. Worked out before the shipment changes (platform pincode-master
+  lookup must not flush a changed shipment).
+- Editing a shipment after outscan counts from the outscan date; Change Booking Date leaves an outscanned
+  shipment's date alone; Bulk Shipment Correction (booked / outscan date) recalculates it
+  (`ShipmentService.refreshExpectedDelivery`).
+- Public tracking (website, portal track page) returns no expected delivery date until the shipment has a
+  DISPATCHED step; the website shows "—".
+- Existing shipments keep their saved date until their next outscan or correction.
 
 ---
 
