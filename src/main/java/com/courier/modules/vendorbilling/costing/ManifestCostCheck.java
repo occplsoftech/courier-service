@@ -74,7 +74,7 @@ public class ManifestCostCheck implements ManifestCloseCheckPort {
                 }
                 lines.add(new Line(q.ref(), q.taxable(), q.gst(), q.problem(), q.fixed()));
             }
-            if (billed && problems > 0) blocked = true;
+            if (ManifestCloseCheckPort.BLOCKS_UNPRICED && billed && problems > 0) blocked = true;
             legs.add(new LegEstimate(first.leg(), first.role(), first.partnerName(), billed, taxable, gst, problems, lines));
         }
         return new Estimate(today, legs, blocked);

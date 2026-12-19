@@ -10,6 +10,13 @@ import java.util.UUID;
  */
 public interface ManifestCloseCheckPort {
 
+    /**
+     * Whether a parcel no billing partner can be paid for stops its manifest leaving. Off for now (owner, 2026-12-19):
+     * the dispatch screen still lists those parcels, they leave unpriced and are priced later (Cost Lines → price unpriced).
+     */
+    boolean BLOCKS_UNPRICED = false;
+
+
     /** A parcel (or the manifest LR) that could not be priced, and why. */
     record Problem(String ref, String reason) {
     }

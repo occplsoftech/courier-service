@@ -8,6 +8,13 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-19 — Dispatch: unpriced parcels no longer stop a manifest
+
+- `ManifestCloseCheckPort.BLOCKS_UNPRICED = false` (owner: "no validation for now"). Dispatch / outscan no longer throws "Manifest … cannot leave" when a co-loader or vendor has no approved rate card for a parcel; it logs a warning and the manifest leaves. The cost estimate's `blocked` is always false.
+- Those parcels are priced later (Cost Lines → price unpriced, after approving the rate card). Set the constant back to true to block again.
+
+---
+
 ## 2026-12-18 — Shipway: "already pushed" is accepted; stopped rows are not errors
 
 - `ShipwayClient.pushOne`: "Order is already pushed" counts as accepted, like "already exists" (706696 was pushed once
