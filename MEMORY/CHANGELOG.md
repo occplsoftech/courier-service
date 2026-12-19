@@ -8,6 +8,18 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-19 — Website tracking: partner delivery shows "In transit"
+
+Owner: out for delivery with Anjani, Bluedart or any co-loader / vendor (not our own delivery boy) should show as
+in transit when the customer tracks it.
+
+- Public tracking (`PublicTrackingServiceImpl.track`): when the shipment's delivery run (`DeliveryAssignment`) has a
+  co-loader or vendor and no staff delivery boy, `OUT_FOR_DELIVERY` is reported as `DISPATCHED`, and so are the
+  out-for-delivery timeline entries (`PublicTrackResponse.inTransitWithPartner`). The website already labels
+  `DISPATCHED` "In transit", so no website change. Staff screens, reports and SMS are unchanged.
+
+---
+
 ## 2026-12-18 — Shipway: "already pushed" is accepted; stopped rows are not errors
 
 - `ShipwayClient.pushOne`: "Order is already pushed" counts as accepted, like "already exists" (706696 was pushed once

@@ -109,7 +109,16 @@ public class PublicTrackingServiceImpl implements PublicTrackingService {
                 shipment.getTrackingNumber(), shipment.getShipmentNumber(), shipment.getStatus(),
                 shipment.getBookingDate(), shipment.getExpectedDeliveryDate(),
                 shipment.getFromCity(), shipment.getToCity(), timeline), shipment.getCompanyId())
-                .withCurrentLocation(resolveCurrentLocation(shipment, shipment.getCompanyId()));
+                .withCurrentLocation(resolveCurrentLocation(shipment, shipment.getCompanyId()))
+                .inTransitWithPartnerIf(withPartner(shipment));
+    }
+
+    /** True when the shipment's delivery run is with a co-loader or vendor rather than our own delivery boy. */
+    private boolean withPartner(Shipment shipment) {
+        if (deliveryAssignments == null) return false;
+        return deliveryAssignments.findByShipmentIdWithinCompany(shipment.getId(), shipment.getCompanyId())
+                .map(a -> a.getDeliveryUserId() == null && (a.getCoLoaderId() != null || a.getVendorBranchId() != null))
+                .orElse(false);
     }
 
     /**
