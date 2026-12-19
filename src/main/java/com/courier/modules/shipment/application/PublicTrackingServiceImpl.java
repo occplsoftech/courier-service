@@ -112,7 +112,19 @@ public class PublicTrackingServiceImpl implements PublicTrackingService {
                 shipment.getTrackingNumber(), shipment.getShipmentNumber(), shipment.getStatus(),
                 shipment.getBookingDate(), outscanned ? shipment.getExpectedDeliveryDate() : null,
                 shipment.getFromCity(), shipment.getToCity(), timeline), shipment.getCompanyId())
-                .withCurrentLocation(resolveCurrentLocation(shipment, shipment.getCompanyId()));
+                .withCurrentLocation(resolveCurrentLocation(shipment, shipment.getCompanyId()))
+                .inTransitWithPartnerIf(withPartner(shipment));
+    }
+
+    /**
+     * True when the shipment's DRS names a co-loader or a vendor, whether or not it also names one of our delivery boys
+     * (a DRS may name any combination): the parcel goes on to the partner, so the customer sees "In transit".
+     */
+    private boolean withPartner(Shipment shipment) {
+        if (deliveryAssignments == null) return false;
+        return deliveryAssignments.findByShipmentIdWithinCompany(shipment.getId(), shipment.getCompanyId())
+                .map(a -> a.getCoLoaderId() != null || a.getVendorBranchId() != null)
+                .orElse(false);
     }
 
     /**
