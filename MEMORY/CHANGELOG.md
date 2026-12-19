@@ -8,6 +8,13 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-19 — Dispatch: "Cross-company update blocked for Manifest" fixed
+
+- Since #361 (expected delivery from the first outscan), `transitionToDispatched` reads the delivery time from the platform pincode master. The manifest changed just before (seal, mode, DISPATCHED) was still unsaved, so Hibernate flushed it inside `CompanyContext.runAs(PLATFORM)` and `CompanyEntityListener` refused it: every manifest dispatch failed.
+- `MasterNetworkCoverageDirectory.coverage` now flushes pending changes under the caller's company before the platform read. This covers every caller (the earlier ordering workarounds in `update()` and `transitionToDispatched` stay harmless).
+
+---
+
 ## 2026-12-19 — DRS: an RTO says so
 
 - `assignOneOutForDelivery`: a READY_FOR_MANIFEST shipment that is an RTO now fails with "Being returned to the sender (RTO): put it on a Load Sheet to its booking branch, not a DRS." instead of "Cannot be assigned — currently READY_FOR_MANIFEST." (759493: Return to Sender from Out for Delivery on 18 Dec, then scanned onto a DRS at HO PUNE). Rule unchanged; message only.
