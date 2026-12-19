@@ -11,6 +11,7 @@ import com.courier.modules.master.domain.ServiceNetwork;
 import com.courier.modules.master.domain.ServiceType;
 import com.courier.modules.master.domain.ServiceTypeRepository;
 import com.courier.shared.company.CompanyContext;
+import jakarta.persistence.EntityManager;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
@@ -29,6 +30,7 @@ public class MasterNetworkCoverageDirectory implements NetworkCoveragePort {
     private final PincodeRepository pincodes;
     private final ServiceTypeRepository serviceTypes;
     private final PackageTypeRepository packageTypes;
+    private final EntityManager entityManager;
 
     @Override
     @Transactional(readOnly = true)
@@ -47,6 +49,12 @@ public class MasterNetworkCoverageDirectory implements NetworkCoveragePort {
         }
         ServiceNetwork network = ServiceNetwork.of(packageType.isDocumentType(), serviceType.getNetwork());
         String code = pincodeCode.trim();
+        // Write the caller's pending changes while still under their company: a query under the platform company would
+        // flush them first, and the company-isolation listener refuses that ("Cross-company update blocked for
+        // Manifest" on dispatch, owner 2026-12-19). Covers every caller, whatever it changed before asking.
+        if (entityManager.isJoinedToTransaction()) {
+            entityManager.flush();
+        }
         Pincode pincode = CompanyContext.runAs(GlobalMasters.PLATFORM_COMPANY_ID,
                 () -> pincodes.findByCodeWithinCompany(code, GlobalMasters.PLATFORM_COMPANY_ID).orElse(null));
         if (pincode == null) {
