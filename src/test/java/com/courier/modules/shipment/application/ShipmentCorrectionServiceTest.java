@@ -114,6 +114,7 @@ class ShipmentCorrectionServiceTest {
         service.save(List.of(new ShipmentCorrectionService.Change(shipment.getId(), null, LocalDate.parse("2026-12-14"), null)), "Wrong date");
         assertThat(shipment.getBookingDate()).isEqualTo(LocalDate.parse("2026-12-14"));
         verify(shipments).save(shipment);
+        verify(shipmentService).refreshExpectedDelivery(shipment.getId());   // the expected delivery date moves with it
     }
 
     @Test

@@ -105,9 +105,12 @@ public class PublicTrackingServiceImpl implements PublicTrackingService {
                 .map(h -> new PublicTrackEventResponse(h.getStatus(), h.getChangedAt()))
                 .toList();
 
+        // The website shows an expected delivery date only once the shipment has been outscanned (owner, 2026-12-19):
+        // from then on it is outscan date + delivery time.
+        boolean outscanned = timeline.stream().anyMatch(e -> e.status() == ShipmentStatus.DISPATCHED);
         return withBrand(new PublicTrackResponse(
                 shipment.getTrackingNumber(), shipment.getShipmentNumber(), shipment.getStatus(),
-                shipment.getBookingDate(), shipment.getExpectedDeliveryDate(),
+                shipment.getBookingDate(), outscanned ? shipment.getExpectedDeliveryDate() : null,
                 shipment.getFromCity(), shipment.getToCity(), timeline), shipment.getCompanyId())
                 .withCurrentLocation(resolveCurrentLocation(shipment, shipment.getCompanyId()))
                 .inTransitWithPartnerIf(withPartner(shipment));
