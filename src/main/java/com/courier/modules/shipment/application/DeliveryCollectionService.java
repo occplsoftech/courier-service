@@ -522,6 +522,24 @@ public class DeliveryCollectionService {
         return DeliveryCollection.Method.CASH;
     }
 
+    /**
+     * A delivery taken back (owner, 2026-12-19): cash recorded at that delivery is due again, so the next delivery
+     * collects it. Money received online (Razorpay) stays received: the next delivery finds it paid.
+     */
+    @Transactional
+    public void undoCashAtDelivery(Shipment s) {
+        UUID companyId = CompanyContext.requireCompanyId();
+        repository.findByShipmentWithinCompany(s.getId(), companyId)
+                .filter(c -> c.getMethod() == DeliveryCollection.Method.CASH && c.isPaid())
+                .ifPresent(c -> {
+                    c.setStatus(DeliveryCollection.Status.PENDING);
+                    c.setPaidAmount(null);
+                    c.setPaidAt(null);
+                    repository.save(c);
+                    log.info("Cash collected at delivery for shipment {} is due again (delivery undone)", s.getShipmentNumber());
+                });
+    }
+
     /** Paid online for less than is due now, on a shipment not yet delivered (a delivered one is left alone). */
     private static boolean shortNow(DeliveryCollection c, Shipment s, BigDecimal due) {
         return s.getStatus() != ShipmentStatus.DELIVERED && c.paidShort(due);

@@ -173,6 +173,19 @@ public class CostLineService {
         return n;
     }
 
+    /** A delivery taken back (owner, 2026-12-19): its open delivery lines are no longer owed; a real delivery writes them again. */
+    @Transactional
+    public int reverseDelivery(UUID shipmentId, String reason) {
+        UUID companyId = CompanyContext.requireCompanyId();
+        int n = 0;
+        for (CostLine l : lines.findForShipment(companyId, shipmentId)) {
+            if (!l.isOpen() || l.getSourceType() != CostSourceType.DELIVERY) continue;
+            reverse(l, reason);
+            n++;
+        }
+        return n;
+    }
+
     /** Reverses one open line (a cancelled shipment, or a line withdrawn after a dispute); its boxes may be billed again. */
     public void reverse(CostLine l, String reason) {
         l.setStatus(CostLineStatus.REVERSED);

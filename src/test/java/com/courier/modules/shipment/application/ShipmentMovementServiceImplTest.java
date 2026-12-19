@@ -14,6 +14,7 @@ import com.courier.modules.pricing.application.PricingEngine;
 import com.courier.modules.pricing.application.PricingProperties;
 import com.courier.modules.rate.application.RateService;
 import com.courier.modules.shipment.application.event.ShipmentEvent;
+import com.courier.modules.shipment.domain.ShipmentStatusHistory;
 import com.courier.modules.shipment.application.storage.FileStoragePort;
 import com.courier.modules.shipment.domain.MonthlyShipmentNumberRepository;
 import com.courier.modules.shipment.domain.CompanyShipmentSequenceRepository;
@@ -700,6 +701,98 @@ class ShipmentMovementServiceImplTest {
         service.inScan(DELIVERY_BRANCH, List.of(shipment.getTrackingNumber()), null, null, null, null);
 
         verify(eventPublisher, never()).publishEvent(any(ShipmentEvent.InScanCommissionEarned.class));
+    }
+
+    // -------------------------------------------------------------------- undoDelivery
+
+    /** A shipment delivered by mistake, with what delivery set: its run, a POD photo, the DELIVERED step and the flags. */
+    private Shipment deliveredByMistake(java.time.Instant recordedAt) {
+        Shipment shipment = shipment(ShipmentStatus.DELIVERED);
+        shipment.setPodApproved(true);
+        shipment.setCommissionCredited(true);
+        shipment.setCodCollectedAt(recordedAt);
+        when(shipmentRepository.findByIdWithinCompany(shipment.getId(), COMPANY)).thenReturn(Optional.of(shipment));
+        when(shipmentRepository.save(any(Shipment.class))).thenAnswer(i -> i.getArgument(0));
+        com.courier.modules.shipment.domain.DeliveryAssignment run = com.courier.modules.shipment.domain.DeliveryAssignment.builder()
+                .shipmentId(shipment.getId()).deliveryBranchId(DELIVERY_BRANCH).deliveryUserId(UUID.randomUUID())
+                .assignedAt(recordedAt.minusSeconds(3600)).build();
+        run.setCompanyId(COMPANY);
+        run.markDelivered("Rekha", null, null, null, null, null);
+        when(deliveryAssignmentRepository.findByShipmentIdWithinCompany(shipment.getId(), COMPANY)).thenReturn(Optional.of(run));
+        com.courier.modules.shipment.domain.ShipmentAsset photo = com.courier.modules.shipment.domain.ShipmentAsset.builder()
+                .shipmentId(shipment.getId()).assetType(com.courier.modules.shipment.domain.ShipmentAssetType.POD).kind("PHOTO").build();
+        when(shipmentAssetRepository.findAllByShipmentIdWithinCompany(shipment.getId(), COMPANY)).thenReturn(List.of(photo));
+        ShipmentStatusHistory booked = ShipmentStatusHistory.builder().shipmentId(shipment.getId()).status(ShipmentStatus.BOOKED)
+                .changedAt(recordedAt.minusSeconds(86400)).build();
+        ShipmentStatusHistory delivered = ShipmentStatusHistory.builder().shipmentId(shipment.getId()).status(ShipmentStatus.DELIVERED)
+                .changedAt(recordedAt).build();
+        when(historyRepository.findAllByShipmentIdWithinCompany(shipment.getId(), COMPANY)).thenReturn(List.of(booked, delivered));
+        return shipment;
+    }
+
+    @Test
+    @DisplayName("undoDelivery: back at its delivery branch (IN_SCAN) and free for a new DRS, POD removed, flags cleared, reversal event sent")
+    void undoDeliveryPutsTheShipmentBack() {
+        java.time.Instant recordedAt = java.time.Instant.parse("2026-12-18T10:00:00Z");
+        Shipment shipment = deliveredByMistake(recordedAt);
+
+        Shipment result = service.undoDelivery(shipment.getId(), "  Delivered to the wrong address by mistake  ");
+
+        assertThat(result.getStatus()).isEqualTo(ShipmentStatus.IN_SCAN);
+        assertThat(result.isPodApproved()).isFalse();
+        assertThat(result.isCommissionCredited()).isFalse();
+        assertThat(result.getCodCollectedAt()).isNull();
+        var run = deliveryAssignmentRepository.findByShipmentIdWithinCompany(shipment.getId(), COMPANY).orElseThrow();
+        assertThat(run.getStatus()).isEqualTo(com.courier.modules.shipment.domain.DeliveryAssignmentStatus.ASSIGNED);
+        assertThat(run.getReceiverName()).isNull();
+        assertThat(run.getDeliveredAt()).isNull();
+        assertThat(shipmentAssetRepository.findAllByShipmentIdWithinCompany(shipment.getId(), COMPANY).get(0).getRemovedAt()).isNotNull();
+        org.mockito.ArgumentCaptor<ShipmentStatusHistory> step = org.mockito.ArgumentCaptor.forClass(ShipmentStatusHistory.class);
+        verify(historyRepository).save(step.capture());
+        assertThat(step.getValue().getStatus()).isEqualTo(ShipmentStatus.IN_SCAN);
+        assertThat(step.getValue().getPreviousStatus()).isEqualTo(ShipmentStatus.DELIVERED);
+        assertThat(step.getValue().getBranchId()).isEqualTo(DELIVERY_BRANCH);
+        assertThat(step.getValue().getRemarks()).isEqualTo("Delivery undone (marked delivered by mistake): Delivered to the wrong address by mistake");
+        org.mockito.ArgumentCaptor<Object> events = org.mockito.ArgumentCaptor.forClass(Object.class);
+        verify(eventPublisher, org.mockito.Mockito.atLeastOnce()).publishEvent(events.capture());
+        assertThat(events.getAllValues()).filteredOn(e -> e instanceof ShipmentEvent.DeliveryUndone).singleElement()
+                .satisfies(e -> {
+                    ShipmentEvent.DeliveryUndone u = (ShipmentEvent.DeliveryUndone) e;
+                    assertThat(u.deliveryRecordedAt()).isEqualTo(recordedAt);
+                    assertThat(u.shipmentNumber()).isEqualTo(shipment.getShipmentNumber());
+                    assertThat(u.reason()).isEqualTo("Delivered to the wrong address by mistake");
+                });
+    }
+
+    @Test
+    @DisplayName("undoDelivery refuses without a reason, and for a shipment that is not delivered")
+    void undoDeliveryRefusals() {
+        Shipment shipment = deliveredByMistake(java.time.Instant.parse("2026-12-18T10:00:00Z"));
+        assertThatThrownBy(() -> service.undoDelivery(shipment.getId(), "   "))
+                .isInstanceOf(com.courier.shared.exception.BusinessRuleException.class)
+                .hasMessage("Type why the delivery is being taken back.");
+        shipment.setStatus(ShipmentStatus.OUT_FOR_DELIVERY);
+        assertThatThrownBy(() -> service.undoDelivery(shipment.getId(), "mistake"))
+                .isInstanceOf(com.courier.shared.exception.BusinessRuleException.class)
+                .hasMessageContaining("only a delivered shipment can be marked not delivered");
+        verify(historyRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("undoDelivery: a Branch Manager may take back only a delivery of their own branch")
+    void undoDeliveryBranchManagerOwnBranchOnly() {
+        AuthenticatedUser manager = new AuthenticatedUser(CALLER, COMPANY, "bm@test.com", Set.of(Roles.BRANCH_MANAGER), "jti");
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken(manager, null, manager.authorities()));
+        Shipment shipment = deliveredByMistake(java.time.Instant.parse("2026-12-18T10:00:00Z"));
+        when(userLookup.branchOf(CALLER, COMPANY)).thenReturn(Optional.of(UUID.randomUUID()));
+        assertThatThrownBy(() -> service.undoDelivery(shipment.getId(), "mistake"))
+                .isInstanceOf(com.courier.shared.exception.BusinessRuleException.class)
+                .hasMessageContaining("Only the Company Admin, or the manager of its branch");
+        assertThat(shipment.getStatus()).isEqualTo(ShipmentStatus.DELIVERED);
+
+        when(userLookup.branchOf(CALLER, COMPANY)).thenReturn(Optional.of(DELIVERY_BRANCH));
+        assertThat(service.undoDelivery(shipment.getId(), "mistake").getStatus()).isEqualTo(ShipmentStatus.IN_SCAN);
     }
 
     // -------------------------------------------------------------------- assignOutForDelivery

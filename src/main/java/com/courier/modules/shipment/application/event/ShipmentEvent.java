@@ -302,4 +302,13 @@ public sealed interface ShipmentEvent {
     record Cancelled(UUID shipmentId, UUID companyId, String shipmentNumber, Instant occurredAt)
             implements ShipmentEvent {
     }
+
+    /**
+     * A delivery recorded by mistake was taken back (owner, 2026-12-19). {@code deliveryRecordedAt} is when the
+     * DELIVERED step was written: wallet entries the delivery posted come after it and are reversed; earlier ones
+     * (booking, in-scan) stay.
+     */
+    record DeliveryUndone(UUID shipmentId, UUID companyId, String shipmentNumber, Instant deliveryRecordedAt,
+                          String reason, Instant occurredAt) implements ShipmentEvent {
+    }
 }

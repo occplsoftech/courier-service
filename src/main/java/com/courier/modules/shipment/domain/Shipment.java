@@ -579,6 +579,22 @@ public class Shipment extends CompanyOwnedEntity {
      * Refuses only a terminal current status (DELIVERED/RETURNED/CANCELLED) — those are
      * final by design, not a state a company setting should be able to reopen.
      */
+    /**
+     * A delivery recorded by mistake is taken back (owner, 2026-12-19): the shipment is at its delivery branch again
+     * (IN_SCAN), waiting for a new DRS. The flags delivery set are cleared so a real delivery later pays and checks again.
+     */
+    public void undoDelivery() {
+        if (status != ShipmentStatus.DELIVERED) {
+            throw new BusinessRuleException("Shipment %s is %s: only a delivered shipment can be marked not delivered."
+                    .formatted(shipmentNumber, status));
+        }
+        this.status = ShipmentStatus.IN_SCAN;
+        this.podApproved = false;
+        this.commissionCredited = false;
+        this.codCollectedAt = null;
+        this.undeliveredOpen = false;
+    }
+
     public void forceStatus(ShipmentStatus next) {
         if (status.isTerminal()) {
             throw new BusinessRuleException(

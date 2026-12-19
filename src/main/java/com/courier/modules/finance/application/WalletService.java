@@ -368,6 +368,15 @@ public interface WalletService {
     List<WalletTransaction> reverseBookingCommission(ShipmentReversalCommand command);
 
     /**
+     * A delivery taken back (owner, 2026-12-19): reverses, on its own wallet, every settled entry the delivery posted on
+     * the shipment — COD (branch cash debit, customer COD credit), DRS charge, delivery weight commission, delivery
+     * commission, installation charge — written at or after {@code deliveryRecordedAt} and not already reversed.
+     * Booking and in-scan entries (earlier) stay; an online To-Pay credit-back (OPY) stays, as the money stays received.
+     * An entry that cannot be reversed (a frozen wallet) is logged and skipped.
+     */
+    List<WalletTransaction> reverseDeliveryEntries(ShipmentReversalCommand command, java.time.Instant deliveryRecordedAt);
+
+    /**
      * Derived view of a wallet, assembled for the summary endpoint.
      *
      * @param branchCode      / {@code branchName} — the labels a statement needs, resolved

@@ -262,6 +262,23 @@ public class ShipmentMovementController {
                 shipmentService.getEwayBill(s.getId()).orElse(null)), "Delivery attempt recorded");
     }
 
+    public record UndoDeliveryRequest(@jakarta.validation.constraints.NotBlank @jakarta.validation.constraints.Size(max = 255) String reason) {
+    }
+
+    @PostMapping("/{shipmentId}/undo-delivery")
+    @Operation(summary = "Take back a delivery recorded by mistake",
+            description = "Company Admin, or a Branch Manager for a shipment of their branch. Shipment must be DELIVERED; `reason` is "
+                    + "required and shown in its history. The shipment goes back to its delivery branch (IN_SCAN) and can go on a new "
+                    + "DRS; its POD photo/signature is removed; cash collected at delivery is due again; what the delivery paid "
+                    + "(COD, DRS charge, delivery commissions, partner earning, vendor delivery line) is reversed. Money received "
+                    + "online stays received. Messages already sent to the customer are not taken back.")
+    public ApiResponse<ShipmentResponse> undoDelivery(@PathVariable UUID shipmentId, @Valid @RequestBody UndoDeliveryRequest request) {
+        Shipment s = shipmentService.undoDelivery(shipmentId, request.reason());
+        return ApiResponse.success(shipmentMapper.toResponse(s, shipmentService.getItems(s.getId()),
+                shipmentService.getDeliveryAssignment(s.getId()), shipmentService.getAssets(s.getId()),
+                shipmentService.getEwayBill(s.getId()).orElse(null)), "Delivery undone");
+    }
+
     /** One open failed-delivery case for the staff queue. */
     public record UndeliveredCase(UUID shipmentId, String shipmentNumber, String trackingNumber, String receiverName,
                                   String receiverContact, String receiverAddress, String toCity, UUID currentLocationId,

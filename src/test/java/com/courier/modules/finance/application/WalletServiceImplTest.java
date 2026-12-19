@@ -878,6 +878,49 @@ class WalletServiceImplTest {
         assertThat(inactiveWallet.getAvailableBalance()).isEqualByComparingTo("500.00");
     }
 
+    // ------------------------------------------------------- delivery taken back
+
+    private WalletTransaction at(WalletTransaction t, String instant) {
+        org.springframework.test.util.ReflectionTestUtils.setField(t, "createdAt", java.time.Instant.parse(instant));
+        return t;
+    }
+
+    @Test
+    @DisplayName("a delivery taken back reverses what the delivery posted (COD, DRS, delivery commission), not the in-scan commission or booking")
+    void reverseDeliveryEntriesOnlyAfterTheDelivery() {
+        WalletTransaction booking = at(originalEntry(wallet.getId(), TransactionType.DR, SubTransactionType.SBK, "300.00", "SHP-9"),
+                "2026-12-17T08:00:00Z");
+        WalletTransaction inScanCommission = at(originalEntry(wallet.getId(), TransactionType.CR, SubTransactionType.COM, "30.00", "SHP-9"),
+                "2026-12-17T12:00:00Z");
+        WalletTransaction cod = at(originalEntry(wallet.getId(), TransactionType.DR, SubTransactionType.COD, "500.00", "SHP-9"),
+                "2026-12-18T10:00:01Z");
+        WalletTransaction drs = at(originalEntry(wallet.getId(), TransactionType.CR, SubTransactionType.DRS, "20.00", "SHP-9"),
+                "2026-12-18T10:00:02Z");
+        WalletTransaction deliveryCommission = at(originalEntry(wallet.getId(), TransactionType.CR, SubTransactionType.COM, "40.00", "SHP-9"),
+                "2026-12-19T09:00:00Z");   // POD approved a day later
+        when(transactionRepository.findSettledByReferenceWithinCompany(ReferenceType.SHIPMENT, "SHP-9", TENANT))
+                .thenReturn(List.of(booking, inScanCommission, cod, drs, deliveryCommission));
+        when(walletRepository.findByIdWithinCompany(wallet.getId(), TENANT)).thenReturn(Optional.of(wallet));
+
+        List<WalletTransaction> reversals = service.reverseDeliveryEntries(
+                new ShipmentReversalCommand("SHP-9", "Delivery of shipment SHP-9 undone: mistake"),
+                java.time.Instant.parse("2026-12-18T10:00:00Z"));
+
+        assertThat(reversals).extracting(WalletTransaction::getRemarks).containsExactly(
+                "Delivery of shipment SHP-9 undone: mistake — reversing " + cod.getTransactionNo(),
+                "Delivery of shipment SHP-9 undone: mistake — reversing " + drs.getTransactionNo(),
+                "Delivery of shipment SHP-9 undone: mistake — reversing " + deliveryCommission.getTransactionNo());
+        assertThat(wallet.getAvailableBalance()).isEqualByComparingTo("1440.00");   // 1000 + 500 - 20 - 40
+
+        // Asked again with those reversals on the ledger, nothing more moves.
+        List<WalletTransaction> ledger = new java.util.ArrayList<>(List.of(booking, inScanCommission, cod, drs, deliveryCommission));
+        ledger.addAll(reversals);
+        when(transactionRepository.findSettledByReferenceWithinCompany(ReferenceType.SHIPMENT, "SHP-9", TENANT)).thenReturn(ledger);
+        reversals.forEach(r -> at(r, "2026-12-19T10:00:00Z"));
+        assertThat(service.reverseDeliveryEntries(new ShipmentReversalCommand("SHP-9", "again"),
+                java.time.Instant.parse("2026-12-18T10:00:00Z"))).isEmpty();
+    }
+
     // ------------------------------------------------------- payment mode switch seams
 
     @Test

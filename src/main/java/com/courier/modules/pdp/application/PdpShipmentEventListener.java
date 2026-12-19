@@ -28,6 +28,12 @@ class PdpShipmentEventListener {
                 e.deliveryPincode(), e.weightKg(), LocalDate.now(ZoneOffset.UTC));
     }
 
+    /** A delivery taken back un-earns the partner's delivery (not its pickup); a real delivery later earns it again. */
+    @EventListener
+    void onDeliveryUndone(ShipmentEvent.DeliveryUndone e) {
+        earningService.reverseForShipment(e.shipmentId(), null);
+    }
+
     /** A cancelled shipment un-earns its pickup (and delivery, if any). */
     @EventListener
     void onCancelled(ShipmentEvent.Cancelled e) {

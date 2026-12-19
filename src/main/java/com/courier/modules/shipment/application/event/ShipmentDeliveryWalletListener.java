@@ -125,4 +125,18 @@ public class ShipmentDeliveryWalletListener {
                     event.deliveryBranchId(), event.shipmentNumber(), event.shipmentId(), e);
         }
     }
+
+    /** A delivery taken back: what it posted on the wallets is reversed (after the undo commits, as it was posted). */
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void on(ShipmentEvent.DeliveryUndone event) {
+        try {
+            CompanyContext.runAs(event.companyId(), () -> walletService.reverseDeliveryEntries(
+                    new com.courier.modules.finance.application.command.ShipmentReversalCommand(event.shipmentNumber(),
+                            "Delivery of shipment " + event.shipmentNumber() + " undone: " + event.reason()),
+                    event.deliveryRecordedAt()));
+        } catch (RuntimeException e) {
+            log.error("Could not reverse the delivery wallet entries of shipment {}; reconcile manually", event.shipmentNumber(), e);
+        }
+    }
 }
