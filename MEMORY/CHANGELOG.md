@@ -8,6 +8,14 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-19 — Booking: typed FOV and fuel surcharge (Cash / Credit Booking)
+
+- `POST /api/v1/shipments` takes optional `fovCharge` and `fuelCharge`: the amounts the clerk typed in place of the system's (FOV: the customer's rule, else 0.2% / min 100; fuel: the customer's fuel %). Null keeps the system's. A typed FOV above zero turns FOV on; a typed fuel is charged even when the customer has no fuel %, as the FUEL line in Other Charges with GST.
+- `odaCharge` (existing) already overrides ODA, also on a pincode that is not ODA.
+- Only on create: an edit and a re-price work the FOV and fuel out again.
+
+---
+
 ## 2026-12-18 — Shipway: "already pushed" is accepted; stopped rows are not errors
 
 - `ShipwayClient.pushOne`: "Order is already pushed" counts as accepted, like "already exists" (706696 was pushed once

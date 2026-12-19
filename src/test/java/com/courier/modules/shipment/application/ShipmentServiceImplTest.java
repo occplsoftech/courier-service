@@ -1884,6 +1884,62 @@ class ShipmentServiceImplTest {
         assertThat(captor.getValue().getOtherCharges()).isEqualByComparingTo("0");
     }
 
+    @Test
+    @DisplayName("Cash / Credit Booking: a typed FOV and fuel surcharge replace the system's; typed with no fuel % still applies")
+    void typedFovAndFuelReplaceTheSystems() {
+        UUID customerId = UUID.randomUUID();
+        var row = com.courier.modules.charge.domain.CustomerBookingSetting.of(customerId, null);
+        row.setFuelPercent(new BigDecimal("10"));
+        row.setFovPercent(new BigDecimal("0.2"));
+        row.setFovMin(new BigDecimal("150"));
+        when(bookingSettings.findForCustomer(any(), org.mockito.ArgumentMatchers.eq(customerId))).thenReturn(List.of(row));
+        allowWallet();
+
+        service.create(withTyped(withCustomer(command(), customerId), new BigDecimal("75"), new BigDecimal("42")));
+
+        org.mockito.ArgumentCaptor<com.courier.modules.shipment.domain.ShipmentCharge> captor =
+                org.mockito.ArgumentCaptor.forClass(com.courier.modules.shipment.domain.ShipmentCharge.class);
+        verify(chargeRepository).save(captor.capture());
+        assertThat(captor.getValue().getInsuranceCharge()).isEqualByComparingTo("75");
+        assertThat(captor.getValue().getOtherCharges()).isEqualByComparingTo("42");
+        org.mockito.ArgumentCaptor<com.courier.modules.charge.domain.ShipmentBookingCharge> line =
+                org.mockito.ArgumentCaptor.forClass(com.courier.modules.charge.domain.ShipmentBookingCharge.class);
+        verify(bookingChargeLines).save(line.capture());
+        assertThat(line.getValue().getCode()).isEqualTo(com.courier.modules.charge.domain.BookingChargeCode.FUEL);
+        assertThat(line.getValue().getAmount()).isEqualByComparingTo("42");
+
+        // A walk-in (no customer, no fuel %, FOV not ticked): typed amounts are charged all the same.
+        org.mockito.Mockito.clearInvocations(chargeRepository);
+        service.create(withTyped(command(), new BigDecimal("120"), new BigDecimal("30")));
+        verify(chargeRepository).save(captor.capture());
+        assertThat(captor.getValue().getInsuranceCharge()).isEqualByComparingTo("120");
+        assertThat(captor.getValue().getOtherCharges()).isEqualByComparingTo("30");
+
+        // Fuel typed as 0 for a customer with a fuel %: no fuel.
+        org.mockito.Mockito.clearInvocations(chargeRepository);
+        service.create(withTyped(withCustomer(command(), customerId), null, BigDecimal.ZERO));
+        verify(chargeRepository).save(captor.capture());
+        assertThat(captor.getValue().getOtherCharges()).isEqualByComparingTo("0");
+        assertThat(captor.getValue().getInsuranceCharge()).isEqualByComparingTo("150");
+    }
+
+    private static CreateShipmentCommand withTyped(CreateShipmentCommand c, BigDecimal fov, BigDecimal fuel) {
+        try {
+            var parts = CreateShipmentCommand.class.getRecordComponents();
+            Object[] values = new Object[parts.length];
+            Class<?>[] types = new Class<?>[parts.length];
+            for (int i = 0; i < parts.length; i++) {
+                values[i] = parts[i].getAccessor().invoke(c);
+                types[i] = parts[i].getType();
+                if (parts[i].getName().equals("fovCharge")) values[i] = fov;
+                if (parts[i].getName().equals("fuelCharge")) values[i] = fuel;
+            }
+            return CreateShipmentCommand.class.getDeclaredConstructor(types).newInstance(values);
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
     private static CreateShipmentCommand withCustomer(CreateShipmentCommand c, UUID customerId) {
         try {
             var parts = CreateShipmentCommand.class.getRecordComponents();
