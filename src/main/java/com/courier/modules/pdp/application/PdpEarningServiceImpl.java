@@ -137,7 +137,23 @@ public class PdpEarningServiceImpl implements PdpEarningService {
     private void record(PdpEarningType type, UUID branchId, UUID sourceId, String referenceNo, String pincode,
                         BigDecimal weightKg, LocalDate date) {
         UUID companyId = requireCompany();
-        if (earnings.findBySource(companyId, type, sourceId).isPresent()) {
+        Optional<PdpEarning> existing = earnings.findBySource(companyId, type, sourceId);
+        if (existing.isPresent()) {
+            PdpEarning old = existing.get();
+            // A delivery taken back and then really delivered (owner, 2026-12-19): an earning reversed before any
+            // statement is earned again. One reversed after billing has its clawback line already; it stays reversed.
+            if (old.getStatus() == PdpEarningStatus.REVERSED && old.getStatementId() == null) {
+                old.setBranchId(branchId);
+                old.setReferenceNo(referenceNo);
+                old.setEarnedOn(date == null ? LocalDate.now() : date);
+                old.setPincode(pincode);
+                old.setActualWeightKg(weightKg);
+                old.setStatus(PdpEarningStatus.UNRATED);
+                old.setRemark("No active rate card");
+                price(old);
+                earnings.save(old);
+                log.info("PDP {} earning {} earned again for partner {}", type, referenceNo, branchId);
+            }
             return; // a job is never paid twice
         }
         PdpEarning e = PdpEarning.builder().branchId(branchId).earningType(type).sourceId(sourceId)

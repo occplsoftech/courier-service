@@ -87,7 +87,7 @@ public class ShipmentActivityService {
     /** Audit actions whose step the status history already shows (the history line has the branch and manifest). */
     private static final Set<String> SHOWN_BY_HISTORY = Set.of("SHIPMENT_BOOKED", "SHIPMENT_CANCELLED", "SHIPMENT_IN_SCANNED",
             "SHIPMENT_DELIVERED", "SHIPMENT_RETURNED", "SHIPMENT_FORWARDED", "SHIPMENT_STATUS_OVERRIDDEN",
-            "SHIPMENT_DELIVERY_FAILED", "SHIPMENT_DELIVERY_CHOICE", "SHIPMENT_OUT_FOR_DELIVERY_ASSIGNED", "HUB_OUT_SCANNED",
+            "SHIPMENT_DELIVERY_FAILED", "SHIPMENT_DELIVERY_UNDONE", "SHIPMENT_DELIVERY_CHOICE", "SHIPMENT_OUT_FOR_DELIVERY_ASSIGNED", "HUB_OUT_SCANNED",
             "SHIPMENT_OUT_SCANNED");
 
     /** History remarks that only repeat the step's title. */

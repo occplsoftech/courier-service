@@ -8,6 +8,20 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-19 — Mark not delivered (undo a delivery recorded by mistake)
+
+Owner: "sometime delivery operator delivered shipment by mistake… option to undelivered from tracking page". Rules agreed: Company Admin + Branch Manager (own branch); back to IN_SCAN at the delivery branch (off the DRS); reverse the money; reason required, no time limit.
+
+- `POST /api/v1/shipment-movement/{id}/undo-delivery {reason}` → `ShipmentServiceImpl.undoDelivery` (`OVERRIDE_WRITERS`; a Branch Manager only when `ShipmentBranchGuard.touches` their branch). DELIVERED → IN_SCAN via `Shipment.undoDelivery()` (clears `podApproved`, `commissionCredited`, `codCollectedAt`, `undeliveredOpen`); `DeliveryAssignment.undoDelivered()` back to ASSIGNED (so a new DRS reuses the row); POD photo/signature soft-removed; history row "Delivery undone (marked delivered by mistake): <reason>" (manualOverride, no partner webhook); audit `SHIPMENT_DELIVERY_UNDONE`.
+- `DeliveryCollectionService.undoCashAtDelivery`: a CASH/PAID collection is PENDING again. Online (Razorpay) stays paid; the next delivery finds it paid.
+- Event `ShipmentEvent.DeliveryUndone(…, deliveryRecordedAt, reason)`:
+  - wallets (AFTER_COMMIT): `WalletService.reverseDeliveryEntries` reverses unreversed COD / DRS / DWC / COM / INS entries created at or after the DELIVERED step (−5 s); booking, in-scan commission and OPY stay.
+  - PDP: `reverseForShipment(id, null)` (delivery earning only). `record()` now re-earns a REVERSED earning that was never on a statement, so a real delivery pays the partner again.
+  - Vendor billing: `CostLineService.reverseDelivery` reverses open DELIVERY-source lines; a real delivery writes them again.
+- Not undoable: SMS/WhatsApp/email already sent; partner webhooks already pushed; a Shipway parcel may be marked delivered again by Shipway.
+
+---
+
 ## 2026-12-19 — Dispatch: "Cross-company update blocked for Manifest" fixed
 
 - Since #361 (expected delivery from the first outscan), `transitionToDispatched` reads the delivery time from the platform pincode master. The manifest changed just before (seal, mode, DISPATCHED) was still unsaved, so Hibernate flushed it inside `CompanyContext.runAs(PLATFORM)` and `CompanyEntityListener` refused it: every manifest dispatch failed.

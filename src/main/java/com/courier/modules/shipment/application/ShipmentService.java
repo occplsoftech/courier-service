@@ -122,6 +122,14 @@ public interface ShipmentService {
     Shipment markUndelivered(UUID shipmentId, com.courier.modules.shipment.domain.UndeliveredReason reason, String note);
 
     /**
+     * Takes back a delivery recorded by mistake (owner, 2026-12-19): Company Admin, or a Branch Manager for a shipment of
+     * their branch, with a reason. The shipment is at its delivery branch again (IN_SCAN), free for a new DRS; its POD is
+     * removed, cash collected at delivery is due again, and what the delivery paid (COD, DRS charge, delivery
+     * commissions, partner earning, vendor cost line) is reversed. Money received online through Razorpay stays received.
+     */
+    Shipment undoDelivery(UUID shipmentId, String reason);
+
+    /**
      * The customer's choice for an open failed attempt (no {@code @PreAuthorize}: the customer portal has checked the booking is theirs).
      * REATTEMPT needs a date from today to 7 days ahead; CHANGE_ADDRESS writes the new address (and phone, if given) onto the shipment.
      */

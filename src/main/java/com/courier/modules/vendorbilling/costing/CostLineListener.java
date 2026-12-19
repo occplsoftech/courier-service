@@ -49,6 +49,14 @@ public class CostLineListener {
         run(e.companyId(), "delivery of shipment " + e.shipmentId(), () -> costLines.record(CostSourceType.DELIVERY, e.shipmentId()));
     }
 
+    /** A delivery taken back: the vendor's open delivery line is no longer owed. */
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void on(ShipmentEvent.DeliveryUndone e) {
+        run(e.companyId(), "undone delivery of shipment " + e.shipmentNumber(),
+                () -> costLines.reverseDelivery(e.shipmentId(), "Delivery of shipment " + e.shipmentNumber() + " undone: " + e.reason()));
+    }
+
     /** A portal booking's parcel collected by the partner. */
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     @Transactional(propagation = Propagation.REQUIRES_NEW)

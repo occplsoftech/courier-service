@@ -3738,6 +3738,80 @@ public class ShipmentServiceImpl implements ShipmentService {
         return saved;
     }
 
+    @Override
+    @Transactional
+    @PreAuthorize(OVERRIDE_WRITERS)
+    public Shipment undoDelivery(UUID shipmentId, String reason) {
+        UUID companyId = requireCompany();
+        Shipment shipment = loadOrThrow(shipmentId, companyId);
+        String why = reason == null ? "" : reason.trim();
+        if (why.isEmpty()) {
+            throw new BusinessRuleException("Type why the delivery is being taken back.");
+        }
+        if (why.length() > 255) {
+            why = why.substring(0, 255);
+        }
+        // A Branch Manager takes back only a delivery their own branch is part of; the Company Admin any.
+        if (!SecurityUtils.requireCurrentUser().hasRole(Roles.COMPANY_ADMIN)) {
+            UUID own = userLookup.branchOf(SecurityUtils.requireCurrentUser().userId(), companyId).orElse(null);
+            if (own == null || !ShipmentBranchGuard.touches(shipment, own)) {
+                throw new BusinessRuleException("Only the Company Admin, or the manager of its branch, can mark shipment %s not delivered."
+                        .formatted(shipment.getShipmentNumber()));
+            }
+        }
+        if (shipment.getStatus() != ShipmentStatus.DELIVERED) {
+            throw new BusinessRuleException("Shipment %s is %s: only a delivered shipment can be marked not delivered."
+                    .formatted(shipment.getShipmentNumber(), shipment.getStatus()));
+        }
+        // When the DELIVERED step was written: what the delivery posted comes after it.
+        Instant recordedAt = historyRepository.findAllByShipmentIdWithinCompany(shipmentId, companyId).stream()
+                .filter(h -> h.getStatus() == ShipmentStatus.DELIVERED)
+                .map(h -> h.getCreatedAt() != null ? h.getCreatedAt() : h.getChangedAt())
+                .filter(Objects::nonNull).max(Comparator.naturalOrder()).orElse(null);
+
+        deliveryAssignmentRepository.findByShipmentIdWithinCompany(shipmentId, companyId).ifPresent(a -> {
+            if (a.getStatus() == com.courier.modules.shipment.domain.DeliveryAssignmentStatus.DELIVERED) {
+                a.undoDelivered();
+                deliveryAssignmentRepository.save(a);
+            }
+        });
+        Instant now = Instant.now();
+        UUID by = SecurityUtils.getCurrentUserId().orElse(null);
+        List<ShipmentAsset> pod = shipmentAssetRepository.findAllByShipmentIdWithinCompany(shipmentId, companyId).stream()
+                .filter(a -> a.getAssetType() == ShipmentAssetType.POD && a.getRemovedAt() == null
+                        && ("PHOTO".equals(a.getKind()) || "SIGNATURE".equals(a.getKind())))
+                .toList();
+        pod.forEach(a -> {
+            a.setRemovedAt(now);
+            a.setRemovedBy(by);
+        });
+        shipmentAssetRepository.saveAll(pod);
+        deliveryCollectionService.undoCashAtDelivery(shipment);
+
+        ShipmentStatus previous = shipment.getStatus();
+        shipment.undoDelivery();
+        Shipment saved = shipmentRepository.save(shipment);
+        ShipmentStatusHistory entry = ShipmentStatusHistory.builder()
+                .shipmentId(saved.getId())
+                .manifestId(saved.getManifestId())
+                .branchId(saved.getDeliveryBranchId())
+                .status(ShipmentStatus.IN_SCAN)
+                .previousStatus(previous)
+                .remarks("Delivery undone (marked delivered by mistake): " + why)
+                .changedBy(by)
+                .changedAt(now)
+                .manualOverride(true)
+                .build();
+        entry.setCompanyId(companyId);
+        historyRepository.save(entry);
+        auditService.record(AuditAction.SHIPMENT_DELIVERY_UNDONE, ENTITY, saved.getId(),
+                Map.of("shipmentNumber", saved.getShipmentNumber(), "reason", why, "podRemoved", String.valueOf(pod.size())));
+        log.info("Shipment {} ({}) delivery undone by {}: {}", saved.getShipmentNumber(), saved.getId(), currentActor(), why);
+        eventPublisher.publishEvent(new ShipmentEvent.DeliveryUndone(saved.getId(), companyId, saved.getShipmentNumber(),
+                recordedAt, why, now));
+        return saved;
+    }
+
     /**
      * A rider (the app) records a failed attempt for a reason seen at the door ({@link
      * com.courier.modules.shipment.domain.UndeliveredReason#needsPhoto}) only with at least one proof photo of this

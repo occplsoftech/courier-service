@@ -1292,6 +1292,38 @@ public class WalletServiceImpl implements WalletService {
         return reverseUnreversed(command, SubTransactionType.COM);
     }
 
+    /** What a delivery posts on the shipment's ledger (see {@code ShipmentServiceImpl.deliver}). */
+    private static final java.util.Set<SubTransactionType> DELIVERY_POSTED = java.util.EnumSet.of(SubTransactionType.COD,
+            SubTransactionType.DRS, SubTransactionType.DWC, SubTransactionType.COM, SubTransactionType.INS);
+
+    @Override
+    @Transactional
+    @PreAuthorize(AUTHENTICATED)
+    public List<WalletTransaction> reverseDeliveryEntries(ShipmentReversalCommand command, java.time.Instant deliveryRecordedAt) {
+        UUID companyId = requireCompany();
+        List<WalletTransaction> ledger = new java.util.ArrayList<>(
+                transactionRepository.findSettledByReferenceWithinCompany(
+                        ReferenceType.SHIPMENT, command.shipmentNumber(), companyId));
+        java.util.Set<UUID> alreadyReversed = reversedEntryIds(ledger);
+        // A little before the DELIVERED step, in case the clocks of the two writes differ.
+        java.time.Instant since = deliveryRecordedAt == null ? null : deliveryRecordedAt.minusSeconds(5);
+        List<WalletTransaction> reversals = new java.util.ArrayList<>();
+        for (WalletTransaction original : ledger) {
+            if (!DELIVERY_POSTED.contains(original.getSubTransactionType()) || alreadyReversed.contains(original.getId())
+                    || since == null || original.getCreatedAt() == null || original.getCreatedAt().isBefore(since)) {
+                continue;
+            }
+            try {
+                reversals.add(postReversal(original, companyId, command.remarks()));
+            } catch (RuntimeException e) {
+                log.error("Could not reverse {} entry {} ({} {}) for shipment {} (delivery undone); reconcile manually",
+                        original.getSubTransactionType(), original.getTransactionNo(), original.getAmount().toPlainString(),
+                        original.getTransactionType(), command.shipmentNumber(), e);
+            }
+        }
+        return reversals;
+    }
+
     /** Reverses, on its own wallet, every settled entry of {@code reason} on the shipment not already reversed. */
     private List<WalletTransaction> reverseUnreversed(ShipmentReversalCommand command, SubTransactionType reason) {
         UUID companyId = requireCompany();

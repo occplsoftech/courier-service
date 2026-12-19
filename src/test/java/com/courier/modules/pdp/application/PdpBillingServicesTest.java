@@ -141,6 +141,23 @@ class PdpBillingServicesTest {
     }
 
     @Test
+    @DisplayName("a delivery taken back before any statement is earned again when it is really delivered (owner, 2026-12-19)")
+    void undoneDeliveryEarnedAgain() {
+        rate(PdpRateType.DELIVERY, "6", "60", "50");
+        UUID shipment = UUID.randomUUID();
+        earningService.recordDelivery(PARTNER, shipment, "SH-7", "411001", BigDecimal.TEN, DAY);
+
+        earningService.reverseForShipment(shipment, null);
+        assertThat(stored.get(0).getStatus()).isEqualTo(PdpEarningStatus.REVERSED);
+
+        earningService.recordDelivery(PARTNER, shipment, "SH-7", "411001", BigDecimal.TEN, DAY.plusDays(1));
+        assertThat(stored).hasSize(1);
+        assertThat(stored.get(0).getStatus()).isEqualTo(PdpEarningStatus.ACCRUED);
+        assertThat(stored.get(0).getTotalAmount()).isEqualByComparingTo("110");
+        assertThat(stored.get(0).getEarnedOn()).isEqualTo(DAY.plusDays(1));
+    }
+
+    @Test
     @DisplayName("no rate card leaves the earning UNRATED at zero; it never throws")
     void unrated() {
         when(rateService.quote(any())).thenThrow(new BusinessRuleException("no card"));

@@ -193,6 +193,24 @@ public class DeliveryAssignment extends CompanyOwnedEntity {
         this.podOverrideAt = at == null ? Instant.now() : at;
     }
 
+    /** A delivery recorded by mistake is taken back: the run is open again, so a new DRS can take the shipment. */
+    public void undoDelivered() {
+        if (status != DeliveryAssignmentStatus.DELIVERED) {
+            throw new BusinessRuleException("This delivery is not recorded as delivered.");
+        }
+        this.status = DeliveryAssignmentStatus.ASSIGNED;
+        this.deliveredAt = null;
+        this.receiverName = null;
+        this.receiverRelation = null;
+        this.proofType = null;
+        this.deliveryRemarks = null;
+        this.otp = null;
+        this.podOverrideReason = null;
+        this.podOverrideNote = null;
+        this.podOverrideBy = null;
+        this.podOverrideAt = null;
+    }
+
     /** Signature/photo capture urls are no longer stored here — see {@code ShipmentAsset}
      *  (V33); {@code ShipmentServiceImpl.deliver} records them as {@code POD} assets in the
      *  same transaction as this call. */
