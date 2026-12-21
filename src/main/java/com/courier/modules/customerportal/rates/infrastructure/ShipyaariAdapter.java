@@ -257,8 +257,8 @@ public class ShipyaariAdapter implements CourierProviderAdapter {
             forgetLoginOnAuthFailure(e, b.companyId());
             log.warn("Shipyaari refused booking {}: HTTP {} {}", b.reference(), status, providerMessage(e));
             if (status >= 400 && status < 500) {
-                return BookingOutcome.rejected("PROVIDER_REJECTED", "Shipyaari could not accept the order. Please check the details or try again later.",
-                        reasonOf(providerMessage(e)));
+                String reason = reasonOf(providerMessage(e));
+                return BookingOutcome.rejected("PROVIDER_REJECTED", refusal(reason), reason);
             }
             return BookingOutcome.unknown(null, "Shipyaari answered with an error. Our team will check whether the order was created.");
         } catch (ResourceAccessException e) {
@@ -274,8 +274,7 @@ public class ShipyaariAdapter implements CourierProviderAdapter {
         }
         if (!answer.path("success").asBoolean(false)) {
             log.warn("Shipyaari declined booking {}: {}", b.reference(), text(answer, "message"));
-            return BookingOutcome.rejected("PROVIDER_REJECTED", "Shipyaari could not accept the order. Please check the details or try again later.",
-                    text(answer, "message"));
+            return BookingOutcome.rejected("PROVIDER_REJECTED", refusal(text(answer, "message")), text(answer, "message"));
         }
         JsonNode created = answer.path("data").path(0);
         String orderId = text(created, "orderId");
@@ -582,10 +581,55 @@ public class ShipyaariAdapter implements CourierProviderAdapter {
 
     // -------------------------------------------------------------- helpers
 
+    static final String GENERIC_REFUSAL = "Shipyaari could not accept the order. Please check the details or try again later.";
+    static final String ACCOUNT_REFUSAL = "Shipyaari is not accepting orders from us right now. Nothing was booked; please choose another courier.";
+    private static final java.util.regex.Pattern ACCOUNT_SIDE = java.util.regex.Pattern.compile(
+            "wallet|balance|recharge|kyc|credential|token|unauthori[sz]ed|login|password|api ?key|subscription|plan expired|account",
+            java.util.regex.Pattern.CASE_INSENSITIVE);
+
+    /**
+     * The text a customer reads when Shipyaari refuses an order: Shipyaari's own reason when it is a short, plain sentence
+     * ("Shipyaari could not accept the order: Invalid pincode."), otherwise the generic text. Raw JSON, markup and anything that looks
+     * like a key or token never reach the customer.
+     */
+    static String refusal(String providerReason) {
+        String reason = customerSafe(providerReason);
+        if (reason != null && ACCOUNT_SIDE.matcher(reason).find()) {
+            // About OCCPL's own Shipyaari account (its wallet, KYC, login), not the customer's order: never shown as their fault.
+            return ACCOUNT_REFUSAL;
+        }
+        return reason == null ? GENERIC_REFUSAL
+                : "Shipyaari could not accept the order: " + reason + (reason.matches(".*[.!?]$") ? "" : ".")
+                + " Please check the details or choose another courier.";
+    }
+
+    /** A provider reason cleaned for a customer: one line, at most 160 characters, no JSON/markup, long key-like strings masked. */
+    static String customerSafe(String raw) {
+        if (raw == null) {
+            return null;
+        }
+        String t = raw.replaceAll("[\\r\\n\\t]+", " ").replaceAll("\\s{2,}", " ").trim();
+        t = t.replaceAll("^[\"'\\s]+|[\"'\\s]+$", "");
+        if (t.isEmpty() || t.matches(".*[{}\\[\\]<>].*")) {
+            return null;
+        }
+        t = t.replaceAll("[A-Za-z0-9_\\-.]{24,}", "…");
+        if (t.length() > 160) {
+            t = t.substring(0, 157).trim() + "…";
+        }
+        return t.isBlank() ? null : t;
+    }
+
     /** {@code "message":"Unit Tax is Required"} -> {@code Unit Tax is Required}. */
     static String reasonOf(String snippet) {
         if (snippet == null || snippet.isBlank()) {
             return null;
+        }
+        java.util.regex.Matcher quoted = java.util.regex.Pattern.compile("^\\s*\"message\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"").matcher(snippet);
+        if (quoted.find()) {
+            // Only the message itself, not the rest of the answer that may follow it ("message":"X","data":[]...).
+            String m = quoted.group(1).replace("\\\"", "\"").trim();
+            return m.isEmpty() ? null : m;
         }
         String t = snippet.replaceFirst("^\\s*\"message\"\\s*:\\s*\"?", "").replaceFirst("\"?\\s*\\}?\\s*$", "").trim();
         return t.isEmpty() ? null : t;

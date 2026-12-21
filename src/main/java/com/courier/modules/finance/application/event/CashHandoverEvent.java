@@ -22,7 +22,17 @@ public record CashHandoverEvent(UUID companyId, UUID handoverId, UUID branchId, 
                                 /** V234: the colleague it was handed to (they decide); null = the branch desk. */
                                 UUID toUserId,
                                 /** V247: money an admin sent to {@link #toUserId}; it adds to their cash in hand. */
-                                boolean cashGiven) {
+                                boolean cashGiven,
+                                /** V279: a company admin debited {@link #toUserId}'s petty cash. */
+                                boolean cashTaken) {
+
+    public CashHandoverEvent(UUID companyId, UUID handoverId, UUID branchId, UUID userId, UUID actor,
+                             CashHandoverStatus status, BigDecimal amount, CashHandoverMode mode,
+                             LocalDate handoverDate, String note, String expenseCategory, UUID toUserId,
+                             boolean cashGiven) {
+        this(companyId, handoverId, branchId, userId, actor, status, amount, mode, handoverDate, note, expenseCategory,
+                toUserId, cashGiven, false);
+    }
 
     public CashHandoverEvent(UUID companyId, UUID handoverId, UUID branchId, UUID userId, UUID actor,
                              CashHandoverStatus status, BigDecimal amount, CashHandoverMode mode,

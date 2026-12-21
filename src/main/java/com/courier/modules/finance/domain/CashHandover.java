@@ -136,6 +136,16 @@ public class CashHandover extends CompanyOwnedEntity {
         return kind == CashHandoverKind.CASH_GIVEN;
     }
 
+    /** A debit from a user's petty cash (V279): it takes {@link #amount} off {@link #toUserId}'s cash in hand. */
+    public boolean isCashTaken() {
+        return kind == CashHandoverKind.CASH_TAKEN;
+    }
+
+    /** Recorded by a company admin for another user (V247 / V279): it counts for {@link #toUserId}, never the admin. */
+    public boolean isAdminEntry() {
+        return isCashGiven() || isCashTaken();
+    }
+
     public boolean isPending() {
         return status == CashHandoverStatus.PENDING;
     }

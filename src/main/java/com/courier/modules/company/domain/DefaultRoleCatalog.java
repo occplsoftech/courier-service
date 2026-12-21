@@ -232,15 +232,16 @@ public final class DefaultRoleCatalog {
                             "REPORT_READ", "DASHBOARD_READ")),
 
             // The road: takes the inbound manifest in, runs the delivery out, closes it.
-            // Never creates or prices a shipment — and TO_PAY makes DELIVERY_DELIVER a
-            // money act, which is why it is a right of its own and stops here.
+            // May book a parcel on the round (a cash booking, or a credit client's), so it
+            // holds SHIPMENT_CREATE; it still holds no rate-master rights. TO_PAY makes
+            // DELIVERY_DELIVER a money act, which is why it is a right of its own and stops here.
             new RoleDefinition(DELIVERY_OPERATOR, "Delivery Operator",
                     "Receives inbound manifests, runs deliveries out and closes them with "
                             + "proof of delivery.",
                     RoleType.OPERATIONS, false,
                     Set.of(
                             "COMPANY_READ", "BRANCH_READ", "MENU_READ",
-                            "CUSTOMER_READ", "SHIPMENT_READ", "SHIPMENT_SEARCH", "SHIPMENT_UPDATE",
+                            "CUSTOMER_READ", "SHIPMENT_READ", "SHIPMENT_SEARCH", "SHIPMENT_CREATE", "SHIPMENT_UPDATE",
                             "MANIFEST_READ", "MANIFEST_SEARCH", "MANIFEST_RECEIVE",
                             "DELIVERY_READ", "DELIVERY_SEARCH", "DELIVERY_UPDATE",
                             "DELIVERY_DISPATCH", "DELIVERY_DELIVER", "DELIVERY_UPLOAD",
