@@ -224,7 +224,7 @@ class InvoiceQaFixesTest {
     }
 
     @Test
-    @DisplayName("IS011: the invoice reads fuel and FOV with a zone card's own (kept apart on the booking, V282)")
+    @DisplayName("IS011: the invoice reads fuel and FOV with a zone card's own (kept apart on the booking, V285)")
     void breakupReadsCardFuelAndFov() {
         generator.current(List.of(UUID.randomUUID()));
         String current = sqlSeen.stream().filter(s -> s.contains("s.id IN (:ids)")).findFirst().orElseThrow();

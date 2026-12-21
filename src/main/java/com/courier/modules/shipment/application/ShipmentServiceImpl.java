@@ -6005,7 +6005,7 @@ public class ShipmentServiceImpl implements ShipmentService {
     }
 
     /**
-     * The customer zone card's docket / mathadi / packing (V280) and fuel / FOV (V282), kept apart for the tax invoice's
+     * The customer zone card's docket / mathadi / packing (V280) and fuel / FOV (V285), kept apart for the tax invoice's
      * columns. They also ride in Other Charges, which stay as they are: net amount, GST and commission do not change.
      */
     static void applyCardCharges(ShipmentCharge charge, FreightCalculationResult freightCalc) {
