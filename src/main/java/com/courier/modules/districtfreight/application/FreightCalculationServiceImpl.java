@@ -232,7 +232,8 @@ public class FreightCalculationServiceImpl implements FreightCalculationService 
                 quote.ratePerKg(), quote.freight(), pincodeOda
                 && oda.signum() > 0, oda, quote.freight().add(oda), quote.zoneName(), extras)
                 .withCardCharges(new FreightCalculationResult.CardCharges(money(quote.docketCharge()),
-                        money(quote.mathadiCharge()), money(quote.packCharge())));
+                        money(quote.mathadiCharge()), money(quote.packCharge()), money(quote.fuelSurcharge()),
+                        money(quote.fovCharge())));
     }
 
     /**

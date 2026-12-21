@@ -74,6 +74,15 @@ public class ShipmentCharge extends CompanyOwnedEntity {
     @Column(name = "packing_charge", precision = 19, scale = 4)
     private BigDecimal packingCharge;
 
+    /** A customer zone rate card's fuel surcharge and FOV (V285), kept apart for the tax invoice's Fuel and FOV columns.
+     *  Like docket / mathadi / packing they ride in {@link #otherCharges} (the booking's net amount, GST and commission
+     *  are unchanged), so totals never add these. Null when no customer zone card priced the booking. */
+    @Column(name = "card_fuel_charge", precision = 19, scale = 4)
+    private BigDecimal cardFuelCharge;
+
+    @Column(name = "card_fov_charge", precision = 19, scale = 4)
+    private BigDecimal cardFovCharge;
+
     /** Sum of ACTIVE {@code charge} module rows matched to this shipment's service type
      *  and weight/distance at booking time (e.g. a "Hamali" KG-slab charge) — GST-
      *  inclusive, part of the Pricing Engine's own pre-GST subtotal, unlike
