@@ -49,6 +49,8 @@ import java.util.regex.Pattern;
  *       wrong); the sheet's are used when the pincode is not on file. PAN from the GST.</li>
  *   <li>The last column (Contact Person) is the branch's user: a new branch's login is created in that name (with the
  *       branch's contact number); it is also noted in the remarks.</li>
+ *   <li>Every new branch login (role Branch Manager) gets the default password {@link #DEFAULT_PASSWORD} and must set
+ *       its own at first sign-in (owner, 2026-12-21: one known password to hand out, as with the user list upload).</li>
  *   <li>Running it again changes nothing twice.</li>
  * </ul>
  */
@@ -63,6 +65,8 @@ public class LegacyBranchImportService {
     private static final Pattern CODE = Pattern.compile("^[A-Za-z0-9][A-Za-z0-9_ -]{1,48}[A-Za-z0-9]$");
     /** A choice meaning "create it as a new branch", even if one here looks the same. */
     public static final String NEW = "NEW";
+    /** A new branch login's first password; the login screen makes the user replace it before anything else. */
+    public static final String DEFAULT_PASSWORD = com.courier.modules.company.application.UserImportService.DEFAULT_PASSWORD;
 
     public enum Action { CREATE, UPDATE, UNCHANGED, ERROR }
 
@@ -75,7 +79,7 @@ public class LegacyBranchImportService {
     }
 
     public record Report(boolean applied, int rows, int create, int update, int unchanged, int errors, List<Option> branches,
-                         List<Line> lines) {
+                         List<Line> lines, String defaultPassword) {
     }
 
     record OldBranch(int row, String name, String code, String email, String phone, String address, String city,
@@ -86,6 +90,7 @@ public class LegacyBranchImportService {
     private final BranchRepository branches;
     private final PincodeService pincodes;
     private final AuditService auditService;
+    private final com.courier.modules.company.domain.CompanyUserRepository users;
 
     @Transactional(readOnly = true)
     @PreAuthorize(COMPANY_ADMIN)
@@ -103,6 +108,10 @@ public class LegacyBranchImportService {
                 p.branchId = created.branch().getId();
                 p.login = created.userEmail();
                 p.temporaryPassword = created.temporaryPassword();
+                users.findById(created.userId()).ifPresent(u -> {
+                    u.setMustChangePassword(true);
+                    users.save(u);
+                });
             } else if (p.action == Action.UPDATE) {
                 fill(p);
             }
@@ -285,12 +294,13 @@ public class LegacyBranchImportService {
     static CreateBranchCommand.NewBranchUser branchUser(Plan p) {
         String name = p.r.contact() == null ? null : p.r.contact().replaceAll("\\s+", " ").trim();
         if (name == null || name.isEmpty()) {
-            return null;
+            // No name: the branch's own name is used for the login, still with the default password.
+            return new CreateBranchCommand.NewBranchUser(null, null, null, null, DEFAULT_PASSWORD);
         }
         int space = name.indexOf(' ');
         String first = cut(space < 0 ? name : name.substring(0, space), 100);
         String last = cut(space < 0 ? "-" : name.substring(space + 1), 100);
-        return new CreateBranchCommand.NewBranchUser(null, first, last, p.mobile, null);
+        return new CreateBranchCommand.NewBranchUser(null, first, last, p.mobile, DEFAULT_PASSWORD);
     }
 
     /** A matched branch: the old code, and its empty fields. */
@@ -327,7 +337,8 @@ public class LegacyBranchImportService {
                 p.city, p.district, p.state, p.message, List.copyOf(p.warnings), p.login, p.temporaryPassword)).toList();
         return new Report(applied, lines.size(), count(lines, Action.CREATE), count(lines, Action.UPDATE),
                 count(lines, Action.UNCHANGED), count(lines, Action.ERROR),
-                ctx.ours.stream().map(b -> new Option(b.getId().toString(), b.getBranchCode(), b.getBranchName())).toList(), lines);
+                ctx.ours.stream().map(b -> new Option(b.getId().toString(), b.getBranchCode(), b.getBranchName())).toList(), lines,
+                DEFAULT_PASSWORD);
     }
 
     private static int count(List<Line> lines, Action a) {

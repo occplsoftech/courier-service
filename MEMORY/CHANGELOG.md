@@ -8,6 +8,13 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-21 — Import Old Branches: default password for new branch logins
+
+- Every new branch login made by Import Old Branches (role Branch Manager) now gets the default password
+  `UserImportService.DEFAULT_PASSWORD` instead of a random one, and must set its own at first sign-in
+  (`must_change_password`), as the user list upload already does. Also when the sheet has no Contact Person.
+- The preview and result report carry `defaultPassword` for the screen.
+- Test: `LegacyBranchImportServiceTest.newLoginGetsDefaultPassword`.
 ## 2026-12-21 — Appointment charge no longer added on its own
 
 - A business customer's own Appointment rate was added to every credit booking for them, ticked or not. Appointment
