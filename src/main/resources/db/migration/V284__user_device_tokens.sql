@@ -1,5 +1,5 @@
 -- =============================================================================
--- V281 — Phone push tokens (Firebase Cloud Messaging) of signed-in users.
+-- V284 — Phone push tokens (Firebase Cloud Messaging) of signed-in users.
 --
 -- One row per device token. The app registers its token after login (POST /api/v1/me/devices) and removes it on
 -- logout (DELETE /api/v1/me/devices/{token}). A token belongs to one user at a time: when another user signs in on
