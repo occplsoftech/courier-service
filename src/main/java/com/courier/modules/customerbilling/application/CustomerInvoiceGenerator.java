@@ -108,7 +108,8 @@ public class CustomerInvoiceGenerator {
 
     /**
      * The booking's charges as stored on {@code shipment_charges}: freight, the rate card's docket / mathadi / packing
-     * (null before V280 or without a rate card), fuel surcharge, FOV (insurance) and ODA.
+     * (null before V280 or without a rate card), fuel surcharge, FOV (insurance) and ODA. Fuel and FOV include a customer
+     * zone card's own fuel and FOV (V282), which the booking carries inside its Other Charges.
      */
     public record Breakup(BigDecimal freight, BigDecimal docket, BigDecimal mathadi, BigDecimal packing,
                           BigDecimal fuel, BigDecimal fov, BigDecimal oda) {
@@ -199,7 +200,7 @@ public class CustomerInvoiceGenerator {
                     + "   JOIN master_cities ci ON ci.id = a.city_id JOIN master_districts d ON d.id = ci.district_id "
                     + "   WHERE p.code = s.delivery_pincode AND p.deleted = 0 ORDER BY p.created_at LIMIT 1)), "
                     + "CONCAT_WS('-', CASE WHEN UPPER(pt.code) = 'LAPTOP' THEN 'LAPTOP' END, UPPER(COALESCE(st.name, st.code))), "
-                    + "sc.freight, sc.docket_charge, sc.mathadi_charge, sc.packing_charge, sc.fuel_charge, sc.insurance_charge, sc.oda_charge "
+                    + "sc.freight, sc.docket_charge, sc.mathadi_charge, sc.packing_charge, sc.fuel_charge + COALESCE(sc.card_fuel_charge, 0), sc.insurance_charge + COALESCE(sc.card_fov_charge, 0), sc.oda_charge "
                     + "FROM shipments s LEFT JOIN shipment_charges sc ON sc.shipment_id = s.id AND sc.deleted = 0 "
                     + "LEFT JOIN master_payment_modes pm ON pm.id = s.payment_mode_id "
                     + "LEFT JOIN master_service_types st ON st.id = s.service_type_id "

@@ -39,6 +39,8 @@ public class ShipmentFieldChange extends CompanyOwnedEntity {
     public static final String BULK_DATE = "BULK_DATE";
     /** Charges priced again for a credit customer (Recalculate charges). */
     public static final String RECALC_CHARGES = "RECALC_CHARGES";
+    /** A booking edited from its proforma's line (QA IS015). */
+    public static final String INVOICE_EDIT = "INVOICE_EDIT";
 
     @JdbcTypeCode(SqlTypes.BINARY)
     @Column(name = "shipment_id", columnDefinition = "BINARY(16)", nullable = false, updatable = false)
