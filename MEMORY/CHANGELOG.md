@@ -8,6 +8,15 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-21 — Customer KYC: friendlier "SMS not available" message (QA IS025)
+
+Cause is configuration, not code: KYC mobile codes go through `DirectMessageSender.sendSms`, which needs the tenant company's own SMS channel (Communication > Settings > SMS, enabled, API URL + API key + sender ID) and `COMMUNICATION_SMS_ENABLED=true` for real sends. There is no platform-wide OTP sender (login is password-only; partner applications use the same per-company SMS).
+
+- `KycService.notSentMessage`: a business customer now reads "Phone verification by SMS isn't available yet. Please contact OCCPL support. You can carry on uploading your documents meanwhile." Staff (user/branch KYC) keep the "set up SMS in Communication settings" message.
+- Rules unchanged: uploads and e-mail never depend on SMS; COMPLETE still needs e-mail and mobile verified plus every required document approved.
+
+---
+
 ## 2026-12-21 — Push "New DRS assigned" to the delivery boy's phone (QA IS019)
 
 Off until the owner adds a Firebase service-account key; nothing changes on a server without it. Details and setup: `MEMORY/modules/push-notifications.md`.

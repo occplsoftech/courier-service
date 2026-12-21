@@ -260,7 +260,20 @@ class KycServiceTest {
     void smsNotConfigured() {
         smsConfigured = false;
         assertThatThrownBy(() -> service.sendCode(COMPANY, KycSubjectType.CUSTOMER, CUSTOMER, KycChannel.MOBILE))
-                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("not set up");
+                .isInstanceOf(BusinessRuleException.class)
+                .hasMessage("Phone verification by SMS isn't available yet. Please contact OCCPL support. "
+                        + "You can carry on uploading your documents meanwhile.");
+        // the customer can still upload documents and verify e-mail
+        KycView v = service.upload(COMPANY, KycSubjectType.CUSTOMER, CUSTOMER, "COMPANY_PAN", "pan.pdf", PDF, null);
+        assertThat(v.requiredUploaded()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("staff (user/branch KYC) are told where SMS is set up")
+    void smsNotConfiguredStaffMessage() {
+        assertThat(KycService.notSentMessage(KycSubjectType.USER, KycChannel.MOBILE)).contains("Communication settings");
+        assertThat(KycService.notSentMessage(KycSubjectType.BRANCH, KycChannel.MOBILE)).contains("Communication settings");
+        assertThat(KycService.notSentMessage(KycSubjectType.CUSTOMER, KycChannel.EMAIL)).contains("contact OCCPL support");
     }
 
     @Test
