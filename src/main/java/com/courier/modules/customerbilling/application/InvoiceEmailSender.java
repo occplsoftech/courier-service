@@ -118,6 +118,7 @@ public class InvoiceEmailSender {
                     .append("</td><td style=\"padding:6px;border-bottom:1px solid #eee;text-align:right\">").append(l.getQuantity())
                     .append("</td><td style=\"padding:6px;border-bottom:1px solid #eee;text-align:right\">").append(l.getActualWeight().stripTrailingZeros().toPlainString())
                     .append("</td><td style=\"padding:6px;border-bottom:1px solid #eee;text-align:right\">").append(money(l.getAmount()))
+                    .append(breakup(l))
                     .append("</td></tr>");
         }
         return "<div style=\"font-family:Arial,sans-serif;font-size:14px;color:#222\">"
@@ -136,6 +137,23 @@ public class InvoiceEmailSender {
                 + "Paid at booking: ₹" + money(i.getPrepaidAmount()) + "<br/>"
                 + "<span style=\"font-size:16px\">Balance due: <strong>₹" + money(i.balance()) + "</strong></span></p>"
                 + "<p>Thank you for your business.</p></div>";
+    }
+
+    /** The line's charges before GST (V280), non-zero ones only, e.g. "Freight 120.00 · Docket 50.00 · Fuel 12.00". */
+    static String breakup(CustomerInvoiceLine l) {
+        if (l.getFreightCharge() == null) {
+            return "";
+        }
+        String[] names = {"Freight", "Docket", "Mathadi", "Packing", "Fuel", "FOV", "ODA", "Other"};
+        BigDecimal[] values = {l.getFreightCharge(), l.getDocketCharge(), l.getMathadiCharge(), l.getPackingCharge(),
+                l.getFuelCharge(), l.getFovCharge(), l.getOdaCharge(), l.getOtherCharge()};
+        StringBuilder b = new StringBuilder();
+        for (int k = 0; k < names.length; k++) {
+            if (values[k] != null && values[k].signum() != 0) {
+                b.append(b.isEmpty() ? "" : " · ").append(names[k]).append(' ').append(money(values[k]));
+            }
+        }
+        return b.isEmpty() ? "" : "<br><span style=\"color:#666;font-size:11px\">" + b + "</span>";
     }
 
     /** Taxable value and CGST/SGST or IGST, for invoices with the GST worked out on the invoice (V272). */

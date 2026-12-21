@@ -68,4 +68,18 @@ public class CustomerInvoiceSettings extends CompanyOwnedEntity {
     /** One term per line; null prints the standard terms. */
     @Column(name = "terms", columnDefinition = "TEXT")
     private String terms;
+
+    /** The company stamp printed above "Authorised Signature" (V280): a data: URL, PNG/JPEG/WebP ≤ 150 KB. */
+    @Column(name = "stamp_data_url", columnDefinition = "MEDIUMTEXT")
+    private String stampDataUrl;
+
+    /** The invoice footer's contact (V280); null = the company profile's mobile / e-mail / website. */
+    @Column(name = "invoice_phone", length = 30)
+    private String invoicePhone;
+
+    @Column(name = "invoice_email", length = 150)
+    private String invoiceEmail;
+
+    @Column(name = "invoice_website", length = 150)
+    private String invoiceWebsite;
 }

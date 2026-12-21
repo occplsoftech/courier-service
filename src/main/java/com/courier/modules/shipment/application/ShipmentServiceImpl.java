@@ -5743,7 +5743,16 @@ public class ShipmentServiceImpl implements ShipmentService {
                 ratePerKgOverride, appointmentDeliveryCharge, insuranceApplicable, doorDeliveryCharge, toPayCharge, codCharge, fovAmount);
         charge.setCompanyId(companyId);
         charge.setShipmentId(shipment.getId());
+        applyCardCharges(charge, freightCalc);
         return chargeRepository.save(charge);
+    }
+
+    /** The customer zone card's docket / mathadi / packing, kept apart for the tax invoice (V280; they also ride in Other Charges). */
+    static void applyCardCharges(ShipmentCharge charge, FreightCalculationResult freightCalc) {
+        FreightCalculationResult.CardCharges card = freightCalc == null ? null : freightCalc.cardCharges();
+        charge.setDocketCharge(card == null ? null : card.docket());
+        charge.setMathadiCharge(card == null ? null : card.mathadi());
+        charge.setPackingCharge(card == null ? null : card.packing());
     }
 
     private ShipmentCharge replaceCharges(Shipment shipment, UUID companyId, PricingResult priced, BigDecimal otherCharges,
@@ -5761,6 +5770,7 @@ public class ShipmentServiceImpl implements ShipmentService {
                 });
         copyCharge(priced, otherCharges, odaCharge, bookingBranch, freightCalc, ratePerKgOverride,
                 appointmentDeliveryCharge, insuranceApplicable, doorDeliveryCharge, toPayCharge, codCharge, fovAmount, existing);
+        applyCardCharges(existing, freightCalc);
         return chargeRepository.save(existing);
     }
 

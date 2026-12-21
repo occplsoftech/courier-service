@@ -90,4 +90,32 @@ public class CustomerInvoiceLine extends CompanyOwnedEntity {
 
     @Column(name = "amount", nullable = false, precision = 14, scale = 2)
     private BigDecimal amount;
+
+    // ---- the charge breakup as billed (V280); null on lines raised before it. They add up to taxableAmount:
+    // otherCharge is whatever of it the named charges do not cover (older bookings' docket/mathadi/packing included).
+
+    @Column(name = "freight_charge", precision = 14, scale = 2)
+    private BigDecimal freightCharge;
+
+    @Column(name = "docket_charge", precision = 14, scale = 2)
+    private BigDecimal docketCharge;
+
+    @Column(name = "mathadi_charge", precision = 14, scale = 2)
+    private BigDecimal mathadiCharge;
+
+    @Column(name = "packing_charge", precision = 14, scale = 2)
+    private BigDecimal packingCharge;
+
+    @Column(name = "fuel_charge", precision = 14, scale = 2)
+    private BigDecimal fuelCharge;
+
+    /** Risk cover (FOV, the booking's insurance charge). */
+    @Column(name = "fov_charge", precision = 14, scale = 2)
+    private BigDecimal fovCharge;
+
+    @Column(name = "oda_charge", precision = 14, scale = 2)
+    private BigDecimal odaCharge;
+
+    @Column(name = "other_charge", precision = 14, scale = 2)
+    private BigDecimal otherCharge;
 }
