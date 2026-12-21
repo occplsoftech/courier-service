@@ -8,6 +8,12 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-21 — Customer KYC: friendlier "SMS not available" message (QA IS025)
+
+Cause is configuration, not code: KYC mobile codes go through `DirectMessageSender.sendSms`, which needs the tenant company's own SMS channel (Communication > Settings > SMS, enabled, API URL + API key + sender ID) and `COMMUNICATION_SMS_ENABLED=true` for real sends. There is no platform-wide OTP sender (login is password-only; partner applications use the same per-company SMS).
+
+- `KycService.notSentMessage`: a business customer now reads "Phone verification by SMS isn't available yet. Please contact OCCPL support. You can carry on uploading your documents meanwhile." Staff (user/branch KYC) keep the "set up SMS in Communication settings" message.
+- Rules unchanged: uploads and e-mail never depend on SMS; COMPLETE still needs e-mail and mobile verified plus every required document approved.
 ## 2026-12-21 — Customer invoice QA: edit a booking from its proforma (IS015), zone card fuel / FOV columns (IS011)
 
 Owner decision on IS015: "Edit booking from invoice" — editing a proforma line changes the booking itself. Migration **V285** (`shipment_charges.card_fuel_charge`, `card_fov_charge`). Built on `feat/qa-invoice` (V280).
