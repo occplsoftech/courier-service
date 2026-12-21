@@ -29,6 +29,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -136,6 +137,27 @@ class LegacyBranchImportServiceTest {
                 .satisfies(u -> assertThat(u.isMustChangePassword()).isTrue());
         assertThat(r.defaultPassword()).isEqualTo(LegacyBranchImportService.DEFAULT_PASSWORD);
         assertThat(service.preview(sheet(noContact), null).defaultPassword()).isEqualTo(LegacyBranchImportService.DEFAULT_PASSWORD);
+    }
+
+    @Test
+    @DisplayName("template: the columns this import reads, blank first sheet, example and notes (default password) on the second")
+    void template() throws Exception {
+        byte[] xlsx = service.template();
+
+        // The first sheet is accepted as it is (headers recognised), just with no branches yet.
+        assertThatThrownBy(() -> LegacyBranchImportService.read(new ByteArrayInputStream(xlsx)))
+                .hasMessage("The sheet has no branches.");
+        try (var wb = new XSSFWorkbook(new ByteArrayInputStream(xlsx))) {
+            assertThat(wb.getSheetAt(0).getSheetName()).isEqualTo("Branches");
+            Row h = wb.getSheetAt(0).getRow(0);
+            assertThat(java.util.stream.IntStream.range(0, h.getLastCellNum()).mapToObj(i -> h.getCell(i).getStringCellValue()))
+                    .containsExactly(LegacyBranchImportService.COLUMNS.toArray(String[]::new));
+            String notes = java.util.stream.StreamSupport
+                    .stream(wb.getSheetAt(1).spliterator(), false)
+                    .flatMap(r -> java.util.stream.StreamSupport.stream(r.spliterator(), false))
+                    .map(c -> c.getStringCellValue()).reduce("", (a, b) -> a + "|" + b);
+            assertThat(notes).contains("BC0003").contains(LegacyBranchImportService.DEFAULT_PASSWORD).contains("Branch Manager");
+        }
     }
 
     @Test

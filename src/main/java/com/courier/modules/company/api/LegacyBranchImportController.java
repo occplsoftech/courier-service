@@ -32,6 +32,15 @@ public class LegacyBranchImportController {
 
     private final LegacyBranchImportService service;
 
+    @org.springframework.web.bind.annotation.GetMapping("/template")
+    @Operation(summary = "A blank old branch master to fill: the columns read, an example row and notes")
+    public org.springframework.http.ResponseEntity<byte[]> template() {
+        return org.springframework.http.ResponseEntity.ok()
+                .header(org.springframework.http.HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"old-branches-template.xlsx\"")
+                .contentType(MediaType.parseMediaType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
+                .body(service.template());
+    }
+
     @PostMapping(value = "/preview", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @Operation(summary = "Check the old branch master row by row (saves nothing)",
             description = "choices: optional JSON {\"old branch code\": \"our branch id\" | \"NEW\"}.")
