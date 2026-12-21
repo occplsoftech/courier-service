@@ -8,6 +8,11 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-21 — Users screen lists staff only, not customer-portal logins (QA IS020)
+
+- `GET /api/v1/users` (Administration → Users, every tab, its counts and paging, and the staff pickers that use it) now leaves out customer-portal accounts: `UserServiceImpl.search` ANDs `UserSpecifications.staffOnly()` (`customer_id IS NULL`). Those accounts are managed from the Customer screen (`CustomerPortalAccountService`), which reads them by customer and is unchanged.
+- `company.domain.User` maps `customer_id` read-only (`insertable/updatable = false`); `auth.User` still owns it. No migration.
+- "Unlock all locked" still covers every account, customers included.
 ## 2026-12-21 — Customer KYC: friendlier "SMS not available" message (QA IS025)
 
 Cause is configuration, not code: KYC mobile codes go through `DirectMessageSender.sendSms`, which needs the tenant company's own SMS channel (Communication > Settings > SMS, enabled, API URL + API key + sender ID) and `COMMUNICATION_SMS_ENABLED=true` for real sends. There is no platform-wide OTP sender (login is password-only; partner applications use the same per-company SMS).

@@ -178,6 +178,14 @@ public class User extends CompanyOwnedEntity {
     @Column(name = "hub_id", columnDefinition = "BINARY(16)")
     private UUID hubId;
 
+    /**
+     * The business customer a customer-portal account acts for (V128); NULL for every staff
+     * account. Owned by the auth context ({@code auth.User} writes it), so read-only here: the
+     * company context only uses it to keep portal customers out of the staff user list.
+     */
+    @Column(name = "customer_id", columnDefinition = "BINARY(16)", insertable = false, updatable = false)
+    private UUID customerId;
+
     // --- state --------------------------------------------------------------
 
     @Enumerated(EnumType.STRING)
