@@ -70,6 +70,10 @@ public class CashHandoverNotificationListener {
             sendCashGiven(e, amount, day, actor);
             return;
         }
+        if (e.cashTaken()) {
+            sendCashTaken(e, amount, day, actor);
+            return;
+        }
         switch (e.status()) {
             case PENDING -> {
                 String message = (e.toUserId() != null
@@ -105,6 +109,21 @@ public class CashHandoverNotificationListener {
             case VOIDED -> notifications.notify(e.toUserId(), NotificationType.CASH_HANDOVER_VOIDED,
                     "Money received: voided",
                     clip("%s voided the %s sent to you on %s: %s. It no longer counts as cash you hold."
+                            .formatted(actor, amount, day, e.note())), null);
+            default -> { }
+        }
+    }
+
+    /** V279: a debit from petty cash; only the user debited is told. */
+    private void sendCashTaken(CashHandoverEvent e, String amount, String day, String actor) {
+        switch (e.status()) {
+            case APPROVED -> notifications.notify(e.toUserId(), NotificationType.CASH_HANDOVER_APPROVED,
+                    "Petty cash debited",
+                    clip("%s took %s off your cash in hand on %s%s.".formatted(actor, amount, day,
+                            e.note() == null ? "" : ": " + e.note())), null);
+            case VOIDED -> notifications.notify(e.toUserId(), NotificationType.CASH_HANDOVER_VOIDED,
+                    "Petty cash debit voided",
+                    clip("%s voided the %s debit from your cash in hand on %s: %s. It counts as cash you hold again."
                             .formatted(actor, amount, day, e.note())), null);
             default -> { }
         }
