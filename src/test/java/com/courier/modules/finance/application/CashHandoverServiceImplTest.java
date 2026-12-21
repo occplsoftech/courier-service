@@ -392,6 +392,57 @@ class CashHandoverServiceImplTest {
                 .isInstanceOf(BusinessRuleException.class).hasMessageContaining("more than zero");
     }
 
+    // ------------------------------------------------------------------------------------------------ debit from petty cash (V279)
+
+    private static CashHandoverService.TakeCommand take(UUID from, String amount, String reason, LocalDate day) {
+        return new CashHandoverService.TakeCommand(null, from, new BigDecimal(amount), reason, day);
+    }
+
+    @Test
+    @DisplayName("an admin debits a user's petty cash: approved at once, a reason required, only an active user of the branch")
+    void adminTakesCash() {
+        when(branchDirectory.branchOfUser(ADMIN, COMPANY)).thenReturn(Optional.of(BRANCH));
+        when(branchDirectory.activeUsersOfBranch(COMPANY, BRANCH)).thenReturn(List.of(
+                new BranchDirectoryPort.UserRef(RAVI, COMPANY, "Ravi"), new BranchDirectoryPort.UserRef(ADMIN, COMPANY, "Admin")));
+        signedInAs(ADMIN, Roles.COMPANY_ADMIN);
+
+        CashHandover h = service.take(take(RAVI, "750.50", "  handed to Ravi by mistake, belongs to Suresh ", null));
+        assertThat(h.getKind()).isEqualTo(CashHandoverKind.CASH_TAKEN);
+        assertThat(h.isCashTaken()).isTrue();
+        assertThat(h.getUserId()).isEqualTo(ADMIN);
+        assertThat(h.getToUserId()).isEqualTo(RAVI);
+        assertThat(h.getStatus()).isEqualTo(CashHandoverStatus.APPROVED);
+        assertThat(h.getDecidedBy()).isEqualTo(ADMIN);
+        assertThat(h.getMode()).isEqualTo(CashHandoverMode.CASH);
+        assertThat(h.getAmount()).isEqualByComparingTo("750.50");
+        assertThat(h.getRemarks()).isEqualTo("handed to Ravi by mistake, belongs to Suresh");
+        assertThat(h.getHandoverDate()).isEqualTo(TODAY);
+        ArgumentCaptor<CashHandoverEvent> sent = ArgumentCaptor.forClass(CashHandoverEvent.class);
+        verify(events).publishEvent(sent.capture());
+        assertThat(sent.getValue().cashTaken()).isTrue();
+        assertThat(sent.getValue().cashGiven()).isFalse();
+        assertThat(sent.getValue().toUserId()).isEqualTo(RAVI);
+
+        assertThatThrownBy(() -> service.take(take(RAVI, "1", "  ", null)))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("reason");
+        assertThatThrownBy(() -> service.take(take(ADMIN, "1", "x", null)))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("someone else");
+        assertThatThrownBy(() -> service.take(take(UUID.randomUUID(), "1", "x", null)))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("active user of this branch");
+        assertThatThrownBy(() -> service.take(take(RAVI, "1", "x", TODAY.plusDays(1))))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("future");
+        assertThatThrownBy(() -> service.take(take(RAVI, "0", "x", null)))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("more than zero");
+    }
+
+    @Test
+    @DisplayName("only a company admin debits a user's petty cash")
+    void onlyAdminTakesCash() {
+        signedInAs(MANAGER, Roles.BRANCH_MANAGER);
+        assertThatThrownBy(() -> service.take(take(RAVI, "100", "wrong user", null)))
+                .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+    }
+
     @Test
     @DisplayName("only a company admin records money sent to a user")
     void onlyAdminGivesCash() {

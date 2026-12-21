@@ -479,44 +479,51 @@ public interface ShipmentRepository extends JpaRepository<Shipment, UUID>,
         Object getEnteredAt();
     }
 
-    /** Customer portal dashboard: one business customer's shipments per status. */
+    /** Customer portal dashboard: these business customers' shipments (an account's own and its sub-customers') per status. */
     @Query("select s.status as status, count(s) as total from Shipment s "
-            + "where s.companyId = :companyId and s.businessCustomerId = :customerId group by s.status")
-    List<StatusCount> countByStatusForBusinessCustomer(@Param("companyId") UUID companyId,
-                                                       @Param("customerId") UUID customerId);
+            + "where s.companyId = :companyId and s.businessCustomerId in :customerIds group by s.status")
+    List<StatusCount> countByStatusForBusinessCustomers(@Param("companyId") UUID companyId,
+                                                        @Param("customerIds") java.util.Collection<UUID> customerIds);
 
-    /** Customer portal: one business customer's shipments, newest first. */
-    @Query("select s from Shipment s where s.companyId = :companyId and s.businessCustomerId = :customerId "
+    /** Customer portal: these business customers' shipments, newest first. */
+    @Query("select s from Shipment s where s.companyId = :companyId and s.businessCustomerId in :customerIds "
             + "order by s.createdAt desc")
-    List<Shipment> findRecentForBusinessCustomer(@Param("companyId") UUID companyId,
-                                                 @Param("customerId") UUID customerId,
-                                                 Pageable page);
+    List<Shipment> findRecentForBusinessCustomers(@Param("companyId") UUID companyId,
+                                                  @Param("customerIds") java.util.Collection<UUID> customerIds,
+                                                  Pageable page);
 
     /**
-     * Customer portal: one business customer's shipments booked at a branch, newest first, created within [from, to). Shipments
-     * of the customer's own portal bookings are left out (booked via the portal, linked to a portal booking, or booked from the
-     * pickup request of one); the portal lists those as bookings.
+     * Customer portal: these business customers' shipments booked at a branch, newest first, created within [from, to).
+     * Shipments of portal bookings are left out (booked via the portal, linked to a portal booking, or booked from the pickup
+     * request of a portal booking of one of these customers); the portal lists those as bookings.
      */
-    @Query(value = "select s from Shipment s where s.companyId = :companyId and s.businessCustomerId = :customerId "
+    @Query(value = "select s from Shipment s where s.companyId = :companyId and s.businessCustomerId in :customerIds "
             + "and s.createdAt >= :from and s.createdAt < :to "
             + "and (s.bookedVia is null or s.bookedVia <> com.courier.modules.shipment.domain.BookedVia.PORTAL) "
             + "and not exists (select 1 from PortalBooking pb where pb.companyId = s.companyId and pb.shipmentId = s.id) "
             + "and not exists (select 1 from PickupRequest pr, PortalBooking pb2 where pr.companyId = s.companyId "
-            + "and pr.shipmentId = s.id and pb2.companyId = s.companyId and pb2.customerId = :customerId "
+            + "and pr.shipmentId = s.id and pb2.companyId = s.companyId and pb2.customerId in :customerIds "
             + "and pb2.providerOrderRef = pr.pickupNo) "
             + "order by s.createdAt desc",
-            countQuery = "select count(s) from Shipment s where s.companyId = :companyId and s.businessCustomerId = :customerId "
+            countQuery = "select count(s) from Shipment s where s.companyId = :companyId and s.businessCustomerId in :customerIds "
             + "and s.createdAt >= :from and s.createdAt < :to "
             + "and (s.bookedVia is null or s.bookedVia <> com.courier.modules.shipment.domain.BookedVia.PORTAL) "
             + "and not exists (select 1 from PortalBooking pb where pb.companyId = s.companyId and pb.shipmentId = s.id) "
             + "and not exists (select 1 from PickupRequest pr, PortalBooking pb2 where pr.companyId = s.companyId "
-            + "and pr.shipmentId = s.id and pb2.companyId = s.companyId and pb2.customerId = :customerId "
+            + "and pr.shipmentId = s.id and pb2.companyId = s.companyId and pb2.customerId in :customerIds "
             + "and pb2.providerOrderRef = pr.pickupNo)")
-    org.springframework.data.domain.Page<Shipment> findBranchBookedForBusinessCustomer(@Param("companyId") UUID companyId,
-                                                                                       @Param("customerId") UUID customerId,
-                                                                                       @Param("from") java.time.Instant from,
-                                                                                       @Param("to") java.time.Instant to,
-                                                                                       Pageable page);
+    org.springframework.data.domain.Page<Shipment> findBranchBookedForBusinessCustomers(@Param("companyId") UUID companyId,
+                                                                                        @Param("customerIds") java.util.Collection<UUID> customerIds,
+                                                                                        @Param("from") java.time.Instant from,
+                                                                                        @Param("to") java.time.Instant to,
+                                                                                        Pageable page);
+
+    /** One business customer's branch-booked shipments; see {@link #findBranchBookedForBusinessCustomers}. */
+    default org.springframework.data.domain.Page<Shipment> findBranchBookedForBusinessCustomer(UUID companyId, UUID customerId,
+                                                                                               java.time.Instant from,
+                                                                                               java.time.Instant to, Pageable page) {
+        return findBranchBookedForBusinessCustomers(companyId, java.util.List.of(customerId), from, to, page);
+    }
 
     interface StatusCount {
         ShipmentStatus getStatus();

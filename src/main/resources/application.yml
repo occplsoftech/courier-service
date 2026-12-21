@@ -122,6 +122,13 @@ server:
     mime-types: application/json
   shutdown: graceful
 
+# Phone push notifications (Firebase Cloud Messaging), e.g. "New DRS assigned" to the Saarthi app. Off until
+# FCM_CREDENTIALS_FILE names a readable Firebase service-account JSON (see MEMORY/modules/push-notifications.md).
+push:
+  fcm:
+    credentials-file: ${FCM_CREDENTIALS_FILE:}
+    api-base-url: ${FCM_API_BASE_URL:https://fcm.googleapis.com}
+
 app:
   # Nightly 23:30 IST booking summary e-mail to business customers. On (owner, 2026-12-14; was off from
   # 2026-12-01). BOOKING_SUMMARY_EMAIL_ENABLED=false switches it off; "Send booking summary now" works either way.

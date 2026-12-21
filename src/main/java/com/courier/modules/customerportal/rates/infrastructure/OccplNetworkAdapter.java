@@ -210,9 +210,17 @@ public class OccplNetworkAdapter implements CourierProviderAdapter,
 
     private List<TariffQuoteService.Quote> tariffQuotes(RateRequest r) {
         try {
-            return tariff.quoteOptions(new TariffQuoteService.QuoteInput(r.pickupPincode(), r.deliveryPincode(), null, null,
+            TariffQuoteService.QuoteInput input = new TariffQuoteService.QuoteInput(r.pickupPincode(), r.deliveryPincode(), null, null,
                     r.actualWeightKg(), r.lengthCm(), r.breadthCm(), r.heightCm(), r.packageCount(), r.declaredValue(),
-                    r.cod(), null, r.customerId()), false);
+                    r.cod(), null, r.customerId());
+            if (r.document()) {
+                // Documents are priced on the tariff's document lanes; a tariff without any prices them as a parcel, as before.
+                List<TariffQuoteService.Quote> documents = tariff.quoteOptions(input, true);
+                if (!documents.isEmpty()) {
+                    return documents;
+                }
+            }
+            return tariff.quoteOptions(input, false);
         } catch (ApiException e) {
             log.debug("No zone tariff rate from {} to {}: {}", r.pickupPincode(), r.deliveryPincode(), e.getMessage());
             return List.of();
@@ -525,7 +533,7 @@ public class OccplNetworkAdapter implements CourierProviderAdapter,
                 b.rate().packageCount(), b.rate().actualWeightKg(), b.chargeableWeightKg(), b.rate().lengthCm(), b.rate().breadthCm(), b.rate().heightCm(),
                 freight, fuel, handling, oda, insurance, gst, other, b.customerTotal(),
                 b.rate().cod() ? b.rate().collectAmount() : null, b.returnOf() != null, b.ucode(), b.installationRequired(),
-                b.shipmentNumber());
+                b.shipmentNumber(), b.rate().document());
     }
 
     /**

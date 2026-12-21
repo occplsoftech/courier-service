@@ -10,13 +10,37 @@ All notable changes to this project. Format based on
 
 ## 2026-12-21 — Customer invoice QA: edit a booking from its proforma (IS015), zone card fuel / FOV columns (IS011)
 
-Owner decision on IS015: "Edit booking from invoice" — editing a proforma line changes the booking itself. Migration **V282** (`shipment_charges.card_fuel_charge`, `card_fov_charge`). Built on `feat/qa-invoice` (V280).
+Owner decision on IS015: "Edit booking from invoice" — editing a proforma line changes the booking itself. Migration **V285** (`shipment_charges.card_fuel_charge`, `card_fov_charge`). Built on `feat/qa-invoice` (V280).
 
 - **IS015** `PATCH /api/v1/customer-invoices/{id}/lines/{lineId}/booking {consignee?, deliveryPincode?, weight?, pieces?, charges?{freight,docket,mathadi,packing,fuel,fov,oda,other}, reason?}` → `CustomerBillingServiceImpl.editLineBooking` (`LINE_EDITORS`: Company Admin or `CUSTOMER_BILLING_UPDATE`; `requireProforma`, unknown line 404) → `ShipmentService.editFromInvoice(shipmentId, invoiceNumber, edit)` → `generator.refresh(invoice)`; audit `CUSTOMER_INVOICE_UPDATED {editedShipment, previousTotal, total}`. Null = keep as booked.
   - Consignee / pincode / weight / pieces go through `update()` (new private overload `update(id, command, billingEdit, source)`): the command is the booking as it is with the charge inputs as stored (like the edit table's pinned charges), so its validation, re-pricing, wallet, change history (`ShipmentFieldChange.INVOICE_EDIT`, web label "Edited from proforma") and audit (`source: proforma`) apply. `billingEdit` lets billing staff edit past BOOKED and on an invoice like the admin. A new pincode drops `destinationAreaId` (destination found from the pincode). Weight = actual weight; refused when the booking has 2+ parcel rows. `update()` no longer calls `generatePartAForShipment` without E-Way Bill data (it returned null anyway; it is WRITERS-gated).
   - Charge columns (`applyInvoiceCharges`): each column read as the invoice reads it; freight / fuel / FOV / ODA set on the charge row (a zone card's fuel / FOV leave Other Charges for `fuel_charge` / `insurance_charge`), docket / mathadi / packing / other via `other_charges` (+ the card columns). GST delta at the company GST % (none when the booking has no GST), net re-rounded by the company rule, commission worked out again, and kept as a typed amount: `system_net_amount`, `final_amount_reason = "Proforma <no>: <reason>"`, user — so `requireFinalAmountAllowed` limits apply. Reason required; no negative charge; Other cannot go below what the booking's handling / COD / door delivery etc. hold. Paid-at-booking (collect at booking, counter COD) refused: use the booking edit screen (it settles the payment). Kept-price (portal / imported) bookings are allowed, flagged the same way.
   - Web: ✎ per line on an editable proforma (hidden in print, also with one line) opens `ProformaLineEditDialog` (consignee, pincode, weight, pieces, the charge columns with a running total before GST; reason asked when a charge changes); only changed fields are sent; the sheet shows the refreshed proforma.
 - **IS011** A staff booking priced from the customer's zone rate card now keeps the card's fuel and FOV in `card_fuel_charge` / `card_fov_charge` (`FreightCalculationResult.CardCharges` fuel/fov, `applyCardCharges`). Like docket/mathadi/packing they stay inside `other_charges`, so net amount, GST, commission and the edit/recalculation round trip are unchanged (deliberately not moved into `fuel_charge` / `insurance_charge`: re-edits read `other_charges` back as typed other). The invoice reads Fuel = `fuel_charge + card_fuel_charge`, FOV = `insurance_charge + card_fov_charge`, so they leave Other. Older bookings: NULL, still under Other.
+
+---
+
+## 2026-12-21 — Push "New DRS assigned" to the delivery boy's phone (QA IS019)
+
+Off until the owner adds a Firebase service-account key; nothing changes on a server without it. Details and setup: `MEMORY/modules/push-notifications.md`.
+
+- V281 `user_device_tokens` (unique token, soft delete, native upsert that moves a token to the user now signed in on that phone).
+- `POST /api/v1/me/devices {token, platform, app}` after login / token refresh; `DELETE /api/v1/me/devices/{token}` on logout.
+- New `modules/push`: `PushSender` port, `FcmPushSender` (FCM HTTP v1 with the JDK HTTP client and a JWT signed with `java.security`, no new Maven dependency) when `push.fcm.credentials-file` / `FCM_CREDENTIALS_FILE` names a readable key file, else `NoOpPushSender`. Dead tokens (404 / UNREGISTERED) are soft-deleted.
+- Event `DrsAssigned` from `startDrs` and `addToDrs` (once per batch, shipments that went out); not for "Make my DRS" or when the caller assigns himself. `DrsAssignedPushListener` (AFTER_COMMIT, `@Async("pushExecutor")`) sends "New DRS assigned" / "`DRS… · N shipments`", data `{type: DRS_ASSIGNED, drsNumber}`.
+
+---
+
+## 2026-12-21 — Customer portal: a parent customer sees its sub-customers' shipments (QA IS013)
+
+Owner: a parent customer's portal login also sees the shipments/bookings of its sub-customers (`customers.parent_customer_id`, V132; sub-customers are registered from the portal's `/customer-portal/customers`).
+
+- `ActingCustomer` gains `visibleCustomerIds` (own customer + every sub-customer at any depth; never a parent or sibling) with `canSee` / `as(owner)`; the 3-arg constructor keeps "own only". `CurrentCustomerResolver.require()` fills it from `CustomerPortalLookup.descendantIds` (BFS on `CustomerRepository.findChildIds`, max 10 levels / 5000 ids, cycle-safe, inactive subs included); `visibleCustomerIds()` helper. Tenant scope unchanged (every query keeps `company_id`).
+- Reads now use the visible set: dashboard counts / recent / pending bookings, `GET /branch-shipments`, `GET /shipments/{id}/tracking` (+ POD), portal bookings list / couriers / detail / tracking / label / photos, dashboard insights, bookings export. Repository variants `...ForBusinessCustomers` / `...ForCustomers` / `PortalBookingRepository.findVisible` (single-customer defaults kept).
+- Tracking/label of a sub-customer's portal booking ask the provider as the booking's own customer (`acting.as(owner)`).
+- Writes (book, cancel, reschedule, delivery choice, photo upload/delete, wallet, addresses, API keys) still use the account's own customer only: a parent gets 404 acting on a sub-customer's booking.
+- `PortalShipment` gains `customerId`, `customerCode`, `customerName` (code/name filled by `PortalCustomerLabels` only when the account has sub-customers).
+- Not changed: invoices, statement and wallet stay the account's own (financial totals).
 
 ---
 
@@ -30,6 +54,13 @@ QA sheet IS001 / IS011 / IS016 / IS017 / IS018. Migration **V280** (`shipment_ch
 - **IS016** Bank details come only from Billing → Invoice settings; the settings screen now warns when all four bank fields are empty (the sheet prints "—").
 - **IS017** Company stamp: `PUT/DELETE /api/v1/customer-invoices/settings/stamp` (multipart `file`, PNG/JPEG/WebP ≤ 150 KB via `LogoImages.toDataUrl(bytes, "stamp")`), stored as a data URL in `customer_invoice_settings.stamp_data_url`, returned as `issuer.stampDataUrl`; printed above "Authorised Signature" on proformas and invoices. Upload/replace/remove on Invoice settings.
 - **IS018** Invoice settings → Invoice footer contact (phone, e-mail, website). `issuer()` uses each when set, else the company profile's mobile/e-mail/website. No values seeded: the owner enters them.
+## 2026-12-21 — QA portal fixes: Shipyaari refusal reason, portal package type, Document / Non-Document
+
+From the QA sheet (IS006, IS009, IS012; IS008 and IS013 are portal-side, see e-commerce-bussines `fix/qa-portal`).
+
+- IS006: a Shipyaari refusal now tells the customer why: `ShipyaariAdapter.refusal(reason)` -> "Shipyaari could not accept the order: <reason>. Please check the details or choose another courier." The reason is cleaned (`customerSafe`: one line, ≤160 chars, no JSON/markup, long key-like strings masked); a reason about OCCPL's own Shipyaari account (wallet, balance, recharge, KYC, credentials, login…) shows `ACCOUNT_REFUSAL` instead, never "wallet". `reasonOf` keeps only the `"message"` value, not the rest of the answer. `detail` still carries Shipyaari's own words. We still send our booking UUID as Shipyaari `orderId` (and product `sku`); not changed.
+- IS009: `ShipmentServiceImpl.bookingPackageType(active, document)` picks the package type of a portal / international booking: the non-document type whose code or name matches `non[\s_-]?doc|parcel` (as the counter booking does), for documents the document type named `doc…`; else the old order (kind first, then code). Before, the first non-document type by code ("LAPTOP") was used, so invoices read "LAPTOP-Surface". Existing shipments keep the wrong type (data fix SQL in the task report).
+- IS012: `shipmentType` (DOCUMENT | NON_DOCUMENT, default NON_DOCUMENT) on the compare request package -> `PackageInput.shipmentType` -> `RateRequest.document` -> quote snapshot `package.shipmentType` (only stored for documents) -> `PortalShipmentCommand.document` -> `createFromPortalBooking` (Document package type + `ShipmentType.DOCUMENT`). OCCPL Network's zone-tariff fallback prices documents on the tariff's document lanes (`quoteOptions(input, true)`), parcel lanes when it has none; customer rate cards do not take a package type, so their price is unchanged. Other couriers ignore it.
 
 ---
 

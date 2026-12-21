@@ -109,7 +109,7 @@ public class CustomerInvoiceGenerator {
     /**
      * The booking's charges as stored on {@code shipment_charges}: freight, the rate card's docket / mathadi / packing
      * (null before V280 or without a rate card), fuel surcharge, FOV (insurance) and ODA. Fuel and FOV include a customer
-     * zone card's own fuel and FOV (V282), which the booking carries inside its Other Charges.
+     * zone card's own fuel and FOV (V285), which the booking carries inside its Other Charges.
      */
     public record Breakup(BigDecimal freight, BigDecimal docket, BigDecimal mathadi, BigDecimal packing,
                           BigDecimal fuel, BigDecimal fov, BigDecimal oda) {

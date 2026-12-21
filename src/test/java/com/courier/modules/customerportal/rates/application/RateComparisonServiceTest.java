@@ -438,4 +438,16 @@ class RateComparisonServiceTest {
                 new BigDecimal("1"), new BigDecimal("100"), null, null, null, null, "PREPAID")))
                 .isInstanceOf(BusinessRuleException.class).hasMessageContaining("pincode");
     }
+
+    @Test
+    @DisplayName("shipment type: DOCUMENT is a document, NON_DOCUMENT / empty is a parcel, anything else is refused")
+    void shipmentType() {
+        assertThat(RateComparisonService.document("DOCUMENT")).isTrue();
+        assertThat(RateComparisonService.document(" document ")).isTrue();
+        assertThat(RateComparisonService.document("NON_DOCUMENT")).isFalse();
+        assertThat(RateComparisonService.document("Non-Document")).isFalse();
+        assertThat(RateComparisonService.document(null)).isFalse();
+        assertThat(RateComparisonService.document("")).isFalse();
+        assertThatThrownBy(() -> RateComparisonService.document("LAPTOP")).isInstanceOf(BusinessRuleException.class);
+    }
 }

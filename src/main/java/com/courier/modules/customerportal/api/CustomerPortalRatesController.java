@@ -94,10 +94,12 @@ public class CustomerPortalRatesController {
                           @NotNull @Size(min = 1, max = 200) String contents, @NotNull BigDecimal declaredValue,
                           @Size(max = 10) String paymentMode,
                           /** COD only: the amount to collect from the receiver (default: the declared value). */
-                          BigDecimal codAmount) {
+                          BigDecimal codAmount,
+                          /** DOCUMENT or NON_DOCUMENT (default). OCCPL Network books and prices it; other couriers ignore it. */
+                          @Size(max = 20) String shipmentType) {
         PackageInput toInput() {
             return new PackageInput(actualWeightKg, length, breadth, height, dimensionUnit, packageCount, contents,
-                    declaredValue, paymentMode, codAmount);
+                    declaredValue, paymentMode, codAmount, null, null, shipmentType);
         }
     }
 

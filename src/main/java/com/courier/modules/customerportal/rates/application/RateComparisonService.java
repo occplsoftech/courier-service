@@ -409,7 +409,22 @@ public class RateComparisonService {
             codAmount = positive(p.codAmount(), "Amount to collect", MAX_VALUE, 2);
         }
         return new RateRequest(acting.companyId(), acting.customerId(), from, to, weight, l, b, h,
-                p.packageCount(), value, mode, codAmount);
+                p.packageCount(), value, mode, codAmount, document(p.shipmentType()));
+    }
+
+    /** DOCUMENT -> true; NON_DOCUMENT, empty or null -> false (a parcel); anything else is refused. */
+    static boolean document(String shipmentType) {
+        if (shipmentType == null || shipmentType.isBlank()) {
+            return false;
+        }
+        String t = shipmentType.trim().toUpperCase(java.util.Locale.ROOT).replace('-', '_').replace(' ', '_');
+        if ("DOCUMENT".equals(t)) {
+            return true;
+        }
+        if ("NON_DOCUMENT".equals(t) || "PARCEL".equals(t)) {
+            return false;
+        }
+        throw new BusinessRuleException("Shipment type must be DOCUMENT or NON_DOCUMENT.");
     }
 
     private static String pincode(String raw, String which) {
@@ -467,6 +482,10 @@ public class RateComparisonService {
         }
         if (p.ucode() != null && !p.ucode().isBlank()) {
             pkg.put("ucode", truncate(p.ucode().trim(), 50));
+        }
+        if (document(p.shipmentType())) {
+            // Only a document is marked: a snapshot without it is a parcel, as every booking was before the choice existed.
+            pkg.put("shipmentType", "DOCUMENT");
         }
         m.put("package", pkg);
         if (c.returnOf() != null) {
@@ -559,7 +578,17 @@ public class RateComparisonService {
                                /** U Code (Delivery Challan DLC 2), from a bulk sheet; null when not given. */
                                String ucode,
                                /** The shipment number to use, from a bulk sheet; null = generated. OCCPL Network only. */
-                               String shipmentNumber) {
+                               String shipmentNumber,
+                               /** DOCUMENT or NON_DOCUMENT (default, also when null). Only OCCPL Network uses it. */
+                               String shipmentType) {
+
+        /** A parcel (non-document), the type every booking had before the Document choice. */
+        public PackageInput(BigDecimal actualWeightKg, BigDecimal length, BigDecimal breadth, BigDecimal height, String dimensionUnit,
+                            Integer packageCount, String contents, BigDecimal declaredValue, String paymentMode, BigDecimal codAmount,
+                            String ucode, String shipmentNumber) {
+            this(actualWeightKg, length, breadth, height, dimensionUnit, packageCount, contents, declaredValue, paymentMode, codAmount,
+                    ucode, shipmentNumber, null);
+        }
 
         /** Without a shipment number of the customer's own. */
         public PackageInput(BigDecimal actualWeightKg, BigDecimal length, BigDecimal breadth, BigDecimal height, String dimensionUnit,

@@ -295,6 +295,69 @@ class ShipmentServiceImplTest {
     }
 
     @Test
+    @DisplayName("portal booking: a parcel is filed under the general Non Document type (not LAPTOP), a document under Document")
+    void portalBookingPicksTheGeneralPackageType() {
+        UUID branch = UUID.randomUUID();
+        when(branchLookup.findBranch(branch, COMPANY)).thenReturn(java.util.Optional.of(
+                new com.courier.modules.shipment.domain.BranchLookupPort.BranchRef(branch, "PUN", "Pune", true)));
+        PaymentMode paid = paymentMode(true);
+        paid.setCompanyId(COMPANY);
+        when(paymentModeRepository.findAll()).thenReturn(List.of(paid));
+        ServiceType surface = serviceType(2);
+        surface.setCompanyId(COMPANY);
+        when(serviceTypeRepository.findAll()).thenReturn(List.of(surface));
+        PackageType laptop = named("LAPTOP", "Laptop", false);
+        PackageType nonDoc = named("NONDOC", "Non Document", false);
+        PackageType doc = named("DOC", "Document", true);
+        for (PackageType t : List.of(laptop, nonDoc, doc)) {
+            t.setCompanyId(COMPANY);
+            t.setId(UUID.randomUUID());
+        }
+        when(packageTypeRepository.findAll()).thenReturn(List.of(laptop, nonDoc, doc));
+
+        java.util.function.Function<Boolean, com.courier.modules.shipment.application.command.PortalShipmentCommand> cmd = document ->
+                new com.courier.modules.shipment.application.command.PortalShipmentCommand(branch, UUID.randomUUID(), "ref-1",
+                "411016", "411004", "Acme", "12 MG Road", "9800000001", "Ravi", "5 Park St", "9800000002", "Pune", "Pune",
+                "PAID", "OCCPL_STD", "Papers", new BigDecimal("200"), 1, new BigDecimal("0.5"), new BigDecimal("0.5"),
+                BigDecimal.TEN, BigDecimal.TEN, BigDecimal.ONE, new BigDecimal("50"), BigDecimal.ZERO, BigDecimal.ZERO,
+                BigDecimal.ZERO, BigDecimal.ZERO, new BigDecimal("9"), BigDecimal.ZERO, new BigDecimal("59"), null, false, null, false,
+                null, document);
+
+        Shipment parcel = service.createFromPortalBooking(cmd.apply(false));
+        Shipment papers = service.createFromPortalBooking(cmd.apply(true));
+
+        assertThat(parcel.getPackageTypeId()).isEqualTo(nonDoc.getId());
+        assertThat(parcel.getShipmentType()).isEqualTo(com.courier.modules.shipment.domain.ShipmentType.NON_DOCUMENT);
+        assertThat(papers.getPackageTypeId()).isEqualTo(doc.getId());
+        assertThat(papers.getShipmentType()).isEqualTo(com.courier.modules.shipment.domain.ShipmentType.DOCUMENT);
+    }
+
+    @Test
+    @DisplayName("package type for a booking without one: Non Document / Parcel by code or name, else the old order")
+    void bookingPackageTypeChoice() {
+        PackageType laptop = named("LAPTOP", "Laptop", false);
+        PackageType parcel = named("PCL", "Parcel", false);
+        PackageType nonDoc = named("ND", "Non-Document", false);
+        PackageType doc = named("DOCS", "Documents", true);
+        PackageType box = named("BOX", "Box", false);
+
+        assertThat(ShipmentServiceImpl.bookingPackageType(List.of(laptop, parcel, doc), false)).contains(parcel);
+        assertThat(ShipmentServiceImpl.bookingPackageType(List.of(laptop, nonDoc, parcel, doc), false)).contains(nonDoc);
+        assertThat(ShipmentServiceImpl.bookingPackageType(List.of(laptop, box, doc), false)).contains(box);   // old order: by code
+        assertThat(ShipmentServiceImpl.bookingPackageType(List.of(laptop, nonDoc, doc), true)).contains(doc);
+        assertThat(ShipmentServiceImpl.bookingPackageType(List.of(laptop, nonDoc), true)).contains(laptop);   // no document type
+        assertThat(ShipmentServiceImpl.bookingPackageType(List.of(), false)).isEmpty();
+    }
+
+    private static PackageType named(String code, String name, boolean document) {
+        PackageType t = new PackageType();
+        t.setCode(code);
+        t.setName(name);
+        t.setDocumentType(document);
+        return t;
+    }
+
+    @Test
     @DisplayName("portal booking with the customer's own shipment number: issued with it; a number in use is refused")
     void portalBookingWithOwnShipmentNumber() {
         UUID branch = UUID.randomUUID();

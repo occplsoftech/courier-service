@@ -910,6 +910,63 @@ class ShipmentMovementServiceImplTest {
     }
 
     @Test
+    @DisplayName("an office DRS tells the delivery boy once, with the number of shipments that went out (push, IS019)")
+    void officeDrsPublishesDrsAssignedOnce() {
+        Shipment first = shipment(ShipmentStatus.IN_SCAN);
+        Shipment second = shipment(ShipmentStatus.IN_SCAN);
+        UUID missing = UUID.randomUUID();
+        UUID boy = UUID.randomUUID();
+        for (Shipment s : List.of(first, second)) {
+            when(shipmentRepository.findByIdWithinCompany(s.getId(), COMPANY)).thenReturn(Optional.of(s));
+            when(deliveryAssignmentRepository.findByShipmentIdWithinCompany(s.getId(), COMPANY)).thenReturn(Optional.empty());
+        }
+        when(shipmentRepository.findByIdWithinCompany(missing, COMPANY)).thenReturn(Optional.empty());
+        when(deliveryAssignmentRepository.save(any(DeliveryAssignment.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        var result = service.assignOutForDelivery(List.of(first.getId(), second.getId(), missing), boy, null, null, null);
+
+        org.mockito.ArgumentCaptor<Object> events = org.mockito.ArgumentCaptor.forClass(Object.class);
+        verify(eventPublisher, org.mockito.Mockito.atLeastOnce()).publishEvent(events.capture());
+        var drs = events.getAllValues().stream()
+                .filter(com.courier.modules.shipment.application.event.DrsAssigned.class::isInstance)
+                .map(com.courier.modules.shipment.application.event.DrsAssigned.class::cast).toList();
+        assertThat(drs).hasSize(1);
+        assertThat(drs.get(0).deliveryUserId()).isEqualTo(boy);
+        assertThat(drs.get(0).shipmentCount()).isEqualTo(2);
+        assertThat(drs.get(0).drsNumber()).isEqualTo(result.drsNumber());
+        assertThat(drs.get(0).assignedBy()).isEqualTo(CALLER);
+        assertThat(drs.get(0).companyId()).isEqualTo(COMPANY);
+    }
+
+    @Test
+    @DisplayName("Make my DRS, or assigning to yourself, sends no DRS push")
+    void selfAssignedDrsPublishesNoDrsAssigned() {
+        Shipment own = shipment(ShipmentStatus.IN_SCAN);
+        Shipment office = shipment(ShipmentStatus.IN_SCAN);
+        for (Shipment s : List.of(own, office)) {
+            when(shipmentRepository.findByIdWithinCompany(s.getId(), COMPANY)).thenReturn(Optional.of(s));
+            when(deliveryAssignmentRepository.findByShipmentIdWithinCompany(s.getId(), COMPANY)).thenReturn(Optional.empty());
+        }
+        when(deliveryAssignmentRepository.save(any(DeliveryAssignment.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        assertThat(service.startOwnDrs(List.of(own.getId()), CALLER, null).successCount()).isEqualTo(1);
+        assertThat(service.assignOutForDelivery(List.of(office.getId()), CALLER, null, null, null).successCount()).isEqualTo(1);
+
+        verify(eventPublisher, never()).publishEvent(any(com.courier.modules.shipment.application.event.DrsAssigned.class));
+    }
+
+    @Test
+    @DisplayName("a DRS where nothing went out sends no DRS push")
+    void emptyDrsPublishesNoDrsAssigned() {
+        UUID missing = UUID.randomUUID();
+        when(shipmentRepository.findByIdWithinCompany(missing, COMPANY)).thenReturn(Optional.empty());
+
+        service.assignOutForDelivery(List.of(missing), UUID.randomUUID(), null, null, null);
+
+        verify(eventPublisher, never()).publishEvent(any(com.courier.modules.shipment.application.event.DrsAssigned.class));
+    }
+
+    @Test
     @DisplayName("an office DRS is not a self DRS, even when the parcel was on one before")
     void officeDrsClearsSelfMade() {
         Shipment shipment = shipment(ShipmentStatus.IN_SCAN);

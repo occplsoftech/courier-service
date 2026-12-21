@@ -55,7 +55,7 @@ class PortalDashboardInsightsServiceTest {
     @BeforeEach
     void setUp() {
         when(resolver.require()).thenReturn(new ActingCustomer(COMPANY, UUID.randomUUID(), CUSTOMER));
-        when(bookings.findPage(eq(COMPANY), eq(CUSTOMER), any(), anyString(), any(), any(), anyBoolean(), any(), anyBoolean(), any()))
+        when(bookings.findPageForCustomers(eq(COMPANY), eq(java.util.Set.of(CUSTOMER)), any(), anyString(), any(), any(), anyBoolean(), any(), anyBoolean(), any()))
                 .thenAnswer(i -> new PageImpl<>(data));
         when(options.findAllWithin(any(), eq(COMPANY))).thenAnswer(i -> opts);
         when(shipments.awaitingDeliveryChoice(eq(COMPANY), any())).thenReturn(Set.of());

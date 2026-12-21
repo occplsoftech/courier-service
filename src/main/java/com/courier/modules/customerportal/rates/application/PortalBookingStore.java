@@ -135,23 +135,35 @@ public class PortalBookingStore {
         return bookings.findByKey(acting.companyId(), acting.customerId(), key);
     }
 
+    /** One of the account's own bookings — for anything that changes the booking. */
     @Transactional(readOnly = true)
     public Optional<PortalBooking> findOwned(ActingCustomer acting, UUID id) {
         return bookings.findOwned(id, acting.companyId(), acting.customerId());
     }
 
-    /** One page of the customer's bookings matching {@code filter}, with the quote and the option each was booked from. */
+    /** One booking of the account or of one of its sub-customers — for reading only. */
+    @Transactional(readOnly = true)
+    public Optional<PortalBooking> findVisible(ActingCustomer acting, UUID id) {
+        return bookings.findVisible(id, acting.companyId(), acting.visibleCustomerIds());
+    }
+
+    /**
+     * One page of the bookings of the account and its sub-customers matching {@code filter}, with the quote and the option each
+     * was booked from.
+     */
     @Transactional(readOnly = true)
     public Page<Row> page(ActingCustomer acting, HistoryFilter filter, Pageable pageable) {
         boolean anyStage = filter.stages() == null;
-        Page<PortalBooking> page = bookings.findPage(acting.companyId(), acting.customerId(), filter.statuses(),
+        Page<PortalBooking> page = bookings.findPageForCustomers(acting.companyId(), acting.visibleCustomerIds(), filter.statuses(),
                 filter.providerCode() == null ? "" : filter.providerCode(), filter.from(), filter.to(), anyStage,
                 anyStage ? java.util.EnumSet.allOf(DeliveryStage.class) : filter.stages(), filter.includeUnchecked(), pageable);
-        Set<UUID> quoteIds = page.stream().map(PortalBooking::getQuoteId).collect(Collectors.toSet());
         Set<UUID> optionIds = page.stream().map(PortalBooking::getQuoteOptionId).collect(Collectors.toSet());
-        Map<UUID, RateQuote> quoteById = quoteIds.isEmpty() ? Map.of()
-                : quotes.findAllOwned(quoteIds, acting.companyId(), acting.customerId()).stream()
-                        .collect(Collectors.toMap(RateQuote::getId, Function.identity()));
+        // each booking's quote belongs to the booking's own customer (the account or a sub-customer)
+        Map<UUID, Set<UUID>> quoteIdsByOwner = page.stream().collect(Collectors.groupingBy(PortalBooking::getCustomerId,
+                Collectors.mapping(PortalBooking::getQuoteId, Collectors.toSet())));
+        Map<UUID, RateQuote> quoteById = new java.util.HashMap<>();
+        quoteIdsByOwner.forEach((owner, ids) -> quotes.findAllOwned(ids, acting.companyId(), owner)
+                .forEach(q -> quoteById.put(q.getId(), q)));
         Map<UUID, RateQuoteOption> optionById = optionIds.isEmpty() ? Map.of()
                 : options.findAllWithin(optionIds, acting.companyId()).stream()
                         .collect(Collectors.toMap(RateQuoteOption::getId, Function.identity()));
@@ -160,7 +172,7 @@ public class PortalBookingStore {
 
     @Transactional(readOnly = true)
     public List<String> providerCodes(ActingCustomer acting) {
-        return bookings.findProviderCodes(acting.companyId(), acting.customerId());
+        return bookings.findProviderCodesForCustomers(acting.companyId(), acting.visibleCustomerIds());
     }
 
     /**
@@ -175,11 +187,11 @@ public class PortalBookingStore {
         }
     }
 
-    /** One of the customer's bookings with its quote and option; empty for anyone else's. */
+    /** One booking of the account or one of its sub-customers with its quote and option; empty for anyone else's. */
     @Transactional(readOnly = true)
     public Optional<Row> row(ActingCustomer acting, UUID id) {
-        return bookings.findOwned(id, acting.companyId(), acting.customerId()).map(b -> new Row(b,
-                quotes.findOwned(b.getQuoteId(), acting.companyId(), acting.customerId()).orElse(null),
+        return bookings.findVisible(id, acting.companyId(), acting.visibleCustomerIds()).map(b -> new Row(b,
+                quotes.findOwned(b.getQuoteId(), acting.companyId(), b.getCustomerId()).orElse(null),
                 options.findByQuote(b.getQuoteId(), acting.companyId()).stream()
                         .filter(o -> o.getId().equals(b.getQuoteOptionId())).findFirst().orElse(null)));
     }

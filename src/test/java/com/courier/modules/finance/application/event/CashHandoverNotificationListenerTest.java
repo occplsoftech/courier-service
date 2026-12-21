@@ -104,6 +104,26 @@ class CashHandoverNotificationListenerTest {
     }
 
     @Test
+    @DisplayName("a debit from petty cash (V279): only the user debited is told, with the reason; voiding it tells them too")
+    void cashTakenFromUser() {
+        listener.on(new CashHandoverEvent(COMPANY, UUID.randomUUID(), BRANCH, MEERA, MEERA, CashHandoverStatus.APPROVED,
+                new BigDecimal("750"), CashHandoverMode.CASH, LocalDate.of(2026, 11, 28), "handed to you by mistake", null,
+                RAVI, false, true));
+        listener.on(new CashHandoverEvent(COMPANY, UUID.randomUUID(), BRANCH, MEERA, MEERA, CashHandoverStatus.VOIDED,
+                new BigDecimal("750"), CashHandoverMode.CASH, LocalDate.of(2026, 11, 28), "wrong user", null,
+                RAVI, false, true));
+
+        ArgumentCaptor<String> message = ArgumentCaptor.forClass(String.class);
+        verify(notifications).notify(eq(RAVI), eq(NotificationType.CASH_HANDOVER_APPROVED), eq("Petty cash debited"),
+                message.capture(), isNull());
+        assertThat(message.getValue())
+                .isEqualTo("Meera Joshi took ₹750.00 off your cash in hand on 28 Nov 2026: handed to you by mistake.");
+        verify(notifications).notify(eq(RAVI), eq(NotificationType.CASH_HANDOVER_VOIDED), eq("Petty cash debit voided"),
+                anyString(), isNull());
+        verify(notifications, never()).notify(eq(MEERA), any(), anyString(), anyString(), any());
+    }
+
+    @Test
     @DisplayName("an expense goes to the branch's accounts desk (not the manager), worded as an expense")
     void expenseToAccounts() {
         when(directory.usersWithAnyRole(COMPANY, BRANCH, CashHandoverNotificationListener.EXPENSE_BRANCH_APPROVERS))

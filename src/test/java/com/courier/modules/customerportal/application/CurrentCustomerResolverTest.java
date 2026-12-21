@@ -85,4 +85,37 @@ class CurrentCustomerResolverTest {
 
         assertThatThrownBy(resolver::require).isInstanceOf(ForbiddenException.class);
     }
+
+    @Test
+    @DisplayName("the account may read its sub-customers' rows as well as its own, and writes still act as its own customer")
+    void visibleIncludesSubCustomers() {
+        UUID sub = UUID.randomUUID();
+        UUID subOfSub = UUID.randomUUID();
+        signIn(COMPANY, Set.of("CUSTOMER"));
+        when(accounts.activeCustomerIdOf(USER, COMPANY)).thenReturn(Optional.of(CUSTOMER));
+        when(customers.findActiveBusinessCustomer(COMPANY, CUSTOMER)).thenReturn(Optional.of(new Customer()));
+        when(customers.descendantIds(COMPANY, CUSTOMER)).thenReturn(new java.util.LinkedHashSet<>(java.util.List.of(sub, subOfSub)));
+
+        ActingCustomer acting = resolver.require();
+
+        assertThat(acting.customerId()).isEqualTo(CUSTOMER);
+        assertThat(acting.visibleCustomerIds()).containsExactly(CUSTOMER, sub, subOfSub);
+        assertThat(acting.canSee(sub)).isTrue();
+        assertThat(acting.canSee(UUID.randomUUID())).isFalse();
+        assertThat(acting.as(sub).customerId()).isEqualTo(sub);
+        assertThat(acting.as(sub).visibleCustomerIds()).containsExactly(sub);
+        assertThatThrownBy(() -> acting.as(UUID.randomUUID())).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    @DisplayName("a sub-customer's account sees only itself and its own subs, never its parent")
+    void subSeesNotParent() {
+        UUID parent = UUID.randomUUID();
+        signIn(COMPANY, Set.of("CUSTOMER"));
+        when(accounts.activeCustomerIdOf(USER, COMPANY)).thenReturn(Optional.of(CUSTOMER));
+        when(customers.findActiveBusinessCustomer(COMPANY, CUSTOMER)).thenReturn(Optional.of(new Customer()));
+        when(customers.descendantIds(COMPANY, CUSTOMER)).thenReturn(Set.of());
+
+        assertThat(resolver.visibleCustomerIds()).containsExactly(CUSTOMER).doesNotContain(parent);
+    }
 }
