@@ -401,6 +401,73 @@ public class CashHandoverServiceImpl implements CashHandoverService {
     }
 
     @Override
+    @Transactional
+    @PreAuthorize(FinanceBranchScope.COMPANY_USERS_ONLY)
+    public CashHandover take(TakeCommand command) {
+        UUID companyId = scope.requireCompany();
+        AuthenticatedUser caller = scope.caller();
+        if (!caller.hasRole(Roles.COMPANY_ADMIN)) {
+            throw new AccessDeniedException("Only a company admin debits a user's petty cash.");
+        }
+        UUID branchId = scope.resolveBranch(command.branchId(), companyId, caller);
+        BigDecimal amount = command.amount();
+        if (amount == null || amount.signum() <= 0) {
+            throw new BusinessRuleException("The amount must be more than zero.");
+        }
+        if (amount.compareTo(MAX_AMOUNT) > 0 || amount.stripTrailingZeros().scale() > 2) {
+            throw new BusinessRuleException("Enter a valid amount in rupees and paise.");
+        }
+        UUID userId = command.userId();
+        if (userId == null) {
+            throw new BusinessRuleException("Choose the user to debit.");
+        }
+        if (userId.equals(caller.userId())) {
+            throw new BusinessRuleException("Choose someone else: you cannot debit your own petty cash.");
+        }
+        if (scope.activeUsersOfBranch(companyId, branchId).stream().noneMatch(u -> u.userId().equals(userId))) {
+            throw new BusinessRuleException("Choose an active user of this branch.");
+        }
+        String reason = trimToNull(command.reason(), 450);
+        if (reason == null) {
+            throw new BusinessRuleException("Give a reason for the debit.");
+        }
+        LocalDate today = LocalDate.now(clock.withZone(IST));
+        LocalDate day = command.takenOn() == null ? today : command.takenOn();
+        if (day.isAfter(today)) {
+            throw new BusinessRuleException("The date cannot be in the future.");
+        }
+
+        CashHandover built = CashHandover.builder()
+                .branchId(branchId)
+                .userId(caller.userId())
+                .toUserId(userId)
+                .kind(CashHandoverKind.CASH_TAKEN)
+                .mode(CashHandoverMode.CASH)
+                .amount(amount.setScale(Wallet.MONEY_SCALE))
+                .remarks(reason)
+                .handoverDate(day)
+                .submittedAt(now())
+                .build();
+        // The admin is the one correcting it, so there is nobody else to confirm it.
+        built.approve(caller.userId(), now(), null);
+        CashHandover saved = repository.save(built);
+
+        log.info("Petty cash debit {}: {} by admin {} from user {} at branch {}", saved.getId(), amount.toPlainString(),
+                caller.userId(), userId, branchId);
+        Map<String, Object> details = new LinkedHashMap<>();
+        details.put("branchId", branchId.toString());
+        details.put("amount", amount.toPlainString());
+        details.put("kind", "CASH_TAKEN");
+        details.put("toUserId", userId.toString());
+        details.put("handoverDate", day.toString());
+        details.put("reason", reason);
+        auditService.record(AuditAction.CASH_HANDOVER_SUBMITTED, ENTITY, saved.getId(), details);
+        audit(AuditAction.CASH_HANDOVER_APPROVED, saved, null);
+        publish(saved, caller.userId(), reason);
+        return saved;
+    }
+
+    @Override
     @Transactional(readOnly = true)
     @PreAuthorize(FinanceBranchScope.COMPANY_USERS_ONLY)
     public List<com.courier.modules.finance.domain.BranchDirectoryPort.UserRef> giveTargets(UUID branchId) {
@@ -529,7 +596,7 @@ public class CashHandoverServiceImpl implements CashHandoverService {
         events.publishEvent(new CashHandoverEvent(scope.requireCompany(), h.getId(), h.getBranchId(), h.getUserId(), actor,
                 h.getStatus(), h.getAmount(), h.getMode(), h.getHandoverDate(), note,
                 h.isExpense() && h.getExpenseCategory() != null ? h.getExpenseCategory().label() : null, h.getToUserId(),
-                h.isCashGiven()));
+                h.isCashGiven(), h.isCashTaken()));
     }
 
     /** "Cash handover (bank deposit) from Ravi approved" / "Expense (Petrol) by Ravi voided: wrong amount". */
