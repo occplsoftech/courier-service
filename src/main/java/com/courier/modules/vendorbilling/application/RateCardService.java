@@ -131,6 +131,19 @@ public class RateCardService {
         return cards.findAllInCompany(CompanyContext.requireCompanyId());
     }
 
+    /** The legs each card prices (distinct, in leg order), for the list's Leg column and filter. */
+    @Transactional(readOnly = true)
+    @PreAuthorize(ADMIN)
+    public Map<UUID, List<Leg>> legsByCard(Collection<UUID> cardIds) {
+        if (cardIds.isEmpty()) return Map.of();
+        Map<UUID, java.util.TreeSet<Leg>> out = new HashMap<>();
+        lines.findByCards(CompanyContext.requireCompanyId(), cardIds)
+                .forEach(l -> out.computeIfAbsent(l.getCardId(), k -> new java.util.TreeSet<>()).add(l.getLeg()));
+        Map<UUID, List<Leg>> res = new HashMap<>();
+        out.forEach((k, v) -> res.put(k, List.copyOf(v)));
+        return res;
+    }
+
     /** A company admin, or whoever may decide the card's open approval, reads it. */
     @Transactional(readOnly = true)
     @PreAuthorize("isAuthenticated()")
