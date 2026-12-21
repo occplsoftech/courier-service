@@ -144,6 +144,21 @@ public class CustomerBillingController {
         return ApiResponse.success(toResponse(service.removeLine(id, lineId)), "Shipment removed from the proforma");
     }
 
+    @org.springframework.web.bind.annotation.PatchMapping("/{id}/lines/{lineId}/booking")
+    @Operation(summary = "Edit a proforma line's booking", description = "QA IS015: changes the booking itself (consignee, "
+            + "destination pincode, weight, pieces and charge columns; null keeps a field), then brings the proforma up to "
+            + "date. Charges changed need a reason and stay within the company's final-amount limits. Proformas only: 422 "
+            + "for a final invoice. Company Admin or CUSTOMER_BILLING_UPDATE.")
+    public ApiResponse<InvoiceResponse> editLineBooking(@PathVariable UUID id, @PathVariable UUID lineId,
+                                                        @Valid @RequestBody CustomerBillingDtos.LineBookingEditRequest r) {
+        CustomerBillingDtos.ChargeBreakup c = r.charges();
+        var charges = c == null ? null : new com.courier.modules.shipment.application.ShipmentService.InvoiceCharges(
+                c.freight(), c.docket(), c.mathadi(), c.packing(), c.fuel(), c.fov(), c.oda(), c.other());
+        return ApiResponse.success(toResponse(service.editLineBooking(id, lineId,
+                new com.courier.modules.shipment.application.ShipmentService.InvoiceBookingEdit(r.consignee(),
+                        r.deliveryPincode(), r.weight(), r.pieces(), charges, r.reason()))), "Booking updated");
+    }
+
     @GetMapping("/{id}")
     @Operation(summary = "Fetch an invoice with its lines and payments")
     public ApiResponse<InvoiceResponse> get(@PathVariable UUID id) {

@@ -62,6 +62,7 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import com.courier.modules.shipment.domain.ShipmentStatusHistory;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -70,6 +71,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -3011,6 +3013,155 @@ class ShipmentServiceImplTest {
         assertThatThrownBy(() -> service.update(existing.getId(), updateCommand(0L)))
                 .isInstanceOf(BusinessRuleException.class).hasMessageContaining("payment mode");
         verify(shipmentRepository, never()).save(any());
+    }
+
+    // ------------------------------------------------ edit a booking from its proforma (QA IS015)
+
+    private com.courier.modules.shipment.domain.ShipmentCharge invoicedCharge(Shipment s) {
+        // Freight 400, Other Charges 45 holding a zone card's fuel of 20, GST 18% of 445 = 80.10.
+        com.courier.modules.shipment.domain.ShipmentCharge c = com.courier.modules.shipment.domain.ShipmentCharge.builder()
+                .freight(new BigDecimal("400.00")).fuelCharge(BigDecimal.ZERO).insuranceCharge(BigDecimal.ZERO)
+                .odaCharge(BigDecimal.ZERO).otherCharges(new BigDecimal("45.00")).cardFuelCharge(new BigDecimal("20.00"))
+                .gstAmount(new BigDecimal("80.10")).roundOff(BigDecimal.ZERO).netAmount(new BigDecimal("525.10")).build();
+        c.setShipmentId(s.getId());
+        when(chargeRepository.findByShipmentIdWithinCompany(s.getId(), COMPANY)).thenReturn(Optional.of(c));
+        when(companySettingsService.get()).thenReturn(com.courier.modules.company.domain.CompanySettings.builder()
+                .toPayCharge(BigDecimal.ZERO).gstPercentage(new BigDecimal("18")).roundOffRule("NONE")
+                .netAmountMaxDecreasePercent(new BigDecimal("10")).netAmountMaxIncreasePercent(new BigDecimal("50")).build());
+        return c;
+    }
+
+    private static ShipmentService.InvoiceBookingEdit chargesEdit(ShipmentService.InvoiceCharges charges, String reason) {
+        return new ShipmentService.InvoiceBookingEdit(null, null, null, null, charges, reason);
+    }
+
+    @Test
+    @DisplayName("proforma edit: changed charge columns go on the booking, GST worked out again, kept as a typed amount with the reason")
+    void invoiceEditPutsChargesOnTheBooking() {
+        signedIn(Roles.OPERATOR);
+        Shipment s = existingShipment(ShipmentStatus.DELIVERED);
+        when(shipmentRepository.findByIdWithinCompany(s.getId(), COMPANY)).thenReturn(Optional.of(s));
+        var c = invoicedCharge(s);
+
+        service.editFromInvoice(s.getId(), "PF/12", chargesEdit(new ShipmentService.InvoiceCharges(null, null, null, null,
+                new BigDecimal("30"), null, null, new BigDecimal("10")), " fuel was billed under other "));
+
+        // Fuel 20 -> 30 (+10), Other 25 -> 10 (-15): taxable -5, GST -0.90.
+        assertThat(c.getFuelCharge()).isEqualByComparingTo("30");
+        assertThat(c.getCardFuelCharge()).isNull();
+        assertThat(c.getOtherCharges()).isEqualByComparingTo("10");
+        assertThat(c.getFreight()).isEqualByComparingTo("400");
+        assertThat(c.getGstAmount()).isEqualByComparingTo("79.20");
+        assertThat(c.getNetAmount()).isEqualByComparingTo("519.20");
+        assertThat(c.getNetAmount().subtract(c.getGstAmount()).subtract(c.getFreight()).subtract(c.getFuelCharge()))
+                .isEqualByComparingTo("10");   // the invoice's Other column
+        assertThat(c.getSystemNetAmount()).isEqualByComparingTo("525.10");
+        assertThat(c.getFinalAmountReason()).isEqualTo("Proforma PF/12: fuel was billed under other");
+        verify(chargeRepository).save(c);
+        verify(auditService).record(eq(com.courier.shared.audit.domain.AuditAction.SHIPMENT_UPDATED), any(), eq(s.getId()),
+                org.mockito.ArgumentMatchers.argThat((Map<String, Object> m) -> "PF/12".equals(m.get("invoiceNumber"))
+                        && "525.1".equals(m.get("previousNetAmount")) && "519.2".equals(m.get("netAmount"))));
+        verify(shipmentRepository, never()).save(any());   // no booking field changed
+    }
+
+    @Test
+    @DisplayName("proforma edit: charges need a reason, stay within the final-amount limits and never go below 0")
+    void invoiceEditChargeRules() {
+        Shipment s = existingShipment(ShipmentStatus.DELIVERED);
+        when(shipmentRepository.findByIdWithinCompany(s.getId(), COMPANY)).thenReturn(Optional.of(s));
+        var c = invoicedCharge(s);
+
+        assertThatThrownBy(() -> service.editFromInvoice(s.getId(), "PF/1", chargesEdit(new ShipmentService.InvoiceCharges(
+                new BigDecimal("410"), null, null, null, null, null, null, null), " ")))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("reason");
+        assertThatThrownBy(() -> service.editFromInvoice(s.getId(), "PF/1", chargesEdit(new ShipmentService.InvoiceCharges(
+                new BigDecimal("100"), null, null, null, null, null, null, null), "discount")))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("at most 10% below");
+        assertThatThrownBy(() -> service.editFromInvoice(s.getId(), "PF/1", chargesEdit(new ShipmentService.InvoiceCharges(
+                null, null, null, null, null, null, new BigDecimal("-1"), null), "x")))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("below 0");
+        assertThat(c.getNetAmount()).isEqualByComparingTo("525.10");
+        verify(chargeRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("proforma edit: a booking paid at booking keeps its charges (the booking edit screen settles the payment)")
+    void invoiceEditRefusesPaidBooking() {
+        Shipment s = existingShipment(ShipmentStatus.DELIVERED);
+        when(shipmentRepository.findByIdWithinCompany(s.getId(), COMPANY)).thenReturn(Optional.of(s));
+        invoicedCharge(s);
+        when(paymentModeService.getById(PAYMENT_MODE)).thenReturn(paymentMode(true));
+
+        assertThatThrownBy(() -> service.editFromInvoice(s.getId(), "PF/1", chargesEdit(new ShipmentService.InvoiceCharges(
+                new BigDecimal("410"), null, null, null, null, null, null, null), "rate")))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("paid at booking");
+        verify(chargeRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("proforma edit: billing staff change the consignee and pieces of a delivered booking through the booking edit")
+    void invoiceEditChangesBookingFields() {
+        signedIn(Roles.OPERATOR);
+        Shipment s = existingShipment(ShipmentStatus.DELIVERED);
+        s.setDeclaredValue(new BigDecimal("1000"));
+        when(shipmentRepository.findByIdWithinCompany(s.getId(), COMPANY)).thenReturn(Optional.of(s));
+        when(chargeRepository.findByShipmentIdWithinCompany(s.getId(), COMPANY)).thenReturn(Optional.empty());
+
+        Shipment updated = service.editFromInvoice(s.getId(), "PF/1",
+                new ShipmentService.InvoiceBookingEdit("  Ravi Traders ", null, null, 3, null, null));
+
+        assertThat(updated.getReceiverName()).isEqualTo("Ravi Traders");
+        assertThat(updated.getNumberOfPackages()).isEqualTo(3);
+        assertThat(updated.getStatus()).isEqualTo(ShipmentStatus.DELIVERED);
+        assertThat(updated.getDeliveryPincode()).isEqualTo(DELIVERY_PINCODE);
+        verify(auditService).record(eq(com.courier.shared.audit.domain.AuditAction.SHIPMENT_UPDATED), any(), eq(s.getId()),
+                org.mockito.ArgumentMatchers.argThat((Map<String, Object> m) -> "proforma".equals(m.get("source"))));
+    }
+
+    @Test
+    @DisplayName("proforma edit: a bad pincode, or a weight for a booking of several parcels, is refused")
+    void invoiceEditFieldRules() {
+        Shipment s = existingShipment(ShipmentStatus.BOOKED);
+        when(shipmentRepository.findByIdWithinCompany(s.getId(), COMPANY)).thenReturn(Optional.of(s));
+        assertThatThrownBy(() -> service.editFromInvoice(s.getId(), null,
+                new ShipmentService.InvoiceBookingEdit(null, "4110", null, null, null, null)))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("6 digits");
+        when(itemRepository.findAllByShipmentIdWithinCompany(s.getId(), COMPANY)).thenReturn(List.of(
+                com.courier.modules.shipment.domain.ShipmentItem.builder().itemName("A").weight(BigDecimal.ONE).build(),
+                com.courier.modules.shipment.domain.ShipmentItem.builder().itemName("B").weight(BigDecimal.ONE).build()));
+        assertThatThrownBy(() -> service.editFromInvoice(s.getId(), null,
+                new ShipmentService.InvoiceBookingEdit(null, null, new BigDecimal("7"), null, null, null)))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("2 parcels");
+        verify(shipmentRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("IS011: a zone card's fuel and FOV are kept apart on the charge row; Other Charges and the net amount do not change")
+    void zoneCardFuelAndFovKeptApartNetUnchanged() {
+        when(freightCalculationService.calculate(any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(freightCalculationResult(new BigDecimal("100.00"), BigDecimal.ZERO));
+        service.create(command());
+        when(freightCalculationService.calculate(any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(freightCalculationResult(new BigDecimal("100.00"), BigDecimal.ZERO)
+                        .withCardCharges(new FreightCalculationResult.CardCharges(new BigDecimal("50.00"), new BigDecimal("20.00"),
+                                new BigDecimal("30.00"), new BigDecimal("12.50"), new BigDecimal("100.00"))));
+        service.create(command());
+
+        org.mockito.ArgumentCaptor<com.courier.modules.shipment.domain.ShipmentCharge> captor =
+                org.mockito.ArgumentCaptor.forClass(com.courier.modules.shipment.domain.ShipmentCharge.class);
+        verify(chargeRepository, org.mockito.Mockito.times(2)).save(captor.capture());
+        var plain = captor.getAllValues().get(0);
+        var card = captor.getAllValues().get(1);
+        assertThat(card.getCardFuelCharge()).isEqualByComparingTo("12.50");
+        assertThat(card.getCardFovCharge()).isEqualByComparingTo("100");
+        assertThat(card.getDocketCharge()).isEqualByComparingTo("50");
+        assertThat(plain.getCardFuelCharge()).isNull();
+        assertThat(card.getNetAmount()).isEqualByComparingTo(plain.getNetAmount());
+        assertThat(card.getOtherCharges()).isEqualByComparingTo(plain.getOtherCharges());
+        assertThat(card.getFuelCharge()).isEqualByComparingTo(plain.getFuelCharge());
+        assertThat(card.getInsuranceCharge()).isEqualByComparingTo(plain.getInsuranceCharge());
+        assertThat(card.getGstAmount()).isEqualByComparingTo(plain.getGstAmount());
+        assertThat(card.getTotalCommission()).isEqualByComparingTo(plain.getTotalCommission());
     }
 
     // ------------------------------------------- payment mode switch, at any status

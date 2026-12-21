@@ -114,6 +114,15 @@ public final class UserSpecifications {
         };
     }
 
+    /**
+     * Staff accounts only: leaves out customer-portal logins (a {@code customer_id} set, V128).
+     * Those belong to a business customer and are managed from the Customer screen, so the
+     * Users screen — every tab, its counts and paging — must not list them.
+     */
+    public static Specification<User> staffOnly() {
+        return (root, query, cb) -> cb.isNull(root.get("customerId"));
+    }
+
     private static void addEqualsIgnoreCase(List<Predicate> predicates,
                                             jakarta.persistence.criteria.CriteriaBuilder cb,
                                             jakarta.persistence.criteria.Path<String> path,
