@@ -8,6 +8,12 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-21 — International booking validation and shipments search (QA IS027, IS028)
+
+- IS027: `BookCommand` / `PackageLine` / `Charges` carry Bean Validation (`@NotBlank`, `@NotNull`, `@Size`, `@Pattern`, `@Positive(OrZero)`, `@AssertTrue` for cross-field rules) and `POST /api/v1/international/shipments` is `@Valid`, so a bypassed form gets a 400 with one message per field. `book()` checks the same rules again through the new `IntlBookingRules`.
+- New required fields: content description, consigner pincode (6 digits, not starting with 0) and city, consignee city and phone (7 to 15 digits with the country code; it no longer falls back to the consigner's), and a consignee zip code unless the country is in `IntlBookingRules.NO_POSTCODE` (UAE, Hong Kong, Qatar, Ireland and others). The consigner contact must be a 10-digit Indian mobile (a +91 / 91 / 0 prefix is accepted and stored as the 10 digits). The email and the KYC number are checked when given (Aadhaar 12 digits, PAN, GSTIN, passport 6 to 9, IEC 10).
+- New optional `declaredValue` (rupees) on the request: required (> 0) for a non-document, stored as the shipment's declared value; a document without one keeps the grand total as before. No currency field: the value is in INR.
+- IS028: `ShipmentRepository.searchInternational` now also matches the tracking number, the consignee company and the destination country (name partial, or the exact code), escapes LIKE wildcards (`!`), compares numbers without spaces, and takes a `Pageable`. A search term looks at every booking date (at most 500 rows, newest first); no term keeps the period (default 30 days). No migration.
 ## 2026-12-21 — Users screen lists staff only, not customer-portal logins (QA IS020)
 
 - `GET /api/v1/users` (Administration → Users, every tab, its counts and paging, and the staff pickers that use it) now leaves out customer-portal accounts: `UserServiceImpl.search` ANDs `UserSpecifications.staffOnly()` (`customer_id IS NULL`). Those accounts are managed from the Customer screen (`CustomerPortalAccountService`), which reads them by customer and is unchanged.
