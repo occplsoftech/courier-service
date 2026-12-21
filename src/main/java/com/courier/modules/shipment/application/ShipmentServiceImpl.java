@@ -3693,7 +3693,25 @@ public class ShipmentServiceImpl implements ShipmentService {
             outcomes.add(assignOneOutForDelivery(companyId, shipmentId, deliveryUserId, drsNumber,
                     vehicleId, fuelCost, deliveryCharge, coLoaderId, vendorBranchId, false, inScope));
         }
+        publishDrsAssigned(companyId, deliveryUserId, drsNumber, outcomes);
         return new BulkMovementResult(outcomes, drsNumber);
+    }
+
+    /**
+     * Tells the delivery boy's phone (push module, after commit) that shipments were put on a DRS for him. Once per
+     * batch, only for what actually went out, and never when he assigned them to himself.
+     */
+    private void publishDrsAssigned(UUID companyId, UUID deliveryUserId, String drsNumber, List<MovementOutcome> outcomes) {
+        if (deliveryUserId == null) {
+            return;
+        }
+        int assigned = (int) outcomes.stream().filter(MovementOutcome::success).count();
+        UUID actor = SecurityUtils.getCurrentUserId().orElse(null);
+        if (assigned == 0 || deliveryUserId.equals(actor)) {
+            return;
+        }
+        eventPublisher.publishEvent(new com.courier.modules.shipment.application.event.DrsAssigned(
+                companyId, deliveryUserId, drsNumber, assigned, actor));
     }
 
     /** A vendor on a DRS is an active Pickup-Delivery Partner branch of this company. Checked against the branch directory,
@@ -3833,6 +3851,7 @@ public class ShipmentServiceImpl implements ShipmentService {
             }
             outcomes.add(outcome);
         }
+        publishDrsAssigned(companyId, runUser, drsNumber, outcomes);
         return new BulkMovementResult(outcomes, drsNumber);
     }
 

@@ -89,7 +89,7 @@ public class PortalDashboardInsightsService {
         Instant end = today.plusDays(1).atStartOfDay(INDIA).toInstant();
         Instant now = clock.instant();
 
-        List<PortalBooking> booked = bookings.findPage(acting.companyId(), acting.customerId(), EnumSet.of(PortalBooking.Status.BOOKED), "",
+        List<PortalBooking> booked = bookings.findPageForCustomers(acting.companyId(), acting.visibleCustomerIds(), EnumSet.of(PortalBooking.Status.BOOKED), "",
                 start, end, true, EnumSet.allOf(DeliveryStage.class), true, PageRequest.of(0, MAX_BOOKINGS)).getContent()
                 .stream()
                 // cancelled by the courier (the booking stays BOOKED but the money went back): not a shipment, not spend
@@ -237,7 +237,7 @@ public class PortalDashboardInsightsService {
     /** The recipient the customer entered, from the booking's quote (only for the few bookings listed). */
     private String recipient(ActingCustomer acting, List<PortalBooking> booked, UUID bookingId) {
         return booked.stream().filter(b -> b.getId().equals(bookingId)).findFirst()
-                .flatMap(b -> quotes.findOwned(b.getQuoteId(), acting.companyId(), acting.customerId()))
+                .flatMap(b -> quotes.findOwned(b.getQuoteId(), acting.companyId(), b.getCustomerId()))
                 .map(q -> q.getRequest() == null ? null : q.getRequest().get("delivery"))
                 .filter(d -> d instanceof Map<?, ?>)
                 .map(d -> ((Map<?, ?>) d).get("name"))

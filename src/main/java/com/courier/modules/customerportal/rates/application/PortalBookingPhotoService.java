@@ -83,14 +83,14 @@ public class PortalBookingPhotoService {
     @Transactional(readOnly = true)
     public List<PhotoView> list(UUID bookingId) {
         ActingCustomer acting = resolver.require();
-        owned(acting, bookingId);
+        visible(acting, bookingId);
         return photos.findForBooking(acting.companyId(), bookingId).stream().map(PortalBookingPhotoService::view).toList();
     }
 
     @Transactional(readOnly = true)
     public FileView file(UUID bookingId, UUID photoId) {
         ActingCustomer acting = resolver.require();
-        owned(acting, bookingId);
+        visible(acting, bookingId);
         return read(acting.companyId(), bookingId, photoId);
     }
 
@@ -134,6 +134,12 @@ public class PortalBookingPhotoService {
         PortalBookingPhoto p = photos.findOne(photoId, companyId, bookingId).orElseThrow(() -> new ResourceNotFoundException("Photo", photoId));
         PortalBookingPhotoFile f = files.findById(p.getId()).orElseThrow(() -> new ResourceNotFoundException("Photo", photoId));
         return new FileView(f.getContent(), p.getContentType(), p.getFileName());
+    }
+
+    /** The account's own booking or one of its sub-customers' — for reading only. */
+    private PortalBooking visible(ActingCustomer acting, UUID bookingId) {
+        return bookings.findVisible(bookingId, acting.companyId(), acting.visibleCustomerIds())
+                .orElseThrow(() -> new ResourceNotFoundException("Booking", bookingId));
     }
 
     private PortalBooking owned(ActingCustomer acting, UUID bookingId) {

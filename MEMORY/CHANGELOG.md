@@ -20,6 +20,30 @@ Owner decision on IS015: "Edit booking from invoice" — editing a proforma line
 
 ---
 
+## 2026-12-21 — Push "New DRS assigned" to the delivery boy's phone (QA IS019)
+
+Off until the owner adds a Firebase service-account key; nothing changes on a server without it. Details and setup: `MEMORY/modules/push-notifications.md`.
+
+- V284 `user_device_tokens` (unique token, soft delete, native upsert that moves a token to the user now signed in on that phone).
+- `POST /api/v1/me/devices {token, platform, app}` after login / token refresh; `DELETE /api/v1/me/devices/{token}` on logout.
+- New `modules/push`: `PushSender` port, `FcmPushSender` (FCM HTTP v1 with the JDK HTTP client and a JWT signed with `java.security`, no new Maven dependency) when `push.fcm.credentials-file` / `FCM_CREDENTIALS_FILE` names a readable key file, else `NoOpPushSender`. Dead tokens (404 / UNREGISTERED) are soft-deleted.
+- Event `DrsAssigned` from `startDrs` and `addToDrs` (once per batch, shipments that went out); not for "Make my DRS" or when the caller assigns himself. `DrsAssignedPushListener` (AFTER_COMMIT, `@Async("pushExecutor")`) sends "New DRS assigned" / "`DRS… · N shipments`", data `{type: DRS_ASSIGNED, drsNumber}`.
+
+---
+
+## 2026-12-21 — Customer portal: a parent customer sees its sub-customers' shipments (QA IS013)
+
+Owner: a parent customer's portal login also sees the shipments/bookings of its sub-customers (`customers.parent_customer_id`, V132; sub-customers are registered from the portal's `/customer-portal/customers`).
+
+- `ActingCustomer` gains `visibleCustomerIds` (own customer + every sub-customer at any depth; never a parent or sibling) with `canSee` / `as(owner)`; the 3-arg constructor keeps "own only". `CurrentCustomerResolver.require()` fills it from `CustomerPortalLookup.descendantIds` (BFS on `CustomerRepository.findChildIds`, max 10 levels / 5000 ids, cycle-safe, inactive subs included); `visibleCustomerIds()` helper. Tenant scope unchanged (every query keeps `company_id`).
+- Reads now use the visible set: dashboard counts / recent / pending bookings, `GET /branch-shipments`, `GET /shipments/{id}/tracking` (+ POD), portal bookings list / couriers / detail / tracking / label / photos, dashboard insights, bookings export. Repository variants `...ForBusinessCustomers` / `...ForCustomers` / `PortalBookingRepository.findVisible` (single-customer defaults kept).
+- Tracking/label of a sub-customer's portal booking ask the provider as the booking's own customer (`acting.as(owner)`).
+- Writes (book, cancel, reschedule, delivery choice, photo upload/delete, wallet, addresses, API keys) still use the account's own customer only: a parent gets 404 acting on a sub-customer's booking.
+- `PortalShipment` gains `customerId`, `customerCode`, `customerName` (code/name filled by `PortalCustomerLabels` only when the account has sub-customers).
+- Not changed: invoices, statement and wallet stay the account's own (financial totals).
+
+---
+
 ## 2026-12-21 — Customer invoice QA: remove a shipment from a proforma, charge breakup, stamp, footer contact
 
 QA sheet IS001 / IS011 / IS016 / IS017 / IS018. Migration **V280** (`shipment_charges` docket/mathadi/packing, `customer_invoice_lines` breakup, `customer_invoice_settings` stamp + contact).
