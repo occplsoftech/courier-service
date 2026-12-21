@@ -185,6 +185,37 @@ public interface ShipmentService {
      */
     Shipment update(UUID id, UpdateShipmentCommand command);
 
+    /**
+     * The charge columns of a customer invoice line, as they are to be after an edit from the proforma. Null leaves that
+     * column as the booking has it. Freight, fuel, FOV and ODA go to the booking's own charges; docket, mathadi, packing
+     * and other go to its Other Charges (docket, mathadi and packing are also kept apart for the invoice).
+     */
+    record InvoiceCharges(BigDecimal freight, BigDecimal docket, BigDecimal mathadi, BigDecimal packing,
+                          BigDecimal fuel, BigDecimal fov, BigDecimal oda, BigDecimal other) {
+        public boolean any() {
+            return freight != null || docket != null || mathadi != null || packing != null || fuel != null || fov != null
+                    || oda != null || other != null;
+        }
+    }
+
+    /**
+     * QA IS015: a booking edited from a proforma's line. Null fields stay as booked. {@code weight} is the actual weight
+     * (what the invoice prints); {@code reason} is needed when charges change.
+     */
+    record InvoiceBookingEdit(String consignee, String deliveryPincode, BigDecimal weight, Integer pieces,
+                              InvoiceCharges charges, String reason) {
+    }
+
+    /**
+     * QA IS015 (owner: "edit booking from invoice"): changes the booking itself from a proforma line. Consignee,
+     * destination pincode, weight and pieces go through {@link #update} (its validation, re-pricing, wallet and change
+     * history, with the charge inputs kept as booked); edited charge columns are then put on the booking's charge row as
+     * a typed amount (system amount, reason and user kept, within the company's final-amount limits), GST worked out
+     * again. A booking paid at booking cannot have its charges changed here. The Company Admin or
+     * {@code CUSTOMER_BILLING_UPDATE}: such staff may edit a booking past BOOKED from its proforma.
+     */
+    Shipment editFromInvoice(UUID id, String invoiceNumber, InvoiceBookingEdit edit);
+
     /** What a booking screen needs to open the shipment for editing: which screen, its charges, what is locked and why. */
     com.courier.modules.shipment.api.dto.ShipmentEditFormResponse editForm(UUID id);
 

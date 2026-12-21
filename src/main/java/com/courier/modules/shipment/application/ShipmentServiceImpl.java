@@ -966,6 +966,14 @@ public class ShipmentServiceImpl implements ShipmentService {
     @Transactional
     @PreAuthorize(WRITERS)
     public Shipment update(UUID id, UpdateShipmentCommand command) {
+        return update(id, command, false, ShipmentFieldChange.EDIT);
+    }
+
+    /**
+     * {@code billingEdit}: an edit from a proforma (IS015) by the Company Admin or billing staff, who may then change a
+     * booking past BOOKED and on an invoice like the admin (the proforma is worked out again right after).
+     */
+    private Shipment update(UUID id, UpdateShipmentCommand command, boolean billingEdit, String source) {
         UUID companyId = requireCompany();
         Shipment shipment = loadOrThrow(id, companyId);
         requireCurrentVersion(shipment, command.expectedVersion());
@@ -974,7 +982,7 @@ public class ShipmentServiceImpl implements ShipmentService {
                     .formatted(shipment.getShipmentNumber()));
         }
 
-        boolean admin = SecurityUtils.requireCurrentUser().hasRole(Roles.COMPANY_ADMIN);
+        boolean admin = billingEdit || SecurityUtils.requireCurrentUser().hasRole(Roles.COMPANY_ADMIN);
         // Anyone with edit rights edits a BOOKED shipment; the company admin may correct one at any
         // status short of cancelled (wrong weight, pincode or consignee found after dispatch or delivery).
         if (shipment.getStatus() == ShipmentStatus.CANCELLED) {
@@ -1225,7 +1233,7 @@ public class ShipmentServiceImpl implements ShipmentService {
             crossingService.replaceLegs(saved.getId(), crossingBranchIds, form.crossingCharge());
         }
 
-        if (ewayBillRequired) {
+        if (ewayBillRequired && ewayBillData != null) {   // nothing to raise without its data (an edit from a proforma)
             ewayBillService.generatePartAForShipment(saved.getId(), ewayBillData,
                     ewayBillContext(command.senderName(), command.senderAddress(), command.pickupPincode(),
                             command.receiverName(), command.receiverAddress(), command.deliveryPincode(), items));
@@ -1297,10 +1305,13 @@ public class ShipmentServiceImpl implements ShipmentService {
         afterAll.putAll(moneySnapshot(newCharge, newLines, method,
                 routeAfter, routeChanged ? form.crossingCharge() : previousRoute.isEmpty() ? null : previousRoute.get(0).getCharge(), items));
         afterAll.put("E-Way Bill details", ewayBillText(ewayBillData != null ? ewayBillData : bill == null ? null : bill.data()));
-        logChanges(companyId, saved.getId(), beforeAll, afterAll, ShipmentFieldChange.EDIT);
+        logChanges(companyId, saved.getId(), beforeAll, afterAll, source);
         Map<String, Object> details = new java.util.LinkedHashMap<>();
         details.put("shipmentNumber", saved.getShipmentNumber());
         details.put("changes", changes);
+        if (billingEdit) {
+            details.put("source", "proforma");
+        }
         details.put("netAmount", String.valueOf(newNet == null ? null : newNet.toPlainString()));
         if (previousNet != null && !sameAmount(previousNet, newNet)) {
             details.put("previousNetAmount", previousNet.toPlainString());
@@ -1314,6 +1325,233 @@ public class ShipmentServiceImpl implements ShipmentService {
         auditService.record(AuditAction.SHIPMENT_UPDATED, ENTITY, saved.getId(), details);
 
         return saved;
+    }
+
+    // ------------------------------------------------------------- edit from a proforma (QA IS015)
+
+    @Override
+    @Transactional
+    @PreAuthorize("hasRole('" + Roles.COMPANY_ADMIN + "') or hasAuthority('CUSTOMER_BILLING_UPDATE')")
+    public Shipment editFromInvoice(UUID id, String invoiceNumber, InvoiceBookingEdit edit) {
+        UUID companyId = requireCompany();
+        Shipment shipment = loadOrThrow(id, companyId);
+        if (edit == null) {
+            throw new BusinessRuleException("Nothing to change.");
+        }
+        String number = shipment.getShipmentNumber();
+        String consignee = blankToNull(edit.consignee());
+        if (consignee != null && consignee.length() > 255) {
+            throw new BusinessRuleException("The consignee name can be at most 255 characters.");
+        }
+        String pincode = blankToNull(edit.deliveryPincode());
+        if (pincode != null && !pincode.matches("\\d{6}")) {
+            throw new BusinessRuleException("The destination pincode must be 6 digits.");
+        }
+        if (edit.weight() != null && edit.weight().signum() <= 0) {
+            throw new BusinessRuleException("The weight must be above 0.");
+        }
+        if (edit.pieces() != null && edit.pieces() < 1) {
+            throw new BusinessRuleException("The number of pieces must be at least 1.");
+        }
+        boolean nameChanged = consignee != null && !consignee.equals(shipment.getReceiverName());
+        boolean pincodeChanged = pincode != null && !pincode.equals(shipment.getDeliveryPincode());
+        boolean weightChanged = edit.weight() != null && !sameAmount(edit.weight(), shipment.getActualWeight());
+        boolean piecesChanged = edit.pieces() != null && !edit.pieces().equals(shipment.getNumberOfPackages());
+
+        if (nameChanged || pincodeChanged || weightChanged || piecesChanged) {
+            ShipmentCharge stored = chargeRepository.findByShipmentIdWithinCompany(id, companyId).orElse(null);
+            List<ShipmentItem> parcels = itemRepository.findAllByShipmentIdWithinCompany(id, companyId);
+            if (weightChanged && parcels.size() > 1) {
+                throw new BusinessRuleException(("Shipment %s has %d parcels, each with its own weight: change the weight "
+                        + "on the booking's edit screen.").formatted(number, parcels.size()));
+            }
+            BigDecimal weight = weightChanged ? edit.weight().setScale(3, java.math.RoundingMode.HALF_UP) : shipment.getActualWeight();
+            List<ShipmentItemCommand> items = parcels.stream().map(p -> new ShipmentItemCommand(p.getItemName(), p.getQuantity(),
+                    weightChanged ? weight : p.getWeight(), p.getLengthCm(), p.getWidthCm(), p.getHeightCm(),
+                    p.getDeclaredValue(), p.isFragile(), p.isDangerousGoods())).toList();
+            // Everything as booked (charge inputs included, as the edit table keeps them) but what the proforma changed.
+            // A new pincode drops the receiver area: the destination is then found from the pincode alone.
+            UpdateShipmentCommand command = new UpdateShipmentCommand(shipment.getVersion(), shipment.getPickupPincode(),
+                    pincodeChanged ? pincode : shipment.getDeliveryPincode(), shipment.getSenderName(), shipment.getSenderAddress(),
+                    shipment.getSenderContact(), nameChanged ? consignee : shipment.getReceiverName(), shipment.getReceiverAddress(),
+                    shipment.getReceiverContact(), shipment.getServiceTypeId(), shipment.getPackageTypeId(),
+                    shipment.getPaymentModeId(), shipment.getShipmentType(), shipment.getBookingDate(), shipment.getDeclaredValue(),
+                    piecesChanged ? edit.pieces() : shipment.getNumberOfPackages(), shipment.getRemarks(),
+                    stored == null ? null : stored.getOtherCharges(), stored == null ? null : stored.getOdaCharge(),
+                    stored == null ? null : stored.getAppliedFreightFactor(), items, weight, null, null, null,
+                    shipment.getInvoiceValue(), null, pincodeChanged ? null : shipment.getDestinationAreaId(),
+                    stored == null ? null : stored.getRatePerKgOverride(), shipment.isAppointmentDelivery(),
+                    shipment.getAppointmentDate(), shipment.getAppointmentTimeSlot(),
+                    stored == null ? null : stored.getAppointmentDeliveryCharge(), shipment.isInsuranceApplicable(),
+                    shipment.getDeliveryType(), stored == null ? null : stored.getDoorDeliveryCharge());
+            shipment = update(id, command, true, ShipmentFieldChange.INVOICE_EDIT);
+        }
+        if (edit.charges() != null && edit.charges().any()) {
+            applyInvoiceCharges(shipment, companyId, edit.charges(), edit.reason(), invoiceNumber);
+        }
+        return shipment;
+    }
+
+    /**
+     * Puts a proforma line's edited charge columns on the booking's charge row. Each column is read as the invoice reads
+     * it (fuel and FOV with a zone card's own, Other as what the named charges leave of the taxable value); the
+     * difference is added at the company GST % and the net amount rounded again by the company's rule. The result is a
+     * typed amount: within the final-amount limits, with the system amount, the reason and the user kept.
+     */
+    private void applyInvoiceCharges(Shipment shipment, UUID companyId, InvoiceCharges in, String reason, String invoiceNumber) {
+        String number = shipment.getShipmentNumber();
+        ShipmentCharge c = chargeRepository.findByShipmentIdWithinCompany(shipment.getId(), companyId)
+                .orElseThrow(() -> new BusinessRuleException("Shipment %s has no charges on file to change.".formatted(number)));
+        PaymentMode mode = paymentModeService.getById(shipment.getPaymentModeId());
+        if (mode.isCollectAtBooking() || counterCod(shipment, c)) {
+            throw new BusinessRuleException(("Shipment %s was paid at booking: change its charges on the booking's edit screen, "
+                    + "which settles the payment too.").formatted(number));
+        }
+        for (BigDecimal v : new BigDecimal[] {in.freight(), in.docket(), in.mathadi(), in.packing(), in.fuel(), in.fov(), in.oda(), in.other()}) {
+            if (v != null && v.signum() < 0) {
+                throw new BusinessRuleException("A charge cannot be below 0.");
+            }
+        }
+        List<com.courier.modules.charge.application.BookingChargeService.Line> lines = bookingChargeService.linesFor(shipment.getId());
+        List<ShipmentItem> parcels = itemRepository.findAllByShipmentIdWithinCompany(shipment.getId(), companyId);
+        Map<String, String> before = changeSnapshot(shipment, c.getNetAmount());
+        before.putAll(moneySnapshot(c, lines, null, List.of(), null, parcels));
+        before.putAll(chargeColumns(c));
+
+        BigDecimal previousNet = nz(c.getNetAmount());
+        BigDecimal freight = nz(c.getFreight());
+        BigDecimal docket = nz(c.getDocketCharge());
+        BigDecimal mathadi = nz(c.getMathadiCharge());
+        BigDecimal packing = nz(c.getPackingCharge());
+        BigDecimal fuel = nz(c.getFuelCharge()).add(nz(c.getCardFuelCharge()));
+        BigDecimal fov = nz(c.getInsuranceCharge()).add(nz(c.getCardFovCharge()));
+        BigDecimal oda = nz(c.getOdaCharge());
+        BigDecimal other = nz(c.getNetAmount()).subtract(nz(c.getGstAmount()))
+                .subtract(freight).subtract(docket).subtract(mathadi).subtract(packing).subtract(fuel).subtract(fov).subtract(oda);
+        BigDecimal dFreight = change(in.freight(), freight);
+        BigDecimal dDocket = change(in.docket(), docket);
+        BigDecimal dMathadi = change(in.mathadi(), mathadi);
+        BigDecimal dPacking = change(in.packing(), packing);
+        BigDecimal dFuel = change(in.fuel(), fuel);
+        BigDecimal dFov = change(in.fov(), fov);
+        BigDecimal dOda = change(in.oda(), oda);
+        BigDecimal dOther = change(in.other(), other);
+        BigDecimal taxableChange = dFreight.add(dDocket).add(dMathadi).add(dPacking).add(dFuel).add(dFov).add(dOda).add(dOther);
+        if (java.util.stream.Stream.of(dFreight, dDocket, dMathadi, dPacking, dFuel, dFov, dOda, dOther).allMatch(d -> d.signum() == 0)) {
+            return;
+        }
+        String why = blankToNull(reason);
+        if (why == null) {
+            throw new BusinessRuleException("Enter the reason for changing the charges.");
+        }
+
+        // Freight, fuel, FOV and ODA are the booking's own; a zone card's fuel / FOV leave Other Charges for them.
+        BigDecimal otherCharges = nz(c.getOtherCharges());
+        if (dFuel.signum() != 0) {
+            otherCharges = otherCharges.subtract(nz(c.getCardFuelCharge()));
+            c.setCardFuelCharge(null);
+            c.setFuelCharge(in.fuel());
+        }
+        if (dFov.signum() != 0) {
+            otherCharges = otherCharges.subtract(nz(c.getCardFovCharge()));
+            c.setCardFovCharge(null);
+            c.setInsuranceCharge(in.fov());
+        }
+        if (dFreight.signum() != 0) {
+            c.setFreight(in.freight());
+        }
+        if (dOda.signum() != 0) {
+            c.setOdaCharge(in.oda());
+        }
+        // Docket, mathadi, packing and other ride in Other Charges.
+        if (dDocket.signum() != 0) {
+            c.setDocketCharge(in.docket());
+        }
+        if (dMathadi.signum() != 0) {
+            c.setMathadiCharge(in.mathadi());
+        }
+        if (dPacking.signum() != 0) {
+            c.setPackingCharge(in.packing());
+        }
+        otherCharges = otherCharges.add(dDocket).add(dMathadi).add(dPacking).add(dOther);
+        if (otherCharges.signum() < 0) {
+            throw new BusinessRuleException(("Other can be at least %s on shipment %s: the rest of it is the booking's handling, "
+                    + "door delivery, COD and similar charges.").formatted(plainMoney(other.subtract(nz(c.getOtherCharges()))), number));
+        }
+        c.setOtherCharges(otherCharges);
+
+        BigDecimal gstRate = nz(c.getGstAmount()).signum() == 0 ? BigDecimal.ZERO : bookingGstPercentage();
+        BigDecimal gstChange = percentOf(taxableChange, gstRate);
+        BigDecimal totalBeforeRoundOff = nz(c.getNetAmount()).subtract(nz(c.getRoundOff())).add(taxableChange).add(gstChange);
+        BigDecimal net = roundOffRule().apply(totalBeforeRoundOff);
+        BigDecimal system = c.getSystemNetAmount() != null ? c.getSystemNetAmount() : c.getNetAmount();
+        requireFinalAmountAllowed(net, why, system);
+        if (net.signum() <= 0) {
+            throw new BusinessRuleException("The charges of shipment %s must add up to more than 0.".formatted(number));
+        }
+        c.setGstAmount(nz(c.getGstAmount()).add(gstChange));
+        c.setRoundOff(net.subtract(totalBeforeRoundOff));
+        c.setNetAmount(net);
+
+        com.courier.modules.company.domain.Branch branch = branchService.getById(shipment.getBookingBranchId());
+        BigDecimal company = percentOf(nz(c.getFreight()), nz(branch.getCompanyServiceChargePercentage()));
+        BigDecimal basic = percentOf(nz(c.getFreight()).subtract(company), nz(branch.getCommissionOnBasicFreight()));
+        BigDecimal onOther = percentOf(otherCharges, BigDecimal.valueOf(100).subtract(nz(branch.getCommissionOnOtherCharges())));
+        c.setCompanyCommissionOnBasicFreight(company);
+        c.setCommissionOnBasicFreight(basic);
+        c.setBranchCommissionOnOtherAmount(onOther);
+        c.setTotalCommission(basic.add(company).add(onOther));
+
+        String fullReason = (invoiceNumber == null ? "Proforma" : "Proforma " + invoiceNumber) + ": " + why;
+        c.setSystemNetAmount(system);
+        c.setFinalAmountReason(fullReason.length() > 255 ? fullReason.substring(0, 255) : fullReason);
+        c.setFinalAmountChangedBy(SecurityUtils.getCurrentUserId().orElse(null));
+        chargeRepository.save(c);
+
+        Map<String, String> after = changeSnapshot(shipment, c.getNetAmount());
+        after.putAll(moneySnapshot(c, lines, null, List.of(), null, parcels));
+        after.putAll(chargeColumns(c));
+        logChanges(companyId, shipment.getId(), before, after, ShipmentFieldChange.INVOICE_EDIT);
+        Map<String, Object> details = new java.util.LinkedHashMap<>();
+        details.put("shipmentNumber", number);
+        details.put("source", "proforma");
+        if (invoiceNumber != null) {
+            details.put("invoiceNumber", invoiceNumber);
+        }
+        details.put("changes", editChanges(chargeColumns(before), chargeColumns(after)));
+        details.put("previousNetAmount", plain(previousNet));
+        details.put("netAmount", plain(net));
+        details.put("finalAmountReason", c.getFinalAmountReason());
+        auditService.record(AuditAction.SHIPMENT_UPDATED, ENTITY, shipment.getId(), details);
+        log.info("Shipment {} ({}) charges edited from proforma {} by {}", number, shipment.getId(), invoiceNumber, currentActor());
+    }
+
+    /** The new value less the current one; nothing when the column is left as it is. */
+    private static BigDecimal change(BigDecimal wanted, BigDecimal current) {
+        return wanted == null ? BigDecimal.ZERO : wanted.subtract(current);
+    }
+
+    /** The invoice's charge columns of a booking, for its change history. */
+    private static Map<String, String> chargeColumns(ShipmentCharge c) {
+        Map<String, String> m = new java.util.LinkedHashMap<>();
+        m.put("Freight", plain(nz(c.getFreight())));
+        m.put("Docket charge", plain(c.getDocketCharge()));
+        m.put("Mathadi charge", plain(c.getMathadiCharge()));
+        m.put("Packing charge", plain(c.getPackingCharge()));
+        m.put("Fuel surcharge", plain(nz(c.getFuelCharge()).add(nz(c.getCardFuelCharge()))));
+        m.put("FOV", plain(nz(c.getInsuranceCharge()).add(nz(c.getCardFovCharge()))));
+        m.put("GST", plain(nz(c.getGstAmount())));
+        return m;
+    }
+
+    /** Only the charge-column entries of a snapshot. */
+    private static Map<String, String> chargeColumns(Map<String, String> snapshot) {
+        Map<String, String> m = new java.util.LinkedHashMap<>();
+        for (String k : List.of("Freight", "Docket charge", "Mathadi charge", "Packing charge", "Fuel surcharge", "FOV",
+                "ODA charge", "Other charges", "GST", "Total amount")) {
+            m.put(k, snapshot.get(k));
+        }
+        return m;
     }
 
     @Override
@@ -5766,12 +6004,17 @@ public class ShipmentServiceImpl implements ShipmentService {
         return chargeRepository.save(charge);
     }
 
-    /** The customer zone card's docket / mathadi / packing, kept apart for the tax invoice (V280; they also ride in Other Charges). */
+    /**
+     * The customer zone card's docket / mathadi / packing (V280) and fuel / FOV (V285), kept apart for the tax invoice's
+     * columns. They also ride in Other Charges, which stay as they are: net amount, GST and commission do not change.
+     */
     static void applyCardCharges(ShipmentCharge charge, FreightCalculationResult freightCalc) {
         FreightCalculationResult.CardCharges card = freightCalc == null ? null : freightCalc.cardCharges();
         charge.setDocketCharge(card == null ? null : card.docket());
         charge.setMathadiCharge(card == null ? null : card.mathadi());
         charge.setPackingCharge(card == null ? null : card.packing());
+        charge.setCardFuelCharge(card == null ? null : card.fuel());
+        charge.setCardFovCharge(card == null ? null : card.fov());
     }
 
     private ShipmentCharge replaceCharges(Shipment shipment, UUID companyId, PricingResult priced, BigDecimal otherCharges,
