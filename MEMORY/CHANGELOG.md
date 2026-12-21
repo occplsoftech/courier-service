@@ -8,6 +8,14 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-21 — Users screen lists staff only, not customer-portal logins (QA IS020)
+
+- `GET /api/v1/users` (Administration → Users, every tab, its counts and paging, and the staff pickers that use it) now leaves out customer-portal accounts: `UserServiceImpl.search` ANDs `UserSpecifications.staffOnly()` (`customer_id IS NULL`). Those accounts are managed from the Customer screen (`CustomerPortalAccountService`), which reads them by customer and is unchanged.
+- `company.domain.User` maps `customer_id` read-only (`insertable/updatable = false`); `auth.User` still owns it. No migration.
+- "Unlock all locked" still covers every account, customers included.
+
+---
+
 ## 2026-12-21 — Push "New DRS assigned" to the delivery boy's phone (QA IS019)
 
 Off until the owner adds a Firebase service-account key; nothing changes on a server without it. Details and setup: `MEMORY/modules/push-notifications.md`.

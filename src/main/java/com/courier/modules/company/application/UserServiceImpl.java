@@ -388,7 +388,9 @@ public class UserServiceImpl implements UserService {
             effective = restrictToManagerScope(caller, effective);
         }
 
-        return userRepository.findAll(UserSpecifications.matching(effective), pageable);
+        // Customer-portal logins share the users table but are not staff: never list them here.
+        return userRepository.findAll(
+                UserSpecifications.matching(effective).and(UserSpecifications.staffOnly()), pageable);
     }
 
     @Override
