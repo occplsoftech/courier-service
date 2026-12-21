@@ -8,6 +8,11 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-21 — Appointment charge no longer added on its own
+
+- A business customer's own Appointment rate was added to every credit booking for them, ticked or not. Appointment
+  now joins COD, To-Pay and Installation: added only when the clerk ticks it (`BookingChargeServiceImpl.NOT_AUTOMATIC`).
+- Test: `BookingChargeServiceImplTest.appointmentOnlyWhenTicked`.
 ## 2026-12-21 — International booking validation and shipments search (QA IS027, IS028)
 
 - IS027: `BookCommand` / `PackageLine` / `Charges` carry Bean Validation (`@NotBlank`, `@NotNull`, `@Size`, `@Pattern`, `@Positive(OrZero)`, `@AssertTrue` for cross-field rules) and `POST /api/v1/international/shipments` is `@Valid`, so a bypassed form gets a 400 with one message per field. `book()` checks the same rules again through the new `IntlBookingRules`.

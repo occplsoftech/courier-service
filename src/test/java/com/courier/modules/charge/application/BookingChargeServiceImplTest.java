@@ -262,6 +262,20 @@ class BookingChargeServiceImplTest {
     }
 
     @Test
+    @DisplayName("credit booking: the customer's Appointment rate is added only when the clerk ticks it")
+    void appointmentOnlyWhenTicked() {
+        customer.add(rate(CUSTOMER, BookingChargeCode.APPOINTMENT, BookingChargeCalc.FIXED, "500", null, true));
+        customer.add(rate(CUSTOMER, BookingChargeCode.HANDLING, BookingChargeCalc.FIXED, "150", null, true));
+
+        assertThat(service.withCustomerCharges(CUSTOMER, null, List.of(), null)).extracting(BookingChargeService.Picked::code)
+                .containsExactly(BookingChargeCode.HANDLING);
+        assertThat(service.withCustomerCharges(CUSTOMER, null,
+                List.of(new BookingChargeService.Picked(BookingChargeCode.APPOINTMENT, null)), null))
+                .extracting(BookingChargeService.Picked::code)
+                .containsExactlyInAnyOrder(BookingChargeCode.APPOINTMENT, BookingChargeCode.HANDLING);
+    }
+
+    @Test
     @DisplayName("credit booking from a screen without the Charges Master keeps its COD and adds the customer's charges")
     void creditWithoutPicksKeepsCod() {
         company.add(rate(null, BookingChargeCode.COD, BookingChargeCalc.PERCENT_OF_COD, "2", "100", true));
