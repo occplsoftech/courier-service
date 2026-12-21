@@ -40,4 +40,16 @@ class CompanySettingsMapperTest {
         assertThat(json.readTree(json.writeValueAsString(finance)).get("customerGstPercentage").decimalValue())
                 .isEqualByComparingTo("12.00");
     }
+
+    @Test
+    @DisplayName("podPhotoRequired: request to command (omitted = null, leave unchanged) and back in the shipment section")
+    void podPhotoRequiredBothWays() throws Exception {
+        CompanySettingsRequest on = json.readValue("{\"podPhotoRequired\": true}", CompanySettingsRequest.class);
+        assertThat(mapper.toCommand(on).podPhotoRequired()).isTrue();
+        assertThat(mapper.toCommand(json.readValue("{}", CompanySettingsRequest.class)).podPhotoRequired()).isNull();
+
+        assertThat(mapper.toResponse(CompanySettings.builder().build()).shipment().podPhotoRequired()).isFalse();
+        var shipment = mapper.toResponse(CompanySettings.builder().podPhotoRequired(true).build()).shipment();
+        assertThat(json.readTree(json.writeValueAsString(shipment)).get("podPhotoRequired").booleanValue()).isTrue();
+    }
 }

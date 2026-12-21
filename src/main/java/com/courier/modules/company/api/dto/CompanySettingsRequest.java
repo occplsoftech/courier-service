@@ -165,6 +165,10 @@ public record CompanySettingsRequest(
         @Size(max = 500)
         @Schema(description = "Notification: addresses copied (Cc) on the booking summary e-mail, comma-separated "
                 + "(empty clears it)")
-        String bookingSummaryEmailCc
+        String bookingSummaryEmailCc,
+
+        @Schema(description = "Shipment: a delivery person must upload the POD photo from the app before marking a "
+                + "shipment Delivered (off: the photo is optional; omit to keep the stored value)")
+        Boolean podPhotoRequired
 ) {
 }
