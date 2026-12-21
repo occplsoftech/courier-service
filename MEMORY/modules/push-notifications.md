@@ -5,7 +5,7 @@ delivery boy's Saarthi app (QA IS019, 2026-12-21). Off until a Firebase service-
 
 ## Pieces
 
-- **Table** `user_device_tokens` (V281): company_id, user_id, token (unique, ASCII), platform ANDROID/IOS, app,
+- **Table** `user_device_tokens` (V284): company_id, user_id, token (unique, ASCII), platform ANDROID/IOS, app,
   last_seen_at, base-entity columns. Native upsert (`INSERT … ON DUPLICATE KEY UPDATE`): a token registered again moves
   to the new user/company and is revived if soft-deleted.
 - **API** (any signed-in user, own tokens only):
