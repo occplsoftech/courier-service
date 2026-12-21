@@ -243,7 +243,7 @@ class ShipyaariAdapterTest {
     }
 
     @Test
-    @DisplayName("a 4xx refusal keeps the generic text for customers and carries Shipyaari's own words as a staff-only detail")
+    @DisplayName("a 4xx refusal tells the customer Shipyaari's reason and keeps Shipyaari's own words as the detail")
     void refusalCarriesDetailForStaff() {
         login();
         server.expect(requestTo("https://sy.test/api/v1/order/placeOrderApiV3"))
@@ -253,10 +253,28 @@ class ShipyaariAdapterTest {
         BookingOutcome outcome = adapter.book(booking("DTDC|ECONOMY|SURFACE", rate(RateRequest.PaymentMode.PREPAID, 1), "9876543210"));
 
         assertThat(outcome.result()).isEqualTo(BookingOutcome.Result.REJECTED);
-        assertThat(outcome.message()).isEqualTo("Shipyaari could not accept the order. Please check the details or try again later.");
+        assertThat(outcome.message()).isEqualTo("Shipyaari could not accept the order: Unit Tax is Required for all Products."
+                + " Please check the details or choose another courier.");
         assertThat(outcome.detail()).isEqualTo("Unit Tax is Required for all Products.");
         assertThat(ShipyaariAdapter.reasonOf("\"message\":\"X is missing\"}")).isEqualTo("X is missing");
+        assertThat(ShipyaariAdapter.reasonOf("\"message\":\"Invalid pincode\",\"data\":[],\"success\":false}")).isEqualTo("Invalid pincode");
         assertThat(ShipyaariAdapter.reasonOf("")).isNull();
+    }
+
+    @Test
+    @DisplayName("the customer's refusal text never carries raw JSON, markup, key-like strings or Shipyaari account problems")
+    void refusalTextIsCleaned() {
+        assertThat(ShipyaariAdapter.refusal(null)).isEqualTo(ShipyaariAdapter.GENERIC_REFUSAL);
+        assertThat(ShipyaariAdapter.refusal("  ")).isEqualTo(ShipyaariAdapter.GENERIC_REFUSAL);
+        assertThat(ShipyaariAdapter.refusal("{\"error\":{\"code\":42}}")).isEqualTo(ShipyaariAdapter.GENERIC_REFUSAL);
+        assertThat(ShipyaariAdapter.refusal("<html>Bad gateway</html>")).isEqualTo(ShipyaariAdapter.GENERIC_REFUSAL);
+        assertThat(ShipyaariAdapter.refusal("Delivery pincode 999999 is not serviceable"))
+                .isEqualTo("Shipyaari could not accept the order: Delivery pincode 999999 is not serviceable."
+                        + " Please check the details or choose another courier.");
+        assertThat(ShipyaariAdapter.refusal("Insufficient wallet balance. Kindly recharge.")).isEqualTo(ShipyaariAdapter.ACCOUNT_REFUSAL);
+        assertThat(ShipyaariAdapter.refusal("KYC pending for account")).isEqualTo(ShipyaariAdapter.ACCOUNT_REFUSAL);
+        assertThat(ShipyaariAdapter.refusal("Bad ref eyJhbGciOiJIUzI1NiJ9abcdefghijklmnop")).doesNotContain("eyJhbGci");
+        assertThat(ShipyaariAdapter.refusal("x".repeat(400)).length()).isLessThan(260);
     }
 
     @Test
