@@ -8,6 +8,14 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-21 — Import Old Branches: default password for new branch logins
+
+- Every new branch login made by Import Old Branches (role Branch Manager) now gets the default password
+  `UserImportService.DEFAULT_PASSWORD` instead of a random one, and must set its own at first sign-in
+  (`must_change_password`), as the user list upload already does. Also when the sheet has no Contact Person.
+- The preview and result report carry `defaultPassword` for the screen.
+- Test: `LegacyBranchImportServiceTest.newLoginGetsDefaultPassword`.
+
 ## 2026-12-21 — Push "New DRS assigned" to the delivery boy's phone (QA IS019)
 
 Off until the owner adds a Firebase service-account key; nothing changes on a server without it. Details and setup: `MEMORY/modules/push-notifications.md`.

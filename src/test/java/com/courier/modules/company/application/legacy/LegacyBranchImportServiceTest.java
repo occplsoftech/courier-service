@@ -43,6 +43,9 @@ class LegacyBranchImportServiceTest {
     private final BranchService branchService = mock(BranchService.class);
     private final BranchRepository repo = mock(BranchRepository.class);
     private final PincodeService pincodes = mock(PincodeService.class);
+    private final com.courier.modules.company.domain.CompanyUserRepository users =
+            mock(com.courier.modules.company.domain.CompanyUserRepository.class);
+    private final java.util.Map<UUID, com.courier.modules.company.domain.User> created = new java.util.HashMap<>();
     private final List<Branch> ours = new ArrayList<>();
     private LegacyBranchImportService service;
 
@@ -53,10 +56,15 @@ class LegacyBranchImportServiceTest {
         when(pincodes.geography(anyString())).thenReturn(Optional.empty());
         when(pincodes.geography("411045")).thenReturn(Optional.of(new PincodeGeography("Baner", "Baner", "Pune", "Pune", "Maharashtra")));
         when(pincodes.geography("411038")).thenReturn(Optional.of(new PincodeGeography("Kothrud", "Kothrud", "Pune", "Pune", "Maharashtra")));
-        when(branchService.create(any())).thenAnswer(i -> new BranchService.BranchCreation(
-                Branch.builder().branchCode(i.<CreateBranchCommand>getArgument(0).branchCode()).build(),
-                UUID.randomUUID(), "bc0002@occpl.local", "Temp#123", true, null, null));
-        service = new LegacyBranchImportService(branchService, repo, pincodes, mock(AuditService.class));
+        when(branchService.create(any())).thenAnswer(i -> {
+            UUID id = UUID.randomUUID();
+            created.put(id, new com.courier.modules.company.domain.User());
+            return new BranchService.BranchCreation(
+                    Branch.builder().branchCode(i.<CreateBranchCommand>getArgument(0).branchCode()).build(),
+                    id, "bc0002@occpl.local", null, true, null, null);
+        });
+        when(users.findById(any())).thenAnswer(i -> Optional.ofNullable(created.get(i.<UUID>getArgument(0))));
+        service = new LegacyBranchImportService(branchService, repo, pincodes, mock(AuditService.class), users);
     }
 
     @AfterEach
@@ -112,6 +120,22 @@ class LegacyBranchImportServiceTest {
         assertThat(cmd.getValue().branchUser().email()).isNull();
         assertThat(r.lines().get(0).warnings()).anyMatch(w -> w.contains("MUMBAI → Pune"));
         assertThat(r.lines().get(0).login()).isEqualTo("bc0002@occpl.local");
+    }
+
+    @Test
+    @DisplayName("new branch login: the default password, to be changed at first sign-in; also without a Contact Person")
+    void newLoginGetsDefaultPassword() throws Exception {
+        Object[] noContact = old("BANER BR", "BC0002", "PUNE", 411045, "27AABCO9027D1ZK");
+        noContact[noContact.length - 1] = null;
+        Report r = service.apply(sheet(noContact), null);
+
+        ArgumentCaptor<CreateBranchCommand> cmd = ArgumentCaptor.forClass(CreateBranchCommand.class);
+        verify(branchService).create(cmd.capture());
+        assertThat(cmd.getValue().branchUser().password()).isEqualTo(LegacyBranchImportService.DEFAULT_PASSWORD);
+        assertThat(created.values()).singleElement()
+                .satisfies(u -> assertThat(u.isMustChangePassword()).isTrue());
+        assertThat(r.defaultPassword()).isEqualTo(LegacyBranchImportService.DEFAULT_PASSWORD);
+        assertThat(service.preview(sheet(noContact), null).defaultPassword()).isEqualTo(LegacyBranchImportService.DEFAULT_PASSWORD);
     }
 
     @Test
