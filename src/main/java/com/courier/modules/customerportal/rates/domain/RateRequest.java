@@ -19,9 +19,19 @@ public record RateRequest(UUID companyId,
                           BigDecimal declaredValue,
                           PaymentMode paymentMode,
                           /** COD only: the amount to collect from the receiver; null means the declared value. */
-                          BigDecimal codAmount) {
+                          BigDecimal codAmount,
+                          /** The customer is sending documents (not a parcel). Only OCCPL Network uses it; other couriers ignore it. */
+                          boolean document) {
 
     public enum PaymentMode { PREPAID, COD, TOPAY }
+
+    /** A parcel (not documents). */
+    public RateRequest(UUID companyId, UUID customerId, String pickupPincode, String deliveryPincode, BigDecimal actualWeightKg,
+                       BigDecimal lengthCm, BigDecimal breadthCm, BigDecimal heightCm, int packageCount, BigDecimal declaredValue,
+                       PaymentMode paymentMode, BigDecimal codAmount) {
+        this(companyId, customerId, pickupPincode, deliveryPincode, actualWeightKg, lengthCm, breadthCm, heightCm, packageCount,
+                declaredValue, paymentMode, codAmount, false);
+    }
 
     /** Without a separate COD amount (the declared value is collected). */
     public RateRequest(UUID companyId, UUID customerId, String pickupPincode, String deliveryPincode, BigDecimal actualWeightKg,

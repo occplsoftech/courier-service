@@ -169,6 +169,12 @@ public class UserPerformanceServiceImpl implements UserPerformanceService {
                     r.cashGiven = r.cashGiven.add(h.getAmount());
                     continue;
                 }
+                // V279: a debit from petty cash counts for the user debited.
+                if (h.isCashTaken()) {
+                    Acc r = acc.computeIfAbsent(h.getToUserId(), k -> new Acc());
+                    r.cashTaken = r.cashTaken.add(h.getAmount());
+                    continue;
+                }
                 Acc a = acc.computeIfAbsent(h.getUserId(), k -> new Acc());
                 if (h.isExpense()) a.expenses = a.expenses.add(h.getAmount());
                 else a.handedOver = a.handedOver.add(h.getAmount());
@@ -265,9 +271,9 @@ public class UserPerformanceServiceImpl implements UserPerformanceService {
             });
             case HANDOVERS -> facts.allHandovers.stream()
                     .filter(h -> w.inPeriod(h.getHandoverDate())
-                            && (h.getUserId().equals(key) || (h.isCashGiven() && h.getToUserId().equals(key))))
+                            && (h.getUserId().equals(key) || (h.isAdminEntry() && h.getToUserId().equals(key))))
                     .forEach(h -> out.add(new DetailRow(h.getHandoverDate(), h.getSubmittedAt(), h.getId().toString(),
-                            h.isExpense() ? "EXPENSE" : h.isCashGiven() ? "CASH_GIVEN" : h.getMode().name(), detailOf(h, w.companyId), h.getStatus().name(),
+                            h.isExpense() ? "EXPENSE" : h.isCashGiven() ? "CASH_GIVEN" : h.isCashTaken() ? "CASH_TAKEN" : h.getMode().name(), detailOf(h, w.companyId), h.getStatus().name(),
                             money(h.getAmount()))));
         }
         out.sort(Comparator.comparing(DetailRow::at, Comparator.nullsLast(Comparator.reverseOrder())));
@@ -342,6 +348,11 @@ public class UserPerformanceServiceImpl implements UserPerformanceService {
         }
         for (CashHandover h : facts.approvedHandovers) {
             // V247: money an admin sent adds to the user who got it (below); the admin never held it as cash.
+            // V279: a debit from petty cash comes off the user debited; the admin never held it either.
+            if (h.isCashTaken()) {
+                add.accept(h.getToUserId(), Map.entry(h.getHandoverDate(), h.getAmount().negate()));
+                continue;
+            }
             if (!h.isCashGiven()) {
                 add.accept(h.getUserId(), Map.entry(h.getHandoverDate(), h.getAmount().negate()));
             }
@@ -379,7 +390,8 @@ public class UserPerformanceServiceImpl implements UserPerformanceService {
                 a.delivered, a.deliveryPending, a.failedAttempts, money(a.deliveryCash), success,
                 money(a.walletDebit), money(a.walletRefund), money(a.walletDebit.subtract(a.walletRefund)),
                 money(a.commission), money(collected), money(a.openingOutstanding), money(a.handedOver),
-                money(a.closingOutstanding), money(a.awaitingApproval), money(a.expenses), money(a.cashGiven));
+                money(a.closingOutstanding), money(a.awaitingApproval), money(a.expenses), money(a.cashGiven),
+                money(a.cashTaken));
     }
 
     private String detailOf(CashHandover h, UUID companyId) {
@@ -388,6 +400,9 @@ public class UserPerformanceServiceImpl implements UserPerformanceService {
         if (h.isCashGiven()) {
             sb.append("Given by ").append(scope.displayName(h.getUserId(), companyId))
                     .append(" to ").append(scope.displayName(h.getToUserId(), companyId));
+        } else if (h.isCashTaken()) {
+            sb.append("Debited by ").append(scope.displayName(h.getUserId(), companyId))
+                    .append(" from ").append(scope.displayName(h.getToUserId(), companyId));
         } else if (h.getDecidedBy() != null) {
             sb.append(h.getStatus() == com.courier.modules.finance.domain.CashHandoverStatus.REJECTED ? "Rejected by " : "Approved by ")
                     .append(scope.displayName(h.getDecidedBy(), companyId));
@@ -455,12 +470,14 @@ public class UserPerformanceServiceImpl implements UserPerformanceService {
         BigDecimal walletDebit = BigDecimal.ZERO, walletRefund = BigDecimal.ZERO, commission = BigDecimal.ZERO;
         BigDecimal handedOver = BigDecimal.ZERO, openingOutstanding = BigDecimal.ZERO, closingOutstanding = BigDecimal.ZERO;
         BigDecimal awaitingApproval = BigDecimal.ZERO, expenses = BigDecimal.ZERO, cashGiven = BigDecimal.ZERO;
+        BigDecimal cashTaken = BigDecimal.ZERO;
 
         boolean hasAnything() {
             return booked > 0 || delivered > 0 || deliveryPending > 0
                     || walletDebit.signum() != 0 || walletRefund.signum() != 0 || commission.signum() != 0
                     || handedOver.signum() != 0 || openingOutstanding.signum() != 0 || closingOutstanding.signum() != 0
-                    || awaitingApproval.signum() != 0 || expenses.signum() != 0 || cashGiven.signum() != 0;
+                    || awaitingApproval.signum() != 0 || expenses.signum() != 0 || cashGiven.signum() != 0
+                    || cashTaken.signum() != 0;
         }
 
         void add(Acc o) {
@@ -476,6 +493,7 @@ public class UserPerformanceServiceImpl implements UserPerformanceService {
             closingOutstanding = closingOutstanding.add(o.closingOutstanding);
             awaitingApproval = awaitingApproval.add(o.awaitingApproval); expenses = expenses.add(o.expenses);
             cashGiven = cashGiven.add(o.cashGiven);
+            cashTaken = cashTaken.add(o.cashTaken);
         }
     }
 }

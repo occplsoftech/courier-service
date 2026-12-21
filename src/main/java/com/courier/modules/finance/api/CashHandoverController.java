@@ -93,6 +93,18 @@ public class CashHandoverController {
                 .body(ApiResponse.success(toResponse(saved, new HashMap<>()), "Added to the user's cash in hand"));
     }
 
+    @PostMapping("/take")
+    @Operation(summary = "Debit an amount from a user's petty cash",
+            description = "COMPANY_ADMIN only (V279), e.g. cash handed or sent to the wrong user by mistake. A reason is "
+                    + "required. Counted at once: the amount comes off that user's outstanding cash. Void it to put it back. "
+                    + "Pick users from /give-targets.")
+    public ResponseEntity<ApiResponse<CashHandoverResponse>> take(@Valid @RequestBody com.courier.modules.finance.api.dto.TakeCashRequest body) {
+        CashHandover saved = service.take(new CashHandoverService.TakeCommand(body.branchId(), body.userId(), body.amount(),
+                body.reason(), body.takenOn()));
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(ApiResponse.success(toResponse(saved, new HashMap<>()), "Debited from the user's cash in hand"));
+    }
+
     @GetMapping("/give-targets")
     @Operation(summary = "Who a company admin can record money sent to",
             description = "COMPANY_ADMIN only (V247): active users of the branch, you left out.")

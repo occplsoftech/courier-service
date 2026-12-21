@@ -19,6 +19,26 @@ Off until the owner adds a Firebase service-account key; nothing changes on a se
 
 ---
 
+## 2026-12-21 — Customer invoice QA: remove a shipment from a proforma, charge breakup, stamp, footer contact
+
+QA sheet IS001 / IS011 / IS016 / IS017 / IS018. Migration **V280** (`shipment_charges` docket/mathadi/packing, `customer_invoice_lines` breakup, `customer_invoice_settings` stamp + contact).
+
+- **IS001** `DELETE /api/v1/customer-invoices/{id}/lines/{lineId}` → `CustomerInvoiceGenerator.removeLine` (proformas only, `requireProforma`; not the last line — "Cancel the proforma instead"; unknown line 404). Soft-deletes the line (the unbilled query skips only `deleted = 0` lines, so the shipment is billable on a later invoice), re-runs `applyTotals` on the rest, audit `CUSTOMER_INVOICE_UPDATED {removedShipment}`. `refresh()` re-reads only the proforma's own live lines, so a removed shipment never comes back on it. Web: ✕ per line on an editable proforma with 2+ lines (hidden in print), confirm, then the sheet reloads.
+- **IS011** Invoice page 2 prints Freight, Docket, Mathadi, Packing, Fuel Sur., FOV, ODA, Other, Total, Subtotal; a column that is zero on every line is left out; small font when the breakup shows. `customer_invoice_lines.freight_charge … other_charge` are filled from `shipment_charges` (freight, docket_charge, mathadi_charge, packing_charge, fuel_charge, insurance_charge, oda_charge); **Other = taxable − the named charges**, so a row always adds up (an older booking's docket/mathadi/packing, kept only in handling/other, lands in Other). Lines raised before V280 have no breakup and print the total only. E-mail: the non-zero charges under each line's amount.
+  - New bookings keep docket/mathadi/packing apart: portal path via `ShipmentChargeBreakupService.recordCardCharges` called by `OccplNetworkAdapter` after `createFromPortalBooking` (from the quote's DOCKET/MATHADI/PACKING lines; `handling_charge` stays the sum); staff path from the customer zone card (`FreightCalculationResult.cardCharges`, set in `priceFromCustomerZone`) in `persistCharges` / `replaceCharges` (they stay inside `other_charges`). Zone-tariff and District Level Freight bookings have no split (null).
+- **IS016** Bank details come only from Billing → Invoice settings; the settings screen now warns when all four bank fields are empty (the sheet prints "—").
+- **IS017** Company stamp: `PUT/DELETE /api/v1/customer-invoices/settings/stamp` (multipart `file`, PNG/JPEG/WebP ≤ 150 KB via `LogoImages.toDataUrl(bytes, "stamp")`), stored as a data URL in `customer_invoice_settings.stamp_data_url`, returned as `issuer.stampDataUrl`; printed above "Authorised Signature" on proformas and invoices. Upload/replace/remove on Invoice settings.
+- **IS018** Invoice settings → Invoice footer contact (phone, e-mail, website). `issuer()` uses each when set, else the company profile's mobile/e-mail/website. No values seeded: the owner enters them.
+## 2026-12-21 — QA portal fixes: Shipyaari refusal reason, portal package type, Document / Non-Document
+
+From the QA sheet (IS006, IS009, IS012; IS008 and IS013 are portal-side, see e-commerce-bussines `fix/qa-portal`).
+
+- IS006: a Shipyaari refusal now tells the customer why: `ShipyaariAdapter.refusal(reason)` -> "Shipyaari could not accept the order: <reason>. Please check the details or choose another courier." The reason is cleaned (`customerSafe`: one line, ≤160 chars, no JSON/markup, long key-like strings masked); a reason about OCCPL's own Shipyaari account (wallet, balance, recharge, KYC, credentials, login…) shows `ACCOUNT_REFUSAL` instead, never "wallet". `reasonOf` keeps only the `"message"` value, not the rest of the answer. `detail` still carries Shipyaari's own words. We still send our booking UUID as Shipyaari `orderId` (and product `sku`); not changed.
+- IS009: `ShipmentServiceImpl.bookingPackageType(active, document)` picks the package type of a portal / international booking: the non-document type whose code or name matches `non[\s_-]?doc|parcel` (as the counter booking does), for documents the document type named `doc…`; else the old order (kind first, then code). Before, the first non-document type by code ("LAPTOP") was used, so invoices read "LAPTOP-Surface". Existing shipments keep the wrong type (data fix SQL in the task report).
+- IS012: `shipmentType` (DOCUMENT | NON_DOCUMENT, default NON_DOCUMENT) on the compare request package -> `PackageInput.shipmentType` -> `RateRequest.document` -> quote snapshot `package.shipmentType` (only stored for documents) -> `PortalShipmentCommand.document` -> `createFromPortalBooking` (Document package type + `ShipmentType.DOCUMENT`). OCCPL Network's zone-tariff fallback prices documents on the tariff's document lanes (`quoteOptions(input, true)`), parcel lanes when it has none; customer rate cards do not take a package type, so their price is unchanged. Other couriers ignore it.
+
+---
+
 ## 2026-12-19 — Mark not delivered (undo a delivery recorded by mistake)
 
 Owner: "sometime delivery operator delivered shipment by mistake… option to undelivered from tracking page". Rules agreed: Company Admin + Branch Manager (own branch); back to IN_SCAN at the delivery branch (off the DRS); reverse the money; reason required, no time limit.
