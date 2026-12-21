@@ -118,7 +118,7 @@ class LegacyBranchImportServiceTest {
         assertThat(cmd.getValue().branchUser().firstName()).isEqualTo("Pradnya");
         assertThat(cmd.getValue().branchUser().lastName()).isEqualTo("-");
         assertThat(cmd.getValue().branchUser().mobile()).isEqualTo("8446719393");
-        assertThat(cmd.getValue().branchUser().email()).isNull();
+        assertThat(cmd.getValue().branchUser().email()).isEqualTo("branch@occpl.in");   // the sheet's Email is the login
         assertThat(r.lines().get(0).warnings()).anyMatch(w -> w.contains("MUMBAI → Pune"));
         assertThat(r.lines().get(0).login()).isEqualTo("bc0002@occpl.local");
     }
@@ -158,6 +158,39 @@ class LegacyBranchImportServiceTest {
                     .map(c -> c.getStringCellValue()).reduce("", (a, b) -> a + "|" + b);
             assertThat(notes).contains("BC0003").contains(LegacyBranchImportService.DEFAULT_PASSWORD).contains("Branch Manager");
         }
+    }
+
+    @Test
+    @DisplayName("new branch login: the sheet's Email is the login, its Contact No the mobile to sign in with")
+    void loginFromSheetEmailAndMobile() throws Exception {
+        Report preview = service.preview(sheet(old("BANER BR", "BC0002", "PUNE", 411045, "27AABCO9027D1ZK")), null);
+        assertThat(preview.lines().get(0).message()).contains("branch@occpl.in").contains("8446719393");
+
+        service.apply(sheet(old("BANER BR", "BC0002", "PUNE", 411045, "27AABCO9027D1ZK")), null);
+
+        ArgumentCaptor<CreateBranchCommand> cmd = ArgumentCaptor.forClass(CreateBranchCommand.class);
+        verify(branchService).create(cmd.capture());
+        assertThat(cmd.getValue().branchUser().email()).isEqualTo("branch@occpl.in");
+        assertThat(cmd.getValue().branchUser().mobile()).isEqualTo("8446719393");
+    }
+
+    @Test
+    @DisplayName("new branch login: an Email that is already a login, or repeats in the sheet, falls back to the made-up address")
+    void loginEmailTakenFallsBack() throws Exception {
+        when(users.findByEmail("taken@occpl.in")).thenReturn(Optional.of(new com.courier.modules.company.domain.User()));
+        Object[] taken = old("BANER BR", "BC0002", "PUNE", 411045, "27AABCO9027D1ZK");
+        taken[3] = "Taken@occpl.in";
+        Object[] first = old("KOTHRUD BR", "BC0003", "PUNE", 411038, "27AABCO9027D1ZK");
+        Object[] again = old("HADAPSAR BR", "BC0007", "PUNE", 411038, "27AABCO9027D1ZK");
+
+        Report r = service.apply(sheet(taken, first, again), null);
+
+        ArgumentCaptor<CreateBranchCommand> cmd = ArgumentCaptor.forClass(CreateBranchCommand.class);
+        verify(branchService, org.mockito.Mockito.times(3)).create(cmd.capture());
+        assertThat(cmd.getAllValues()).extracting(c -> c.branchUser().email())
+                .containsExactly(null, "branch@occpl.in", null);
+        assertThat(r.lines().get(0).warnings()).anyMatch(w -> w.contains("taken@occpl.in") && w.contains("already"));
+        assertThat(r.lines().get(2).warnings()).anyMatch(w -> w.contains("branch@occpl.in") && w.contains("row 3"));
     }
 
     @Test

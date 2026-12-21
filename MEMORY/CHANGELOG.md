@@ -8,6 +8,13 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-21 — Import Old Branches: login is the sheet's Email / Contact No
+
+- A new branch's login e-mail is the sheet's Email (was always the made-up branch-code address). An Email that is
+  already a login, or repeats in the sheet, falls back to the made-up address with a warning. Contact No is the
+  login's mobile, so the branch can sign in with the number too. Preview line names the login and password.
+- Template notes updated. Tests: `loginFromSheetEmailAndMobile`, `loginEmailTakenFallsBack`.
+
 ## 2026-12-21 — Import Old Branches: download template
 
 - `GET /api/v1/legacy-branches/import/template` (company admin): `old-branches-template.xlsx` with a blank "Branches"
