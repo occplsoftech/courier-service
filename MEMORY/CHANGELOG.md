@@ -8,6 +8,12 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-21 — Appointment charge no longer added on its own
+
+- A business customer's own Appointment rate was added to every credit booking for them, ticked or not. Appointment
+  now joins COD, To-Pay and Installation: added only when the clerk ticks it (`BookingChargeServiceImpl.NOT_AUTOMATIC`).
+- Test: `BookingChargeServiceImplTest.appointmentOnlyWhenTicked`.
+
 ## 2026-12-21 — Push "New DRS assigned" to the delivery boy's phone (QA IS019)
 
 Off until the owner adds a Firebase service-account key; nothing changes on a server without it. Details and setup: `MEMORY/modules/push-notifications.md`.
