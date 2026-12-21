@@ -40,12 +40,16 @@ public record FreightCalculationResult(
          *  nor their own zone rates priced it, so the company zone tariff or District Level Freight did. Always false
          *  for a cash booking (no customer) and for a customer priced from their own rates. */
         boolean defaultRate,
-        /** A customer zone rate card's docket, mathadi and packing charges (already inside {@code customerExtraCharges}),
-         *  kept apart for the tax invoice (V280). Null when no customer zone card priced the booking. */
+        /** A customer zone rate card's docket, mathadi and packing charges (V280), fuel surcharge and FOV (V285), all
+         *  already inside {@code customerExtraCharges}, kept apart for the tax invoice. Null when no customer zone card
+         *  priced the booking. */
         CardCharges cardCharges
 ) {
-    /** The zone rate card's fixed charges, each at least zero. */
-    public record CardCharges(BigDecimal docket, BigDecimal mathadi, BigDecimal packing) {
+    /** The zone rate card's charges, each at least zero: docket, mathadi, packing, and its fuel surcharge and FOV (V285). */
+    public record CardCharges(BigDecimal docket, BigDecimal mathadi, BigDecimal packing, BigDecimal fuel, BigDecimal fov) {
+        public CardCharges(BigDecimal docket, BigDecimal mathadi, BigDecimal packing) {
+            this(docket, mathadi, packing, null, null);
+        }
     }
 
     public FreightCalculationResult(UUID matchedFreightId, UUID bookingBranchId, String bookingBranchCode,

@@ -81,6 +81,14 @@ public class CustomerBillingServiceImpl implements CustomerBillingService {
     @PersistenceContext
     private EntityManager em;
 
+    /** The booking an edit from a proforma changes (IS015). Lazy: the shipment module is a large graph of its own. */
+    private com.courier.modules.shipment.application.ShipmentService shipmentService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setShipmentService(@org.springframework.context.annotation.Lazy com.courier.modules.shipment.application.ShipmentService shipmentService) {
+        this.shipmentService = shipmentService;
+    }
+
     @Override
     @Transactional(readOnly = true)
     @PreAuthorize(ADMIN)
@@ -427,6 +435,32 @@ public class CustomerBillingServiceImpl implements CustomerBillingService {
         auditService.record(AuditAction.CUSTOMER_INVOICE_UPDATED, ENTITY, invoice.getId(),
                 Map.of("invoiceNumber", invoice.getInvoiceNumber(), "removedShipment", removed.getShipmentNumber(),
                         "shipmentId", removed.getShipmentId().toString(), "total", invoice.getTotalAmount().toPlainString()));
+        return view(company, invoice);
+    }
+
+    @Override
+    @Transactional
+    @PreAuthorize(LINE_EDITORS)
+    public InvoiceView editLineBooking(UUID invoiceId, UUID lineId,
+                                       com.courier.modules.shipment.application.ShipmentService.InvoiceBookingEdit edit) {
+        UUID company = requireCompany();
+        CustomerInvoice invoice = load(invoiceId, company);
+        invoice.requireProforma();
+        CustomerInvoiceLine line = lines.findByInvoice(company, invoice.getId()).stream()
+                .filter(l -> l.getId().equals(lineId)).findFirst()
+                .orElseThrow(() -> new ResourceNotFoundException("CustomerInvoiceLine", lineId));
+        BigDecimal before = invoice.getTotalAmount();
+        shipmentService.editFromInvoice(line.getShipmentId(), invoice.getInvoiceNumber(), edit);
+        generator.refresh(invoice);
+        log.info("Booking {} edited from proforma {} in company {} by {}", line.getShipmentNumber(),
+                invoice.getInvoiceNumber(), company, actor());
+        Map<String, Object> details = new java.util.LinkedHashMap<>();
+        details.put("invoiceNumber", invoice.getInvoiceNumber());
+        details.put("editedShipment", line.getShipmentNumber());
+        details.put("shipmentId", line.getShipmentId().toString());
+        details.put("previousTotal", String.valueOf(before));
+        details.put("total", String.valueOf(invoice.getTotalAmount()));
+        auditService.record(AuditAction.CUSTOMER_INVOICE_UPDATED, ENTITY, invoice.getId(), details);
         return view(company, invoice);
     }
 

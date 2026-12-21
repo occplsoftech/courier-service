@@ -103,6 +103,15 @@ public final class CustomerBillingDtos {
     }
 
     /** Edit a proforma. {@code invoiceNumber} = the final number it will take (blank = the next in the series). */
+    /**
+     * IS015: a proforma line's booking as it is to be. Null leaves a field (or a charge column) as booked. {@code weight}
+     * is the actual weight in kg; {@code reason} is needed when a charge changes.
+     */
+    public record LineBookingEditRequest(@Size(max = 255) String consignee, @Size(max = 6) String deliveryPincode,
+                                         @DecimalMin(value = "0.001") BigDecimal weight, Integer pieces,
+                                         ChargeBreakup charges, @Size(max = 200) String reason) {
+    }
+
     public record ProformaRequest(@Size(max = 40) String invoiceNumber, LocalDate invoiceDate, @Size(max = 50) String poNumber,
                                   LocalDate poDate, @Size(max = 50) String vendorCode, Integer creditDays,
                                   @Size(max = 255) String remarks) {
