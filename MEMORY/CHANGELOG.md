@@ -8,6 +8,14 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-21 — Company admin may create an Area (to add a pincode for a new locality)
+
+`AreaServiceImpl.create` now allows `SUPER_ADMIN` or `COMPANY_ADMIN` (`CREATE`), like pincode create; update, delete,
+activate and deactivate stay `SUPER_ADMIN` (`WRITE`). The web pincode form uses it to add a missing area in place.
+Test: `AreaWriteAccessTest` (3); unit suite 3533 passing.
+
+---
+
 ## 2026-12-21 — Import Old Branches: login is the sheet's Email / Contact No
 
 - A new branch's login e-mail is the sheet's Email (was always the made-up branch-code address). An Email that is

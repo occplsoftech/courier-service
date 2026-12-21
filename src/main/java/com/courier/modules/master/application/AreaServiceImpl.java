@@ -35,6 +35,13 @@ public class AreaServiceImpl extends AbstractMasterDataService<Area> implements 
      */
     private static final String WRITE = "hasRole('" + Roles.SUPER_ADMIN + "')";
 
+    /**
+     * Creating an area is also open to a company admin, like creating a pincode: adding a pincode whose
+     * locality is not in the master yet needs its area first. Editing and deleting stay with the super admin.
+     */
+    private static final String CREATE =
+            "hasAnyRole('" + Roles.SUPER_ADMIN + "', '" + Roles.COMPANY_ADMIN + "')";
+
     /** Anyone signed in reads it — a booking clerk needs the map to book anything. */
     private static final String READ = "isAuthenticated()";
 
@@ -58,7 +65,7 @@ public class AreaServiceImpl extends AbstractMasterDataService<Area> implements 
 
     @Override
     @Transactional
-    @PreAuthorize(WRITE)
+    @PreAuthorize(CREATE)
     public Area create(AreaCommand command) {
         UUID companyId = requireCompany();
         requireCity(command.cityId(), companyId, true);
