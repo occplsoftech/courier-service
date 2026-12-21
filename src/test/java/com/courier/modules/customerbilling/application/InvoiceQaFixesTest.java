@@ -290,4 +290,16 @@ class InvoiceQaFixesTest {
         assertThat(out.invoiceWebsite()).isNull();
         verify(audit).record(eq(AuditAction.CUSTOMER_INVOICE_SETTINGS_UPDATED), anyString(), any(), anyMap());
     }
+
+    @Test
+    @DisplayName("removing a proforma line is open to the Company Admin and to the billing-update permission only")
+    void removeLineGuard() {
+        Class<?> svc = CustomerBillingServiceImpl.class;
+        assertThat(com.courier.testsupport.PreAuthorizeProbe.allows(svc, "removeLine",
+                java.util.Set.of(com.courier.shared.security.Roles.COMPANY_ADMIN), java.util.Set.of())).isTrue();
+        assertThat(com.courier.testsupport.PreAuthorizeProbe.allows(svc, "removeLine",
+                java.util.Set.of("BRANCH_MANAGER"), java.util.Set.of("CUSTOMER_BILLING_UPDATE"))).isTrue();
+        assertThat(com.courier.testsupport.PreAuthorizeProbe.allows(svc, "removeLine",
+                java.util.Set.of("BRANCH_MANAGER"), java.util.Set.of("CUSTOMER_BILLING_READ"))).isFalse();
+    }
 }

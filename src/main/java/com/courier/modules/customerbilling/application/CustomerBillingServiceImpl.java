@@ -52,6 +52,8 @@ public class CustomerBillingServiceImpl implements CustomerBillingService {
 
     private static final String ENTITY = "CustomerInvoice";
     private static final String ADMIN = "hasRole('" + Roles.COMPANY_ADMIN + "')";
+    /** Taking a shipment off a proforma: the Company Admin, or staff given the billing-update permission. */
+    private static final String LINE_EDITORS = ADMIN + " or hasAuthority('CUSTOMER_BILLING_UPDATE')";
     private static final int MAX_PROOF_BYTES = 10 * 1024 * 1024;
 
     /**
@@ -415,7 +417,7 @@ public class CustomerBillingServiceImpl implements CustomerBillingService {
 
     @Override
     @Transactional
-    @PreAuthorize(ADMIN)
+    @PreAuthorize(LINE_EDITORS)
     public InvoiceView removeLine(UUID invoiceId, UUID lineId) {
         UUID company = requireCompany();
         CustomerInvoice invoice = load(invoiceId, company);
