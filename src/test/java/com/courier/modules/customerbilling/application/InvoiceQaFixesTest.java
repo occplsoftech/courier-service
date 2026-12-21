@@ -53,6 +53,10 @@ class InvoiceQaFixesTest {
     private final List<String> sqlSeen = new ArrayList<>();
     /** What the companies query answers (issuer); empty by default. */
     private List<Object[]> companyRow = List.of();
+    /** What a proforma's refresh re-reads (its bookings as they are now); empty by default. */
+    private List<Object[]> currentRows = List.of();
+    private final com.courier.modules.shipment.application.ShipmentService shipments =
+            mock(com.courier.modules.shipment.application.ShipmentService.class);
     private CustomerInvoiceGenerator generator;
     private CustomerBillingServiceImpl service;
 
@@ -65,6 +69,7 @@ class InvoiceQaFixesTest {
             Query q = mock(Query.class);
             when(q.setParameter(anyString(), any())).thenReturn(q);
             when(q.getResultList()).thenAnswer(x -> sql.contains("mobile, email, website FROM companies") ? companyRow
+                    : sql.contains("s.id IN (:ids)") ? currentRows
                     : sql.startsWith("SELECT mobile, customer_type") ? List.<Object[]>of(new Object[]{"9", "BUSINESS", "ACTIVE", "WEEKLY"})
                     : List.of());
             return q;
@@ -74,6 +79,7 @@ class InvoiceQaFixesTest {
         service = new CustomerBillingServiceImpl(invoices, lines, mock(CustomerInvoicePaymentRepository.class), generator,
                 mock(BillingCycleService.class), mock(InvoiceEmailSender.class), mock(FileStoragePort.class), audit, settings);
         ReflectionTestUtils.setField(service, "em", em);
+        service.setShipmentService(shipments);
         when(settings.findForCompany(COMPANY)).thenReturn(Optional.empty());
         when(invoices.save(any())).thenAnswer(inv -> inv.getArgument(0));
         CompanyContext.setCompanyId(COMPANY);
@@ -167,6 +173,65 @@ class InvoiceQaFixesTest {
         verify(lines, never()).save(b);
     }
 
+    // ------------------------------------------------------------------ IS015
+
+    /** A refresh's row for a booking: as {@code CustomerInvoiceGenerator}'s SELECT reads it. */
+    private static Object[] bookingRow(UUID shipmentId, String number, String consignee, String taxable, String gst) {
+        java.nio.ByteBuffer b = java.nio.ByteBuffer.allocate(16);
+        b.putLong(shipmentId.getMostSignificantBits()).putLong(shipmentId.getLeastSignificantBits());
+        BigDecimal t = new BigDecimal(taxable), g = new BigDecimal(gst);
+        return new Object[]{b.array(), number, java.sql.Timestamp.valueOf("2026-12-20 10:00:00"), consignee, "411001", 2,
+                new BigDecimal("7.000"), "Credit", "TO_PAY", g, t.add(g), BigDecimal.ZERO, null, "PUNE", "SURFACE",
+                t, null, null, null, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO};
+    }
+
+    @Test
+    @DisplayName("IS015: editing a proforma line changes the booking, then the line and the totals follow it")
+    void editLineBookingUpdatesBookingThenProforma() {
+        CustomerInvoiceLine keep = line("S1", "1000.00");
+        CustomerInvoiceLine edit = line("S2", "500.00");
+        CustomerInvoice invoice = proforma(new ArrayList<>(List.of(keep, edit)));
+        var change = new com.courier.modules.shipment.application.ShipmentService.InvoiceBookingEdit("Ravi Traders", null,
+                new BigDecimal("7"), 2, null, null);
+        // The booking as it is after the edit: consignee, weight and a new taxable value of 600.
+        currentRows = List.of(bookingRow(keep.getShipmentId(), "S1", "C", "1000.00", "180.00"),
+                bookingRow(edit.getShipmentId(), "S2", "Ravi Traders", "600.00", "108.00"));
+
+        service.editLineBooking(invoice.getId(), edit.getId(), change);
+
+        verify(shipments).editFromInvoice(edit.getShipmentId(), "PF/2026-27/0001", change);
+        assertThat(edit.getConsignee()).isEqualTo("Ravi Traders");
+        assertThat(edit.getActualWeight()).isEqualByComparingTo("7");
+        assertThat(edit.getQuantity()).isEqualTo(2);
+        assertThat(invoice.getTaxableAmount()).isEqualByComparingTo("1600.00");
+        assertThat(invoice.getTotalAmount()).isEqualByComparingTo("1888.00");
+        verify(audit).record(eq(AuditAction.CUSTOMER_INVOICE_UPDATED), eq("CustomerInvoice"), eq(invoice.getId()),
+                argThat((Map<String, Object> m) -> "S2".equals(m.get("editedShipment")) && "1888.00".equals(m.get("total"))));
+    }
+
+    @Test
+    @DisplayName("IS015: a final invoice's bookings are not edited from it; an unknown line is 404")
+    void editLineBookingRules() {
+        CustomerInvoiceLine a = line("A", "10.00"), b = line("B", "10.00");
+        CustomerInvoice invoice = proforma(new ArrayList<>(List.of(a, b)));
+        var change = new com.courier.modules.shipment.application.ShipmentService.InvoiceBookingEdit("X", null, null, null, null, null);
+        assertThatThrownBy(() -> service.editLineBooking(invoice.getId(), UUID.randomUUID(), change))
+                .isInstanceOf(ResourceNotFoundException.class);
+        invoice.approve(null);
+        assertThatThrownBy(() -> service.editLineBooking(invoice.getId(), b.getId(), change))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("final invoice");
+        verify(shipments, never()).editFromInvoice(any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("IS011: the invoice reads fuel and FOV with a zone card's own (kept apart on the booking, V285)")
+    void breakupReadsCardFuelAndFov() {
+        generator.current(List.of(UUID.randomUUID()));
+        String current = sqlSeen.stream().filter(s -> s.contains("s.id IN (:ids)")).findFirst().orElseThrow();
+        assertThat(current).contains("sc.fuel_charge + COALESCE(sc.card_fuel_charge, 0)")
+                .contains("sc.insurance_charge + COALESCE(sc.card_fov_charge, 0)");
+    }
+
     // ------------------------------------------------------------------ IS011
 
     private static CustomerInvoiceGenerator.Unbilled unbilled(String taxable, CustomerInvoiceGenerator.Breakup b) {
@@ -215,8 +280,9 @@ class InvoiceQaFixesTest {
     void selectReadsBreakup() {
         generator.unbilled(UUID.randomUUID(), LocalDate.of(2026, 12, 21));
         String unbilled = sqlSeen.stream().filter(s -> s.contains("NOT EXISTS")).findFirst().orElseThrow();
-        assertThat(unbilled).contains("sc.freight, sc.docket_charge, sc.mathadi_charge, sc.packing_charge, sc.fuel_charge, "
-                + "sc.insurance_charge, sc.oda_charge");
+        assertThat(unbilled).contains("sc.freight, sc.docket_charge, sc.mathadi_charge, sc.packing_charge, "
+                + "sc.fuel_charge + COALESCE(sc.card_fuel_charge, 0), sc.insurance_charge + COALESCE(sc.card_fov_charge, 0), "
+                + "sc.oda_charge");
     }
 
     @Test

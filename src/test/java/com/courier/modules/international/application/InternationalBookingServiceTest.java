@@ -124,7 +124,7 @@ class InternationalBookingServiceTest {
         return new BookCommand(null, null, Direction.EXPORT, bill, Product.NON_DOCUMENT, dhl.getId(), awb, "FW1", "Clothes",
                 customer, "Ravi Shah", "9876543210", "12 MG Road, Pune", "411001", "Maharashtra", "Pune",
                 KycType.AADHAAR, "1234 5678 9012", "John Smith", null, "1 High St", "London", "SW1A 1AA", "GB",
-                "United Kingdom", "+44 20 7946 0000", "john@example.com", lines, charges, payBy, null);
+                "United Kingdom", "+44 20 7946 0000", "john@example.com", lines, charges, payBy, null, new BigDecimal("5000"));
     }
 
     private static Charges charges(String freight, String other, String cgst, String sgst, String igst) {
@@ -163,7 +163,9 @@ class InternationalBookingServiceTest {
         assertThat(c.getFuelCharge()).isEqualByComparingTo("222.00");
         assertThat(c.getGstAmount()).isEqualByComparingTo("253.32");
         assertThat(c.getNetAmount()).isEqualByComparingTo("1675.32");
-        assertThat(s.getDeclaredValue()).isEqualByComparingTo("1675.32");
+        assertThat(s.getDeclaredValue()).isEqualByComparingTo("5000.00");
+        assertThat(s.getSenderContact()).isEqualTo("9876543210");
+        assertThat(s.getRemarks()).isEqualTo("Clothes");
         assertThat(s.getNumberOfPackages()).isEqualTo(3);
         assertThat(s.getActualWeight()).isEqualByComparingTo("8.000");
         // row 2: 40x30x20/5000 = 4.8 kg volumetric > 1 kg actual
@@ -245,7 +247,7 @@ class InternationalBookingServiceTest {
         BookCommand future = new BookCommand(null, TODAY.plusDays(1), c.direction(), c.billType(), c.product(), c.courierId(),
                 c.awbNo(), null, null, null, c.consignerName(), c.consignerContact(), c.consignerAddress(), null, null, null,
                 null, null, c.consigneeName(), null, c.consigneeAddress(), null, null, "US", "United States", null, null,
-                one, c.charges(), PayBy.CASH, null);
+                one, c.charges(), PayBy.CASH, null, null);
         assertThatThrownBy(() -> service.book(future)).hasMessageContaining("future");
     }
 
@@ -257,7 +259,7 @@ class InternationalBookingServiceTest {
         BookCommand other = new BookCommand(OTHER_BRANCH, null, c.direction(), c.billType(), c.product(), c.courierId(),
                 c.awbNo(), null, null, null, c.consignerName(), c.consignerContact(), c.consignerAddress(), null, null, null,
                 null, null, c.consigneeName(), null, c.consigneeAddress(), null, null, "GB", "United Kingdom", null, null,
-                c.packages(), c.charges(), PayBy.CASH, null);
+                c.packages(), c.charges(), PayBy.CASH, null, null);
         assertThatThrownBy(() -> service.book(other)).isInstanceOf(ResourceNotFoundException.class);
 
         Shipment theirs = intlShipment(OTHER_BRANCH);
@@ -304,5 +306,115 @@ class InternationalBookingServiceTest {
         when(couriers.nameTaken(COMPANY, "DHL", null)).thenReturn(true);
         assertThatThrownBy(() -> service.createCourier(new CourierCommand("DHL", null, null, null)))
                 .isInstanceOf(DuplicateResourceException.class);
+    }
+
+    /** The fixture booking with one field changed (by record component name). */
+    private BookCommand with(String field, Object value) {
+        BookCommand c = command("AWB77", BillType.CASH, PayBy.CASH, null,
+                List.of(new PackageLine(1, BigDecimal.ONE, null, null, null, null)), charges("100", null, null, null, null));
+        var parts = c.getClass().getRecordComponents();
+        Object[] args = new Object[parts.length];
+        Class<?>[] types = new Class<?>[parts.length];
+        try {
+            for (int i = 0; i < parts.length; i++) {
+                types[i] = parts[i].getType();
+                args[i] = parts[i].getName().equals(field) ? value : parts[i].getAccessor().invoke(c);
+            }
+            return BookCommand.class.getDeclaredConstructor(types).newInstance(args);
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    @Test
+    @DisplayName("IS027 book: required fields and formats are checked by the service too, with clear messages")
+    void fieldRules() {
+        assertThatThrownBy(() -> service.book(with("description", " "))).hasMessageContaining("content description");
+        assertThatThrownBy(() -> service.book(with("consignerContact", "12345"))).hasMessageContaining("10-digit Indian mobile");
+        assertThatThrownBy(() -> service.book(with("consignerPincode", null))).hasMessageContaining("consigner pincode");
+        assertThatThrownBy(() -> service.book(with("consignerPincode", "41100"))).hasMessageContaining("6 digits");
+        assertThatThrownBy(() -> service.book(with("consignerCity", ""))).hasMessageContaining("consigner city");
+        assertThatThrownBy(() -> service.book(with("consigneeCity", null))).hasMessageContaining("consignee city");
+        assertThatThrownBy(() -> service.book(with("consigneeZipcode", null))).hasMessageContaining("zip code");
+        assertThatThrownBy(() -> service.book(with("consigneeContact", null))).hasMessageContaining("consignee phone");
+        assertThatThrownBy(() -> service.book(with("consigneeContact", "+44 123"))).hasMessageContaining("7 to 15 digits");
+        assertThatThrownBy(() -> service.book(with("consigneeEmail", "john@example"))).hasMessageContaining("email");
+        assertThatThrownBy(() -> service.book(with("kycNumber", "1234"))).hasMessageContaining("Aadhaar");
+        assertThatThrownBy(() -> service.book(with("declaredValue", null))).hasMessageContaining("declared value");
+        assertThatThrownBy(() -> service.book(with("declaredValue", new BigDecimal("-1")))).hasMessageContaining("declared value");
+        verify(shipmentService, never()).createInternational(any(), any(), anyList(), anyBoolean(), any());
+    }
+
+    @Test
+    @DisplayName("IS027 book: a +91 mobile is kept as its 10 digits; no zip for a country without one; a document needs no declared value")
+    void lenientWhereRight() {
+        BookCommand c = with("consignerContact", "+91 98765-43210");
+        assertThat(service.book(c).shipment().getSenderContact()).isEqualTo("9876543210");
+
+        BookCommand uae = with("countryCode", "AE");
+        uae = new BookCommand(uae.branchId(), uae.bookingDate(), uae.direction(), uae.billType(), Product.DOCUMENT,
+                uae.courierId(), "AWB78", uae.forwardNo(), uae.description(), uae.customerId(), uae.consignerName(),
+                uae.consignerContact(), uae.consignerAddress(), uae.consignerPincode(), uae.consignerState(),
+                uae.consignerCity(), KycType.PAN, "abcde1234f", uae.consigneeName(), uae.consigneeCompany(),
+                uae.consigneeAddress(), "Dubai", null, "AE", "United Arab Emirates", "+971 4 123 4567", null,
+                uae.packages(), uae.charges(), PayBy.UPI, "UTR1", null);
+        Shipment s = service.book(uae).shipment();
+        assertThat(s.getReceiverZipcode()).isNull();
+        assertThat(s.getDeliveryPincode()).isEqualTo("AE");
+        assertThat(s.getKycNumber()).isEqualTo("ABCDE1234F");
+        // 100 freight + 18.50 % fuel
+        assertThat(s.getDeclaredValue()).isEqualByComparingTo("118.50");
+    }
+
+    @Test
+    @DisplayName("IS027 request: Bean Validation refuses a bad booking with clear messages; the fixture booking is valid")
+    void beanValidation() {
+        try (var factory = jakarta.validation.Validation.buildDefaultValidatorFactory()) {
+            var validator = factory.getValidator();
+            assertThat(validator.validate(with("awbNo", "AWB77"))).isEmpty();
+            assertThat(validator.validate(with("consignerContact", "098765 43210"))).isEmpty();
+
+            BookCommand empty = new BookCommand(null, null, null, null, null, null, " ", null, null, null, null, null, null,
+                    null, null, null, null, null, null, null, null, null, null, null, null, null, null, List.of(), null,
+                    null, null, null);
+            var messages = validator.validate(empty).stream().map(jakarta.validation.ConstraintViolation::getMessage).toList();
+            assertThat(messages).contains("Choose the courier.", "Enter the airway number.", "Enter the consigner name.",
+                    "Enter the consigner mobile number.", "Enter the consigner address.", "Enter the consigner pincode.",
+                    "Enter the consigner city.", "Enter the consignee name.", "Enter the consignee address.",
+                    "Enter the consignee city.", "Choose the destination country.", "Enter the consignee phone number.",
+                    "Enter the content description.", "Add at least one box row.", "Enter the charges.",
+                    "Choose how it is paid.", "Choose document or non-document.");
+
+            assertThat(messagesOf(validator, with("consignerContact", "5876543210"))).contains("Enter a 10-digit Indian mobile number for the consigner.");
+            assertThat(messagesOf(validator, with("consignerPincode", "011001"))).contains("The consigner pincode has 6 digits.");
+            assertThat(messagesOf(validator, with("consigneeContact", "12345"))).contains("Enter the consignee phone number with 7 to 15 digits.");
+            assertThat(messagesOf(validator, with("consigneeContact", "+1 (555) 123-4567 99999"))).isNotEmpty();
+            assertThat(messagesOf(validator, with("consigneeEmail", "not-an-email"))).contains("Enter a valid consignee email.");
+            assertThat(messagesOf(validator, with("consigneeZipcode", ""))).contains("Enter the consignee zip code (letters, digits, space or dash).");
+            assertThat(messagesOf(validator, with("kycNumber", "ABC"))).contains("Enter the KYC number in the right format for its type, or choose the KYC type.");
+            assertThat(messagesOf(validator, with("declaredValue", null))).contains("Enter the declared value of a non-document shipment.");
+            assertThat(messagesOf(validator, with("packages", List.of(new PackageLine(0, BigDecimal.ZERO, new BigDecimal("-1"), null, null, null)))))
+                    .contains("The number of boxes must be 1 or more.", "The weight per box must be more than 0 kg.", "The length must be more than 0 cm.");
+            assertThat(messagesOf(validator, with("charges", charges("-5", null, null, null, null)))).contains("The freight cannot be negative.");
+        }
+    }
+
+    private static List<String> messagesOf(jakarta.validation.Validator validator, BookCommand c) {
+        return validator.validate(c).stream().map(jakarta.validation.ConstraintViolation::getMessage).toList();
+    }
+
+    @Test
+    @DisplayName("IS028 search: a term looks at every date, numbers without spaces, LIKE wildcards literal; no term = the period")
+    void searchTerm() {
+        when(shipments.searchInternational(any(), any(), any(), any(), any(), any(), any(), any())).thenReturn(List.of());
+
+        service.search(null, null, null, "  awb 12_3 ");
+        verify(shipments).searchInternational(eq(COMPANY), eq(BRANCH), eq(InternationalBookingService.SEARCH_FROM), eq(TODAY),
+                eq("%AWB 12!_3%"), eq("%AWB12!_3%"), eq("AWB 12_3"),
+                eq(org.springframework.data.domain.PageRequest.of(0, InternationalBookingService.SEARCH_LIMIT)));
+
+        service.search(null, null, null, "   ");
+        verify(shipments).searchInternational(eq(COMPANY), eq(BRANCH), eq(TODAY.minusDays(30)), eq(TODAY),
+                eq(null), eq(null), eq(null), eq(org.springframework.data.domain.Pageable.unpaged()));
     }
 }

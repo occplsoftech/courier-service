@@ -86,6 +86,14 @@ public interface CustomerBillingService {
      */
     InvoiceView removeLine(UUID invoiceId, UUID lineId);
 
+    /**
+     * QA IS015 (owner: "edit booking from invoice"): changes the booking of one proforma line itself (consignee,
+     * destination, weight, pieces, charges; see {@code ShipmentService#editFromInvoice}) and brings the proforma up to
+     * date with it. Proformas only; the Company Admin or {@code CUSTOMER_BILLING_UPDATE}.
+     */
+    InvoiceView editLineBooking(UUID invoiceId, UUID lineId,
+                                com.courier.modules.shipment.application.ShipmentService.InvoiceBookingEdit edit);
+
     /** {@code invoiceNumber} = the final number to take (blank = the next in the series when it is created). */
     record ProformaEdit(String invoiceNumber, LocalDate invoiceDate, String poNumber, LocalDate poDate, String vendorCode,
                         Integer creditDays, String remarks) {

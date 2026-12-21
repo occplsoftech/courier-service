@@ -22,7 +22,21 @@ import com.courier.shared.exception.BusinessRuleException;
 import com.courier.shared.exception.DuplicateResourceException;
 import com.courier.shared.exception.ResourceNotFoundException;
 import com.courier.shared.security.AuthenticatedUser;
+import com.fasterxml.jackson.annotation.JsonIgnore;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.AssertTrue;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotEmpty;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Positive;
+import jakarta.validation.constraints.PositiveOrZero;
+import jakarta.validation.constraints.Size;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -39,7 +53,6 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.Locale;
 import java.util.UUID;
-import java.util.regex.Pattern;
 
 /**
  * International export / import booking (V249), as the old software's international form. Since V261 a booking is a
@@ -58,10 +71,7 @@ public class InternationalBookingService {
     static final BigDecimal VOLUMETRIC_DIVISOR = new BigDecimal("5000");
     static final ZoneId INDIA = ZoneId.of("Asia/Kolkata");
     /** At most 30: the length of a shipment / tracking number. */
-    private static final Pattern AWB = Pattern.compile("[A-Z0-9-]{4,30}");
-    private static final Pattern PHONE = Pattern.compile("\\+?[0-9][0-9 -]{5,22}");
-    private static final Pattern EMAIL = Pattern.compile("[^@\\s]+@[^@\\s]+\\.[^@\\s]+");
-    private static final Pattern PINCODE = Pattern.compile("[0-9]{6}");
+    private static final java.util.regex.Pattern AWB = java.util.regex.Pattern.compile("[A-Z0-9-]{4,30}");
 
     private final IntlCourierRepository couriers;
     private final ShipmentService shipmentService;
@@ -162,23 +172,117 @@ public class InternationalBookingService {
 
     // ---------------------------------------------------------------- booking
 
-    public record PackageLine(Integer boxes, BigDecimal weightPerBox, BigDecimal lengthCm, BigDecimal widthCm,
-                              BigDecimal heightCm, BigDecimal chargeableWeight) {
+    public record PackageLine(
+            @NotNull(message = "Enter the number of boxes.") @Min(value = 1, message = "The number of boxes must be 1 or more.")
+            @Max(value = 9999, message = "At most 9999 boxes in a row.") Integer boxes,
+            @NotNull(message = "Enter the weight per box.") @Positive(message = "The weight per box must be more than 0 kg.")
+            BigDecimal weightPerBox,
+            @Positive(message = "The length must be more than 0 cm.") BigDecimal lengthCm,
+            @Positive(message = "The width must be more than 0 cm.") BigDecimal widthCm,
+            @Positive(message = "The height must be more than 0 cm.") BigDecimal heightCm,
+            @PositiveOrZero(message = "The chargeable weight cannot be negative.") BigDecimal chargeableWeight) {
     }
 
-    public record Charges(BigDecimal freight, BigDecimal destination, BigDecimal ess, BigDecimal transport,
-                          BigDecimal clearance, BigDecimal other, BigDecimal cgst, BigDecimal sgst, BigDecimal igst) {
+    public record Charges(@PositiveOrZero(message = "The freight cannot be negative.") BigDecimal freight,
+                          @PositiveOrZero(message = "The destination charge cannot be negative.") BigDecimal destination,
+                          @PositiveOrZero(message = "The ESS cannot be negative.") BigDecimal ess,
+                          @PositiveOrZero(message = "The transport charge cannot be negative.") BigDecimal transport,
+                          @PositiveOrZero(message = "The clearance charge cannot be negative.") BigDecimal clearance,
+                          @PositiveOrZero(message = "The other charge cannot be negative.") BigDecimal other,
+                          @PositiveOrZero(message = "The CGST cannot be negative.") BigDecimal cgst,
+                          @PositiveOrZero(message = "The SGST cannot be negative.") BigDecimal sgst,
+                          @PositiveOrZero(message = "The IGST cannot be negative.") BigDecimal igst) {
     }
 
-    public record BookCommand(UUID branchId, LocalDate bookingDate, Direction direction, BillType billType,
-                              Product product, UUID courierId, String awbNo, String forwardNo, String description,
-                              UUID customerId, String consignerName, String consignerContact, String consignerAddress,
-                              String consignerPincode, String consignerState, String consignerCity,
-                              KycType kycType, String kycNumber,
-                              String consigneeName, String consigneeCompany, String consigneeAddress,
-                              String consigneeCity, String consigneeZipcode, String countryCode, String countryName,
-                              String consigneeContact, String consigneeEmail,
-                              List<PackageLine> packages, Charges charges, PayBy payBy, String refNo) {
+    /**
+     * The booking request. Bean Validation (IS027) checks what can be checked field by field, so the API refuses a bad
+     * booking with a clear message even when the form is bypassed; {@link #book} checks the same rules again.
+     */
+    public record BookCommand(UUID branchId, LocalDate bookingDate,
+                              @NotNull(message = "Choose export or import.") Direction direction,
+                              @NotNull(message = "Choose the bill type.") BillType billType,
+                              @NotNull(message = "Choose document or non-document.") Product product,
+                              @NotNull(message = "Choose the courier.") UUID courierId,
+                              @NotBlank(message = "Enter the airway number.") @Size(max = 40, message = "The airway number can be at most 40 characters.")
+                              String awbNo,
+                              @Size(max = 60, message = "The forward number can be at most 60 characters.") String forwardNo,
+                              @NotBlank(message = "Enter the content description.") @Size(max = 500, message = "The description can be at most 500 characters.")
+                              String description,
+                              UUID customerId,
+                              @NotBlank(message = "Enter the consigner name.") @Size(max = 150, message = "The consigner name can be at most 150 characters.")
+                              String consignerName,
+                              @NotBlank(message = "Enter the consigner mobile number.") String consignerContact,
+                              @NotBlank(message = "Enter the consigner address.") @Size(max = 500, message = "The consigner address can be at most 500 characters.")
+                              String consignerAddress,
+                              @NotBlank(message = "Enter the consigner pincode.") @Pattern(regexp = "\\s*[1-9][0-9]{5}\\s*", message = "The consigner pincode has 6 digits.")
+                              String consignerPincode,
+                              @Size(max = 100, message = "The state can be at most 100 characters.") String consignerState,
+                              @NotBlank(message = "Enter the consigner city.") @Size(max = 100, message = "The consigner city can be at most 100 characters.")
+                              String consignerCity,
+                              KycType kycType,
+                              @Size(max = 40, message = "The KYC number can be at most 40 characters.") String kycNumber,
+                              @NotBlank(message = "Enter the consignee name.") @Size(max = 150, message = "The consignee name can be at most 150 characters.")
+                              String consigneeName,
+                              @Size(max = 150, message = "The consignee company can be at most 150 characters.") String consigneeCompany,
+                              @NotBlank(message = "Enter the consignee address.") @Size(max = 500, message = "The consignee address can be at most 500 characters.")
+                              String consigneeAddress,
+                              @NotBlank(message = "Enter the consignee city.") @Size(max = 100, message = "The consignee city can be at most 100 characters.")
+                              String consigneeCity,
+                              @Size(max = 20, message = "The zip code can be at most 20 characters.") String consigneeZipcode,
+                              @NotBlank(message = "Choose the destination country.") @Pattern(regexp = "[A-Za-z]{2}", message = "Choose the destination country.")
+                              String countryCode,
+                              @NotBlank(message = "Choose the destination country.") @Size(max = 100, message = "The country name can be at most 100 characters.")
+                              String countryName,
+                              @NotBlank(message = "Enter the consignee phone number.") @Size(max = 20, message = "The consignee phone can be at most 20 characters.")
+                              String consigneeContact,
+                              @Size(max = 150, message = "The consignee email can be at most 150 characters.") String consigneeEmail,
+                              @NotEmpty(message = "Add at least one box row.") @Size(max = 100, message = "At most 100 box rows.")
+                              List<@Valid @NotNull(message = "A box row is empty.") PackageLine> packages,
+                              @NotNull(message = "Enter the charges.") @Valid Charges charges,
+                              @NotNull(message = "Choose how it is paid.") PayBy payBy,
+                              @Size(max = 60, message = "The reference number can be at most 60 characters.") String refNo,
+                              @PositiveOrZero(message = "The declared value cannot be negative.") BigDecimal declaredValue) {
+
+        @JsonIgnore
+        @AssertTrue(message = "Enter a 10-digit Indian mobile number for the consigner.")
+        public boolean isConsignerMobileValid() {
+            return consignerContact == null || consignerContact.isBlank() || IntlBookingRules.indianMobile(consignerContact) != null;
+        }
+
+        @JsonIgnore
+        @AssertTrue(message = "Enter the consignee phone number with 7 to 15 digits.")
+        public boolean isConsigneePhoneValid() {
+            return consigneeContact == null || consigneeContact.isBlank() || IntlBookingRules.intlPhone(consigneeContact);
+        }
+
+        @JsonIgnore
+        @AssertTrue(message = "Enter a valid consignee email.")
+        public boolean isConsigneeEmailValid() {
+            return consigneeEmail == null || consigneeEmail.isBlank() || IntlBookingRules.email(consigneeEmail);
+        }
+
+        @JsonIgnore
+        @AssertTrue(message = "Enter the consignee zip code (letters, digits, space or dash).")
+        public boolean isConsigneeZipcodeValid() {
+            boolean blank = consigneeZipcode == null || consigneeZipcode.isBlank();
+            return blank ? !IntlBookingRules.needsPostcode(countryCode) : IntlBookingRules.zip(consigneeZipcode);
+        }
+
+        @JsonIgnore
+        @AssertTrue(message = "Enter the KYC number in the right format for its type, or choose the KYC type.")
+        public boolean isKycValid() {
+            boolean blank = kycNumber == null || kycNumber.isBlank();
+            if (kycType == null) {
+                return blank;
+            }
+            return !blank && IntlBookingRules.kycProblem(kycType, kycNumber) == null;
+        }
+
+        @JsonIgnore
+        @AssertTrue(message = "Enter the declared value of a non-document shipment.")
+        public boolean isDeclaredValueGiven() {
+            return product != Product.NON_DOCUMENT || declaredValue != null && declaredValue.signum() > 0;
+        }
     }
 
     /** A box row: boxes x weight per box = its actual weight; its chargeable weight is worked out, not stored. */
@@ -247,19 +351,23 @@ public class InternationalBookingService {
         s.setIntlCourierName(courier.getName());
         s.setIntlForwarder(courier.getForwarder());
         s.setForwarderNumber(optional(c.forwardNo(), "the forward number", 60));
-        s.setRemarks(optional(c.description(), "the description", 500));
+        s.setRemarks(required(c.description(), "the content description", 500));
         s.setBusinessCustomerId(c.customerId());
 
         s.setSenderName(required(c.consignerName(), "the consigner name", 150));
-        s.setSenderContact(phone(required(c.consignerContact(), "the consigner contact", 20), "consigner"));
+        String mobile = IntlBookingRules.indianMobile(required(c.consignerContact(), "the consigner mobile number", 20));
+        if (mobile == null) {
+            throw new BusinessRuleException("Enter a 10-digit Indian mobile number for the consigner.");
+        }
+        s.setSenderContact(mobile);
         s.setSenderAddress(required(c.consignerAddress(), "the consigner address", 500));
-        String pin = optional(c.consignerPincode(), "the pincode", 10);
-        if (pin != null && !PINCODE.matcher(pin).matches()) {
+        String pin = required(c.consignerPincode(), "the consigner pincode", 10);
+        if (!IntlBookingRules.pincode(pin)) {
             throw new BusinessRuleException("The consigner pincode has 6 digits.");
         }
-        s.setPickupPincode(pin == null ? NO_PINCODE : pin);
+        s.setPickupPincode(pin);
         s.setSenderState(optional(c.consignerState(), "the state", 100));
-        s.setFromCity(optional(c.consignerCity(), "the city", 100));
+        s.setFromCity(required(c.consignerCity(), "the consigner city", 100));
         String kycNumber = optional(c.kycNumber(), "the KYC number", 40);
         if (c.kycType() != null && kycNumber == null) {
             throw new BusinessRuleException("Enter the " + c.kycType().name() + " number.");
@@ -267,36 +375,39 @@ public class InternationalBookingService {
         if (c.kycType() == null && kycNumber != null) {
             throw new BusinessRuleException("Choose the KYC type.");
         }
+        String kycProblem = IntlBookingRules.kycProblem(c.kycType(), kycNumber);
+        if (kycProblem != null) {
+            throw new BusinessRuleException(kycProblem);
+        }
         s.setKycType(c.kycType() == null ? null : c.kycType().name());
         s.setKycNumber(kycNumber == null ? null : kycNumber.toUpperCase(Locale.ROOT));
 
         s.setReceiverName(required(c.consigneeName(), "the consignee name", 150));
         s.setReceiverCompany(optional(c.consigneeCompany(), "the consignee company", 150));
         s.setReceiverAddress(required(c.consigneeAddress(), "the consignee address", 500));
-        String consigneeCity = optional(c.consigneeCity(), "the consignee city", 100);
-        String zip = optional(c.consigneeZipcode(), "the zip code", 20);
-        s.setReceiverZipcode(zip);
+        String consigneeCity = required(c.consigneeCity(), "the consignee city", 100);
         String country = required(c.countryCode(), "the destination country", 3).toUpperCase(Locale.ROOT);
         if (!country.matches("[A-Z]{2,3}")) {
             throw new BusinessRuleException("Choose the destination country.");
         }
+        String zip = optional(c.consigneeZipcode(), "the zip code", 20);
+        if (zip == null ? IntlBookingRules.needsPostcode(country) : !IntlBookingRules.zip(zip)) {
+            throw new BusinessRuleException("Enter the consignee zip code (letters, digits, space or dash).");
+        }
+        s.setReceiverZipcode(zip);
         String countryName = required(c.countryName(), "the destination country", 100);
         s.setDestinationCountryCode(country);
         s.setDestinationCountryName(countryName);
-        s.setToCity(consigneeCity == null ? countryName : consigneeCity + ", " + countryName);
+        s.setToCity(consigneeCity + ", " + countryName);
         // A domestic shipment's delivery pincode: the zip code (cut to the column), else the country code.
         s.setDeliveryPincode(zip == null ? country : zip.length() > 10 ? zip.substring(0, 10) : zip);
-        String consigneeContact = optional(c.consigneeContact(), "the consignee contact", 25);
-        if (consigneeContact != null) {
-            phone(consigneeContact, "consignee");
-            if (consigneeContact.length() > 20) {
-                throw new BusinessRuleException("The consignee contact can be at most 20 characters.");
-            }
+        String consigneeContact = required(c.consigneeContact(), "the consignee phone number", 20);
+        if (!IntlBookingRules.intlPhone(consigneeContact)) {
+            throw new BusinessRuleException("Enter the consignee phone number with 7 to 15 digits.");
         }
-        // A shipment needs a receiver contact: the consigner's when the consignee has none.
-        s.setReceiverContact(consigneeContact == null ? s.getSenderContact() : consigneeContact);
+        s.setReceiverContact(consigneeContact);
         String email = optional(c.consigneeEmail(), "the consignee email", 150);
-        if (email != null && !EMAIL.matcher(email).matches()) {
+        if (email != null && !IntlBookingRules.email(email)) {
             throw new BusinessRuleException("Enter a valid consignee email.");
         }
         s.setReceiverEmail(email);
@@ -313,8 +424,17 @@ public class InternationalBookingService {
         s.setChargeableWeight(chargeable);
 
         ShipmentCharge charge = charges(c.charges(), courier.getFuelSurchargePercent());
-        // A shipment needs a declared value: the bill's grand total.
-        s.setDeclaredValue(charge.getNetAmount());
+        // The declared (customs) value in rupees; a non-document shipment must have one. A document without one keeps
+        // the bill's grand total, as a shipment needs a declared value.
+        BigDecimal declared = c.declaredValue();
+        if (declared != null && (declared.signum() < 0 || declared.compareTo(MAX_AMOUNT) > 0)) {
+            throw new BusinessRuleException("The declared value is not valid.");
+        }
+        if (c.product() == Product.NON_DOCUMENT && (declared == null || declared.signum() <= 0)) {
+            throw new BusinessRuleException("Enter the declared value of a non-document shipment.");
+        }
+        s.setDeclaredValue(declared == null || declared.signum() <= 0 ? charge.getNetAmount()
+                : declared.setScale(2, RoundingMode.HALF_UP));
         s.setIntlPayBy(c.payBy().name());
         s.setIntlRefNo(optional(c.refNo(), "the reference number", 60));
 
@@ -476,8 +596,16 @@ public class InternationalBookingService {
             throw new BusinessRuleException("Choose at most one year.");
         }
         UUID branch = scope.companyWide(caller) && branchId == null ? null : scope.resolveBranch(branchId, companyId, caller);
-        String like = q == null || q.isBlank() ? null : "%" + q.trim().toUpperCase(Locale.ROOT) + "%";
-        List<Shipment> found = shipments.searchInternational(companyId, branch, start, end, like);
+        String term = q == null ? "" : q.trim().replaceAll("\\s+", " ").toUpperCase(Locale.ROOT);
+        List<Shipment> found;
+        if (term.isEmpty()) {
+            found = shipments.searchInternational(companyId, branch, start, end, null, null, null, Pageable.unpaged());
+        } else {
+            // A search finds a booking of any date (a shipment number is looked up, not browsed), newest first.
+            String number = term.replace(" ", "");
+            found = shipments.searchInternational(companyId, branch, SEARCH_FROM, today, "%" + likeEscape(term) + "%",
+                    "%" + likeEscape(number) + "%", term, PageRequest.of(0, SEARCH_LIMIT));
+        }
         if (found.isEmpty()) {
             return List.of();
         }
@@ -531,11 +659,13 @@ public class InternationalBookingService {
 
     // ---------------------------------------------------------------- helpers
 
-    private static String phone(String v, String who) {
-        if (!PHONE.matcher(v).matches()) {
-            throw new BusinessRuleException("Enter a valid " + who + " contact number.");
-        }
-        return v;
+    /** The earliest booking date a search looks at, and the most rows it returns. */
+    static final LocalDate SEARCH_FROM = LocalDate.of(2000, 1, 1);
+    static final int SEARCH_LIMIT = 500;
+
+    /** A search term with LIKE's wildcards (and the escape character {@code !}) taken literally. */
+    static String likeEscape(String term) {
+        return term.replace("!", "!!").replace("%", "!%").replace("_", "!_");
     }
 
     static String required(String v, String what, int max) {

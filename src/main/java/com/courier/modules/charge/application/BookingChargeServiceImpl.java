@@ -447,9 +447,12 @@ public class BookingChargeServiceImpl implements BookingChargeService {
             BookingChargeCode.DELIVERY, BookingChargeCode.AWB, BookingChargeCode.GREEN_TAX, BookingChargeCode.REVERSE_PICKUP,
             BookingChargeCode.COD, BookingChargeCode.OTHER);
 
-    /** Charges a credit booking never takes from the customer's rates on its own: each has its own rule. */
-    private static final Set<BookingChargeCode> NOT_AUTOMATIC =
-            Set.of(BookingChargeCode.COD, BookingChargeCode.TO_PAY, BookingChargeCode.INSTALLATION);
+    /**
+     * Charges a credit booking never takes from the customer's rates on its own: each has its own rule. Appointment is
+     * only for a booking the clerk ticks it on (the customer asked for an appointment delivery).
+     */
+    private static final Set<BookingChargeCode> NOT_AUTOMATIC = Set.of(BookingChargeCode.COD, BookingChargeCode.TO_PAY,
+            BookingChargeCode.INSTALLATION, BookingChargeCode.APPOINTMENT);
 
     @Override
     @Transactional(readOnly = true)
