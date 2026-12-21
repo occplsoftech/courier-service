@@ -16,15 +16,20 @@ public final class LogoImages {
     }
 
     public static String toDataUrl(byte[] bytes) {
+        return toDataUrl(bytes, "logo");
+    }
+
+    /** The same checks, with {@code what} ("logo", "stamp") in the messages. */
+    public static String toDataUrl(byte[] bytes, String what) {
         if (bytes == null || bytes.length == 0) {
-            throw new BusinessRuleException("Choose a logo file.");
+            throw new BusinessRuleException("Choose a " + what + " file.");
         }
         if (bytes.length > MAX_BYTES) {
-            throw new BusinessRuleException("The logo is larger than " + (MAX_BYTES / 1024) + " KB. Use a smaller image.");
+            throw new BusinessRuleException("The " + what + " is larger than " + (MAX_BYTES / 1024) + " KB. Use a smaller image.");
         }
         String type = sniff(bytes);
         if (type == null) {
-            throw new BusinessRuleException("The logo must be a PNG, JPEG or WebP image.");
+            throw new BusinessRuleException("The " + what + " must be a PNG, JPEG or WebP image.");
         }
         return "data:" + type + ";base64," + Base64.getEncoder().encodeToString(bytes);
     }

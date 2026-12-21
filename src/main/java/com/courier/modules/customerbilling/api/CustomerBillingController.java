@@ -91,7 +91,27 @@ public class CustomerBillingController {
     public ApiResponse<InvoiceSettingsDto> saveSettings(@Valid @RequestBody InvoiceSettingsDto r) {
         return ApiResponse.success(toDto(service.updateSettings(new CustomerBillingService.InvoiceSettingsView(r.nextInvoiceNo(),
                 null, r.defaultCreditDays(), r.msmeRegNo(), r.bankAccountNo(), r.bankIfsc(), r.bankName(), r.bankBranch(),
-                r.sacCode(), r.serviceDescription(), r.terms(), null))), "Invoice settings saved");
+                r.sacCode(), r.serviceDescription(), r.terms(), null, r.invoicePhone(), r.invoiceEmail(), r.invoiceWebsite(),
+                null))), "Invoice settings saved");
+    }
+
+    @org.springframework.web.bind.annotation.PutMapping(value = "/settings/stamp", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @Operation(summary = "Upload the company stamp", description = "PNG, JPEG or WebP, at most 150 KB; the type is read from "
+            + "the file. Printed above \"Authorised Signature\" on proformas and tax invoices.")
+    public ApiResponse<InvoiceSettingsDto> uploadStamp(@RequestParam("file") MultipartFile file) {
+        byte[] content;
+        try {
+            content = file.getBytes();
+        } catch (IOException e) {
+            throw new BusinessRuleException("The uploaded file could not be read. Please retry.");
+        }
+        return ApiResponse.success(toDto(service.uploadStamp(content)), "Stamp saved");
+    }
+
+    @DeleteMapping("/settings/stamp")
+    @Operation(summary = "Remove the company stamp")
+    public ApiResponse<InvoiceSettingsDto> removeStamp() {
+        return ApiResponse.success(toDto(service.removeStamp()), "Stamp removed");
     }
 
     @GetMapping("/next-number")
@@ -114,6 +134,14 @@ public class CustomerBillingController {
             + "works out the totals and GST again. A final invoice is returned unchanged.")
     public ApiResponse<InvoiceResponse> refresh(@PathVariable UUID id) {
         return ApiResponse.success(toResponse(service.refreshProforma(id)));
+    }
+
+    @DeleteMapping("/{id}/lines/{lineId}")
+    @Operation(summary = "Take a shipment off a proforma", description = "The shipment becomes unbilled again (it goes on a "
+            + "later invoice) and the proforma's totals and GST are worked out again. Proformas only, and not the last "
+            + "shipment (cancel the proforma instead): 422 otherwise.")
+    public ApiResponse<InvoiceResponse> removeLine(@PathVariable UUID id, @PathVariable UUID lineId) {
+        return ApiResponse.success(toResponse(service.removeLine(id, lineId)), "Shipment removed from the proforma");
     }
 
     @GetMapping("/{id}")
@@ -218,7 +246,10 @@ public class CustomerBillingController {
                 v.lines().stream().map(l -> new LineResponse(l.getId(), l.getShipmentId(), l.getShipmentNumber(), l.getBookingDate(),
                         l.getConsignee(), l.getDestinationPincode(), l.getQuantity(), l.getActualWeight(), l.getPaymentMode(),
                         l.isPrepaid(), l.getGstAmount(), l.getExpenseAmount(), l.getExpenseNote(), l.getAmount(),
-                        l.getDestinationCity(), l.getMode(), l.getTaxableAmount())).toList(),
+                        l.getDestinationCity(), l.getMode(), l.getTaxableAmount(), l.getFreightCharge() == null ? null
+                        : new CustomerBillingDtos.ChargeBreakup(l.getFreightCharge(), l.getDocketCharge(), l.getMathadiCharge(),
+                                l.getPackingCharge(), l.getFuelCharge(), l.getFovCharge(), l.getOdaCharge(), l.getOtherCharge())))
+                        .toList(),
                 v.payments().stream().map(p -> new PaymentResponse(p.getId(), p.getAmount(), p.getPaidOn(), p.getMethod(),
                         p.getReference(), p.getRemarks(), p.getProofName(), service.proofLink(p.getProofUrl()), p.getCreatedAt())).toList(),
                 i.getCreatedAt(), i.getVersion(), i.getRemarks(),
@@ -235,11 +266,12 @@ public class CustomerBillingController {
     private static IssuerResponse toIssuer(CustomerBillingService.Issuer s) {
         return new IssuerResponse(s.name(), s.address(), s.gstNumber(), s.panNumber(), s.state(), s.stateCode(), s.phone(),
                 s.email(), s.website(), s.msmeRegNo(), s.bankAccountNo(), s.bankIfsc(), s.bankName(), s.bankBranch(), s.sacCode(),
-                s.serviceDescription(), s.terms());
+                s.serviceDescription(), s.terms(), s.stampDataUrl());
     }
 
     private static InvoiceSettingsDto toDto(CustomerBillingService.InvoiceSettingsView s) {
         return new InvoiceSettingsDto(s.nextInvoiceNo(), s.nextInvoiceFy(), s.defaultCreditDays(), s.msmeRegNo(), s.bankAccountNo(),
-                s.bankIfsc(), s.bankName(), s.bankBranch(), s.sacCode(), s.serviceDescription(), s.terms(), s.nextInvoiceNumber());
+                s.bankIfsc(), s.bankName(), s.bankBranch(), s.sacCode(), s.serviceDescription(), s.terms(), s.nextInvoiceNumber(),
+                s.invoicePhone(), s.invoiceEmail(), s.invoiceWebsite(), s.stampDataUrl());
     }
 }

@@ -63,7 +63,7 @@ public class RateCardController {
     public record CardSummary(UUID id, UUID partnerId, String partnerName, PartnerRole partnerRole, int cardVersion,
                               LocalDate validFrom, LocalDate validTo, RateCardStatus status, String source,
                               BillingUnit billingUnit, GstType gstType, BigDecimal gstRate, UUID approvalId,
-                              Instant updatedAt) {
+                              Instant updatedAt, List<Leg> legs) {
     }
 
     public record SlabView(BigDecimal fromKg, BigDecimal toKg, BigDecimal rate) {
@@ -100,10 +100,11 @@ public class RateCardController {
     public ApiResponse<List<CardSummary>> list() {
         List<RateCard> all = service.list();
         Map<UUID, String> names = service.partnerNames(all.stream().map(RateCard::getPartnerId).toList());
+        Map<UUID, List<Leg>> legs = service.legsByCard(all.stream().map(RateCard::getId).toList());
         return ApiResponse.success(all.stream()
                 .sorted(Comparator.comparing((RateCard c) -> names.getOrDefault(c.getPartnerId(), ""), String.CASE_INSENSITIVE_ORDER)
                         .thenComparing(RateCard::getPartnerRole).thenComparing(RateCard::getCardVersion, Comparator.reverseOrder()))
-                .map(c -> summary(c, names)).toList());
+                .map(c -> summary(c, names, legs.getOrDefault(c.getId(), List.of()))).toList());
     }
 
     @GetMapping("/api/v1/rate-cards/{id}")
@@ -168,12 +169,12 @@ public class RateCardController {
 
     // ----------------------------------------------------------------
 
-    private CardSummary summary(RateCard c, Map<UUID, String> names) {
+    private CardSummary summary(RateCard c, Map<UUID, String> names, List<Leg> legs) {
         UUID approvalId = c.getStatus() == RateCardStatus.PENDING_APPROVAL
                 ? service.openApproval(c.getId()).map(ApprovalRequest::getId).orElse(null) : null;
         return new CardSummary(c.getId(), c.getPartnerId(), names.get(c.getPartnerId()), c.getPartnerRole(),
                 c.getCardVersion(), c.getValidFrom(), c.getValidTo(), c.getStatus(), c.getSource(), c.getBillingUnit(),
-                c.getGstType(), c.getGstRate(), approvalId, c.getUpdatedAt());
+                c.getGstType(), c.getGstRate(), approvalId, c.getUpdatedAt(), legs);
     }
 
     private CardView view(Loaded l) {
@@ -183,7 +184,8 @@ public class RateCardController {
         boolean admin = SecurityUtils.requireCurrentUser().hasRole(Roles.COMPANY_ADMIN);
         Map<UUID, String> customers = service.customerNames(l);
         List<LineView> lines = l.lines().stream().map(x -> line(x, l, places, customers)).toList();
-        return new CardView(summary(c, names), c.getWeightType(), c.getVolumetricDivisor(), c.getCftFactor(),
+        List<Leg> legs = l.lines().stream().map(RateLine::getLeg).distinct().sorted().toList();
+        return new CardView(summary(c, names, legs), c.getWeightType(), c.getVolumetricDivisor(), c.getCftFactor(),
                 c.getCompareLevel(), c.getRoundingStep(), c.getNotes(), c.getPreviousCardId(), c.getSubmittedAt(),
                 c.getApprovedAt(), admin && c.isEditable(), lines,
                 l.addons().stream().map(a -> new AddonView(a.getLeg(), a.getCode(), a.getCalc(), a.getValue(), a.getMinValue())).toList(),

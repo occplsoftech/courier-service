@@ -86,6 +86,39 @@ public class OccplNetworkAdapter implements CourierProviderAdapter,
         this.serviceability = serviceability;
     }
 
+    /** Keeps the quote's docket / mathadi / packing apart on the issued shipment, for the tax invoice. Absent in tests built by hand. */
+    private com.courier.modules.shipment.application.ShipmentChargeBreakupService chargeBreakup;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setChargeBreakup(com.courier.modules.shipment.application.ShipmentChargeBreakupService chargeBreakup) {
+        this.chargeBreakup = chargeBreakup;
+    }
+
+    /** The quoted DOCKET / MATHADI / PACKING lines on the issued shipment's charge row (they stay summed in its handling charge). */
+    void recordCardCharges(BookingRequest b, com.courier.modules.shipment.domain.Shipment s) {
+        if (chargeBreakup == null || b.charges() == null) {
+            return;
+        }
+        try {
+            chargeBreakup.recordCardCharges(b.companyId(), s.getId(), chargeCode(b.charges(), "DOCKET"),
+                    chargeCode(b.charges(), "MATHADI"), chargeCode(b.charges(), "PACKING"));
+        } catch (RuntimeException e) {
+            // Only the invoice's column split; never fails a booking.
+            log.warn("Charge breakup not kept for shipment {}: {}", s.getShipmentNumber(), e.getMessage());
+        }
+    }
+
+    /** The sum of the quote's lines with this code, or null when it has none. */
+    static BigDecimal chargeCode(List<ChargeLine> lines, String code) {
+        BigDecimal sum = null;
+        for (ChargeLine l : lines) {
+            if (code.equals(l.code()) && l.amount() != null) {
+                sum = sum == null ? l.amount() : sum.add(l.amount());
+            }
+        }
+        return sum;
+    }
+
     private void countUnserviceable(String pincode) {
         if (serviceability == null) {
             return;
@@ -177,9 +210,17 @@ public class OccplNetworkAdapter implements CourierProviderAdapter,
 
     private List<TariffQuoteService.Quote> tariffQuotes(RateRequest r) {
         try {
-            return tariff.quoteOptions(new TariffQuoteService.QuoteInput(r.pickupPincode(), r.deliveryPincode(), null, null,
+            TariffQuoteService.QuoteInput input = new TariffQuoteService.QuoteInput(r.pickupPincode(), r.deliveryPincode(), null, null,
                     r.actualWeightKg(), r.lengthCm(), r.breadthCm(), r.heightCm(), r.packageCount(), r.declaredValue(),
-                    r.cod(), null, r.customerId()), false);
+                    r.cod(), null, r.customerId());
+            if (r.document()) {
+                // Documents are priced on the tariff's document lanes; a tariff without any prices them as a parcel, as before.
+                List<TariffQuoteService.Quote> documents = tariff.quoteOptions(input, true);
+                if (!documents.isEmpty()) {
+                    return documents;
+                }
+            }
+            return tariff.quoteOptions(input, false);
         } catch (ApiException e) {
             log.debug("No zone tariff rate from {} to {}: {}", r.pickupPincode(), r.deliveryPincode(), e.getMessage());
             return List.of();
@@ -246,6 +287,7 @@ public class OccplNetworkAdapter implements CourierProviderAdapter,
             try {
                 com.courier.modules.company.domain.Branch branch = issuing.branch();
                 com.courier.modules.shipment.domain.Shipment s = shipmentService.createFromPortalBooking(portalShipment(b, branch));
+                recordCardCharges(b, s);
                 pickups.attachPortalShipment(p.getId(), s.getId(), s.getShipmentNumber(), branch.getId());
                 return BookingOutcome.booked(p.getPickupNo(), s.getShipmentNumber(), null,   // the number customers see
                         "Shipment " + s.getShipmentNumber() + " booked. "
@@ -297,6 +339,7 @@ public class OccplNetworkAdapter implements CourierProviderAdapter,
         BookingRequest b = number == null ? request : request.withShipmentNumber(number);
         try {
             com.courier.modules.shipment.domain.Shipment s = shipmentService.createFromPortalBooking(portalShipment(b, issuing.branch()));
+            recordCardCharges(b, s);
             pickups.attachPortalShipment(p.getId(), s.getId(), s.getShipmentNumber(), issuing.branch().getId());
             return BookingOutcome.booked(p.getPickupNo(), s.getShipmentNumber(), null,
                     "Shipment " + s.getShipmentNumber() + " issued at " + issuing.branch().getBranchName() + ".");
@@ -490,7 +533,7 @@ public class OccplNetworkAdapter implements CourierProviderAdapter,
                 b.rate().packageCount(), b.rate().actualWeightKg(), b.chargeableWeightKg(), b.rate().lengthCm(), b.rate().breadthCm(), b.rate().heightCm(),
                 freight, fuel, handling, oda, insurance, gst, other, b.customerTotal(),
                 b.rate().cod() ? b.rate().collectAmount() : null, b.returnOf() != null, b.ucode(), b.installationRequired(),
-                b.shipmentNumber());
+                b.shipmentNumber(), b.rate().document());
     }
 
     /**

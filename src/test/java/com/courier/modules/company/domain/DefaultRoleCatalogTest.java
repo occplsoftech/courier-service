@@ -76,15 +76,17 @@ class DefaultRoleCatalogTest {
     }
 
     @Test
-    @DisplayName("booking and delivery are separated: neither can do the other's job")
+    @DisplayName("booking and delivery are separated: a counter clerk cannot close deliveries, a delivery operator can book but not manage rates")
     void operatorSplitIsMeaningful() {
-        // The whole point of splitting OPERATOR: a counter clerk must not be able to
-        // close deliveries, and a driver must not be able to create or price shipments.
+        // The point of splitting OPERATOR: a counter clerk must not be able to close
+        // deliveries. A delivery operator may book (a cash parcel, or a credit client's
+        // parcel picked up on the round), but still has no rate-master rights.
         Set<String> booking = definition("BOOKING_OPERATOR").permissions();
         Set<String> delivery = definition("DELIVERY_OPERATOR").permissions();
 
         assertThat(booking).contains("SHIPMENT_CREATE", "RATE_MASTER_READ");
-        assertThat(delivery).doesNotContain("SHIPMENT_CREATE", "RATE_MASTER_READ");
+        assertThat(delivery).contains("SHIPMENT_CREATE");
+        assertThat(delivery).doesNotContain("RATE_MASTER_READ", "RATE_MASTER_UPDATE", "SHIPMENT_DELETE");
         assertThat(delivery).contains("TRACKING_CREATE", "SHIPMENT_UPDATE");
         // Neither may cancel; that is a supervisor or support decision.
         assertThat(booking).doesNotContain("SHIPMENT_DELETE");

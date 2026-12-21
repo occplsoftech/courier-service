@@ -72,7 +72,15 @@ public class CustomerInvoiceGenerator {
     public record Unbilled(UUID shipmentId, String shipmentNumber, LocalDate bookingDate, String consignee,
                            String destinationPincode, int quantity, BigDecimal weight, String paymentMode,
                            boolean prepaid, BigDecimal gst, BigDecimal amount, BigDecimal expense, String expenseNote,
-                           String destinationCity, String mode) {
+                           String destinationCity, String mode, Breakup breakup) {
+        public Unbilled(UUID shipmentId, String shipmentNumber, LocalDate bookingDate, String consignee,
+                        String destinationPincode, int quantity, BigDecimal weight, String paymentMode,
+                        boolean prepaid, BigDecimal gst, BigDecimal amount, BigDecimal expense, String expenseNote,
+                        String destinationCity, String mode) {
+            this(shipmentId, shipmentNumber, bookingDate, consignee, destinationPincode, quantity, weight, paymentMode,
+                    prepaid, gst, amount, expense, expenseNote, destinationCity, mode, null);
+        }
+
         public Unbilled(UUID shipmentId, String shipmentNumber, LocalDate bookingDate, String consignee,
                         String destinationPincode, int quantity, BigDecimal weight, String paymentMode,
                         boolean prepaid, BigDecimal gst, BigDecimal amount, BigDecimal expense, String expenseNote) {
@@ -96,6 +104,14 @@ public class CustomerInvoiceGenerator {
         public BigDecimal taxable() {
             return amount.subtract(expense).subtract(gst).max(BigDecimal.ZERO);
         }
+    }
+
+    /**
+     * The booking's charges as stored on {@code shipment_charges}: freight, the rate card's docket / mathadi / packing
+     * (null before V280 or without a rate card), fuel surcharge, FOV (insurance) and ODA.
+     */
+    public record Breakup(BigDecimal freight, BigDecimal docket, BigDecimal mathadi, BigDecimal packing,
+                          BigDecimal fuel, BigDecimal fov, BigDecimal oda) {
     }
 
     /** What decides the invoice's GST: the rate, and the company's and the customer's (place of supply) states. */
@@ -182,7 +198,8 @@ public class CustomerInvoiceGenerator {
                     + "COALESCE(NULLIF(TRIM(s.to_city), ''), (SELECT d.name FROM master_pincodes p JOIN master_areas a ON a.id = p.area_id "
                     + "   JOIN master_cities ci ON ci.id = a.city_id JOIN master_districts d ON d.id = ci.district_id "
                     + "   WHERE p.code = s.delivery_pincode AND p.deleted = 0 ORDER BY p.created_at LIMIT 1)), "
-                    + "CONCAT_WS('-', CASE WHEN UPPER(pt.code) = 'LAPTOP' THEN 'LAPTOP' END, UPPER(COALESCE(st.name, st.code))) "
+                    + "CONCAT_WS('-', CASE WHEN UPPER(pt.code) = 'LAPTOP' THEN 'LAPTOP' END, UPPER(COALESCE(st.name, st.code))), "
+                    + "sc.freight, sc.docket_charge, sc.mathadi_charge, sc.packing_charge, sc.fuel_charge, sc.insurance_charge, sc.oda_charge "
                     + "FROM shipments s LEFT JOIN shipment_charges sc ON sc.shipment_id = s.id AND sc.deleted = 0 "
                     + "LEFT JOIN master_payment_modes pm ON pm.id = s.payment_mode_id "
                     + "LEFT JOIN master_service_types st ON st.id = s.service_type_id "
@@ -200,7 +217,9 @@ public class CustomerInvoiceGenerator {
             out.add(new Unbilled(uuid(r[0]), String.valueOf(r[1]), ((Timestamp) r[2]).toInstant().atZone(BILLING_ZONE).toLocalDate(),
                     r[3] == null ? null : r[3].toString(), r[4] == null ? null : r[4].toString(),
                     r[5] == null ? 0 : ((Number) r[5]).intValue(), dec(r[6], 3), r[7] == null ? null : r[7].toString(),
-                    "PAID".equals(r[8]), dec(r[9], 2), dec(r[10], 2).add(expense), expense, note, city, mode));
+                    "PAID".equals(r[8]), dec(r[9], 2), dec(r[10], 2).add(expense), expense, note, city, mode,
+                    r.length > 15 && r[15] != null ? new Breakup(dec(r[15], 2), decOrNull(r[16]), decOrNull(r[17]),
+                            decOrNull(r[18]), dec(r[19], 2), dec(r[20], 2), dec(r[21], 2)) : null));
         }
         return out;
     }
@@ -305,7 +324,40 @@ public class CustomerInvoiceGenerator {
         line.setExpenseNote(u.expenseNote());
         line.setTaxableAmount(u.taxable());
         line.setAmount(u.amount());
+        breakup(line, u);
         return line;
+    }
+
+    /**
+     * The line's charge columns. They always add up to the taxable value: Other is what the named charges leave over
+     * (COD, To-Pay, door delivery, Charges Master lines, typed other charges, discount and round-off — and an older
+     * booking's docket / mathadi / packing, kept only in its handling or other charges).
+     */
+    private static void breakup(CustomerInvoiceLine line, Unbilled u) {
+        Breakup b = u.breakup();
+        if (b == null) {
+            line.setFreightCharge(null); line.setDocketCharge(null); line.setMathadiCharge(null); line.setPackingCharge(null);
+            line.setFuelCharge(null); line.setFovCharge(null); line.setOdaCharge(null); line.setOtherCharge(null);
+            return;
+        }
+        line.setFreightCharge(b.freight());
+        line.setDocketCharge(b.docket());
+        line.setMathadiCharge(b.mathadi());
+        line.setPackingCharge(b.packing());
+        line.setFuelCharge(b.fuel());
+        line.setFovCharge(b.fov());
+        line.setOdaCharge(b.oda());
+        BigDecimal named = b.freight().add(nz(b.docket())).add(nz(b.mathadi())).add(nz(b.packing()))
+                .add(b.fuel()).add(b.fov()).add(b.oda());
+        line.setOtherCharge(u.taxable().subtract(named).setScale(2, RoundingMode.HALF_UP));
+    }
+
+    private static BigDecimal nz(BigDecimal v) {
+        return v == null ? BigDecimal.ZERO : v;
+    }
+
+    private static BigDecimal decOrNull(Object o) {
+        return o == null ? null : dec(o, 2);
     }
 
     /**
@@ -375,6 +427,30 @@ public class CustomerInvoiceGenerator {
         }
         applyTotals(invoice, kept, taxContext(company, invoice.getCustomerId()));
         return invoices.save(invoice);
+    }
+
+    /**
+     * Takes one shipment off a proforma (owner, IS001: a booking billed by mistake): the line is soft-deleted, so the
+     * shipment is unbilled again and goes on a later invoice, and the totals and GST are worked out on what is left.
+     * A refresh only re-reads the proforma's own live lines, so the removed shipment does not come back on it.
+     * Returns the removed line. The last line cannot go: cancel the proforma instead.
+     */
+    @Transactional
+    public CustomerInvoiceLine removeLine(CustomerInvoice invoice, UUID lineId) {
+        invoice.requireProforma();
+        UUID company = requireCompany();
+        List<CustomerInvoiceLine> current = lines.findByInvoice(company, invoice.getId());
+        CustomerInvoiceLine removed = current.stream().filter(l -> l.getId().equals(lineId)).findFirst()
+                .orElseThrow(() -> new com.courier.shared.exception.ResourceNotFoundException("CustomerInvoiceLine", lineId));
+        List<CustomerInvoiceLine> kept = current.stream().filter(l -> l != removed).toList();
+        if (kept.isEmpty()) {
+            throw new BusinessRuleException("This is the only booking on the proforma. Cancel the proforma instead.");
+        }
+        removed.softDelete(com.courier.shared.security.SecurityUtils.getCurrentUserId().orElse(null));
+        lines.save(removed);
+        applyTotals(invoice, kept, taxContext(company, invoice.getCustomerId()));
+        invoices.save(invoice);
+        return removed;
     }
 
     /**

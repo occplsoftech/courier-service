@@ -62,6 +62,18 @@ public class ShipmentCharge extends CompanyOwnedEntity {
     @Builder.Default
     private BigDecimal insuranceCharge = BigDecimal.ZERO;
 
+    /** The rate card's docket, mathadi (loading) and packing charges, kept apart for the tax invoice (V280). They are
+     *  also counted in {@link #handlingCharge} (portal bookings) or {@link #otherCharges} (staff bookings), so totals
+     *  never add these. Null on bookings before V280 or priced without a customer rate card. */
+    @Column(name = "docket_charge", precision = 19, scale = 4)
+    private BigDecimal docketCharge;
+
+    @Column(name = "mathadi_charge", precision = 19, scale = 4)
+    private BigDecimal mathadiCharge;
+
+    @Column(name = "packing_charge", precision = 19, scale = 4)
+    private BigDecimal packingCharge;
+
     /** Sum of ACTIVE {@code charge} module rows matched to this shipment's service type
      *  and weight/distance at booking time (e.g. a "Hamali" KG-slab charge) — GST-
      *  inclusive, part of the Pricing Engine's own pre-GST subtotal, unlike

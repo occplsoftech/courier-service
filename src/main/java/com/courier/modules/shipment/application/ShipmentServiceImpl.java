@@ -759,10 +759,8 @@ public class ShipmentServiceImpl implements ShipmentService {
                 .orElseThrow(() -> new BusinessRuleException("The booking branch is not available."));
         PaymentMode paymentMode = portalPaymentMode(companyId, c.paymentKind());
         ServiceType serviceType = portalServiceType(companyId, c.serviceCode());
-        com.courier.modules.master.domain.PackageType packageType = packageTypeRepository.findAll().stream()
-                .filter(p -> companyId.equals(p.getCompanyId()) && p.isActive())
-                .min(java.util.Comparator.comparing(com.courier.modules.master.domain.PackageType::isDocumentType)
-                        .thenComparing(p -> p.getCode() == null ? "" : p.getCode()))
+        com.courier.modules.master.domain.PackageType packageType = bookingPackageType(packageTypeRepository.findAll().stream()
+                .filter(p -> companyId.equals(p.getCompanyId()) && p.isActive()).toList(), c.document())
                 .orElseThrow(() -> new BusinessRuleException("No active package type is set up."));
 
         // One item row as a staff booking makes it: the customer's Package Description (the bulk sheet's column, or the booking's
@@ -796,7 +794,7 @@ public class ShipmentServiceImpl implements ShipmentService {
                 .serviceTypeId(serviceType.getId())
                 .packageTypeId(packageType.getId())
                 .paymentModeId(paymentMode.getId())
-                .shipmentType(ShipmentType.NON_DOCUMENT)
+                .shipmentType(c.document() ? ShipmentType.DOCUMENT : ShipmentType.NON_DOCUMENT)
                 .expectedDeliveryDate(expectedDeliveryDate(bookingDate, serviceType, c.deliveryPincode(),
                         packageType.getId()))
                 .actualWeight(weight.actualWeight())
@@ -848,6 +846,35 @@ public class ShipmentServiceImpl implements ShipmentService {
         return saved;
     }
 
+    private static final java.util.regex.Pattern GENERAL_PARCEL =
+            java.util.regex.Pattern.compile("non[\\s_-]?doc|parcel", java.util.regex.Pattern.CASE_INSENSITIVE);
+    private static final java.util.regex.Pattern DOCUMENT =
+            java.util.regex.Pattern.compile("^\\s*doc", java.util.regex.Pattern.CASE_INSENSITIVE);
+
+    /**
+     * The package type a booking made without one (customer portal, international) is filed under: for a parcel the general
+     * "Non Document" / "Parcel" type (by code or name, as the counter booking picks it), not the first non-document type by code —
+     * that was "LAPTOP" for ordinary parcels (QA IS009); for documents the "Document" type. When nothing matches, the old order:
+     * non-document types first (document types first for documents), then by code.
+     */
+    static java.util.Optional<PackageType> bookingPackageType(List<PackageType> active, boolean document) {
+        java.util.Comparator<PackageType> byCode = java.util.Comparator.comparing(p -> p.getCode() == null ? "" : p.getCode());
+        java.util.function.Predicate<PackageType> named = document
+                ? p -> p.isDocumentType() && (matches(DOCUMENT, p.getCode()) || matches(DOCUMENT, p.getName()))
+                        && !matches(GENERAL_PARCEL, p.getCode()) && !matches(GENERAL_PARCEL, p.getName())
+                : p -> !p.isDocumentType() && (matches(GENERAL_PARCEL, p.getCode()) || matches(GENERAL_PARCEL, p.getName()));
+        java.util.Optional<PackageType> match = active.stream().filter(named).min(byCode);
+        if (match.isPresent()) {
+            return match;
+        }
+        java.util.Comparator<PackageType> kindFirst = java.util.Comparator.comparing(p -> p.isDocumentType() != document);
+        return active.stream().min(kindFirst.thenComparing(byCode));
+    }
+
+    private static boolean matches(java.util.regex.Pattern pattern, String text) {
+        return text != null && pattern.matcher(text).find();
+    }
+
     @Override
     @Transactional
     public Shipment createInternational(Shipment shipment, ShipmentCharge charge, List<ShipmentItem> items, boolean credit,
@@ -864,10 +891,9 @@ public class ShipmentServiceImpl implements ShipmentService {
         shipment.setTrackingNumber(number);
         shipment.setServiceTypeId(serviceType.getId());
         shipment.setPaymentModeId(paymentMode.getId());
-        shipment.setPackageTypeId(packageTypeRepository.findAll().stream()
-                .filter(p -> companyId.equals(p.getCompanyId()) && p.isActive())
-                .min(java.util.Comparator.comparing(com.courier.modules.master.domain.PackageType::isDocumentType)
-                        .thenComparing(p -> p.getCode() == null ? "" : p.getCode()))
+        shipment.setPackageTypeId(bookingPackageType(packageTypeRepository.findAll().stream()
+                .filter(p -> companyId.equals(p.getCompanyId()) && p.isActive()).toList(),
+                shipment.getShipmentType() == ShipmentType.DOCUMENT)
                 .map(com.courier.modules.master.domain.PackageType::getId).orElse(null));
         shipment.setCurrentLocationId(shipment.getBookingBranchId());
         shipment.setFlowType(FlowType.STANDARD);
@@ -5717,7 +5743,16 @@ public class ShipmentServiceImpl implements ShipmentService {
                 ratePerKgOverride, appointmentDeliveryCharge, insuranceApplicable, doorDeliveryCharge, toPayCharge, codCharge, fovAmount);
         charge.setCompanyId(companyId);
         charge.setShipmentId(shipment.getId());
+        applyCardCharges(charge, freightCalc);
         return chargeRepository.save(charge);
+    }
+
+    /** The customer zone card's docket / mathadi / packing, kept apart for the tax invoice (V280; they also ride in Other Charges). */
+    static void applyCardCharges(ShipmentCharge charge, FreightCalculationResult freightCalc) {
+        FreightCalculationResult.CardCharges card = freightCalc == null ? null : freightCalc.cardCharges();
+        charge.setDocketCharge(card == null ? null : card.docket());
+        charge.setMathadiCharge(card == null ? null : card.mathadi());
+        charge.setPackingCharge(card == null ? null : card.packing());
     }
 
     private ShipmentCharge replaceCharges(Shipment shipment, UUID companyId, PricingResult priced, BigDecimal otherCharges,
@@ -5735,6 +5770,7 @@ public class ShipmentServiceImpl implements ShipmentService {
                 });
         copyCharge(priced, otherCharges, odaCharge, bookingBranch, freightCalc, ratePerKgOverride,
                 appointmentDeliveryCharge, insuranceApplicable, doorDeliveryCharge, toPayCharge, codCharge, fovAmount, existing);
+        applyCardCharges(existing, freightCalc);
         return chargeRepository.save(existing);
     }
 

@@ -230,7 +230,9 @@ public class FreightCalculationServiceImpl implements FreightCalculationService 
                 coverage.pincodeCode(), coverage.cityName(), quote.chargeableWeight(),
                 "Zone " + quote.zoneName() + (quote.perPackage() ? " (" + quote.packages() + " pkg x " + quote.ratePerPackage().toPlainString() + ")" : ""),
                 quote.ratePerKg(), quote.freight(), pincodeOda
-                && oda.signum() > 0, oda, quote.freight().add(oda), quote.zoneName(), extras);
+                && oda.signum() > 0, oda, quote.freight().add(oda), quote.zoneName(), extras)
+                .withCardCharges(new FreightCalculationResult.CardCharges(money(quote.docketCharge()),
+                        money(quote.mathadiCharge()), money(quote.packCharge())));
     }
 
     /**
@@ -248,6 +250,10 @@ public class FreightCalculationServiceImpl implements FreightCalculationService 
                 coverage.districtId(), coverage.districtCode(), coverage.districtName(), coverage.pincodeId(),
                 coverage.pincodeCode(), coverage.cityName(), chargeableWeight, p.basis(), ratePerKg, freight,
                 false, zero, freight, p.label(), p.extras().setScale(MONEY_SCALE, RoundingMode.HALF_UP));
+    }
+
+    private static BigDecimal money(BigDecimal v) {
+        return (v == null ? BigDecimal.ZERO : v).setScale(MONEY_SCALE, RoundingMode.HALF_UP);
     }
 
     private UUID requireCompany() {

@@ -106,6 +106,19 @@ public interface CashHandoverService {
     /** A company admin records money sent to a user: APPROVED at once, it adds to that user's outstanding cash. */
     CashHandover give(GiveCommand command);
 
+    /**
+     * A debit from a user's petty cash (V279), e.g. cash handed or sent to the wrong user by mistake.
+     *
+     * @param userId  whose cash in hand it comes off: an active user of the branch, not the admin
+     * @param reason  why; required
+     * @param takenOn the day it applies (IST); today when null, never in the future
+     */
+    record TakeCommand(UUID branchId, UUID userId, BigDecimal amount, String reason, LocalDate takenOn) {
+    }
+
+    /** A company admin takes an amount off a user's cash in hand: APPROVED at once; voiding it puts it back. */
+    CashHandover take(TakeCommand command);
+
     /** Who a company admin can send money to: the branch's active users, the admin left out (V247). */
     List<com.courier.modules.finance.domain.BranchDirectoryPort.UserRef> giveTargets(UUID branchId);
 
