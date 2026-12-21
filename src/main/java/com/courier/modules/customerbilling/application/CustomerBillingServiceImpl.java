@@ -375,10 +375,57 @@ public class CustomerBillingServiceImpl implements CustomerBillingService {
         s.setServiceDescription(blankToNull(in.serviceDescription()) == null ? CustomerInvoiceSettings.DEFAULT_DESCRIPTION
                 : cut(in.serviceDescription().trim(), 100));
         s.setTerms(blankToNull(in.terms()));
+        s.setInvoicePhone(cut(blankToNull(in.invoicePhone()), 30));
+        s.setInvoiceEmail(cut(blankToNull(in.invoiceEmail()), 150));
+        s.setInvoiceWebsite(cut(blankToNull(in.invoiceWebsite()), 150));
         settingsRepository.save(s);
         auditService.record(AuditAction.CUSTOMER_INVOICE_SETTINGS_UPDATED, "CustomerInvoiceSettings", s.getId(),
                 Map.of("nextInvoiceNo", in.nextInvoiceNo(), "financialYear", fy));
         return settingsView(s, InvoiceTax.finalNumber(fy, today(), nextSeriesNo(company, fy)));
+    }
+
+    @Override
+    @Transactional
+    @PreAuthorize(ADMIN)
+    public InvoiceSettingsView uploadStamp(byte[] bytes) {
+        return writeStamp(com.courier.shared.image.LogoImages.toDataUrl(bytes, "stamp"), "uploaded");
+    }
+
+    @Override
+    @Transactional
+    @PreAuthorize(ADMIN)
+    public InvoiceSettingsView removeStamp() {
+        return writeStamp(null, "removed");
+    }
+
+    private InvoiceSettingsView writeStamp(String dataUrl, String what) {
+        UUID company = requireCompany();
+        CustomerInvoiceSettings s = settingsRepository.findForCompany(company).orElseGet(() -> {
+            CustomerInvoiceSettings fresh = new CustomerInvoiceSettings();
+            fresh.setCompanyId(company);
+            return fresh;
+        });
+        s.setStampDataUrl(dataUrl);
+        settingsRepository.save(s);
+        auditService.record(AuditAction.CUSTOMER_INVOICE_SETTINGS_UPDATED, "CustomerInvoiceSettings", s.getId(),
+                Map.of("stamp", what));
+        String fy = InvoiceTax.financialYear(today());
+        return settingsView(s, InvoiceTax.finalNumber(fy, today(), nextSeriesNo(company, fy)));
+    }
+
+    @Override
+    @Transactional
+    @PreAuthorize(ADMIN)
+    public InvoiceView removeLine(UUID invoiceId, UUID lineId) {
+        UUID company = requireCompany();
+        CustomerInvoice invoice = load(invoiceId, company);
+        CustomerInvoiceLine removed = generator.removeLine(invoice, lineId);
+        log.info("Shipment {} taken off proforma {} in company {} by {}", removed.getShipmentNumber(),
+                invoice.getInvoiceNumber(), company, actor());
+        auditService.record(AuditAction.CUSTOMER_INVOICE_UPDATED, ENTITY, invoice.getId(),
+                Map.of("invoiceNumber", invoice.getInvoiceNumber(), "removedShipment", removed.getShipmentNumber(),
+                        "shipmentId", removed.getShipmentId().toString(), "total", invoice.getTotalAmount().toPlainString()));
+        return view(company, invoice);
     }
 
     /** The next running number in a financial year: after the highest used, and not below the number set in the settings. */
@@ -433,7 +480,7 @@ public class CustomerBillingServiceImpl implements CustomerBillingService {
                 s.getBankAccountNo(), s.getBankIfsc(), s.getBankName(), s.getBankBranch(),
                 s.getSacCode() == null ? CustomerInvoiceSettings.DEFAULT_SAC : s.getSacCode(),
                 s.getServiceDescription() == null ? CustomerInvoiceSettings.DEFAULT_DESCRIPTION : s.getServiceDescription(),
-                s.getTerms(), nextNumber);
+                s.getTerms(), nextNumber, s.getInvoicePhone(), s.getInvoiceEmail(), s.getInvoiceWebsite(), s.getStampDataUrl());
     }
 
     private static String cut(String s, int max) {
@@ -534,11 +581,18 @@ public class CustomerBillingServiceImpl implements CustomerBillingService {
         List<String> terms = s.getTerms() == null ? DEFAULT_TERMS
                 : java.util.Arrays.stream(s.getTerms().split("\\R")).map(String::trim).filter(t -> !t.isEmpty()).toList();
         String name = str(r[0]);
-        return new Issuer(name, str(r[1]), gstin, str(r[3]), state, code, str(r[5]), str(r[6]), str(r[7]),
+        // The invoice's own contact (Invoice settings) wins over the company profile's, field by field.
+        return new Issuer(name, str(r[1]), gstin, str(r[3]), state, code, firstSet(s.getInvoicePhone(), str(r[5])),
+                firstSet(s.getInvoiceEmail(), str(r[6])), firstSet(s.getInvoiceWebsite(), str(r[7])),
                 s.getMsmeRegNo(), s.getBankAccountNo(), s.getBankIfsc(), s.getBankName(), s.getBankBranch(),
                 s.getSacCode() == null ? CustomerInvoiceSettings.DEFAULT_SAC : s.getSacCode(),
                 s.getServiceDescription() == null ? CustomerInvoiceSettings.DEFAULT_DESCRIPTION : s.getServiceDescription(),
-                terms.stream().map(t -> t.replace("{company}", name == null ? "the company" : name)).toList());
+                terms.stream().map(t -> t.replace("{company}", name == null ? "the company" : name)).toList(),
+                s.getStampDataUrl());
+    }
+
+    private static String firstSet(String preferred, String fallback) {
+        return preferred != null && !preferred.isBlank() ? preferred.trim() : fallback;
     }
 
     /** The standard terms printed when none are set; {company} is the company's name. */

@@ -76,7 +76,17 @@ public final class CustomerBillingDtos {
     public record LineResponse(UUID id, UUID shipmentId, String shipmentNumber, LocalDate bookingDate, String consignee,
                                String destinationPincode, int quantity, BigDecimal actualWeight, String paymentMode,
                                boolean prepaid, BigDecimal gstAmount, BigDecimal expenseAmount, String expenseNote,
-                               BigDecimal amount, String destinationCity, String mode, BigDecimal taxableAmount) {
+                               BigDecimal amount, String destinationCity, String mode, BigDecimal taxableAmount,
+                               ChargeBreakup charges) {
+    }
+
+    /**
+     * A line's charges in the invoice's columns (V280); null on lines raised before it. They add up to
+     * {@code taxableAmount}: {@code other} is what the named charges leave over (an older booking's docket / mathadi /
+     * packing included, when it did not keep them apart).
+     */
+    public record ChargeBreakup(BigDecimal freight, BigDecimal docket, BigDecimal mathadi, BigDecimal packing,
+                                BigDecimal fuel, BigDecimal fov, BigDecimal oda, BigDecimal other) {
     }
 
     /** GST worked out on the invoice: CGST + SGST (same state) or IGST. Null amounts on invoices raised before V272. */
@@ -89,7 +99,7 @@ public final class CustomerBillingDtos {
     public record IssuerResponse(String name, String address, String gstNumber, String panNumber, String state, String stateCode,
                                  String phone, String email, String website, String msmeRegNo, String bankAccountNo,
                                  String bankIfsc, String bankName, String bankBranch, String sacCode, String serviceDescription,
-                                 List<String> terms) {
+                                 List<String> terms, String stampDataUrl) {
     }
 
     /** Edit a proforma. {@code invoiceNumber} = the final number it will take (blank = the next in the series). */
@@ -106,7 +116,17 @@ public final class CustomerBillingDtos {
                                      @Size(max = 40) String bankAccountNo, @Size(max = 20) String bankIfsc,
                                      @Size(max = 100) String bankName, @Size(max = 150) String bankBranch,
                                      @Size(max = 10) String sacCode, @Size(max = 100) String serviceDescription,
-                                     @Size(max = 4000) String terms, String nextInvoiceNumber) {
+                                     @Size(max = 4000) String terms, String nextInvoiceNumber,
+                                     @Size(max = 30) String invoicePhone, @Size(max = 150) String invoiceEmail,
+                                     @Size(max = 150) String invoiceWebsite,
+                                     /** Read-only here: set through PUT / DELETE /settings/stamp. */
+                                     String stampDataUrl) {
+        public InvoiceSettingsDto(int nextInvoiceNo, String nextInvoiceFy, int defaultCreditDays, String msmeRegNo,
+                                  String bankAccountNo, String bankIfsc, String bankName, String bankBranch, String sacCode,
+                                  String serviceDescription, String terms, String nextInvoiceNumber) {
+            this(nextInvoiceNo, nextInvoiceFy, defaultCreditDays, msmeRegNo, bankAccountNo, bankIfsc, bankName, bankBranch,
+                    sacCode, serviceDescription, terms, nextInvoiceNumber, null, null, null, null);
+        }
     }
 
     public record PaymentResponse(UUID id, BigDecimal amount, LocalDate paidOn, PaymentMethod method,

@@ -74,6 +74,18 @@ public interface CustomerBillingService {
 
     InvoiceSettingsView updateSettings(InvoiceSettingsView settings);
 
+    /** Stores the company stamp printed above "Authorised Signature" (PNG, JPEG or WebP, at most 150 KB). */
+    InvoiceSettingsView uploadStamp(byte[] bytes);
+
+    /** Removes the company stamp: the invoice prints the signature space empty. */
+    InvoiceSettingsView removeStamp();
+
+    /**
+     * Takes one shipment off a proforma (it was billed by mistake): it becomes unbilled again for a later invoice and the
+     * proforma's totals and GST are worked out again. Proformas only; not its last shipment.
+     */
+    InvoiceView removeLine(UUID invoiceId, UUID lineId);
+
     /** {@code invoiceNumber} = the final number to take (blank = the next in the series when it is created). */
     record ProformaEdit(String invoiceNumber, LocalDate invoiceDate, String poNumber, LocalDate poDate, String vendorCode,
                         Integer creditDays, String remarks) {
@@ -82,13 +94,27 @@ public interface CustomerBillingService {
     /** {@code nextInvoiceNo} applies to {@code nextInvoiceFy} (the current financial year when saved). */
     record InvoiceSettingsView(int nextInvoiceNo, String nextInvoiceFy, int defaultCreditDays, String msmeRegNo,
                                String bankAccountNo, String bankIfsc, String bankName, String bankBranch, String sacCode,
-                               String serviceDescription, String terms, String nextInvoiceNumber) {
+                               String serviceDescription, String terms, String nextInvoiceNumber,
+                               String invoicePhone, String invoiceEmail, String invoiceWebsite, String stampDataUrl) {
+        public InvoiceSettingsView(int nextInvoiceNo, String nextInvoiceFy, int defaultCreditDays, String msmeRegNo,
+                                   String bankAccountNo, String bankIfsc, String bankName, String bankBranch, String sacCode,
+                                   String serviceDescription, String terms, String nextInvoiceNumber) {
+            this(nextInvoiceNo, nextInvoiceFy, defaultCreditDays, msmeRegNo, bankAccountNo, bankIfsc, bankName, bankBranch,
+                    sacCode, serviceDescription, terms, nextInvoiceNumber, null, null, null, null);
+        }
     }
 
     /** The company as the tax invoice prints it. */
     record Issuer(String name, String address, String gstNumber, String panNumber, String state, String stateCode,
                   String phone, String email, String website, String msmeRegNo, String bankAccountNo, String bankIfsc,
-                  String bankName, String bankBranch, String sacCode, String serviceDescription, List<String> terms) {
+                  String bankName, String bankBranch, String sacCode, String serviceDescription, List<String> terms,
+                  String stampDataUrl) {
+        public Issuer(String name, String address, String gstNumber, String panNumber, String state, String stateCode,
+                      String phone, String email, String website, String msmeRegNo, String bankAccountNo, String bankIfsc,
+                      String bankName, String bankBranch, String sacCode, String serviceDescription, List<String> terms) {
+            this(name, address, gstNumber, panNumber, state, stateCode, phone, email, website, msmeRegNo, bankAccountNo,
+                    bankIfsc, bankName, bankBranch, sacCode, serviceDescription, terms, null);
+        }
     }
 
     /** Sends the approved invoice to the customer's e-mail again (after a failure, or an address fix). */
