@@ -16,7 +16,7 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * V281 and the native upsert / soft deletes against a real MySQL. Runs only when a datasource is given, e.g.
+ * V284 and the native upsert / soft deletes against a real MySQL. Runs only when a datasource is given, e.g.
  * {@code mvn -Dtest=UserDeviceTokenRepositoryIT -Dspring.datasource.url=jdbc:mysql://127.0.0.1:3407/db ... test}.
  * Rolled back.
  */
