@@ -65,6 +65,9 @@ public class LegacyBranchImportService {
     private static final Pattern CODE = Pattern.compile("^[A-Za-z0-9][A-Za-z0-9_ -]{1,48}[A-Za-z0-9]$");
     /** A choice meaning "create it as a new branch", even if one here looks the same. */
     public static final String NEW = "NEW";
+    /** The old branch master's columns, as the template writes them (read by name, any order, any case). */
+    public static final List<String> COLUMNS = List.of("Sr.", "Branch Name", "Branch Code", "Email", "Contact No", "Address",
+            "City", "State", "Pincode", "GST Number", "Contact Person");
     /** A new branch login's first password; the login screen makes the user replace it before anything else. */
     public static final String DEFAULT_PASSWORD = com.courier.modules.company.application.UserImportService.DEFAULT_PASSWORD;
 
@@ -346,6 +349,58 @@ public class LegacyBranchImportService {
     }
 
     // ------------------------------------------------------------------------------------------------ sheet
+
+    /**
+     * A blank branch master to fill: the "Branches" sheet (headers only, every column text so codes, numbers and pincodes
+     * keep their leading zeros) and an "Example and notes" sheet that is never imported.
+     */
+    @PreAuthorize(COMPANY_ADMIN)
+    public byte[] template() {
+        try (org.apache.poi.xssf.usermodel.XSSFWorkbook wb = new org.apache.poi.xssf.usermodel.XSSFWorkbook();
+             java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream()) {
+            org.apache.poi.ss.usermodel.CellStyle bold = wb.createCellStyle();
+            org.apache.poi.ss.usermodel.Font f = wb.createFont();
+            f.setBold(true);
+            bold.setFont(f);
+            org.apache.poi.ss.usermodel.CellStyle text = wb.createCellStyle();
+            text.setDataFormat(wb.createDataFormat().getFormat("@"));
+            int[] widths = {6, 24, 14, 26, 14, 36, 14, 16, 10, 20, 22};
+
+            Sheet branchesSheet = wb.createSheet("Branches");
+            Sheet notes = wb.createSheet("Example and notes");
+            for (Sheet sh : List.of(branchesSheet, notes)) {
+                Row h = sh.createRow(0);
+                for (int i = 0; i < COLUMNS.size(); i++) {
+                    Cell c = h.createCell(i);
+                    c.setCellValue(COLUMNS.get(i));
+                    c.setCellStyle(bold);
+                    sh.setColumnWidth(i, widths[i] * 256);
+                    sh.setDefaultColumnStyle(i, text);
+                }
+                sh.createFreezePane(0, 1);
+            }
+            String[] example = {"1", "Kothrud BR", "BC0003", "kothrud@example.com", "9876543210", "Shop 4, Paud Road, Kothrud",
+                    "Pune", "Maharashtra", "411038", "27ABCDE1234F1Z5", "Ramesh Patil"};
+            Row ex = notes.createRow(1);
+            for (int i = 0; i < example.length; i++) ex.createCell(i).setCellValue(example[i]);
+            List<String> lines = List.of(
+                    "Fill the Branches sheet, one branch per row. This sheet is never imported.",
+                    "Required: Branch Name and Branch Code. The rest may be blank. At most 500 branches per file.",
+                    "City / district / state come from the pincode master when the pincode is on file.",
+                    "Contact Person becomes the new branch's login user (else the branch name is used).",
+                    "Every new branch login: role Branch Manager, password " + DEFAULT_PASSWORD
+                            + ", to be changed at first sign-in.",
+                    "Upload at Branches > Import Old Branches: every row is checked first, imported only when you confirm.");
+            Row title = notes.createRow(3);
+            title.createCell(0).setCellValue("Notes");
+            title.getCell(0).setCellStyle(bold);
+            for (int i = 0; i < lines.size(); i++) notes.createRow(4 + i).createCell(0).setCellValue(lines.get(i));
+            wb.write(out);
+            return out.toByteArray();
+        } catch (IOException e) {
+            throw new IllegalStateException("Could not build the branch template", e);
+        }
+    }
 
     static List<OldBranch> read(InputStream in) throws IOException {
         try (Workbook wb = WorkbookFactory.create(in)) {

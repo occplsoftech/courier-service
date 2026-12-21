@@ -8,6 +8,12 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-21 — Import Old Branches: download template
+
+- `GET /api/v1/legacy-branches/import/template` (company admin): `old-branches-template.xlsx` with a blank "Branches"
+  sheet (the columns the import reads, all text) and an "Example and notes" sheet (example row, default password).
+- Test: `LegacyBranchImportServiceTest.template`.
+
 ## 2026-12-21 — Import Old Branches: default password for new branch logins
 
 - Every new branch login made by Import Old Branches (role Branch Manager) now gets the default password
