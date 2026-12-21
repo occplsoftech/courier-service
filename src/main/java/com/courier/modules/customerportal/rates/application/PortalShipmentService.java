@@ -108,9 +108,11 @@ public class PortalShipmentService {
     }
 
     public TrackingView tracking(UUID bookingId) {
-        ActingCustomer acting = resolver.require();
-        PortalBooking b = store.findOwned(acting, bookingId)
+        ActingCustomer viewer = resolver.require();
+        PortalBooking b = store.findVisible(viewer, bookingId)
                 .orElseThrow(() -> new ResourceNotFoundException("Booking", bookingId));
+        // a parent account may read a sub-customer's booking; the provider is asked as the booking's own customer
+        ActingCustomer acting = viewer.as(b.getCustomerId());
         CourierProviderAdapter adapter = adapter(b.getProviderCode());
         if (b.getStatus() != PortalBooking.Status.BOOKED) {
             return new TrackingView(b.getId(), adapter.displayName(), b.getAwbNumber(), false, null, null, List.of(),
@@ -144,9 +146,11 @@ public class PortalShipmentService {
      * forgotten and the provider asked once for a fresh one.
      */
     public Label label(UUID bookingId) {
-        ActingCustomer acting = resolver.require();
-        PortalBooking b = store.findOwned(acting, bookingId)
+        ActingCustomer viewer = resolver.require();
+        PortalBooking b = store.findVisible(viewer, bookingId)
                 .orElseThrow(() -> new ResourceNotFoundException("Booking", bookingId));
+        // a parent account may read a sub-customer's booking; the provider is asked as the booking's own customer
+        ActingCustomer acting = viewer.as(b.getCustomerId());
         if (b.getStatus() != PortalBooking.Status.BOOKED) {
             throw new BusinessRuleException("A label is available only for a confirmed booking.");
         }

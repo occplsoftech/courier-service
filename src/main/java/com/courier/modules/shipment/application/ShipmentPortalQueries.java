@@ -13,6 +13,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.Collection;
 import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.List;
@@ -21,8 +22,8 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * Read-only views of one business customer's shipments ({@code shipments.business_customer_id})
- * for the customer portal. No {@code @PreAuthorize}: the portal resolves the customer from the
+ * Read-only views of a portal account's shipments ({@code shipments.business_customer_id} is the account's customer or one of
+ * its sub-customers; the portal passes that set) for the customer portal. No {@code @PreAuthorize}: the portal resolves the customer from the
  * signed-in account and passes it in; nothing else may call this with a customer id from a request.
  */
 @Service
@@ -42,45 +43,55 @@ public class ShipmentPortalQueries {
     /** How long a POD photo/signature link works (the same as public tracking's). */
     private static final java.time.Duration POD_LINK_TTL = java.time.Duration.ofMinutes(15);
 
+    /** Shipments per status over these business customers (zero for every status none has). */
     @Transactional(readOnly = true)
-    public Map<ShipmentStatus, Long> statusCounts(UUID companyId, UUID customerId) {
+    public Map<ShipmentStatus, Long> statusCounts(UUID companyId, Collection<UUID> customerIds) {
         Map<ShipmentStatus, Long> counts = new EnumMap<>(ShipmentStatus.class);
         for (ShipmentStatus s : ShipmentStatus.values()) {
             counts.put(s, 0L);
         }
-        repository.countByStatusForBusinessCustomer(companyId, customerId)
+        if (customerIds == null || customerIds.isEmpty()) {
+            return counts;
+        }
+        repository.countByStatusForBusinessCustomers(companyId, customerIds)
                 .forEach(row -> counts.put(row.getStatus(), row.getTotal()));
         return counts;
     }
 
+    /** These business customers' latest shipments, newest first. */
     @Transactional(readOnly = true)
-    public List<PortalShipment> recent(UUID companyId, UUID customerId, int limit) {
+    public List<PortalShipment> recent(UUID companyId, Collection<UUID> customerIds, int limit) {
+        if (customerIds == null || customerIds.isEmpty()) {
+            return List.of();
+        }
         int size = Math.max(1, Math.min(limit, MAX_RECENT));
-        return repository.findRecentForBusinessCustomer(companyId, customerId, PageRequest.of(0, size)).stream()
+        return repository.findRecentForBusinessCustomers(companyId, customerIds, PageRequest.of(0, size)).stream()
                 .map(ShipmentPortalQueries::view)
                 .toList();
     }
 
     /**
-     * The customer's shipments booked for them at a branch (not through the portal), newest first, booked within [from, to)
-     * when given. A shipment that belongs to one of the customer's portal bookings is left out: the portal lists those as
-     * bookings.
+     * These customers' shipments booked for them at a branch (not through the portal), newest first, booked within [from, to)
+     * when given. A shipment that belongs to a portal booking is left out: the portal lists those as bookings.
      */
     @Transactional(readOnly = true)
-    public org.springframework.data.domain.Page<PortalShipment> branchBooked(UUID companyId, UUID customerId, Instant from, Instant to,
-                                                                              org.springframework.data.domain.Pageable page) {
-        return repository.findBranchBookedForBusinessCustomer(companyId, customerId, from, to, page).map(ShipmentPortalQueries::view);
+    public org.springframework.data.domain.Page<PortalShipment> branchBooked(UUID companyId, Collection<UUID> customerIds, Instant from,
+                                                                              Instant to, org.springframework.data.domain.Pageable page) {
+        if (customerIds == null || customerIds.isEmpty()) {
+            return org.springframework.data.domain.Page.empty(page);
+        }
+        return repository.findBranchBookedForBusinessCustomers(companyId, customerIds, from, to, page).map(ShipmentPortalQueries::view);
     }
 
     /**
-     * One of the customer's own shipments with its status history, oldest first. Empty when the shipment is
-     * not this business customer's — the portal answers that as "not found", never as "forbidden".
-     * Each step carries its branch name only; staff remarks and user ids stay internal.
+     * One shipment of these business customers with its status history, oldest first. Empty when the shipment is not one of
+     * theirs — the portal answers that as "not found", never as "forbidden". Each step carries its branch name only; staff
+     * remarks and user ids stay internal.
      */
     @Transactional(readOnly = true)
-    public Optional<PortalTimeline> timeline(UUID companyId, UUID customerId, UUID shipmentId) {
+    public Optional<PortalTimeline> timeline(UUID companyId, Collection<UUID> customerIds, UUID shipmentId) {
         return repository.findByIdWithinCompany(shipmentId, companyId)
-                .filter(s -> customerId.equals(s.getBusinessCustomerId()))
+                .filter(s -> s.getBusinessCustomerId() != null && customerIds != null && customerIds.contains(s.getBusinessCustomerId()))
                 .map(s -> timelineOf(s, companyId));
     }
 
@@ -226,7 +237,7 @@ public class ShipmentPortalQueries {
     private static PortalShipment view(Shipment s) {
         return new PortalShipment(s.getId(), s.getShipmentNumber(), s.getTrackingNumber(), s.getBookingDate(),
                 s.getStatus(), s.getReceiverName(), s.getNumberOfPackages(), s.getChargeableWeight(),
-                s.getExpectedDeliveryDate(), s.getCreatedAt(), s.isRto());
+                s.getExpectedDeliveryDate(), s.getCreatedAt(), s.isRto(), s.getBusinessCustomerId(), null, null);
     }
 
     public record PortalTimeline(PortalShipment shipment, List<PortalStep> steps, Forwarded forwarded) {
@@ -243,10 +254,28 @@ public class ShipmentPortalQueries {
     public record PortalStep(ShipmentStatus status, Instant at, String branchName) {
     }
 
-    /** What the portal shows of a shipment: no internal ids, charges or staff data. */
+    /**
+     * What the portal shows of a shipment: no charges or staff data. {@code customerId}/{@code customerCode}/{@code customerName}
+     * say whose shipment it is (the account's own customer or one of its sub-customers); code and name are filled in by the
+     * portal and may be null.
+     */
     public record PortalShipment(UUID id, String shipmentNumber, String trackingNumber, LocalDate bookingDate,
                                  ShipmentStatus status, String receiverName, Integer packages,
-                                 BigDecimal chargeableWeight, LocalDate expectedDeliveryDate, Instant createdAt, boolean rto) {
+                                 BigDecimal chargeableWeight, LocalDate expectedDeliveryDate, Instant createdAt, boolean rto,
+                                 UUID customerId, String customerCode, String customerName) {
+
+        public PortalShipment(UUID id, String shipmentNumber, String trackingNumber, LocalDate bookingDate, ShipmentStatus status,
+                              String receiverName, Integer packages, BigDecimal chargeableWeight, LocalDate expectedDeliveryDate,
+                              Instant createdAt, boolean rto) {
+            this(id, shipmentNumber, trackingNumber, bookingDate, status, receiverName, packages, chargeableWeight, expectedDeliveryDate,
+                    createdAt, rto, null, null, null);
+        }
+
+        /** The same shipment labelled with its customer's code and name. */
+        public PortalShipment withCustomer(String code, String name) {
+            return new PortalShipment(id, shipmentNumber, trackingNumber, bookingDate, status, receiverName, packages, chargeableWeight,
+                    expectedDeliveryDate, createdAt, rto, customerId, code, name);
+        }
 
         public PortalShipment(UUID id, String shipmentNumber, String trackingNumber, LocalDate bookingDate, ShipmentStatus status,
                               String receiverName, Integer packages, BigDecimal chargeableWeight, LocalDate expectedDeliveryDate,

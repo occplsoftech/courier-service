@@ -14,7 +14,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-/** Counts and recent shipments for the signed-in customer's dashboard. */
+/** Counts and recent shipments for the signed-in customer's dashboard (its own and its sub-customers'). */
 @Service
 @RequiredArgsConstructor
 public class CustomerPortalDashboardService {
@@ -27,16 +27,17 @@ public class CustomerPortalDashboardService {
     private final CurrentCustomerResolver resolver;
     private final ShipmentPortalQueries shipments;
     private final PortalBookingRepository bookings;
+    private final PortalCustomerLabels labels;
 
     @Transactional(readOnly = true)
     public Dashboard dashboard() {
         ActingCustomer acting = resolver.require();
-        Map<ShipmentStatus, Long> counts = shipments.statusCounts(acting.companyId(), acting.customerId());
+        Map<ShipmentStatus, Long> counts = shipments.statusCounts(acting.companyId(), acting.visibleCustomerIds());
         long total = counts.values().stream().mapToLong(Long::longValue).sum();
         return new Dashboard(
                 total,
                 // Portal bookings still being submitted or awaiting confirmation with the courier.
-                bookings.countForCustomer(acting.companyId(), acting.customerId(),
+                bookings.countForCustomers(acting.companyId(), acting.visibleCustomerIds(),
                         java.util.EnumSet.of(PortalBooking.Status.PENDING, PortalBooking.Status.SUBMITTING,
                                 PortalBooking.Status.OUTCOME_UNKNOWN)),
                 sum(counts, BOOKED),
@@ -44,7 +45,7 @@ public class CustomerPortalDashboardService {
                 counts.get(ShipmentStatus.DELIVERED),
                 counts.get(ShipmentStatus.RETURNED),
                 counts.get(ShipmentStatus.CANCELLED),
-                shipments.recent(acting.companyId(), acting.customerId(), RECENT));
+                labels.label(acting, shipments.recent(acting.companyId(), acting.visibleCustomerIds(), RECENT)));
     }
 
     private static long sum(Map<ShipmentStatus, Long> counts, Set<ShipmentStatus> statuses) {
