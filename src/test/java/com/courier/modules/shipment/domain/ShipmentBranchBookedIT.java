@@ -54,7 +54,7 @@ class ShipmentBranchBookedIT {
                 + "shipment_id, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,NOW(6),NOW(6))",
                 bytes(UUID.randomUUID()), bytes(company), "PK-1", "addr", "9999999999", "X", "411001", bytes(viaPickup));
 
-        var page = repository.findBranchBookedForBusinessCustomer(company, customer, Instant.parse("2026-12-01T00:00:00Z"),
+        var page = repository.findBranchBookedForBusinessCustomers(company, java.util.List.of(customer), Instant.parse("2026-12-01T00:00:00Z"),
                 Instant.parse("2027-01-01T00:00:00Z"), PageRequest.of(0, 10));
 
         assertThat(page.getContent()).extracting(Shipment::getId).containsExactly(counterNew, counterOld);

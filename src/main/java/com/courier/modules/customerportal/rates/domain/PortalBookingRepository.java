@@ -29,10 +29,20 @@ public interface PortalBookingRepository extends JpaRepository<PortalBooking, UU
     boolean existsForQuote(@Param("quoteId") UUID quoteId, @Param("companyId") UUID companyId,
                            @Param("statuses") Collection<PortalBooking.Status> statuses);
 
-    @Query("select count(b) from PortalBooking b where b.companyId = :companyId and b.customerId = :customerId "
+    /** Bookings of any of these customers (a portal account's own and its sub-customers') in these statuses. */
+    @Query("select count(b) from PortalBooking b where b.companyId = :companyId and b.customerId in :customerIds "
             + "and b.status in :statuses")
-    long countForCustomer(@Param("companyId") UUID companyId, @Param("customerId") UUID customerId,
-                          @Param("statuses") Collection<PortalBooking.Status> statuses);
+    long countForCustomers(@Param("companyId") UUID companyId, @Param("customerIds") Collection<UUID> customerIds,
+                           @Param("statuses") Collection<PortalBooking.Status> statuses);
+
+    default long countForCustomer(UUID companyId, UUID customerId, Collection<PortalBooking.Status> statuses) {
+        return countForCustomers(companyId, List.of(customerId), statuses);
+    }
+
+    /** One booking of any of these customers — the read-only lookup a parent account uses for its sub-customers' bookings. */
+    @Query("select b from PortalBooking b where b.id = :id and b.companyId = :companyId and b.customerId in :customerIds")
+    Optional<PortalBooking> findVisible(@Param("id") UUID id, @Param("companyId") UUID companyId,
+                                        @Param("customerIds") Collection<UUID> customerIds);
 
     @Query("select b from PortalBooking b where b.companyId = :companyId and b.customerId = :customerId "
             + "order by b.createdAt desc")
@@ -43,18 +53,18 @@ public interface PortalBookingRepository extends JpaRepository<PortalBooking, UU
     String DELIVERY_FILTER = "and (:anyStage = true or b.deliveryStatus in :stages or (:unchecked = true and b.deliveryStatus is null))";
 
     /**
-     * One page of the customer's bookings, newest first. {@code provider} "" means every provider; the booking time is
-     * within [{@code from}, {@code to}).
+     * One page of these customers' bookings (a portal account's own and its sub-customers'), newest first. {@code provider} ""
+     * means every provider; the booking time is within [{@code from}, {@code to}).
      */
-    @Query(value = "select b from PortalBooking b where b.companyId = :companyId and b.customerId = :customerId "
+    @Query(value = "select b from PortalBooking b where b.companyId = :companyId and b.customerId in :customerIds "
             + "and b.status in :statuses and (:provider = '' or b.providerCode = :provider) "
             + "and b.createdAt >= :from and b.createdAt < :to " + DELIVERY_FILTER + " order by b.createdAt desc",
             countQuery = "select count(b) from PortalBooking b where b.companyId = :companyId "
-                    + "and b.customerId = :customerId and b.status in :statuses "
+                    + "and b.customerId in :customerIds and b.status in :statuses "
                     + "and (:provider = '' or b.providerCode = :provider) and b.createdAt >= :from and b.createdAt < :to "
                     + DELIVERY_FILTER)
-    org.springframework.data.domain.Page<PortalBooking> findPage(@Param("companyId") UUID companyId,
-                                                                 @Param("customerId") UUID customerId,
+    org.springframework.data.domain.Page<PortalBooking> findPageForCustomers(@Param("companyId") UUID companyId,
+                                                                 @Param("customerIds") Collection<UUID> customerIds,
                                                                  @Param("statuses") Collection<PortalBooking.Status> statuses,
                                                                  @Param("provider") String provider,
                                                                  @Param("from") java.time.Instant from,
@@ -64,13 +74,23 @@ public interface PortalBookingRepository extends JpaRepository<PortalBooking, UU
                                                                  @Param("unchecked") boolean includeUnchecked,
                                                                  org.springframework.data.domain.Pageable page);
 
+    /** One customer's page; see {@link #findPageForCustomers}. */
+    default org.springframework.data.domain.Page<PortalBooking> findPage(UUID companyId, UUID customerId,
+                                                                         Collection<PortalBooking.Status> statuses, String provider,
+                                                                         java.time.Instant from, java.time.Instant to, boolean anyStage,
+                                                                         Collection<DeliveryStage> stages, boolean includeUnchecked,
+                                                                         org.springframework.data.domain.Pageable page) {
+        return findPageForCustomers(companyId, List.of(customerId), statuses, provider, from, to, anyStage, stages, includeUnchecked,
+                page);
+    }
+
     /** The portal booking an OCCPL Network shipment was issued for, if any. */
     @Query("select b from PortalBooking b where b.companyId = :companyId and b.shipmentId = :shipmentId")
     List<PortalBooking> findByShipment(@Param("companyId") UUID companyId, @Param("shipmentId") UUID shipmentId);
 
-    /** The providers this customer has booked with, for the history's courier filter. */
-    @Query("select distinct b.providerCode from PortalBooking b where b.companyId = :companyId and b.customerId = :customerId")
-    List<String> findProviderCodes(@Param("companyId") UUID companyId, @Param("customerId") UUID customerId);
+    /** The providers these customers have booked with, for the history's courier filter. */
+    @Query("select distinct b.providerCode from PortalBooking b where b.companyId = :companyId and b.customerId in :customerIds")
+    List<String> findProviderCodesForCustomers(@Param("companyId") UUID companyId, @Param("customerIds") Collection<UUID> customerIds);
 
     // ------------------------------------------------------------------ tracking sync (V135)
 
