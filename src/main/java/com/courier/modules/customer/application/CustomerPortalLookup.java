@@ -9,7 +9,10 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -36,6 +39,31 @@ public class CustomerPortalLookup {
                 .filter(Customer::isActive);
     }
 
+    /**
+     * The customers below this one: the customers it registered, the ones they registered, and so on, active or not (a
+     * deactivated sub-customer's old shipments stay visible to its parent). Never the customer itself, its parent or its
+     * siblings. Walks at most {@value #MAX_DEPTH} levels and stops adding past {@value #MAX_DESCENDANTS} ids; a cycle in
+     * {@code parent_customer_id} cannot loop.
+     */
+    @Transactional(readOnly = true)
+    public Set<UUID> descendantIds(UUID companyId, UUID customerId) {
+        Set<UUID> found = new LinkedHashSet<>();
+        Set<UUID> level = Set.of(customerId);
+        for (int depth = 0; depth < MAX_DEPTH && !level.isEmpty() && found.size() < MAX_DESCENDANTS; depth++) {
+            Set<UUID> next = new LinkedHashSet<>();
+            for (UUID id : customerRepository.findChildIds(companyId, level)) {
+                if (!id.equals(customerId) && found.size() < MAX_DESCENDANTS && found.add(id)) {
+                    next.add(id);
+                }
+            }
+            level = next;
+        }
+        return found;
+    }
+
+    static final int MAX_DEPTH = 10;
+    static final int MAX_DESCENDANTS = 5000;
+
     /** How many active business customers have this home branch (13.2). */
     @Transactional(readOnly = true)
     public long countBusinessCustomersOfBranch(UUID companyId, UUID branchId) {
@@ -47,6 +75,19 @@ public class CustomerPortalLookup {
     public boolean usesBusinessRates(UUID companyId, UUID customerId) {
         return customerRepository.findByIdWithinCompany(customerId, companyId)
                 .map(Customer::isUseBusinessRates).orElse(false);
+    }
+
+    /** Code and display name of each of these customers of the company (missing ids are left out). */
+    @Transactional(readOnly = true)
+    public Map<UUID, Customer> byIds(UUID companyId, java.util.Collection<UUID> ids) {
+        Map<UUID, Customer> out = new java.util.HashMap<>();
+        if (ids == null || ids.isEmpty()) {
+            return out;
+        }
+        customerRepository.findAllById(ids).stream()
+                .filter(c -> companyId.equals(c.getCompanyId()))
+                .forEach(c -> out.put(c.getId(), c));
+        return out;
     }
 
     /** The customer's ACTIVE addresses, oldest first. */

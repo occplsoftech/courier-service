@@ -18,7 +18,7 @@ import java.util.UUID;
 
 /**
  * Shipments booked for the customer at an OCCPL branch (not through the portal): the list, and one shipment's status
- * history and proof of delivery. The customer's own shipments only; anyone else's answers 404.
+ * history and proof of delivery. The customer's own shipments and its sub-customers'; anyone else's answers 404.
  */
 @Service
 @RequiredArgsConstructor
@@ -31,17 +31,18 @@ public class CustomerPortalShipmentTracking {
 
     private final CurrentCustomerResolver resolver;
     private final ShipmentPortalQueries shipments;
+    private final PortalCustomerLabels labels;
 
     public ShipmentTracking track(UUID shipmentId) {
         ActingCustomer acting = resolver.require();
-        ShipmentPortalQueries.PortalTimeline t = shipments.timeline(acting.companyId(), acting.customerId(), shipmentId)
+        ShipmentPortalQueries.PortalTimeline t = shipments.timeline(acting.companyId(), acting.visibleCustomerIds(), shipmentId)
                 .orElseThrow(() -> new ResourceNotFoundException("Shipment", shipmentId));
         List<Step> steps = t.steps().stream()
                 .map(s -> new Step(s.status().name(), s.at(), s.branchName()))
                 .toList()
                 .reversed();
         ProofOfDelivery pod = shipments.proofOfDelivery(acting.companyId(), shipmentId).map(ProofOfDelivery::of).orElse(null);
-        return new ShipmentTracking(t.shipment(), steps, pod);
+        return new ShipmentTracking(labels.label(acting, t.shipment()), steps, pod);
     }
 
     /**
@@ -56,7 +57,7 @@ public class CustomerPortalShipmentTracking {
         Instant start = from == null ? BEGINNING : from.atStartOfDay(INDIA).toInstant();
         Instant end = to == null ? END_OF_TIME : to.plusDays(1).atStartOfDay(INDIA).toInstant();
         PageRequest request = PageRequest.of(Math.max(0, page), Math.max(1, Math.min(size, MAX_PAGE_SIZE)));
-        return shipments.branchBooked(acting.companyId(), acting.customerId(), start, end, request);
+        return labels.label(acting, shipments.branchBooked(acting.companyId(), acting.visibleCustomerIds(), start, end, request));
     }
 
     /** Steps newest first; {@code proofOfDelivery} null until the shipment is delivered or has a POD file. */

@@ -28,6 +28,8 @@ class CustomerPortalDashboardServiceTest {
     @Mock private CurrentCustomerResolver resolver;
     @Mock private ShipmentPortalQueries shipments;
     @Mock private PortalBookingRepository bookings;
+    @org.mockito.Spy private PortalCustomerLabels labels =
+            new PortalCustomerLabels(org.mockito.Mockito.mock(com.courier.modules.customer.application.CustomerPortalLookup.class));
     @InjectMocks private CustomerPortalDashboardService service;
 
     @Test
@@ -44,9 +46,9 @@ class CustomerPortalDashboardServiceTest {
         counts.put(ShipmentStatus.DELIVERED, 7L);
         counts.put(ShipmentStatus.CANCELLED, 1L);
         when(resolver.require()).thenReturn(ACTING);
-        when(shipments.statusCounts(ACTING.companyId(), ACTING.customerId())).thenReturn(counts);
-        when(bookings.countForCustomer(org.mockito.ArgumentMatchers.eq(ACTING.companyId()), org.mockito.ArgumentMatchers.eq(ACTING.customerId()), org.mockito.ArgumentMatchers.any())).thenReturn(2L);
-        when(shipments.recent(eq(ACTING.companyId()), eq(ACTING.customerId()), anyInt())).thenReturn(List.of());
+        when(shipments.statusCounts(ACTING.companyId(), ACTING.visibleCustomerIds())).thenReturn(counts);
+        when(bookings.countForCustomers(org.mockito.ArgumentMatchers.eq(ACTING.companyId()), org.mockito.ArgumentMatchers.eq(ACTING.visibleCustomerIds()), org.mockito.ArgumentMatchers.any())).thenReturn(2L);
+        when(shipments.recent(eq(ACTING.companyId()), eq(ACTING.visibleCustomerIds()), anyInt())).thenReturn(List.of());
 
         CustomerPortalDashboardService.Dashboard d = service.dashboard();
 

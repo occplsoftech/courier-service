@@ -222,7 +222,7 @@ class PortalShipmentServiceTest {
     @DisplayName("tracking: a booking that is not BOOKED does not call the provider or spend the limit")
     void notBookedNotTracked() {
         PortalBooking b = booking("SHIPROCKET", PortalBooking.Status.OUTCOME_UNKNOWN);
-        when(store.findOwned(ACTING, b.getId())).thenReturn(Optional.of(b));
+        when(store.findVisible(ACTING, b.getId())).thenReturn(Optional.of(b));
         tracking = null; // would NPE if asked
 
         TrackingView v = service().tracking(b.getId());
@@ -236,7 +236,7 @@ class PortalShipmentServiceTest {
     void tracksAndRecordsNumber() {
         PortalBooking b = booking("SHIPROCKET", PortalBooking.Status.BOOKED);
         b.setAwbNumber(null);
-        when(store.findOwned(ACTING, b.getId())).thenReturn(Optional.of(b));
+        when(store.findVisible(ACTING, b.getId())).thenReturn(Optional.of(b));
         tracking = TrackingResult.of("In Transit", "AWB9", "Delhi",
                 List.of(new TrackingEvent(Instant.now(), "In Transit", "Delhi", null)));
 
@@ -255,7 +255,7 @@ class PortalShipmentServiceTest {
     void storedLabel() {
         PortalBooking b = booking("SHIPROCKET", PortalBooking.Status.BOOKED);
         b.setLabelUrl("https://x.s3.amazonaws.com/l.pdf");
-        when(store.findOwned(ACTING, b.getId())).thenReturn(Optional.of(b));
+        when(store.findVisible(ACTING, b.getId())).thenReturn(Optional.of(b));
         when(fetcher.fetch(eq("https://x.s3.amazonaws.com/l.pdf"), any())).thenReturn(Optional.of(PDF));
 
         PortalShipmentService.Label l = service().label(b.getId());
@@ -270,7 +270,7 @@ class PortalShipmentServiceTest {
     void expiredLabelRefreshed() {
         PortalBooking b = booking("SHIPROCKET", PortalBooking.Status.BOOKED);
         b.setLabelUrl("https://x.s3.amazonaws.com/old.pdf");
-        when(store.findOwned(ACTING, b.getId())).thenReturn(Optional.of(b));
+        when(store.findVisible(ACTING, b.getId())).thenReturn(Optional.of(b));
         when(fetcher.fetch(eq("https://x.s3.amazonaws.com/old.pdf"), any())).thenReturn(Optional.empty());
         when(fetcher.fetch(eq("https://x.s3.amazonaws.com/new.pdf"), any())).thenReturn(Optional.of(PDF));
         label = LabelResult.at("https://x.s3.amazonaws.com/new.pdf");
@@ -285,10 +285,46 @@ class PortalShipmentServiceTest {
     void noLabel() {
         PortalBooking b = booking("SHIPROCKET", PortalBooking.Status.BOOKED);
         PortalBooking failed = booking("SHIPROCKET", PortalBooking.Status.FAILED);
-        when(store.findOwned(ACTING, b.getId())).thenReturn(Optional.of(b));
-        when(store.findOwned(ACTING, failed.getId())).thenReturn(Optional.of(failed));
+        when(store.findVisible(ACTING, b.getId())).thenReturn(Optional.of(b));
+        when(store.findVisible(ACTING, failed.getId())).thenReturn(Optional.of(failed));
 
         assertThatThrownBy(() -> service().label(b.getId())).isInstanceOf(BusinessRuleException.class).hasMessage("not yet");
         assertThatThrownBy(() -> service().label(failed.getId())).isInstanceOf(BusinessRuleException.class);
+    }
+
+    @Test
+    @DisplayName("a parent account tracks its sub-customer's booking, asking the provider as that sub-customer")
+    void parentTracksSubCustomerBooking() {
+        UUID sub = UUID.randomUUID();
+        ActingCustomer parent = new ActingCustomer(ACTING.companyId(), ACTING.userId(), ACTING.customerId(), Set.of(sub));
+        when(resolver.require()).thenReturn(parent);
+        PortalBooking b = booking("SHIPROCKET", PortalBooking.Status.BOOKED);
+        b.setCustomerId(sub);
+        b.setAwbNumber(null);
+        when(store.findVisible(parent, b.getId())).thenReturn(Optional.of(b));
+        List<ShipmentRef> asked = new java.util.ArrayList<>();
+        CourierProviderAdapter recording = new CourierProviderAdapter() {
+            @Override public String code() { return "SHIPROCKET"; }
+            @Override public String displayName() { return "Shiprocket"; }
+            @Override public boolean external() { return true; }
+            @Override public boolean configured() { return true; }
+            @Override public ProviderResult getRates(RateRequest r) { return null; }
+            @Override public TrackingResult track(ShipmentRef ref) { asked.add(ref); return TrackingResult.of("In Transit", "AWB9", "Delhi", List.of()); }
+        };
+
+        new PortalShipmentService(resolver, store, List.of(recording), limiter, fetcher, trackingSync).tracking(b.getId());
+
+        assertThat(asked).singleElement().satisfies(r -> assertThat(r.customerId()).isEqualTo(sub));
+        verify(store).recordTrackingNumber(new ActingCustomer(ACTING.companyId(), ACTING.userId(), sub), b.getId(), "AWB9");
+    }
+
+    @Test
+    @DisplayName("a booking outside the account and its sub-customers is not found")
+    void otherCustomersBookingNotFound() {
+        UUID id = UUID.randomUUID();
+        when(store.findVisible(ACTING, id)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service().tracking(id)).isInstanceOf(com.courier.shared.exception.ResourceNotFoundException.class);
+        assertThatThrownBy(() -> service().label(id)).isInstanceOf(com.courier.shared.exception.ResourceNotFoundException.class);
     }
 }
