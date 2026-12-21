@@ -8,6 +8,12 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-21 — Vendor messages name "Partner Master"
+
+- Unpriced cost line reasons and the invoice-match GSTIN hint said "Add it under Billing Partners"; the page is now
+  Vendor > Partner Master (courier-web PR renames the Vendor page titles to the sidebar names).
+- Lines already written keep the old reason until they are priced again.
+
 ## 2026-12-21 — Import Old Branches: login is the sheet's Email / Contact No
 
 - A new branch's login e-mail is the sheet's Email (was always the made-up branch-code address). An Email that is
