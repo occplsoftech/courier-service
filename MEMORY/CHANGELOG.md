@@ -8,6 +8,13 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-22 — Vendor: credit and debit notes raised by hand no longer fail
+
+- Raising a note with no cost line saved it and sent it for approval, then answered 500 ("An unexpected error
+  occurred"), so a second click made a duplicate. Opening such a note, or a notes list where none has a cost line,
+  failed the same way. `StatementQueryService.lineRefs` now returns a map that takes a null lookup.
+- Test: `StatementQueryServiceNoteTest`.
+
 ## 2026-12-21 — Vendor messages name "Partner Master"
 
 - Unpriced cost line reasons and the invoice-match GSTIN hint said "Add it under Billing Partners"; the page is now
