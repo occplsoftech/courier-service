@@ -3242,6 +3242,18 @@ public class ShipmentServiceImpl implements ShipmentService {
         }
 
         ShipmentStatus previous = shipment.getStatus();
+        if (inScannedHere(shipment, companyId)) {
+            // attachToManifest re-routed it to the manifest's destination. Off the manifest it is this branch's to
+            // deliver again: left READY_FOR_MANIFEST and bound elsewhere, a DRS refused it (717837, 2026-12-22).
+            shipment.setManifestId(null);
+            shipment.setDeliveryBranchId(shipment.getCurrentLocationId());
+            shipment.setNextLocationId(null);
+            shipment.transitionTo(ShipmentStatus.IN_SCAN);
+            Shipment saved = shipmentRepository.save(shipment);
+            appendHistory(saved, companyId, previous, ShipmentStatus.IN_SCAN,
+                    "Removed from manifest, back at this branch for delivery");
+            return saved;
+        }
         // A shipment still sitting at its own booking branch reverts to BOOKED, same as
         // ever. One that has already advanced past a crossing hop (its current location is
         // no longer where it was booked) reverts to READY_FOR_MANIFEST instead, so it stays
@@ -3255,6 +3267,24 @@ public class ShipmentServiceImpl implements ShipmentService {
         Shipment saved = shipmentRepository.save(shipment);
         appendHistory(saved, companyId, previous, revertTo, "Removed from manifest");
         return saved;
+    }
+
+    /** In-scanned for delivery at the branch it is at now, and not dispatched since. Never a return: that one leaves on
+     *  its return manifest. A hub arrival is READY_FOR_MANIFEST, not IN_SCAN, so it does not count either. */
+    private boolean inScannedHere(Shipment shipment, UUID companyId) {
+        UUID here = shipment.getCurrentLocationId();
+        if (here == null || shipment.isRto()) {
+            return false;
+        }
+        boolean inScanned = false;
+        for (ShipmentStatusHistory h : historyRepository.findAllByShipmentIdWithinCompany(shipment.getId(), companyId)) {
+            if (h.getStatus() == ShipmentStatus.DISPATCHED) {
+                inScanned = false;
+            } else if (h.getStatus() == ShipmentStatus.IN_SCAN && here.equals(h.getBranchId())) {
+                inScanned = true;
+            }
+        }
+        return inScanned;
     }
 
     @Override

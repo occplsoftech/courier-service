@@ -558,6 +558,8 @@ public interface ShipmentService {
      * Called only by {@code ManifestServiceImpl.removeShipment} — the inverse of
      * {@link #attachToManifest}. Clears {@code manifestId} and reverts the shipment to
      * {@code BOOKED} so it can be picked up by a future manifest.
+     * One already past its booking branch reverts to {@code READY_FOR_MANIFEST}, or, when it had been in-scanned for
+     * delivery at the branch it is at, to {@code IN_SCAN} there.
      *
      * @throws com.courier.shared.exception.BusinessRuleException the shipment is not
      *         {@code MANIFEST_CREATED}, or not currently on {@code manifestId}

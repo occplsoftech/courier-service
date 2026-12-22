@@ -377,6 +377,83 @@ class ShipmentMovementServiceImplTest {
         assertThat(result.getStatus()).isEqualTo(ShipmentStatus.BOOKED);
     }
 
+    @Test
+    @DisplayName("an in-scanned parcel put on a manifest and taken off again is back to IN_SCAN here, ready for a DRS")
+    void detachRestoresAnInScannedShipment() {
+        Shipment shipment = onwardManifested();
+        when(historyRepository.findAllByShipmentIdWithinCompany(shipment.getId(), COMPANY)).thenReturn(List.of(
+                line(ShipmentStatus.MANIFEST_CREATED, ShipmentStatus.DISPATCHED, null),
+                line(ShipmentStatus.DISPATCHED, ShipmentStatus.IN_SCAN, DELIVERY_BRANCH),
+                line(ShipmentStatus.IN_SCAN, ShipmentStatus.MANIFEST_CREATED, DELIVERY_BRANCH)));
+
+        Shipment result = service.detachFromManifest(shipment.getId(), MANIFEST);
+
+        assertThat(result.getStatus()).isEqualTo(ShipmentStatus.IN_SCAN);
+        assertThat(result.getDeliveryBranchId()).isEqualTo(DELIVERY_BRANCH);
+        assertThat(result.getNextLocationId()).isNull();
+        assertThat(result.getManifestId()).isNull();
+    }
+
+    @Test
+    @DisplayName("a parcel left READY_FOR_MANIFEST by an earlier removal is restored to IN_SCAN by the next one")
+    void detachRestoresAfterRepeatedRemovals() {
+        Shipment shipment = onwardManifested();
+        when(historyRepository.findAllByShipmentIdWithinCompany(shipment.getId(), COMPANY)).thenReturn(List.of(
+                line(ShipmentStatus.DISPATCHED, ShipmentStatus.IN_SCAN, DELIVERY_BRANCH),
+                line(ShipmentStatus.IN_SCAN, ShipmentStatus.MANIFEST_CREATED, DELIVERY_BRANCH),
+                line(ShipmentStatus.MANIFEST_CREATED, ShipmentStatus.READY_FOR_MANIFEST, null),
+                line(ShipmentStatus.READY_FOR_MANIFEST, ShipmentStatus.MANIFEST_CREATED, BOOKING_BRANCH)));
+
+        assertThat(service.detachFromManifest(shipment.getId(), MANIFEST).getStatus()).isEqualTo(ShipmentStatus.IN_SCAN);
+    }
+
+    @Test
+    @DisplayName("an in-scan before the parcel's last dispatch does not count: it is at a hub now, READY_FOR_MANIFEST")
+    void detachIgnoresAnInScanBeforeTheLastDispatch() {
+        Shipment shipment = onwardManifested();
+        when(historyRepository.findAllByShipmentIdWithinCompany(shipment.getId(), COMPANY)).thenReturn(List.of(
+                line(ShipmentStatus.DISPATCHED, ShipmentStatus.IN_SCAN, DELIVERY_BRANCH),
+                line(ShipmentStatus.MANIFEST_CREATED, ShipmentStatus.DISPATCHED, DELIVERY_BRANCH),
+                line(ShipmentStatus.DISPATCHED, ShipmentStatus.READY_FOR_MANIFEST, DELIVERY_BRANCH),
+                line(ShipmentStatus.READY_FOR_MANIFEST, ShipmentStatus.MANIFEST_CREATED, BOOKING_BRANCH)));
+
+        assertThat(service.detachFromManifest(shipment.getId(), MANIFEST).getStatus())
+                .isEqualTo(ShipmentStatus.READY_FOR_MANIFEST);
+    }
+
+    @Test
+    @DisplayName("a return taken off its return manifest stays READY_FOR_MANIFEST, still bound for the booking branch")
+    void detachLeavesAReturnReadyForManifest() {
+        Shipment shipment = onwardManifested();
+        shipment.setRto(true);
+        shipment.setDeliveryBranchId(BOOKING_BRANCH);
+        when(historyRepository.findAllByShipmentIdWithinCompany(shipment.getId(), COMPANY)).thenReturn(List.of(
+                line(ShipmentStatus.DISPATCHED, ShipmentStatus.IN_SCAN, DELIVERY_BRANCH),
+                line(ShipmentStatus.READY_FOR_MANIFEST, ShipmentStatus.MANIFEST_CREATED, DELIVERY_BRANCH)));
+
+        Shipment result = service.detachFromManifest(shipment.getId(), MANIFEST);
+
+        assertThat(result.getStatus()).isEqualTo(ShipmentStatus.READY_FOR_MANIFEST);
+        assertThat(result.getDeliveryBranchId()).isEqualTo(BOOKING_BRANCH);
+    }
+
+    /** At DELIVERY_BRANCH, on a manifest from there to another branch. */
+    private Shipment onwardManifested() {
+        UUID onward = UUID.randomUUID();
+        Shipment shipment = shipment(ShipmentStatus.MANIFEST_CREATED);
+        shipment.setCurrentLocationId(DELIVERY_BRANCH);
+        shipment.setDeliveryBranchId(onward);
+        shipment.setNextLocationId(onward);
+        shipment.setManifestId(MANIFEST);
+        when(shipmentRepository.findByIdWithinCompany(shipment.getId(), COMPANY)).thenReturn(Optional.of(shipment));
+        return shipment;
+    }
+
+    private static ShipmentStatusHistory line(ShipmentStatus from, ShipmentStatus to, UUID branch) {
+        return ShipmentStatusHistory.builder().previousStatus(from).status(to).branchId(branch)
+                .changedAt(java.time.Instant.now()).build();
+    }
+
     // -------------------------------------------------------------------- inScan
 
     @Test
