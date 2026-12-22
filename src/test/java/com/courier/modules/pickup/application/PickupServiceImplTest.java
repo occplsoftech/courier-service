@@ -217,7 +217,7 @@ class PickupServiceImplTest {
     }
 
     @Test
-    @DisplayName("self drop is refused once a partner is out for the pickup, and for another branch's pickup")
+    @DisplayName("self drop is refused once a partner is out for the pickup; any branch, but no pickup partner, may receive one")
     void selfDropRefusals() {
         PickupRequest out = created(PDP);
         as(PDP_USER, Roles.BRANCH_MANAGER);
@@ -235,9 +235,24 @@ class PickupServiceImplTest {
         when(branchService.getById(myBranch)).thenReturn(partner(myBranch, BranchType.BRANCH, true));
         PickupRequest others = created(null);
         others.setBookingBranchId(UUID.randomUUID());
-        as(staff, Roles.BRANCH_MANAGER);
+        UUID shipment = UUID.randomUUID();
+        others.setShipmentId(shipment);
+        others.setShipmentNo("1300045");
+        when(pickups.findByNumber(eq(COMPANY), eq("1300045"), any())).thenReturn(java.util.List.of(others));
+        // a pickup partner's staff do not receive self drops
+        as(PDP_USER, Roles.BRANCH_MANAGER);
         assertThatThrownBy(() -> service.selfDrop(others.getId(), null, null, null))
                 .isInstanceOf(com.courier.shared.exception.ForbiddenException.class);
+        assertThatThrownBy(() -> service.findForSelfDrop("1300045"))
+                .isInstanceOf(com.courier.shared.exception.ForbiddenException.class);
+        // any branch receives it, found by its number: at their own branch, whatever branch they send
+        as(staff, Roles.BRANCH_MANAGER);
+        assertThat(service.findForSelfDrop(" 1300045 ")).isSameAs(others);
+        assertThatThrownBy(() -> service.findForSelfDrop("nope"))
+                .isInstanceOf(com.courier.shared.exception.ResourceNotFoundException.class).hasMessageContaining("No open pickup");
+        service.selfDrop(others.getId(), 1, BigDecimal.ONE, UUID.randomUUID());
+        assertThat(others.getBookingBranchId()).isEqualTo(myBranch);
+        org.mockito.Mockito.verify(shipmentService).receivedBySelfDrop(shipment, myBranch);
 
         // a pickup with no branch yet becomes the branch it was dropped at
         as(ADMIN, Roles.COMPANY_ADMIN);

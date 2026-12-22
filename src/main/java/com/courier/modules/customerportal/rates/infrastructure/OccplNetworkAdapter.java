@@ -560,6 +560,7 @@ public class OccplNetworkAdapter implements CourierProviderAdapter,
             event(events, p.getPickedUpAt(), "Picked up", p.getCity(), null);
         }
         boolean dropShown = false;
+        boolean branchSeen = false;
         if (p.getStatus() == PickupStatus.CANCELLED) {
             event(events, p.getUpdatedAt(), "Pickup cancelled", null, p.getCancelReason());
         } else if (p.getStatus() == PickupStatus.FAILED) {
@@ -582,9 +583,12 @@ public class OccplNetworkAdapter implements CourierProviderAdapter,
                             ? "Returned to you (RTO delivered)" : "Returning to you (RTO)";
                 }
                 for (ShipmentPortalQueries.PortalStep step : t.steps()) {
-                    // The portal's own Booked step has no branch; the first one that has is the self drop.
-                    boolean drop = p.isSelfDrop() && !dropShown && step.branchName() != null
-                            && step.status() == com.courier.modules.shipment.domain.ShipmentStatus.BOOKED;
+                    // The portal's own Booked step has no branch; the first one that has is the self drop: still Booked at the
+                    // booking branch, In scan at any other.
+                    boolean drop = p.isSelfDrop() && !branchSeen && step.branchName() != null
+                            && (step.status() == com.courier.modules.shipment.domain.ShipmentStatus.BOOKED
+                                || step.status() == com.courier.modules.shipment.domain.ShipmentStatus.IN_SCAN);
+                    branchSeen |= step.branchName() != null;
                     dropShown |= drop;
                     event(events, step.at(), drop ? DROPPED : ProviderTimes.label(step.status().name()), step.branchName(), null);
                     if (step.branchName() != null) {

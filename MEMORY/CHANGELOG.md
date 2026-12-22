@@ -10,9 +10,14 @@ All notable changes to this project. Format based on
 
 ## 2026-12-22 — Self drop shows the branch that received the parcel
 
-- `PATCH /api/v1/pickups/{id}/self-drop` adds "Self drop: received at <branch>" to the shipment's history, with that branch. The
-  shipment stays Booked. A shipment that has already moved on (manifest, DRS) gets no extra line.
-- An admin must send the new `branchId` for a pickup that belongs to no branch yet; it becomes that branch's pickup.
+- `PATCH /api/v1/pickups/{id}/self-drop` adds "Self drop: received at <branch>" to the shipment's history, with that branch. At
+  its booking branch the shipment stays Booked. A shipment that has already moved on (manifest, DRS) gets no extra line.
+- Any branch may receive a self drop, not only the pickup's own; the pickup becomes that branch's. Branch staff receive at their own
+  branch; an admin may send the new `branchId` (default: the pickup's branch, required when it has none). Riders and pickup partners
+  may not receive one.
+- Received at another branch than the booking branch, the shipment is In scan there: that branch puts it on a DRS or sends it on by
+  manifest. Its To Pay / commission entries are made when it first goes out from there. Refused once the shipment has moved on.
+- `GET /api/v1/pickups/self-drop?number=`: the open pickup with exactly that shipment or pickup number, in any branch.
 - Customer portal tracking: "Received at branch" with the branch's name, instead of "Picked up" in the customer's city.
 
 ---

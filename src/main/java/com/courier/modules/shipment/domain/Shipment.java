@@ -595,6 +595,21 @@ public class Shipment extends CompanyOwnedEntity {
         this.undeliveredOpen = false;
     }
 
+    /**
+     * The customer dropped the booked parcel at another branch than its booking branch: it is in-scanned there without a manifest, and
+     * that branch may deliver it or send it on.
+     */
+    public void receiveSelfDropAt(UUID branchId) {
+        if (status != ShipmentStatus.BOOKED || manifestId != null) {
+            throw new BusinessRuleException("Shipment %s is already %s: it cannot be received as a self drop at another branch."
+                    .formatted(shipmentNumber, status));
+        }
+        this.status = ShipmentStatus.IN_SCAN;
+        this.currentLocationId = branchId;
+        this.deliveryBranchId = branchId;
+        this.nextLocationId = null;
+    }
+
     public void forceStatus(ShipmentStatus next) {
         if (status.isTerminal()) {
             throw new BusinessRuleException(

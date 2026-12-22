@@ -35,6 +35,11 @@ public interface PickupRequestRepository extends JpaRepository<PickupRequest, UU
     @Query("select p from PickupRequest p where p.companyId = :companyId and p.pickupNo = :pickupNo")
     Optional<PickupRequest> findByPickupNo(@Param("companyId") UUID companyId, @Param("pickupNo") String pickupNo);
 
+    @Query("select p from PickupRequest p where p.companyId = :companyId and (p.shipmentNo = :number or p.pickupNo = :number) "
+            + "and p.status in :statuses order by p.createdAt desc")
+    List<PickupRequest> findByNumber(@Param("companyId") UUID companyId, @Param("number") String number,
+                                     @Param("statuses") java.util.Collection<PickupStatus> statuses);
+
     @Query("select p from PickupRequest p where p.companyId = :companyId and p.shipmentId = :shipmentId")
     Optional<PickupRequest> findByShipment(@Param("companyId") UUID companyId, @Param("shipmentId") UUID shipmentId);
 

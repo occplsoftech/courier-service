@@ -50,7 +50,7 @@ public final class PickupDtos {
 
     /**
      * Self drop: what was received at the branch; either may be left out (the expected parcels / weight are used). {@code branchId}:
-     * the branch that received it, chosen by an admin for a pickup that belongs to no branch yet; ignored otherwise.
+     * the branch that received it, said by an admin (default: the pickup's own branch). Ignored from branch staff: it is their branch.
      */
     public record SelfDropRequest(@Min(1) Integer actualParcels, @DecimalMin(value = "0", inclusive = false) BigDecimal actualWeightKg,
                                   UUID branchId) {

@@ -457,14 +457,9 @@ public class PickupServiceImpl implements PickupService {
     @Transactional
     @PreAuthorize(READ)
     public PickupRequest selfDrop(UUID id, Integer actualParcels, BigDecimal actualWeightKg, UUID branchId) {
+        denyDeliveryPerson();
         PickupRequest p = load(id);
-        if (p.getBookingBranchId() == null && scope().booking() != null) {
-            p.setBookingBranchId(scope().booking()); // dropped at the caller's branch: the pickup is theirs now
-        }
-        requireMayRoute(p);
-        if (p.getBookingBranchId() == null) {
-            p.setBookingBranchId(requireDropBranch(branchId)); // an admin, who has no branch of their own, names it
-        }
+        UUID droppedAt = dropBranch(p, branchId);
         int parcels = actualParcels == null ? p.getExpectedParcels() : actualParcels;
         BigDecimal weight = actualWeightKg == null ? p.getExpectedWeightKg() : actualWeightKg;
         if (parcels < 1) {
@@ -474,6 +469,7 @@ public class PickupServiceImpl implements PickupService {
             throw new BusinessRuleException("Enter the weight received: it must be greater than zero.");
         }
         p.receiveAtBranch();
+        p.setBookingBranchId(droppedAt); // the pickup is that branch's now
         p.setActualParcels(parcels);
         p.setActualWeightKg(weight);
         p.setPickedUpAt(Instant.now());
@@ -489,6 +485,47 @@ public class PickupServiceImpl implements PickupService {
                     saved.getShipmentId(), saved.getCompanyId(), Instant.now()));
         }
         return saved;
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    @PreAuthorize(READ)
+    public PickupRequest findForSelfDrop(String number) {
+        denyDeliveryPerson();
+        requireMayReceive();
+        String n = number == null ? "" : number.trim();
+        if (n.isEmpty()) {
+            throw new BusinessRuleException("Enter the shipment number or pickup number.");
+        }
+        return pickups.findByNumber(requireCompany(), n, SELF_DROP_FROM).stream().findFirst().orElseThrow(() ->
+                new ResourceNotFoundException("No open pickup has the number " + n + ". It may already be received, collected or cancelled."));
+    }
+
+    private static final java.util.Set<PickupStatus> SELF_DROP_FROM =
+            java.util.EnumSet.of(PickupStatus.REQUESTED, PickupStatus.ASSIGNED, PickupStatus.ACCEPTED);
+
+    /** Any branch may receive a self drop (owner, 2026-12-22); a pickup partner's staff or a user without a branch may not.
+     *  Returns the caller's branch, null for an admin. */
+    private UUID requireMayReceive() {
+        AuthenticatedUser caller = SecurityUtils.requireCurrentUser();
+        if (caller.isPlatformTier() || caller.hasRole(Roles.COMPANY_ADMIN)) {
+            return null;
+        }
+        UUID own = scope().booking();
+        if (own == null) {
+            throw new com.courier.shared.exception.ForbiddenException(com.courier.shared.exception.ErrorCode.ACCESS_DENIED,
+                    "Only a branch can receive a self drop.");
+        }
+        return own;
+    }
+
+    /** Where the parcel was dropped: the caller's own branch; for an admin the branch they name, else the pickup's own. */
+    private UUID dropBranch(PickupRequest p, UUID named) {
+        UUID own = requireMayReceive();
+        if (own != null) {
+            return own;
+        }
+        return named == null && p.getBookingBranchId() != null ? p.getBookingBranchId() : requireDropBranch(named);
     }
 
     /** The branch an admin says the parcel was dropped at: an active branch of the company, not a pickup partner. */

@@ -76,6 +76,13 @@ public class PickupController {
         return ApiResponse.success(new StatsResponse(by, open));
     }
 
+    @GetMapping("/self-drop")
+    @Operation(summary = "Find an open pickup to receive as a self drop", description = "By the exact shipment number or pickup number, "
+            + "whichever branch it belongs to: a customer may drop the parcel at any branch. 404 when no open pickup has that number.")
+    public ApiResponse<PickupResponse> findForSelfDrop(@RequestParam String number) {
+        return ApiResponse.success(toResponse(service.findForSelfDrop(number), new HashMap<>()));
+    }
+
     @GetMapping("/{id}")
     @Operation(summary = "Fetch a pickup request")
     public ApiResponse<PickupResponse> get(@PathVariable UUID id) {
@@ -144,8 +151,9 @@ public class PickupController {
     @Operation(summary = "Self drop: the customer brought the parcel to the branch",
             description = "Branch staff or the company admin. Collected at the counter, without a pickup partner: from Requested, "
                     + "Assigned or Accepted straight to Picked up (or Booked, when the portal already issued the shipment). Parcels and "
-                    + "weight default to what was expected. The shipment's tracking then shows the branch that received it. An admin "
-                    + "must send `branchId` for a pickup that belongs to no branch yet.")
+                    + "weight default to what was expected. The shipment's tracking then shows the branch that received it. Any branch "
+                    + "may receive it: branch staff receive at their own branch, an admin may send `branchId` (default: the pickup's "
+                    + "branch). Received at another branch than the shipment's booking branch, the shipment is In scan there.")
     public ApiResponse<PickupResponse> selfDrop(@PathVariable UUID id, @Valid @RequestBody(required = false) SelfDropRequest r) {
         SelfDropRequest body = r == null ? new SelfDropRequest(null, null, null) : r;
         return ApiResponse.success(toResponse(service.selfDrop(id, body.actualParcels(), body.actualWeightKg(), body.branchId()), new HashMap<>()),

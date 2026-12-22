@@ -3821,6 +3821,7 @@ public class ShipmentServiceImpl implements ShipmentService {
         assignment.setDeliveryCharge(deliveryCharge);
         deliveryAssignmentRepository.save(assignment);
 
+        boolean selfDropRun = firstRunAfterSelfDrop(shipment, companyId);
         ShipmentStatus previous = shipment.getStatus();
         shipment.transitionTo(ShipmentStatus.OUT_FOR_DELIVERY);
         shipment.setUndeliveredOpen(false); // a failed attempt, if any, was acted on: it is out again
@@ -3832,6 +3833,8 @@ public class ShipmentServiceImpl implements ShipmentService {
                 shipment.getDeliveryBranchId(), saved.getManifestId(), vehicleId);
         if (localDelivery) {
             settleArrivalAtDeliveryBranch(saved, companyId, saved.getBookingBranchId());
+        } else if (selfDropRun) {
+            settleArrivalAtDeliveryBranch(saved, companyId, saved.getDeliveryBranchId());
         }
         auditService.record(AuditAction.SHIPMENT_OUT_FOR_DELIVERY_ASSIGNED, ENTITY, saved.getId(),
                 drsAudit(saved.getShipmentNumber(), drsNumber, deliveryUserId, coLoaderId, vendorBranchId));
@@ -4299,13 +4302,37 @@ public class ShipmentServiceImpl implements ShipmentService {
     public void receivedBySelfDrop(UUID shipmentId, UUID branchId) {
         UUID companyId = requireCompany();
         Shipment s = loadOrThrow(shipmentId, companyId);
-        if (s.getStatus() != ShipmentStatus.BOOKED || s.getManifestId() != null) {
+        boolean elsewhere = !Objects.equals(branchId, s.getBookingBranchId());
+        if (elsewhere) {
+            s.receiveSelfDropAt(branchId);
+            s = shipmentRepository.save(s);
+        } else if (s.getStatus() != ShipmentStatus.BOOKED || s.getManifestId() != null) {
             log.info("Self drop of shipment {} not added to its history: it is already {}", s.getShipmentNumber(), s.getStatus());
             return;
         }
         String name = branchLookup.findBranch(branchId, companyId)
                 .map(com.courier.modules.shipment.domain.BranchLookupPort.BranchRef::branchName).orElse("the branch");
-        appendHistory(s, companyId, ShipmentStatus.BOOKED, ShipmentStatus.BOOKED, "Self drop: received at " + name, branchId, null, null);
+        appendHistory(s, companyId, ShipmentStatus.BOOKED, elsewhere ? ShipmentStatus.IN_SCAN : ShipmentStatus.BOOKED,
+                "Self drop: received at " + name, branchId, null, null);
+    }
+
+    /**
+     * Dropped by the customer at the branch now delivering it, and going out for the first time: it never arrived off a manifest, so
+     * its arrival money was not settled yet. Sent on to another branch instead, that branch's in-scan settles it.
+     */
+    private boolean firstRunAfterSelfDrop(Shipment s, UUID companyId) {
+        if (s.getStatus() != ShipmentStatus.IN_SCAN || s.getManifestId() != null || s.getDeliveryBranchId() == null
+                || Objects.equals(s.getDeliveryBranchId(), s.getBookingBranchId())) {
+            return false;
+        }
+        boolean received = false;
+        for (ShipmentStatusHistory h : historyRepository.findAllByShipmentIdWithinCompany(s.getId(), companyId)) {
+            if (h.getStatus() == ShipmentStatus.DISPATCHED || h.getStatus() == ShipmentStatus.OUT_FOR_DELIVERY) {
+                return false;
+            }
+            received |= h.getStatus() == ShipmentStatus.IN_SCAN && h.getPreviousStatus() == ShipmentStatus.BOOKED;
+        }
+        return received;
     }
 
     @Override
