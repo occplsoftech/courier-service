@@ -4981,7 +4981,9 @@ public class ShipmentServiceImpl implements ShipmentService {
      * <ol>
      *   <li>A caller holding {@code DELIVERY_PERSON} needs the shipment's latest POD verification to be captured by the
      *       app, not {@code FAIL}, and uploaded after the current dispatch ({@link #currentDispatchAt}); they may not
-     *       send a photo or signature url with this call, and they may never override.</li>
+     *       send a photo or signature url with this call, and they may never override. This applies only when the
+     *       company's {@code podPhotoRequired} setting is on, or the delivery branch is a Pickup-Delivery Partner;
+     *       otherwise the photo is optional for them (V286).</li>
      *   <li>Office staff closing a shipment assigned to a delivery person, with no usable POD photo on file (a POD
      *       {@code PHOTO} asset, one sent with this call, or a non-{@code FAIL} verification), must give an
      *       {@code overrideReason} ({@code OTHER} needs a note); it is recorded on the assignment with the caller and
@@ -5000,6 +5002,12 @@ public class ShipmentServiceImpl implements ShipmentService {
             if (notBlank(command.photoUrl()) || notBlank(command.signatureUrl())) {
                 throw new BusinessRuleException("A delivery person's POD comes from the app upload only: do not send "
                         + "photoUrl or signatureUrl.");
+            }
+            // Company Settings → Shipment → POD photo required. Off: the photo is optional at delivery (one uploaded
+            // stays linked as before, and a delivery without one is listed as POD pending for staff to chase). A
+            // Pickup-Delivery Partner delivery still needs its photo, so it keeps the app POD rule below.
+            if (!companySettingsService.get().isPodPhotoRequired() && !isPartnerDelivery(shipment)) {
+                return;
             }
             Instant dispatchedAt = currentDispatchAt(shipment, companyId, assignment);
             var usable = podVerificationRepository.findLatestByShipmentIdWithinCompany(shipment.getId(), companyId)
@@ -5081,11 +5089,7 @@ public class ShipmentServiceImpl implements ShipmentService {
      * "Complete Delivery"). Every other delivery branch keeps POD optional at this step.
      */
     private void requirePodForPartnerDelivery(Shipment shipment, UUID companyId, DeliverCommand command) {
-        if (shipment.getDeliveryBranchId() == null) {
-            return;
-        }
-        com.courier.modules.company.domain.Branch deliveryBranch = branchService.getById(shipment.getDeliveryBranchId());
-        if (deliveryBranch.getBranchType() != com.courier.modules.company.domain.BranchType.PICKUP_DELIVERY_PARTNER) {
+        if (!isPartnerDelivery(shipment)) {
             return;
         }
         boolean photoOnFile = command.photoUrl() != null && !command.photoUrl().isBlank()
@@ -5095,6 +5099,15 @@ public class ShipmentServiceImpl implements ShipmentService {
             throw new BusinessRuleException("A POD photo is required before a Pickup-Delivery Partner can mark "
                     + "shipment %s delivered. Upload the POD first.".formatted(shipment.getShipmentNumber()));
         }
+    }
+
+    /** The shipment's delivery branch is a Pickup-Delivery Partner. */
+    private boolean isPartnerDelivery(Shipment shipment) {
+        if (shipment.getDeliveryBranchId() == null) {
+            return false;
+        }
+        com.courier.modules.company.domain.Branch deliveryBranch = branchService.getById(shipment.getDeliveryBranchId());
+        return deliveryBranch.getBranchType() == com.courier.modules.company.domain.BranchType.PICKUP_DELIVERY_PARTNER;
     }
 
     @Override

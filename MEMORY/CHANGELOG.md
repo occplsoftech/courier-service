@@ -62,6 +62,18 @@ Owner decision on IS015: "Edit booking from invoice" — editing a proforma line
 
 ---
 
+## 2026-12-21 — Delivery person can mark Delivered without a POD photo (QA IS005)
+
+Owner decision on IS005: the delivery boy must be able to deliver without uploading the POD photo. No POD setting existed, so one was added. Migration **V286** (`company_settings_config.pod_photo_required BOOLEAN NOT NULL DEFAULT FALSE`: off for every company, existing ones included).
+
+- `CompanySettings.podPhotoRequired` (default false), in the Shipment section: `PATCH /api/v1/company-settings/shipment {podPhotoRequired}`, returned as `shipment.podPhotoRequired`. `CompanySettingsCommand` gains the field at the end (older constructor shape kept, leaves it unchanged).
+- `ShipmentServiceImpl.requirePod`, delivery-person path: when the setting is off and the delivery branch is not a Pickup-Delivery Partner, the app POD photo is no longer needed (no freshness / FAIL check). Still refused for them: `overrideReason`, `photoUrl`, `signatureUrl`. Setting on, or a Pickup-Delivery Partner branch: unchanged (app POD, not FAIL, uploaded after the current dispatch). Office staff path (override reason when the shipment is with a delivery person and has no POD) unchanged. New helper `isPartnerDelivery`.
+- A POD photo uploaded is still stored and verified as before. A delivery without one has no verification and no override, so My Deliveries lists it under **POD pending** (`podState NONE`) and the web POD Review shows it without POD, for staff to chase.
+- `GET /api/v1/shipment-movement/{id}/collection` (and `/qr`, `/status`) now also return `podPhotoRequired`, which the Saarthi app reads to offer "Mark delivered" before a photo.
+- Web: Settings → Shipment checkbox "POD photo required before a delivery person marks a shipment Delivered".
+
+---
+
 ## 2026-12-21 — Push "New DRS assigned" to the delivery boy's phone (QA IS019)
 
 Off until the owner adds a Firebase service-account key; nothing changes on a server without it. Details and setup: `MEMORY/modules/push-notifications.md`.
