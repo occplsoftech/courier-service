@@ -205,6 +205,17 @@ public class ShipmentMovementController {
         return ApiResponse.success(shipmentMapper.toResponse(result));
     }
 
+    @PostMapping("/{shipmentId}/take-for-delivery")
+    @Operation(summary = "Take a parcel out for delivery from any earlier status",
+            description = "Office staff (admin, branch manager, operator) with a branch. BOOKED, READY_FOR_MANIFEST, "
+                    + "MANIFEST_CREATED, DISPATCHED or IN_SCAN becomes OUT_FOR_DELIVERY at the caller's own branch, on a DRS in "
+                    + "the caller's name; POST /deliver then closes it as usual. Refused for a branch not on the parcel's way, "
+                    + "a parcel in-scanned at another branch, a return, and closed or forwarded parcels.")
+    public ApiResponse<Void> takeForDelivery(@PathVariable UUID shipmentId) {
+        shipmentService.takeForDelivery(shipmentId);
+        return ApiResponse.success("Out for delivery");
+    }
+
     @PostMapping("/deliver")
     @Operation(summary = "Close a delivery",
             description = "Shipment must be OUT_FOR_DELIVERY. Captures receiver name (required), "

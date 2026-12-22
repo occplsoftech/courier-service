@@ -517,6 +517,59 @@ class CustomerServiceImplTest {
         assertThatThrownBy(() -> service.getById(id)).isInstanceOf(ResourceNotFoundException.class);
     }
 
+    private void deliveryBoy(Set<String> permissions, UUID placedAt) {
+        service.setHomeBranches(homeBranches, null);
+        service.setBranchCustomers(branchCustomers);
+        AuthenticatedUser principal = new AuthenticatedUser(
+                CALLER, COMPANY, "boy@legacy.test", Set.of(Roles.DELIVERY_OPERATOR), permissions, "jti");
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken(principal, null, principal.authorities()));
+        when(homeBranches.branchOfUser(COMPANY, CALLER)).thenReturn(Optional.ofNullable(placedAt));
+    }
+
+    @Test
+    @DisplayName("a delivery boy who may book finds his branch's business customers, and only those")
+    @SuppressWarnings("unchecked")
+    void bookingDeliveryBoySeesHisBranchBusinessCustomers() {
+        deliveryBoy(Set.of("SHIPMENT_CREATE"), branch);
+        UUID id = UUID.randomUUID();
+        Customer mine = business(id);
+        when(repository.findAll(any(org.springframework.data.jpa.domain.Specification.class), any(org.springframework.data.domain.Pageable.class)))
+                .thenReturn(new org.springframework.data.domain.PageImpl<>(java.util.List.of(mine)));
+        when(repository.findByIdWithinCompany(id, COMPANY)).thenReturn(Optional.of(mine));
+        when(branchCustomers.existsByCompanyIdAndBranchIdAndCustomerId(COMPANY, branch, id)).thenReturn(true);
+
+        assertThat(service.search(null, org.springframework.data.domain.PageRequest.of(0, 8))).containsExactly(mine);
+        assertThat(service.getById(id)).isSameAs(mine);
+
+        when(branchCustomers.existsByCompanyIdAndBranchIdAndCustomerId(COMPANY, branch, id)).thenReturn(false);
+        assertThatThrownBy(() -> service.getById(id)).isInstanceOf(ResourceNotFoundException.class);
+
+        UUID person = UUID.randomUUID();
+        Customer individual = existing("C1", "9876500002");
+        individual.setId(person);
+        when(repository.findByIdWithinCompany(person, COMPANY)).thenReturn(Optional.of(individual));
+        assertThatThrownBy(() -> service.getById(person)).isInstanceOf(ResourceNotFoundException.class);
+    }
+
+    @Test
+    @DisplayName("a delivery boy with no branch sees no customer; one who may not book is refused")
+    @SuppressWarnings("unchecked")
+    void otherDeliveryBoysSeeNoCustomer() {
+        UUID id = UUID.randomUUID();
+        when(repository.findByIdWithinCompany(id, COMPANY)).thenReturn(Optional.of(business(id)));
+        deliveryBoy(Set.of("SHIPMENT_CREATE"), null);
+        assertThat(service.search(null, org.springframework.data.domain.PageRequest.of(0, 8))).isEmpty();
+        assertThatThrownBy(() -> service.getById(id)).isInstanceOf(ResourceNotFoundException.class);
+        verify(repository, never()).findAll(any(org.springframework.data.jpa.domain.Specification.class),
+                any(org.springframework.data.domain.Pageable.class));
+
+        deliveryBoy(Set.of(), branch);
+        assertThatThrownBy(() -> service.search(null, org.springframework.data.domain.PageRequest.of(0, 8)))
+                .isInstanceOf(com.courier.shared.exception.ForbiddenException.class);
+        assertThatThrownBy(() -> service.getById(id)).isInstanceOf(com.courier.shared.exception.ForbiddenException.class);
+    }
+
     private void signedIn(String role) {
         AuthenticatedUser principal = new AuthenticatedUser(
                 CALLER, COMPANY, "admin@legacy.test", Set.of(role), "jti");

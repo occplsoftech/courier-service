@@ -83,7 +83,7 @@ public class DeliveryCollectionService {
     }
 
     @Transactional(readOnly = true)
-    @PreAuthorize(DELIVERY_ROLES + OpsMenuAccess.DELIVER)
+    @PreAuthorize(DELIVERY_ROLES + OpsMenuAccess.DELIVER + DeliveryAccess.OR_BOOKING_STAFF)
     public CollectionView view(UUID shipmentId) {
         UUID companyId = CompanyContext.requireCompanyId();
         Shipment shipment = shipmentRepository.findByIdWithinCompany(shipmentId, companyId)
@@ -144,7 +144,7 @@ public class DeliveryCollectionService {
      * decision is made again. Creating the QR does happen under the lock: two taps (or two phones) must end up with one
      * row and one open QR, and a QR created outside the lock could be shown to the customer, paid, and then lost.
      */
-    @PreAuthorize(DELIVERY_ROLES + OpsMenuAccess.DELIVER)
+    @PreAuthorize(DELIVERY_ROLES + OpsMenuAccess.DELIVER + DeliveryAccess.OR_BOOKING_STAFF)
     public DeliveryCollection openQr(UUID shipmentId) {
         UUID companyId = CompanyContext.requireCompanyId();
         for (int attempt = 0; attempt < 3; attempt++) {
@@ -240,7 +240,7 @@ public class DeliveryCollectionService {
      * collection re-read) only when something has to be written. If the collection changed meanwhile, nothing is
      * written and the next poll decides again.
      */
-    @PreAuthorize(DELIVERY_ROLES + OpsMenuAccess.DELIVER)
+    @PreAuthorize(DELIVERY_ROLES + OpsMenuAccess.DELIVER + DeliveryAccess.OR_BOOKING_STAFF)
     public Optional<DeliveryCollection> status(UUID shipmentId) {
         UUID companyId = CompanyContext.requireCompanyId();
         Shipment shipment = unlockedShipment(shipmentId, companyId);

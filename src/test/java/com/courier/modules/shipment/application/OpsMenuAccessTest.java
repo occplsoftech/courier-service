@@ -40,7 +40,9 @@ class OpsMenuAccessTest {
     private static final String ORIG_SHIPMENT_READ = "hasAuthority('SHIPMENT_READ')";
     private static final String ORIG_WRITERS = "hasAnyRole('COMPANY_ADMIN', 'BRANCH_MANAGER', 'OPERATOR')";
     private static final String ORIG_DELIVERY_WRITERS =
-            "hasAnyRole('COMPANY_ADMIN', 'BRANCH_MANAGER', 'OPERATOR', 'DELIVERY_PERSON', 'DELIVERY_OPERATOR')";
+            "hasAnyRole('COMPANY_ADMIN', 'BRANCH_MANAGER', 'OPERATOR', 'DELIVERY_PERSON', 'DELIVERY_OPERATOR')"
+            // Booking operators deliver from the app too (DeliveryAccess).
+            + DeliveryAccess.OR_BOOKING_STAFF;
     private static final String ORIG_REVIEWERS = "hasRole('COMPANY_ADMIN')";
     private static final String ORIG_CROSSING_WRITERS =
             "hasAnyRole('COMPANY_ADMIN', 'BRANCH_MANAGER', 'HUB_MANAGER', 'OPERATOR')";

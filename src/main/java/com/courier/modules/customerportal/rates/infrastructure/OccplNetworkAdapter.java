@@ -310,6 +310,11 @@ public class OccplNetworkAdapter implements CourierProviderAdapter,
 
     @Override
     public BookingOutcome issueForPickup(BookingRequest request, String pickupNo) {
+        return issueForPickup(request, pickupNo, null);
+    }
+
+    @Override
+    public BookingOutcome issueForPickup(BookingRequest request, String pickupNo, UUID branchId) {
         PickupRequest p = pickupNo == null ? null : pickups.findByNumberForCustomer(pickupNo, request.customerId()).orElse(null);
         if (p == null) {
             return BookingOutcome.rejected("PICKUP_NOT_FOUND", "Pickup " + pickupNo + " was not found for this customer.");
@@ -327,7 +332,10 @@ public class OccplNetworkAdapter implements CourierProviderAdapter,
             return BookingOutcome.rejected("SHIPMENT_NUMBER_TAKEN", "Shipment number " + number + " is already used by another shipment.");
         }
         PincodeLocation pickupAt = pincodes.location(request.pickup().pincode()).orElse(null);
-        Issuing issuing = issuingBranch(request.customerId(), request.companyId(), request.pickup().pincode(), pickupAt);
+        Issuing issuing = branchId == null
+                ? issuingBranch(request.customerId(), request.companyId(), request.pickup().pincode(), pickupAt)
+                : branchMappings.findBranchInCompany(branchId).filter(OccplNetworkAdapter::takesBookings)
+                        .map(x -> new Issuing(x, null)).orElseGet(() -> new Issuing(null, "your branch does not take bookings"));
         if (issuing.branch() == null) {
             return BookingOutcome.rejected("NO_BRANCH", "No shipment number: " + issuing.problem() + ".");
         }

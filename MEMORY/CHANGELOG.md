@@ -8,6 +8,24 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-22 — Delivery boy: credit booking finds customers; customer pickups can go on his own DRS
+
+- **Credit booking showed no business customers to a delivery boy.** The customer list and customer details refused every
+  delivery boy, though Credit booking is offered to those with `SHIPMENT_CREATE`. One who has it now finds the business
+  customers assigned to his branch, and no other customer; without it, or without a branch, nothing changes for him.
+- **A portal booking that is still only a pickup request can go on a DRS.** `GET /me/drs/check` issues its shipment at the
+  delivery boy's branch, from the customer's own quote and with the number the pickup reserved. Only for a pickup of his
+  branch, or one no branch owns. Once out for delivery, a pickup nobody was assigned to is closed (`BOOKED`).
+- No migration.
+
+## 2026-12-22 — GST bill for cash bookings
+
+- New module `cashbill`: `GET/POST /api/v1/shipments/{id}/cash-bill` and `POST …/cash-bill/cancel` (company admin, with a
+  reason). For a domestic Paid booking without a business customer; own series `CB/<FY>/<nnnn>` (V288), one live bill per shipment.
+- The total is what was charged at booking plus later additional charges; nothing is priced again. CGST + SGST or IGST by the
+  place of supply: the customer's GSTIN, else the pickup pincode's state. A bill keeps its figures when the booking is edited later.
+- Tests: `CashBillTaxTest`, `CashBillServiceTest`, `CashBillRepositoryIT` (real MySQL); unit suite passing.
+---
 ## 2026-12-22 — Self drop shows the branch that received the parcel
 
 - `PATCH /api/v1/pickups/{id}/self-drop` adds "Self drop: received at <branch>" to the shipment's history, with that branch. At

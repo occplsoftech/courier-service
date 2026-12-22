@@ -740,6 +740,17 @@ public interface ShipmentService {
     void verifyDeliveryDispatchOtp(UUID deliveryUserId, String otp);
 
     /**
+     * Branch staff hand a parcel over themselves before it went through the usual manifest, in-scan and DRS steps: it is
+     * received at the caller's own branch (which becomes its delivery branch and carries its To Pay, exactly as an
+     * in-scan there would) and goes on a DRS in the caller's name. {@link #deliver} then closes it the normal way, with
+     * its POD, Cash / Online collection and commissions. Allowed from BOOKED, READY_FOR_MANIFEST, MANIFEST_CREATED,
+     * DISPATCHED and IN_SCAN; OUT_FOR_DELIVERY is returned unchanged. The caller's branch must be on the parcel's way
+     * (booking, current, next or delivery branch), and one in-scanned at another branch stays that branch's.
+     * A company admin may do it for any branch: the parcel's own delivery branch when theirs is not on its way.
+     */
+    Shipment takeForDelivery(UUID shipmentId);
+
+    /**
      * Closes a delivery: captures receiver name (required), remarks, and the optional
      * OTP/signature/photo, moves the shipment to {@code DELIVERED}.
      *

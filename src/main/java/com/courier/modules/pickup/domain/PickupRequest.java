@@ -153,6 +153,17 @@ public class PickupRequest extends CompanyOwnedEntity {
         this.acceptedAt = null;
     }
 
+    /** Our own delivery boy has the parcel, and no partner was asked to collect it: nothing is left to pick up. */
+    public void collectedByOwnStaff() {
+        if (status != PickupStatus.REQUESTED) {
+            throw new BusinessRuleException("A pickup that is %s is not waiting to be assigned.".formatted(status));
+        }
+        this.status = PickupStatus.BOOKED;
+        this.actualParcels = expectedParcels;
+        this.actualWeightKg = expectedWeightKg;
+        this.pickedUpAt = Instant.now();
+    }
+
     public void applyInvariants() {
         if (contactName == null || contactName.isBlank()) {
             throw new BusinessRuleException("Contact name is required.");

@@ -231,6 +231,8 @@ public enum AuditAction {
     CUSTOMER_INVOICE_PROOF_ATTACHED,
     CUSTOMER_INVOICE_UPDATED,
     CUSTOMER_INVOICE_SETTINGS_UPDATED,
+    CASH_BILL_ISSUED,
+    CASH_BILL_CANCELLED,
 
     // --- rate master (Phase 4 remainder, COMPANY_ADMIN). RATE_CALCULATED is deliberately
     // absent: a quote reads the rate card and moves nothing, and every other CALCULATE
