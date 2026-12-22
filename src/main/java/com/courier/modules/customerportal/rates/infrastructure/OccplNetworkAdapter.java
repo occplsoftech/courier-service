@@ -536,6 +536,8 @@ public class OccplNetworkAdapter implements CourierProviderAdapter,
                 b.shipmentNumber(), b.rate().document());
     }
 
+    private static final String DROPPED = "Received at branch";
+
     /**
      * The pickup's own steps, then — once the branch has booked the parcel — the shipment's status history.
      * Both are this customer's only (the pickup is looked up by number for the signed-in customer).
@@ -553,7 +555,11 @@ public class OccplNetworkAdapter implements CourierProviderAdapter,
         event(events, p.getAssignedAt(), "Pickup assigned", null, "Assigned to a pickup team");
         event(events, p.getAcceptedAt(), "Pickup accepted", null, null);
         event(events, p.getStartedAt(), "Out for pickup", null, null);
-        event(events, p.getPickedUpAt(), "Picked up", p.getCity(), null);
+        // A self drop was never collected from the customer: the branch received it (its history step below names the branch).
+        if (!p.isSelfDrop()) {
+            event(events, p.getPickedUpAt(), "Picked up", p.getCity(), null);
+        }
+        boolean dropShown = false;
         if (p.getStatus() == PickupStatus.CANCELLED) {
             event(events, p.getUpdatedAt(), "Pickup cancelled", null, p.getCancelReason());
         } else if (p.getStatus() == PickupStatus.FAILED) {
@@ -576,7 +582,11 @@ public class OccplNetworkAdapter implements CourierProviderAdapter,
                             ? "Returned to you (RTO delivered)" : "Returning to you (RTO)";
                 }
                 for (ShipmentPortalQueries.PortalStep step : t.steps()) {
-                    event(events, step.at(), ProviderTimes.label(step.status().name()), step.branchName(), null);
+                    // The portal's own Booked step has no branch; the first one that has is the self drop.
+                    boolean drop = p.isSelfDrop() && !dropShown && step.branchName() != null
+                            && step.status() == com.courier.modules.shipment.domain.ShipmentStatus.BOOKED;
+                    dropShown |= drop;
+                    event(events, step.at(), drop ? DROPPED : ProviderTimes.label(step.status().name()), step.branchName(), null);
                     if (step.branchName() != null) {
                         location = step.branchName();
                     }
@@ -606,6 +616,9 @@ public class OccplNetworkAdapter implements CourierProviderAdapter,
                     }
                 }
             }
+        }
+        if (p.isSelfDrop() && !dropShown) {
+            event(events, p.getPickedUpAt(), DROPPED, null, null); // dropped before its shipment was booked, or before this was recorded
         }
         events.sort(Comparator.comparing(TrackingEvent::at).reversed());
         return TrackingResult.of(status, trackingNumber, location, events);

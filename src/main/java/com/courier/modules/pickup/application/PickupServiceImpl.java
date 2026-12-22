@@ -56,6 +56,7 @@ public class PickupServiceImpl implements PickupService {
     private final BranchPincodeMappingService pincodeMappings;
     private final PincodeCoverageLookupPort coverage;
     private final com.courier.modules.company.domain.BranchRepository branches;
+    private final com.courier.modules.shipment.application.ShipmentService shipmentService;
     private final org.springframework.context.ApplicationEventPublisher eventPublisher;
 
     @Override
@@ -455,12 +456,15 @@ public class PickupServiceImpl implements PickupService {
     @Override
     @Transactional
     @PreAuthorize(READ)
-    public PickupRequest selfDrop(UUID id, Integer actualParcels, BigDecimal actualWeightKg) {
+    public PickupRequest selfDrop(UUID id, Integer actualParcels, BigDecimal actualWeightKg, UUID branchId) {
         PickupRequest p = load(id);
         if (p.getBookingBranchId() == null && scope().booking() != null) {
             p.setBookingBranchId(scope().booking()); // dropped at the caller's branch: the pickup is theirs now
         }
         requireMayRoute(p);
+        if (p.getBookingBranchId() == null) {
+            p.setBookingBranchId(requireDropBranch(branchId)); // an admin, who has no branch of their own, names it
+        }
         int parcels = actualParcels == null ? p.getExpectedParcels() : actualParcels;
         BigDecimal weight = actualWeightKg == null ? p.getExpectedWeightKg() : actualWeightKg;
         if (parcels < 1) {
@@ -480,10 +484,24 @@ public class PickupServiceImpl implements PickupService {
             saved.moveTo(PickupStatus.BOOKED);
             saved = pickups.save(saved);
             audit(AuditAction.PICKUP_BOOKED, saved);
+            shipmentService.receivedBySelfDrop(saved.getShipmentId(), saved.getBookingBranchId());
             eventPublisher.publishEvent(new com.courier.modules.shipment.application.event.ShipmentEvent.PickedUp(
                     saved.getShipmentId(), saved.getCompanyId(), Instant.now()));
         }
         return saved;
+    }
+
+    /** The branch an admin says the parcel was dropped at: an active branch of the company, not a pickup partner. */
+    private UUID requireDropBranch(UUID branchId) {
+        if (branchId == null) {
+            throw new BusinessRuleException("Choose the branch that received the parcel.");
+        }
+        Branch b = branches.findByIdWithinCompany(branchId, requireCompany())
+                .orElseThrow(() -> new ResourceNotFoundException("Branch", branchId));
+        if (!b.isActive() || b.getBranchType() == BranchType.PICKUP_DELIVERY_PARTNER) {
+            throw new BusinessRuleException("Branch %s cannot receive a self drop.".formatted(b.getBranchCode()));
+        }
+        return b.getId();
     }
 
     /** The company admin, or the manager of the branch the pickup belongs to, may assign it to a pickup partner. */

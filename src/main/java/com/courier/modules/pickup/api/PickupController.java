@@ -144,10 +144,11 @@ public class PickupController {
     @Operation(summary = "Self drop: the customer brought the parcel to the branch",
             description = "Branch staff or the company admin. Collected at the counter, without a pickup partner: from Requested, "
                     + "Assigned or Accepted straight to Picked up (or Booked, when the portal already issued the shipment). Parcels and "
-                    + "weight default to what was expected.")
+                    + "weight default to what was expected. The shipment's tracking then shows the branch that received it. An admin "
+                    + "must send `branchId` for a pickup that belongs to no branch yet.")
     public ApiResponse<PickupResponse> selfDrop(@PathVariable UUID id, @Valid @RequestBody(required = false) SelfDropRequest r) {
-        SelfDropRequest body = r == null ? new SelfDropRequest(null, null) : r;
-        return ApiResponse.success(toResponse(service.selfDrop(id, body.actualParcels(), body.actualWeightKg()), new HashMap<>()),
+        SelfDropRequest body = r == null ? new SelfDropRequest(null, null, null) : r;
+        return ApiResponse.success(toResponse(service.selfDrop(id, body.actualParcels(), body.actualWeightKg(), body.branchId()), new HashMap<>()),
                 "Parcel received at the branch");
     }
 

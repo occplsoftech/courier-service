@@ -2922,6 +2922,27 @@ class ShipmentServiceImplTest {
     }
 
     @Test
+    @DisplayName("a self drop adds the receiving branch to a booked shipment's history and nothing once it has moved on")
+    void selfDropShowsTheBranch() {
+        UUID branch = UUID.randomUUID();
+        Shipment booked = existingShipment(ShipmentStatus.BOOKED);
+        when(shipmentRepository.findByIdWithinCompany(booked.getId(), COMPANY)).thenReturn(Optional.of(booked));
+        service.receivedBySelfDrop(booked.getId(), branch);
+        var row = org.mockito.ArgumentCaptor.forClass(com.courier.modules.shipment.domain.ShipmentStatusHistory.class);
+        verify(historyRepository).save(row.capture());
+        assertThat(row.getValue().getBranchId()).isEqualTo(branch);
+        assertThat(row.getValue().getStatus()).isEqualTo(ShipmentStatus.BOOKED);
+        assertThat(row.getValue().getPreviousStatus()).isEqualTo(ShipmentStatus.BOOKED);
+        assertThat(row.getValue().getRemarks()).startsWith("Self drop: received at ");
+        assertThat(booked.getStatus()).isEqualTo(ShipmentStatus.BOOKED);
+
+        Shipment out = existingShipment(ShipmentStatus.OUT_FOR_DELIVERY);
+        when(shipmentRepository.findByIdWithinCompany(out.getId(), COMPANY)).thenReturn(Optional.of(out));
+        service.receivedBySelfDrop(out.getId(), branch);
+        verify(historyRepository, org.mockito.Mockito.times(1)).save(any());
+    }
+
+    @Test
     @DisplayName("marking a return pickup flags the shipment once")
     void markReturnPickup() {
         Shipment s = existingShipment(ShipmentStatus.BOOKED);

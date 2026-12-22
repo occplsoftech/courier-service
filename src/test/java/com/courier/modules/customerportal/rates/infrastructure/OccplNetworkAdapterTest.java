@@ -291,6 +291,34 @@ class OccplNetworkAdapterTest {
     }
 
     @Test
+    @DisplayName("tracking a self drop: Received at branch with the branch's name, never Picked up")
+    void tracksASelfDrop() {
+        UUID company = UUID.randomUUID();
+        UUID customer = UUID.randomUUID();
+        UUID shipmentId = UUID.randomUUID();
+        Instant t0 = Instant.parse("2026-12-20T04:00:00Z");
+        PickupRequest p = mock(PickupRequest.class);
+        when(p.getPickupNo()).thenReturn("PU-8");
+        when(p.getStatus()).thenReturn(PickupStatus.BOOKED);
+        when(p.isSelfDrop()).thenReturn(true);
+        when(p.getCreatedAt()).thenReturn(t0);
+        when(p.getPickedUpAt()).thenReturn(t0.plusSeconds(3600));
+        when(p.getShipmentId()).thenReturn(shipmentId);
+        when(pickups.findByNumberForCustomer("PU-8", customer)).thenReturn(Optional.of(p));
+        when(shipments.timelineOfPickupShipment(company, shipmentId)).thenReturn(Optional.of(new ShipmentPortalQueries.PortalTimeline(
+                new ShipmentPortalQueries.PortalShipment(shipmentId, "1300046", "TRK-2", LocalDate.now(), ShipmentStatus.BOOKED,
+                        "Ravi", 1, BigDecimal.ONE, null, t0),
+                List.of(new ShipmentPortalQueries.PortalStep(ShipmentStatus.BOOKED, t0.plusSeconds(1), null),
+                        new ShipmentPortalQueries.PortalStep(ShipmentStatus.BOOKED, t0.plusSeconds(3600), "HO PUNE")))));
+
+        TrackingResult t = adapter.track(new ShipmentRef(company, customer, "b-2", "PU-8", null, null));
+
+        assertThat(t.currentLocation()).isEqualTo("HO PUNE");
+        assertThat(t.events()).extracting(TrackingEvent::status).containsExactly("Received at branch", "Booked", "Pickup requested");
+        assertThat(t.events().get(0).location()).isEqualTo("HO PUNE");
+    }
+
+    @Test
     @DisplayName("cancelBooking: cancels the issued shipment, then the pickup, while the parcel is not collected")
     void cancelsShipmentThenPickup() {
         UUID company = UUID.randomUUID();

@@ -8,6 +8,15 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-22 — Self drop shows the branch that received the parcel
+
+- `PATCH /api/v1/pickups/{id}/self-drop` adds "Self drop: received at <branch>" to the shipment's history, with that branch. The
+  shipment stays Booked. A shipment that has already moved on (manifest, DRS) gets no extra line.
+- An admin must send the new `branchId` for a pickup that belongs to no branch yet; it becomes that branch's pickup.
+- Customer portal tracking: "Received at branch" with the branch's name, instead of "Picked up" in the customer's city.
+
+---
+
 ## 2026-12-21 — Company admin may create an Area (to add a pincode for a new locality)
 
 `AreaServiceImpl.create` now allows `SUPER_ADMIN` or `COMPANY_ADMIN` (`CREATE`), like pincode create; update, delete,

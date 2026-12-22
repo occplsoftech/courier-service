@@ -102,6 +102,8 @@ public class PublicTrackingServiceImpl implements PublicTrackingService {
 
         var timeline = shipmentStatusHistoryRepository.findAllByShipmentIdOrderByChangedAtAsc(shipment.getId())
                 .stream()
+                // A note on a booked shipment (a self drop received at the branch) is not a second booking.
+                .filter(h -> !(h.getStatus() == ShipmentStatus.BOOKED && h.getPreviousStatus() == ShipmentStatus.BOOKED))
                 .map(h -> new PublicTrackEventResponse(h.getStatus(), h.getChangedAt()))
                 .toList();
 

@@ -4296,6 +4296,20 @@ public class ShipmentServiceImpl implements ShipmentService {
 
     @Override
     @Transactional
+    public void receivedBySelfDrop(UUID shipmentId, UUID branchId) {
+        UUID companyId = requireCompany();
+        Shipment s = loadOrThrow(shipmentId, companyId);
+        if (s.getStatus() != ShipmentStatus.BOOKED || s.getManifestId() != null) {
+            log.info("Self drop of shipment {} not added to its history: it is already {}", s.getShipmentNumber(), s.getStatus());
+            return;
+        }
+        String name = branchLookup.findBranch(branchId, companyId)
+                .map(com.courier.modules.shipment.domain.BranchLookupPort.BranchRef::branchName).orElse("the branch");
+        appendHistory(s, companyId, ShipmentStatus.BOOKED, ShipmentStatus.BOOKED, "Self drop: received at " + name, branchId, null, null);
+    }
+
+    @Override
+    @Transactional
     public void markReturnPickup(UUID companyId, UUID shipmentId) {
         shipmentRepository.findByIdWithinCompany(shipmentId, companyId).filter(s -> !s.isReturnPickup()).ifPresent(s -> {
             s.setReturnPickup(true);

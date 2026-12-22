@@ -61,9 +61,10 @@ public interface PickupService {
     /**
      * Self drop: the customer brought the parcel to the branch, so no pickup partner is needed. Branch staff of the pickup's branch
      * (or any branch, for a pickup that has none yet: it becomes theirs) or the company admin. Parcels and weight default to what
-     * was expected. A pickup whose shipment the portal already issued is then Booked.
+     * was expected. A pickup whose shipment the portal already issued is then Booked, and that shipment's history shows the branch
+     * that received it. {@code branchId}: where an admin says it was dropped, needed only for a pickup with no branch yet.
      */
-    PickupRequest selfDrop(UUID id, Integer actualParcels, BigDecimal actualWeightKg);
+    PickupRequest selfDrop(UUID id, Integer actualParcels, BigDecimal actualWeightKg, UUID branchId);
 
     /** Goods collected: records what was actually picked up. */
     PickupRequest complete(UUID id, int actualParcels, BigDecimal actualWeightKg);
