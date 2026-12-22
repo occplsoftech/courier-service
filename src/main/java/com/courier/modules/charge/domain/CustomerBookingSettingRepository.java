@@ -9,6 +9,10 @@ import java.util.UUID;
 
 public interface CustomerBookingSettingRepository extends JpaRepository<CustomerBookingSetting, UUID> {
 
+    /** Every customer's settings rows in the company. */
+    @Query("select s from CustomerBookingSetting s where s.companyId = :companyId")
+    List<CustomerBookingSetting> findAllOfCompany(@Param("companyId") UUID companyId);
+
     /** Every settings row of one customer (All Modes and per service type). */
     @Query("select s from CustomerBookingSetting s where s.companyId = :companyId and s.customerId = :customerId")
     List<CustomerBookingSetting> findForCustomer(@Param("companyId") UUID companyId, @Param("customerId") UUID customerId);

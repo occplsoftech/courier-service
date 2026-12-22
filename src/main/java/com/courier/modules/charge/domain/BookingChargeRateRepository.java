@@ -13,6 +13,10 @@ public interface BookingChargeRateRepository extends JpaRepository<BookingCharge
     @Query("select r from BookingChargeRate r where r.companyId = :companyId and r.customerId is null")
     List<BookingChargeRate> findCompanyRates(@Param("companyId") UUID companyId);
 
+    /** Every business customer's overrides in the company. */
+    @Query("select r from BookingChargeRate r where r.companyId = :companyId and r.customerId is not null")
+    List<BookingChargeRate> findAllCustomerRates(@Param("companyId") UUID companyId);
+
     /** One business customer's overrides, All Modes and per service type. */
     @Query("select r from BookingChargeRate r where r.companyId = :companyId and r.customerId = :customerId")
     List<BookingChargeRate> findCustomerRates(@Param("companyId") UUID companyId, @Param("customerId") UUID customerId);

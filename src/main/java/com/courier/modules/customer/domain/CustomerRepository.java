@@ -112,6 +112,12 @@ public interface CustomerRepository extends JpaRepository<Customer, UUID>,
                        @Param("mobile") String mobile,
                        @Param("excludeId") byte[] excludeId);
 
+    /** The company's active business customers. */
+    @Query("select c from Customer c where c.companyId = :companyId "
+            + "and c.customerType = com.courier.modules.customer.domain.CustomerType.BUSINESS "
+            + "and c.status = com.courier.modules.customer.domain.CustomerStatus.ACTIVE")
+    java.util.List<Customer> findActiveBusinessCustomers(@Param("companyId") UUID companyId);
+
     /** Active business customers whose home branch this is (13.2). */
     @org.springframework.data.jpa.repository.Query("select count(c) from Customer c where c.companyId = :companyId and c.homeBranchId = :branchId "
             + "and c.customerType = com.courier.modules.customer.domain.CustomerType.BUSINESS "

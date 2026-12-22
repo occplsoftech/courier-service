@@ -40,6 +40,7 @@ class BookingChargeServiceImplTest {
     private final com.courier.modules.charge.domain.CustomerBookingSettingRepository settingRows =
             mock(com.courier.modules.charge.domain.CustomerBookingSettingRepository.class);
     private final List<com.courier.modules.charge.domain.CustomerBookingSetting> settingList = new ArrayList<>();
+    private final CustomerPortalLookup customers = mock(CustomerPortalLookup.class);
     private BookingChargeServiceImpl service;
 
     private static BigDecimal d(String s) {
@@ -59,9 +60,10 @@ class BookingChargeServiceImplTest {
         when(rates.findCompanyRates(COMPANY)).thenReturn(company);
         when(rates.findCustomerRates(eq(COMPANY), eq(CUSTOMER))).thenReturn(customer);
         when(rates.save(any())).thenAnswer(i -> i.getArgument(0));
+        when(settingRows.save(any())).thenAnswer(i -> i.getArgument(0));
         when(settingRows.findForCustomer(eq(COMPANY), eq(CUSTOMER))).thenReturn(settingList);
         service = new BookingChargeServiceImpl(rates, mock(ShipmentBookingChargeRepository.class), settingRows,
-                mock(CustomerPortalLookup.class), mock(AuditService.class), new com.fasterxml.jackson.databind.ObjectMapper());
+                customers, mock(AuditService.class), new com.fasterxml.jackson.databind.ObjectMapper());
         company.add(rate(null, BookingChargeCode.HANDLING, BookingChargeCalc.PER_KG, "5", "50", true));
         company.add(rate(null, BookingChargeCode.PICKUP, BookingChargeCalc.FIXED, "100", null, true));
         company.add(rate(null, BookingChargeCode.AWB, BookingChargeCalc.FIXED, "50", null, true));
@@ -296,5 +298,86 @@ class BookingChargeServiceImplTest {
         settingList.add(row);
         assertThat(service.hasCustomerFov(CUSTOMER, UUID.randomUUID())).isTrue();
         assertThat(service.hasCustomerFov(null, null)).isFalse();
+    }
+
+    private static com.courier.modules.customer.domain.Customer business(UUID id, String code, String name) {
+        var c = mock(com.courier.modules.customer.domain.Customer.class);
+        when(c.getId()).thenReturn(id);
+        when(c.getCustomerCode()).thenReturn(code);
+        when(c.displayName()).thenReturn(name);
+        return c;
+    }
+
+    @Test
+    @DisplayName("all customers in one table: All Modes always, a service type only when the customer has something of their own")
+    void customerChargeRows() {
+        UUID train = UUID.randomUUID();
+        UUID other = UUID.randomUUID();
+        var a = business(CUSTOMER, "C1", "Alpha");
+        var b = business(other, "C2", "Beta");
+        when(customers.activeBusinessCustomers(COMPANY)).thenReturn(List.of(a, b));
+        BookingChargeRate pickup = BookingChargeRate.of(CUSTOMER, train, BookingChargeCode.PICKUP);
+        pickup.set(BookingChargeCalc.FIXED, d("1500"), null, true);
+        when(rates.findAllCustomerRates(COMPANY)).thenReturn(List.of(pickup));
+        var fuel = com.courier.modules.charge.domain.CustomerBookingSetting.of(CUSTOMER, null);
+        fuel.setFuelPercent(d("20"));
+        when(settingRows.findAllOfCompany(COMPANY)).thenReturn(List.of(fuel));
+
+        var rows = service.customerChargeRows();
+
+        assertThat(rows).extracting(BookingChargeService.ChargeRow::customerCode).containsExactly("C1", "C1", "C2");
+        assertThat(rows.get(0).serviceTypeId()).isNull();
+        assertThat(rows.get(0).settings().fuelPercent()).isEqualByComparingTo("20");
+        assertThat(rows.get(0).charges()).isEmpty();
+        assertThat(rows.get(1).serviceTypeId()).isEqualTo(train);
+        assertThat(rows.get(1).settings()).isEqualTo(BookingChargeService.Settings.NONE);
+        assertThat(rows.get(1).charges()).extracting(BookingChargeService.Rate::code).containsExactly(BookingChargeCode.PICKUP);
+        assertThat(rows.get(2).settings()).isEqualTo(BookingChargeService.Settings.NONE);
+    }
+
+    @Test
+    @DisplayName("saving a row: settings and charges together; a null charge is removed, one not sent is left alone")
+    void saveCustomerChargeRow() {
+        var alpha = business(CUSTOMER, "C1", "Alpha");
+        when(customers.findActiveBusinessCustomer(COMPANY, CUSTOMER)).thenReturn(java.util.Optional.of(alpha));
+        BookingChargeRate awb = rate(CUSTOMER, BookingChargeCode.AWB, BookingChargeCalc.FIXED, "50", null, true);
+        BookingChargeRate handling = rate(CUSTOMER, BookingChargeCode.HANDLING, BookingChargeCalc.FIXED, "150", null, true);
+        BookingChargeRate pickup = rate(CUSTOMER, BookingChargeCode.PICKUP, BookingChargeCalc.FIXED, "100", null, true);
+        customer.addAll(List.of(awb, handling, pickup));
+        var charges = new java.util.EnumMap<BookingChargeCode, RateInput>(BookingChargeCode.class);
+        charges.put(BookingChargeCode.AWB, null);
+        charges.put(BookingChargeCode.PICKUP, new RateInput(BookingChargeCalc.FIXED, d("1500"), null, true));
+        var in = new BookingChargeService.Settings(d("10"), null, null, null, null, null, 2700, 5000, null);
+
+        service.saveCustomerChargeRow(CUSTOMER, null, new BookingChargeService.ChargeRowInput(in, charges));
+
+        assertThat(awb.isDeleted()).isTrue();
+        assertThat(handling.isDeleted()).isFalse();
+        assertThat(handling.getValue()).isEqualByComparingTo("150");
+        assertThat(pickup.getValue()).isEqualByComparingTo("1500");
+        var saved = org.mockito.ArgumentCaptor.forClass(com.courier.modules.charge.domain.CustomerBookingSetting.class);
+        org.mockito.Mockito.verify(settingRows).save(saved.capture());
+        assertThat(saved.getValue().getFuelPercent()).isEqualByComparingTo("10");
+        assertThat(saved.getValue().getFuelOn()).isEqualTo("TOTAL");
+        assertThat(saved.getValue().getCftSurface()).isEqualTo(2700);
+    }
+
+    @Test
+    @DisplayName("saving a row: emptied settings remove the row; nothing sent and a customer not active are refused")
+    void saveCustomerChargeRowEdges() {
+        var in = new BookingChargeService.ChargeRowInput(BookingChargeService.Settings.NONE, null);
+        assertThatThrownBy(() -> service.saveCustomerChargeRow(CUSTOMER, null, in))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("active business customer");
+
+        var alpha = business(CUSTOMER, "C1", "Alpha");
+        when(customers.findActiveBusinessCustomer(COMPANY, CUSTOMER)).thenReturn(java.util.Optional.of(alpha));
+        assertThatThrownBy(() -> service.saveCustomerChargeRow(CUSTOMER, null, new BookingChargeService.ChargeRowInput(null, null)))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("Nothing to save");
+
+        var row = com.courier.modules.charge.domain.CustomerBookingSetting.of(CUSTOMER, null);
+        row.setFuelPercent(d("20"));
+        settingList.add(row);
+        service.saveCustomerChargeRow(CUSTOMER, null, in);
+        assertThat(row.isDeleted()).isTrue();
     }
 }
