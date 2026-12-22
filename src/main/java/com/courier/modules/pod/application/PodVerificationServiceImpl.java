@@ -8,6 +8,7 @@ import com.courier.modules.pod.application.provider.PodVerificationProvider;
 import com.courier.modules.pod.domain.PodVerification;
 import com.courier.modules.pod.domain.PodVerificationRepository;
 import com.courier.modules.pod.domain.PodVerificationStatus;
+import com.courier.modules.shipment.application.DeliveryAccess;
 import com.courier.modules.shipment.application.OpsMenuAccess;
 import com.courier.modules.shipment.application.ShipmentService;
 import com.courier.modules.shipment.domain.Shipment;
@@ -97,7 +98,7 @@ public class PodVerificationServiceImpl implements PodVerificationService {
 
     @Override
     @Transactional
-    @PreAuthorize(DELIVERY_WRITERS + OpsMenuAccess.DELIVER)
+    @PreAuthorize(DELIVERY_WRITERS + OpsMenuAccess.DELIVER + DeliveryAccess.OR_BOOKING_STAFF)
     public PodVerification verify(UUID shipmentId, VerifyPodCommand command) {
         UUID companyId = requireCompany();
         shipmentService.requireOwnDelivery(shipmentId);

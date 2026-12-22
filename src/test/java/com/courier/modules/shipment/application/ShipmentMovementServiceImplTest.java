@@ -872,6 +872,175 @@ class ShipmentMovementServiceImplTest {
         assertThat(service.undoDelivery(shipment.getId(), "mistake").getStatus()).isEqualTo(ShipmentStatus.IN_SCAN);
     }
 
+    // -------------------------------------------------------------------- takeForDelivery (deliver from any status)
+
+    private Shipment takeable(ShipmentStatus status, UUID callerBranch) {
+        Shipment shipment = shipment(status);
+        shipment.setCurrentLocationId(BOOKING_BRANCH);
+        when(shipmentRepository.findByIdWithinCompanyForUpdate(shipment.getId(), COMPANY)).thenReturn(Optional.of(shipment));
+        when(shipmentRepository.findByIdWithinCompany(shipment.getId(), COMPANY)).thenReturn(Optional.of(shipment));
+        when(deliveryAssignmentRepository.findByShipmentIdWithinCompany(shipment.getId(), COMPANY)).thenReturn(Optional.empty());
+        when(userLookup.branchOf(CALLER, COMPANY)).thenReturn(Optional.ofNullable(callerBranch));
+        when(paymentModeService.getById(any())).thenReturn(paymentMode(false)); // To Pay
+        return shipment;
+    }
+
+    private void verifyToPayBooked(UUID branch, int times) {
+        verify(eventPublisher, org.mockito.Mockito.times(times)).publishEvent(org.mockito.ArgumentMatchers.<Object>argThat(
+                e -> e instanceof ShipmentEvent.ToPayReceivedAtDeliveryBranch t && t.deliveryBranchId().equals(branch)));
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.EnumSource(value = ShipmentStatus.class,
+            names = {"BOOKED", "READY_FOR_MANIFEST", "MANIFEST_CREATED", "DISPATCHED"})
+    @DisplayName("takeForDelivery: a parcel that never arrived goes out from the caller's branch, its To Pay booked there once")
+    void takeForDeliveryBeforeArrival(ShipmentStatus from) {
+        Shipment shipment = takeable(from, BOOKING_BRANCH);
+        shipment.setNextLocationId(DELIVERY_BRANCH);
+        if (from == ShipmentStatus.MANIFEST_CREATED || from == ShipmentStatus.DISPATCHED) {
+            shipment.setManifestId(MANIFEST);
+        }
+
+        Shipment result = service.takeForDelivery(shipment.getId());
+
+        assertThat(result.getStatus()).isEqualTo(ShipmentStatus.OUT_FOR_DELIVERY);
+        assertThat(result.getDeliveryBranchId()).isEqualTo(BOOKING_BRANCH);
+        assertThat(result.getCurrentLocationId()).isEqualTo(BOOKING_BRANCH);
+        assertThat(result.getNextLocationId()).isNull();
+        verifyToPayBooked(BOOKING_BRANCH, 1);
+        verify(deliveryAssignmentRepository).save(org.mockito.ArgumentMatchers.argThat(
+                a -> CALLER.equals(a.getDeliveryUserId()) && BOOKING_BRANCH.equals(a.getDeliveryBranchId())
+                        && a.getDrsNumber() != null));
+        // Off an open manifest it must not be dispatched later; off a dispatched one the manifest may now be complete.
+        assertThat(result.getManifestId()).isEqualTo(from == ShipmentStatus.DISPATCHED ? MANIFEST : null);
+        verify(eventPublisher, org.mockito.Mockito.times(from == ShipmentStatus.DISPATCHED ? 1 : 0))
+                .publishEvent(any(ShipmentEvent.ArrivedOffManifest.class));
+    }
+
+    @Test
+    @DisplayName("takeForDelivery: an in-scanned parcel's To Pay is not booked a second time")
+    void takeForDeliveryAfterInScan() {
+        Shipment shipment = takeable(ShipmentStatus.IN_SCAN, DELIVERY_BRANCH);
+        shipment.setCurrentLocationId(DELIVERY_BRANCH);
+
+        assertThat(service.takeForDelivery(shipment.getId()).getStatus()).isEqualTo(ShipmentStatus.OUT_FOR_DELIVERY);
+        verifyToPayBooked(DELIVERY_BRANCH, 0);
+    }
+
+    @Test
+    @DisplayName("takeForDelivery: in-scanned here, then put on an onward manifest: To Pay is not booked a second time")
+    void takeForDeliveryInScannedThenManifested() {
+        Shipment shipment = takeable(ShipmentStatus.MANIFEST_CREATED, DELIVERY_BRANCH);
+        shipment.setCurrentLocationId(DELIVERY_BRANCH);
+        shipment.setManifestId(MANIFEST);
+        when(historyRepository.findAllByShipmentIdWithinCompany(shipment.getId(), COMPANY)).thenReturn(List.of(
+                line(ShipmentStatus.DISPATCHED, ShipmentStatus.IN_SCAN, DELIVERY_BRANCH)));
+
+        assertThat(service.takeForDelivery(shipment.getId()).getStatus()).isEqualTo(ShipmentStatus.OUT_FOR_DELIVERY);
+        verifyToPayBooked(DELIVERY_BRANCH, 0);
+    }
+
+    @Test
+    @DisplayName("takeForDelivery: already in-scanned at another branch, which carries its To Pay: refused")
+    void takeForDeliveryInScannedElsewhere() {
+        Shipment shipment = takeable(ShipmentStatus.IN_SCAN, BOOKING_BRANCH);
+        loginAs(Roles.BRANCH_MANAGER);
+        shipment.setCurrentLocationId(DELIVERY_BRANCH);
+
+        assertThatThrownBy(() -> service.takeForDelivery(shipment.getId()))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("another branch");
+        assertThat(shipment.getStatus()).isEqualTo(ShipmentStatus.IN_SCAN);
+    }
+
+    @Test
+    @DisplayName("takeForDelivery: a branch the parcel has nothing to do with cannot take it")
+    void takeForDeliveryUnrelatedBranch() {
+        Shipment shipment = takeable(ShipmentStatus.DISPATCHED, UUID.randomUUID());
+        loginAs(Roles.BRANCH_MANAGER);
+
+        assertThatThrownBy(() -> service.takeForDelivery(shipment.getId()))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("your branch");
+    }
+
+    private void loginAs(String role) {
+        AuthenticatedUser user = new AuthenticatedUser(CALLER, COMPANY, "u@test.com", Set.of(role), "jti");
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken(user, null, user.authorities()));
+    }
+
+    @Test
+    @DisplayName("takeForDelivery: branch staff without a branch are refused")
+    void takeForDeliveryNoBranch() {
+        Shipment shipment = takeable(ShipmentStatus.BOOKED, null);
+        loginAs(Roles.BRANCH_MANAGER);
+        assertThatThrownBy(() -> service.takeForDelivery(shipment.getId())).isInstanceOf(BusinessRuleException.class);
+    }
+
+    @Test
+    @DisplayName("takeForDelivery: an admin without a branch delivers for the parcel's delivery branch")
+    void takeForDeliveryAdminNoBranch() {
+        Shipment shipment = takeable(ShipmentStatus.DISPATCHED, null);
+        assertThat(service.takeForDelivery(shipment.getId()).getCurrentLocationId()).isEqualTo(DELIVERY_BRANCH);
+        verifyToPayBooked(DELIVERY_BRANCH, 1);
+    }
+
+    @Test
+    @DisplayName("takeForDelivery: an admin of another branch delivers an in-scanned parcel for the branch holding it")
+    void takeForDeliveryAdminInScannedElsewhere() {
+        Shipment shipment = takeable(ShipmentStatus.IN_SCAN, UUID.randomUUID());
+        shipment.setCurrentLocationId(DELIVERY_BRANCH);
+        assertThat(service.takeForDelivery(shipment.getId()).getDeliveryBranchId()).isEqualTo(DELIVERY_BRANCH);
+        verifyToPayBooked(DELIVERY_BRANCH, 0);
+    }
+
+    @Test
+    @DisplayName("takeForDelivery: a partner takes only parcels sent to it")
+    void takeForDeliveryPartner() {
+        Shipment shipment = takeable(ShipmentStatus.BOOKED, BOOKING_BRANCH);
+        loginAs(Roles.BRANCH_MANAGER);
+        when(branchService.getById(BOOKING_BRANCH)).thenReturn(Branch.builder().branchCode("P1")
+                .branchType(com.courier.modules.company.domain.BranchType.PICKUP_DELIVERY_PARTNER).build());
+        assertThatThrownBy(() -> service.takeForDelivery(shipment.getId())).isInstanceOf(BusinessRuleException.class);
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.EnumSource(value = ShipmentStatus.class,
+            names = {"DELIVERED", "RETURNED", "CANCELLED", "FORWARDED"})
+    @DisplayName("takeForDelivery: closed parcels and those with a courier partner are refused")
+    void takeForDeliveryRefused(ShipmentStatus from) {
+        Shipment shipment = takeable(from, BOOKING_BRANCH);
+        assertThatThrownBy(() -> service.takeForDelivery(shipment.getId())).isInstanceOf(BusinessRuleException.class);
+        assertThat(shipment.getStatus()).isEqualTo(from);
+    }
+
+    @Test
+    @DisplayName("takeForDelivery: a delivery boy who also books keeps to his DRS")
+    void takeForDeliveryRider() {
+        Shipment shipment = takeable(ShipmentStatus.BOOKED, BOOKING_BRANCH);
+        AuthenticatedUser rider = new AuthenticatedUser(CALLER, COMPANY, "r@test.com",
+                Set.of("BOOKING_OPERATOR", Roles.DELIVERY_OPERATOR), "jti");
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken(rider, null, rider.authorities()));
+        assertThatThrownBy(() -> service.takeForDelivery(shipment.getId())).isInstanceOf(BusinessRuleException.class);
+        assertThat(shipment.getStatus()).isEqualTo(ShipmentStatus.BOOKED);
+    }
+
+    @Test
+    @DisplayName("takeForDelivery: a return to sender is refused")
+    void takeForDeliveryRto() {
+        Shipment shipment = takeable(ShipmentStatus.READY_FOR_MANIFEST, BOOKING_BRANCH);
+        shipment.setRto(true);
+        assertThatThrownBy(() -> service.takeForDelivery(shipment.getId())).isInstanceOf(BusinessRuleException.class);
+    }
+
+    @Test
+    @DisplayName("takeForDelivery: already out for delivery, nothing changes (a repeated tap)")
+    void takeForDeliveryTwice() {
+        Shipment shipment = takeable(ShipmentStatus.OUT_FOR_DELIVERY, DELIVERY_BRANCH);
+        assertThat(service.takeForDelivery(shipment.getId()).getStatus()).isEqualTo(ShipmentStatus.OUT_FOR_DELIVERY);
+        verify(deliveryAssignmentRepository, never()).save(any());
+    }
+
     // -------------------------------------------------------------------- assignOutForDelivery
 
     @Test
