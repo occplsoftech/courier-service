@@ -65,6 +65,12 @@ public interface PickupService {
      */
     PickupRequest selfDrop(UUID id, Integer actualParcels, BigDecimal actualWeightKg);
 
+    /**
+     * The shipment went out for delivery: its pickup request, if still waiting for someone to be assigned, is finished, so
+     * nobody is sent to collect it and the customer can no longer cancel it. One given to a partner stays theirs to complete.
+     */
+    void closeOutForDelivery(UUID shipmentId);
+
     /** Goods collected: records what was actually picked up. */
     PickupRequest complete(UUID id, int actualParcels, BigDecimal actualWeightKg);
 

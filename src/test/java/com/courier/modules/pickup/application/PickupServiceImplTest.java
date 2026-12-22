@@ -446,4 +446,22 @@ class PickupServiceImplTest {
         when(pickups.countByStatus(COMPANY, null, mine)).thenReturn(java.util.List.<Object[]>of(new Object[] {PickupStatus.ASSIGNED, 2L}));
         assertThat(service.stats(branch)).containsEntry(PickupStatus.ASSIGNED, 2L).containsEntry(PickupStatus.REQUESTED, 0L);
     }
+
+    @Test
+    @DisplayName("out for delivery finishes a pickup nobody was assigned to; one given to a partner stays theirs")
+    void outForDeliveryClosesTheOpenPickup() {
+        UUID shipment = UUID.randomUUID();
+        PickupRequest open = PickupRequest.builder().pickupNo("PU-1").expectedParcels(2).build();
+        open.setShipmentId(shipment);
+        when(pickups.findByShipment(COMPANY, shipment)).thenReturn(Optional.of(open));
+        service.closeOutForDelivery(shipment);
+        assertThat(open.getStatus()).isEqualTo(PickupStatus.BOOKED);
+        assertThat(open.isSelfDrop()).isFalse();
+        assertThat(open.getActualParcels()).isEqualTo(2);
+
+        PickupRequest partners = PickupRequest.builder().pickupNo("PU-2").status(PickupStatus.ASSIGNED).pdpBranchId(PDP).build();
+        when(pickups.findByShipment(COMPANY, shipment)).thenReturn(Optional.of(partners));
+        service.closeOutForDelivery(shipment);
+        assertThat(partners.getStatus()).isEqualTo(PickupStatus.ASSIGNED);
+    }
 }
