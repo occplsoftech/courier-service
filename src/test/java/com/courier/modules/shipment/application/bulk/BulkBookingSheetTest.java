@@ -56,6 +56,33 @@ class BulkBookingSheetTest {
     }
 
     @Test
+    void theReportsColumnNamesFillTheNewColumns() {
+        assertThat(BulkBookingSheet.normalise(Map.of("Forwarding No", "100474274579", "Booking Branch", "HO PUNE",
+                "booking date", "01-12-2026", "Delivery Person", "Bluedart", "3PL STATUS", "Delivered")))
+                .containsEntry("Forwarding Number", "100474274579").containsEntry("Branch", "HO PUNE")
+                .containsEntry("Booking Date", "01-12-2026").doesNotContainKeys("Delivery Person", "3PL STATUS");
+    }
+
+    @Test
+    void anExcelDateIsReadDayFirstWhateverItsFormat() throws Exception {
+        try (XSSFWorkbook wb = new XSSFWorkbook(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            Sheet s = wb.createSheet("x");
+            Row head = s.createRow(0);
+            List<String> h = List.of("Booking Date", "Service Type", "Receiver Name", "Delivery Pincode", "Weight (kg)", "Forwarding Number");
+            for (int i = 0; i < h.size(); i++) head.createCell(i).setCellValue(h.get(i));
+            Row r = s.createRow(1);
+            var us = wb.createCellStyle();
+            us.setDataFormat(wb.createDataFormat().getFormat("m/d/yy"));
+            r.createCell(0).setCellValue(java.time.LocalDate.of(2026, 12, 1));
+            r.getCell(0).setCellStyle(us);
+            r.createCell(5).setCellValue(100474274579d);
+            wb.write(out);
+            var f = BulkBookingSheet.read(new ByteArrayInputStream(out.toByteArray())).get(0).fields();
+            assertThat(f).containsEntry("Booking Date", "01-12-2026").containsEntry("Forwarding Number", "100474274579");
+        }
+    }
+
+    @Test
     void yesNoAndNumbers() {
         assertThat(BulkBookingService.yesNo("Y")).isTrue();
         assertThat(BulkBookingService.yesNo("no")).isFalse();

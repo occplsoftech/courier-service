@@ -4,6 +4,8 @@ import com.courier.modules.charge.application.BookingChargeService;
 import com.courier.modules.charge.domain.BookingChargeCode;
 import com.courier.modules.company.application.BranchService;
 import com.courier.modules.company.domain.Branch;
+import com.courier.modules.company.domain.BranchStatus;
+import com.courier.modules.company.domain.BranchType;
 import com.courier.modules.customer.domain.Customer;
 import com.courier.modules.customer.domain.CustomerStatus;
 import com.courier.modules.customer.domain.CustomerType;
@@ -29,6 +31,7 @@ import com.courier.modules.shipment.domain.ShipmentRepository;
 import com.courier.modules.shipment.domain.ShipmentType;
 import com.courier.shared.company.CompanyContext;
 import com.courier.shared.exception.BusinessRuleException;
+import com.courier.shared.exception.ResourceNotFoundException;
 import jakarta.persistence.EntityManager;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -40,6 +43,11 @@ import org.springframework.transaction.support.TransactionTemplate;
 import java.io.IOException;
 import java.io.InputStream;
 import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
+import java.time.format.ResolverStyle;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -66,6 +74,9 @@ import static com.courier.modules.shipment.application.bulk.BulkBookingSheet.*;
 public class BulkBookingService {
 
     private static final String WRITERS = "hasAuthority('SHIPMENT_CREATE')";
+    private static final ZoneId INDIA = ZoneId.of("Asia/Kolkata");
+    private static final DateTimeFormatter DAY_FIRST = DateTimeFormatter.ofPattern("d-M-uuuu").withResolverStyle(ResolverStyle.STRICT);
+    private static final DateTimeFormatter YEAR_FIRST = DateTimeFormatter.ofPattern("uuuu-M-d").withResolverStyle(ResolverStyle.STRICT);
 
     private final ShipmentService shipmentService;
     private final ShipmentRepository shipmentRepository;
@@ -144,6 +155,10 @@ public class BulkBookingService {
                 b = tx.execute(status -> {
                     try {
                         Shipment s = shipmentService.create(built.command(), new CounterPayment(null, null));
+                        if (built.forwardingNumber() != null) {
+                            s.setForwarderNumber(built.forwardingNumber());
+                            s = shipmentRepository.save(s);
+                        }
                         return new Booked(in.row(), true, "Booked", s.getId(), s.getShipmentNumber(), s.getTrackingNumber(),
                                 netAmount(s));
                     } catch (RuntimeException e) {
@@ -229,7 +244,7 @@ public class BulkBookingService {
     // ------------------------------------------------------------------ building the booking
 
     private record Built(CreateShipmentCommand command, boolean credit, String customerName, String serviceName,
-                         String paymentName) {
+                         String paymentName, String forwardingNumber) {
     }
 
     private Built build(Map<String, String> f, Lookups l) {
@@ -248,6 +263,12 @@ public class BulkBookingService {
             }
         }
         boolean credit = customer != null;
+        Branch branch = f.get(BRANCH) == null ? l.branch : rowBranch(f.get(BRANCH), l);
+        LocalDate bookingDate = bookingDate(f.get(BOOKING_DATE), LocalDate.now(INDIA));
+        String forwardingNumber = f.get(FORWARDING_NO) == null ? null : f.get(FORWARDING_NO).replaceAll("\\s+", "");
+        if (forwardingNumber != null && forwardingNumber.length() > 60) {
+            throw new BusinessRuleException("The Forwarding Number can be at most 60 characters.");
+        }
 
         ServiceType service = pick(l.services, f.get(SERVICE), "Service Type", null);
         PaymentMode payment = pick(l.payments, f.get(PAYMENT), "Payment Mode",
@@ -264,7 +285,7 @@ public class BulkBookingService {
         String senderName = or(f.get(SENDER_NAME), credit ? customer.displayName() : null);
         String senderMobile = or(f.get(SENDER_MOBILE), credit ? customer.getMobile() : null);
         String senderAddress = or(f.get(SENDER_ADDRESS), credit ? customerAddress(customer) : null);
-        String pickupPincode = or(f.get(PICKUP_PINCODE), or(credit ? customer.getBillingPincode() : null, l.branch.getPostalCode()));
+        String pickupPincode = or(f.get(PICKUP_PINCODE), or(credit ? customer.getBillingPincode() : null, branch.getPostalCode()));
         require(senderName, SENDER_NAME);
         require(senderMobile, SENDER_MOBILE);
         require(senderAddress, SENDER_ADDRESS);
@@ -322,15 +343,51 @@ public class BulkBookingService {
                 .filter(java.util.Objects::nonNull).toList());
 
         CreateShipmentCommand cmd = new CreateShipmentCommand(
-                l.branch.getId(), f.get(AWB), pickupPincode, deliveryPincode,
+                branch.getId(), f.get(AWB), pickupPincode, deliveryPincode,
                 senderName, senderAddress, senderMobile, f.get(RECEIVER_NAME), f.get(RECEIVER_ADDRESS), receiverMobile,
                 service.getId(), pkg.getId(), payment.getId(), document ? ShipmentType.DOCUMENT : ShipmentType.NON_DOCUMENT,
-                null, declared, pieces, remarks, null, null, null, items, weight, null, null, null,
+                bookingDate, declared, pieces, remarks, null, null, null, items, weight, null, null, null,
                 false, null, null, invoice, null, null, null, false, null, null, null, fov,
                 com.courier.modules.shipment.domain.DeliveryType.DOOR, null, null, null,
                 credit ? customer.getId() : null, codAmount, null, null, charges)
                 .bookedVia(com.courier.modules.shipment.domain.BookedVia.BULK);
-        return new Built(cmd, credit, credit ? customer.displayName() : null, service.getName(), payment.getName());
+        return new Built(cmd, credit, credit ? customer.displayName() : null, service.getName(), payment.getName(),
+                forwardingNumber);
+    }
+
+    /** The row's own booking branch; a branch user may name only a branch they can book from. */
+    private Branch rowBranch(String value, Lookups l) {
+        Branch b = findBranch(l.branches, value);
+        if (b.getId().equals(l.branch.getId())) return l.branch;
+        try {
+            return branchService.getById(b.getId());
+        } catch (ResourceNotFoundException e) {
+            throw new BusinessRuleException("You can only book from your own branch: clear the Branch (" + value + ").");
+        }
+    }
+
+    /** By code, else by name; two branches with the same name need the code. */
+    static Branch findBranch(List<Branch> branches, String value) {
+        String v = norm(value);
+        for (Branch b : branches) if (norm(b.getBranchCode()).equals(v)) return b;
+        List<Branch> named = branches.stream().filter(b -> norm(b.getBranchName()).equals(v)).toList();
+        if (named.size() > 1) throw new BusinessRuleException("More than one branch is called " + value + ": write the branch code.");
+        if (named.isEmpty()) throw new BusinessRuleException("Branch \"" + value + "\" is not an active booking branch.");
+        return named.get(0);
+    }
+
+    /** DD-MM-YYYY (also with / or .) or YYYY-MM-DD; null when empty (today). */
+    static LocalDate bookingDate(String value, LocalDate today) {
+        if (value == null) return null;
+        String v = value.trim().replace('/', '-').replace('.', '-');
+        LocalDate d;
+        try {
+            d = LocalDate.parse(v, v.matches("[0-9]{4}-.*") ? YEAR_FIRST : DAY_FIRST);
+        } catch (DateTimeParseException e) {
+            throw new BusinessRuleException("Booking Date \"" + value + "\" is not a date: write it as DD-MM-YYYY.");
+        }
+        if (d.isAfter(today)) throw new BusinessRuleException("The Booking Date cannot be in the future.");
+        return d;
     }
 
     private static String customerAddress(Customer c) {
@@ -414,7 +471,9 @@ public class BulkBookingService {
     // ------------------------------------------------------------------ lookups
 
     private static final class Lookups {
+        /** The branch picked on screen: used when a row names none. */
         Branch branch;
+        List<Branch> branches;
         Map<String, Customer> customers;
         /** The business customer picked for the whole upload; null = cash, or each row's Customer Code. */
         Customer chosen;
@@ -428,6 +487,9 @@ public class BulkBookingService {
         UUID companyId = CompanyContext.requireCompanyId();
         Lookups l = new Lookups();
         l.branch = branchService.getById(branchId); // scoped to the caller's own branch for a branch user
+        l.branches = em.createQuery("select b from Branch b where b.companyId = :c and b.status = :s and b.branchType <> :partner",
+                        Branch.class).setParameter("c", companyId).setParameter("s", BranchStatus.ACTIVE)
+                .setParameter("partner", BranchType.PICKUP_DELIVERY_PARTNER).getResultList();
         MasterDataCriteria mine = MasterDataCriteria.none().withCompanyId(companyId);
         l.services = active(serviceTypes.findAll(MasterDataSpecifications.matching(mine)));
         l.payments = active(paymentModes.findAll(MasterDataSpecifications.matching(mine)));

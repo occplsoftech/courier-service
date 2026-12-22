@@ -48,6 +48,14 @@ Test: `AreaWriteAccessTest` (3); unit suite 3533 passing.
   login's mobile, so the branch can sign in with the number too. Preview line names the login and password.
 - Template notes updated. Tests: `loginFromSheetEmailAndMobile`, `loginEmailTakenFallsBack`.
 
+## 2026-12-22 — Bulk booking sheet: Booking Date, Forwarding Number and Branch columns
+
+- Optional per row. Booking Date: DD-MM-YYYY or an Excel date, not in the future, empty = today; rates are as on that date.
+  Forwarding Number: saved on the shipment (it is not handed to that courier). Branch: name or code, empty = the branch
+  picked on screen; a branch user can only name their own.
+- Older templates still upload. Other columns (Delivery Person, Status, 3PL STATUS) are ignored, as before.
+- Tests: `BulkBookingSheetTest`, `BulkBookingServiceTest`. No migration.
+
 ## 2026-12-21 — Import Old Branches: download template
 
 - `GET /api/v1/legacy-branches/import/template` (company admin): `old-branches-template.xlsx` with a blank "Branches"
