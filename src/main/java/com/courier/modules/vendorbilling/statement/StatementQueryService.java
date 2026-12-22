@@ -337,9 +337,10 @@ public class StatementQueryService {
         return out;
     }
 
+    /** Looked up with a null id for a note raised by hand (no cost line), which {@code Map.of()} refuses. */
     private Map<UUID, String> lineRefs(Collection<UUID> ids) {
         List<UUID> want = ids.stream().filter(java.util.Objects::nonNull).distinct().toList();
-        if (want.isEmpty()) return Map.of();
+        if (want.isEmpty()) return new HashMap<>();
         return lines.findAllWithin(CompanyContext.requireCompanyId(), want).stream()
                 .collect(Collectors.toMap(CostLine::getId, CostLine::getUnitRef));
     }

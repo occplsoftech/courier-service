@@ -1,6 +1,7 @@
 package com.courier.modules.master.application;
 
 import com.courier.modules.master.domain.NetworkCoverage;
+import com.courier.modules.master.domain.Pincode;
 import com.courier.modules.master.domain.ServiceNetwork;
 import com.courier.shared.exception.BusinessRuleException;
 import org.junit.jupiter.api.DisplayName;
@@ -10,7 +11,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-/** The Pincode Master Sheet's Premium / Air Cargo / Surface Cargo switches. */
+/** The Pincode Master Sheet's per-network switches (all six networks). */
 class PincodeSheetSwitchTest {
 
     @Test
@@ -34,13 +35,51 @@ class PincodeSheetSwitchTest {
     }
 
     @Test
-    @DisplayName("only Premium, Air Cargo and Surface Cargo can be switched from the sheet")
-    void onlyThreeNetworks() {
-        for (ServiceNetwork n : new ServiceNetwork[]{ServiceNetwork.PREMIUM, ServiceNetwork.AIR_CARGO, ServiceNetwork.SURFACE_CARGO}) {
+    @DisplayName("all six networks can be switched from the sheet; a missing network cannot")
+    void allSixNetworks() {
+        for (ServiceNetwork n : ServiceNetwork.values()) {
             assertThatCode(() -> PincodeServiceImpl.requireSwitchable(n)).doesNotThrowAnyException();
         }
-        for (ServiceNetwork n : new ServiceNetwork[]{ServiceNetwork.DOCUMENT, ServiceNetwork.SURFACE, ServiceNetwork.AIR, null}) {
-            assertThatThrownBy(() -> PincodeServiceImpl.requireSwitchable(n)).isInstanceOf(BusinessRuleException.class);
+        assertThatThrownBy(() -> PincodeServiceImpl.requireSwitchable(null)).isInstanceOf(BusinessRuleException.class);
+    }
+
+    @Test
+    @DisplayName("a network switched on at a pincode that is off switches the pincode on, prepaid and pickup back, COD left off")
+    void switchingOnOpensThePincode() {
+        Pincode p = new Pincode();
+        p.setServiceable(false);
+        p.setCodAvailable(false);
+        p.setPrepaidAvailable(false);
+        p.setPickupAvailable(false);
+        PincodeServiceImpl.switchPincodeOn(p);
+        assertThat(p.isServiceable()).isTrue();
+        assertThat(p.isPrepaidAvailable()).isTrue();
+        assertThat(p.isPickupAvailable()).isTrue();
+        assertThat(p.isCodAvailable()).isFalse();
+    }
+
+    @Test
+    @DisplayName("a pincode already on keeps its own COD / prepaid / pickup flags")
+    void alreadyOnUntouched() {
+        Pincode p = new Pincode();
+        p.setServiceable(true);
+        p.setCodAvailable(true);
+        p.setPrepaidAvailable(true);
+        p.setPickupAvailable(false);
+        PincodeServiceImpl.switchPincodeOn(p);
+        assertThat(p.isPickupAvailable()).isFalse();
+        assertThat(p.isCodAvailable()).isTrue();
+    }
+
+    @Test
+    @DisplayName("Document, Surface and Air switches land in their own coverage columns")
+    void classicNetworksStored() {
+        Pincode p = new Pincode();
+        for (ServiceNetwork n : new ServiceNetwork[]{ServiceNetwork.DOCUMENT, ServiceNetwork.SURFACE, ServiceNetwork.AIR}) {
+            p.setCoverage(n, new NetworkCoverage(false, false, null));
+            p.setCoverage(n, PincodeServiceImpl.changed(p.coverage(n), true, null, 48));
+            assertThat(p.coverage(n)).isEqualTo(new NetworkCoverage(true, false, 48));
         }
+        assertThat(p.coverage(ServiceNetwork.PREMIUM).serviceable()).isNull();
     }
 }

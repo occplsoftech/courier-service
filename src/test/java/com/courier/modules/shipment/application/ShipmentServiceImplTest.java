@@ -209,9 +209,11 @@ class ShipmentServiceImplTest {
 
         // To-Pay charge zeroed here so the many TO_PAY-mode tests below keep their own,
         // charge-unrelated expectations; the To-Pay charge tests set it explicitly.
+        // POD photo required on here, so the delivery-person POD tests below keep the strict rule; the
+        // "not required" tests switch it off with podPhotoOptional().
         when(companySettingsService.get())
                 .thenReturn(com.courier.modules.company.domain.CompanySettings.builder()
-                        .toPayCharge(BigDecimal.ZERO).build());
+                        .toPayCharge(BigDecimal.ZERO).podPhotoRequired(true).build());
     }
 
     @AfterEach
@@ -667,6 +669,83 @@ class ShipmentServiceImplTest {
 
         assertThatThrownBy(() -> service.deliver(s.getId(), deliverCmd()))
                 .isInstanceOf(BusinessRuleException.class).hasMessageContaining("Upload the POD photo from the app");
+    }
+
+    /** Company Settings → Shipment → POD photo required: off (the default for every company). */
+    private void podPhotoOptional() {
+        when(companySettingsService.get()).thenReturn(com.courier.modules.company.domain.CompanySettings.builder()
+                .toPayCharge(BigDecimal.ZERO).podPhotoRequired(false).build());
+    }
+
+    @Test
+    @DisplayName("podPhotoRequired defaults to off for a new company's settings")
+    void podPhotoRequiredDefaultsOff() {
+        assertThat(com.courier.modules.company.domain.CompanySettings.builder().build().isPodPhotoRequired()).isFalse();
+    }
+
+    @Test
+    @DisplayName("deliveryPersonDeliversWithoutPodWhenNotRequired")
+    void deliveryPersonDeliversWithoutPodWhenNotRequired() {
+        podPhotoOptional();
+        signedIn(Roles.DELIVERY_PERSON);
+        Shipment s = existingShipment(ShipmentStatus.OUT_FOR_DELIVERY);
+        var a = outForDelivery(s, CALLER);
+
+        assertThat(service.deliver(s.getId(), deliverCmd()).getStatus()).isEqualTo(ShipmentStatus.DELIVERED);
+        assertThat(a.getPodOverrideReason()).isNull();
+    }
+
+    @Test
+    @DisplayName("deliveryPersonWithFailedPodDeliversWhenNotRequired: the photo is optional, a failed one does not block")
+    void deliveryPersonWithFailedPodDeliversWhenNotRequired() {
+        podPhotoOptional();
+        signedIn(Roles.DELIVERY_PERSON);
+        Shipment s = existingShipment(ShipmentStatus.OUT_FOR_DELIVERY);
+        outForDelivery(s, CALLER);
+        latestPod(s, com.courier.modules.pod.domain.PodVerificationStatus.FAIL, true);
+
+        assertThat(service.deliver(s.getId(), deliverCmd()).getStatus()).isEqualTo(ShipmentStatus.DELIVERED);
+    }
+
+    @Test
+    @DisplayName("deliveryPersonStillCannotOverrideWhenNotRequired")
+    void deliveryPersonStillCannotOverrideWhenNotRequired() {
+        podPhotoOptional();
+        signedIn(Roles.DELIVERY_PERSON);
+        Shipment s = existingShipment(ShipmentStatus.OUT_FOR_DELIVERY);
+        outForDelivery(s, CALLER);
+
+        assertThatThrownBy(() -> service.deliver(s.getId(),
+                deliverCmd(com.courier.modules.shipment.domain.PodOverrideReason.PHONE_BROKEN, null)))
+                .isInstanceOf(BusinessRuleException.class).hasMessage("Only office staff can deliver without POD.");
+    }
+
+    @Test
+    @DisplayName("deliveryPersonAtPartnerBranchStillNeedsPodWhenNotRequired")
+    void deliveryPersonAtPartnerBranchStillNeedsPodWhenNotRequired() {
+        podPhotoOptional();
+        signedIn(Roles.DELIVERY_PERSON);
+        Shipment s = existingShipment(ShipmentStatus.OUT_FOR_DELIVERY);
+        outForDelivery(s, CALLER);
+        when(branchService.getById(DELIVERY_BRANCH)).thenReturn(Branch.builder().branchCode("PDP-1")
+                .branchType(com.courier.modules.company.domain.BranchType.PICKUP_DELIVERY_PARTNER).build());
+
+        assertThatThrownBy(() -> service.deliver(s.getId(), deliverCmd()))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("Upload the POD photo from the app");
+        assertThat(s.getStatus()).isEqualTo(ShipmentStatus.OUT_FOR_DELIVERY);
+    }
+
+    @Test
+    @DisplayName("officeStaffStillNeedOverrideWhenNotRequired: the setting is for delivery persons only")
+    void officeStaffStillNeedOverrideWhenNotRequired() {
+        podPhotoOptional();
+        signedIn(Roles.BRANCH_MANAGER);
+        Shipment s = existingShipment(ShipmentStatus.OUT_FOR_DELIVERY);
+        outForDelivery(s, RIDER);
+        riderIsDeliveryPerson(RIDER, true);
+
+        assertThatThrownBy(() -> service.deliver(s.getId(), deliverCmd()))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("give an overrideReason");
     }
 
     @Test

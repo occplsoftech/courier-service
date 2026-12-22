@@ -18,6 +18,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.math.BigDecimal;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -34,7 +35,10 @@ public final class BulkBookingSheet {
     public static final int MAX_ROWS = 200;
 
     public static final String CUSTOMER_CODE = "Customer Code";
+    public static final String BOOKING_DATE = "Booking Date";
     public static final String AWB = "Shipment No";
+    public static final String FORWARDING_NO = "Forwarding Number";
+    public static final String BRANCH = "Branch";
     public static final String SERVICE = "Service Type";
     public static final String PAYMENT = "Payment Mode";
     public static final String PACKAGE = "Package Type";
@@ -65,9 +69,12 @@ public final class BulkBookingSheet {
 
     public static final List<String> HEADINGS;
 
+    static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("dd-MM-uuuu");
+    private static final List<String> TEXT_COLUMNS = List.of(BOOKING_DATE, AWB, FORWARDING_NO);
+
     static {
-        List<String> h = new ArrayList<>(List.of(CUSTOMER_CODE, AWB, SERVICE, PAYMENT, PACKAGE, SENDER_NAME, SENDER_MOBILE,
-                SENDER_ADDRESS, PICKUP_PINCODE, RECEIVER_NAME, RECEIVER_MOBILE, RECEIVER_ADDRESS, DELIVERY_PINCODE, PIECES,
+        List<String> h = new ArrayList<>(List.of(CUSTOMER_CODE, BOOKING_DATE, AWB, FORWARDING_NO, BRANCH, SERVICE, PAYMENT, PACKAGE,
+                SENDER_NAME, SENDER_MOBILE, SENDER_ADDRESS, PICKUP_PINCODE, RECEIVER_NAME, RECEIVER_MOBILE, RECEIVER_ADDRESS, DELIVERY_PINCODE, PIECES,
                 WEIGHT, LENGTH, WIDTH, HEIGHT, DESCRIPTION, DECLARED, INVOICE, COD_AMOUNT, FOV, REFERENCE, REMARKS));
         CHARGE_CODES.forEach(c -> h.add(c.label()));
         HEADINGS = List.copyOf(h);
@@ -87,6 +94,10 @@ public final class BulkBookingSheet {
             Font f = wb.createFont();
             f.setBold(true);
             bold.setFont(f);
+            // Typed dates and long numbers stay exactly as typed: Excel would swap day and month, or round after 15 digits.
+            CellStyle asText = wb.createCellStyle();
+            asText.setDataFormat(wb.createDataFormat().getFormat("@"));
+            for (String h : TEXT_COLUMNS) s.setDefaultColumnStyle(HEADINGS.indexOf(h), asText);
             Row head = s.createRow(0);
             for (int i = 0; i < HEADINGS.size(); i++) {
                 Cell c = head.createCell(i);
@@ -94,14 +105,14 @@ public final class BulkBookingSheet {
                 c.setCellStyle(bold);
                 s.setColumnWidth(i, Math.max(12, HEADINGS.get(i).length() + 4) * 256);
             }
-            List<String> credit = example("C0001", "", "SURFACE", "TBB", "Non Document", "", "", "", "",
+            List<String> credit = example("C0001", "", "", "", "", "SURFACE", "TBB", "Non Document", "", "", "", "",
                     "Ramesh Patil", "9876543210", "12 MG Road, Pune", "411001", "2", "5", "30", "20", "15", "Garments",
                     "2500", "", "", "N", "PO-1001", "");
-            List<String> cash = example("", "", "AIR", "PAID", "Document", "Sita Traders", "9822000000", "Shop 4, Market Yard",
+            List<String> cash = example("", "", "", "", "", "AIR", "PAID", "Document", "Sita Traders", "9822000000", "Shop 4, Market Yard",
                     "413102", "Anil Kumar", "9890000000", "Flat 7, Kothrud, Pune", "411038", "1", "0.5", "", "", "", "Papers",
                     "", "", "", "N", "", "");
-            write(s.createRow(1), credit);
-            write(s.createRow(2), cash);
+            write(s.createRow(1), credit, asText);
+            write(s.createRow(2), cash, asText);
             Sheet help = wb.createSheet("How to fill");
             String[] lines = {
                     "One row per shipment. Do not rename or remove the headings; the two example rows can be deleted.",
@@ -110,6 +121,12 @@ public final class BulkBookingSheet {
                     "Customer Code: only when no customer is picked on screen: a business customer's code books that row as"
                             + " Credit (TBB) for them; empty = a cash shipment.",
                     "Shipment No: optional. Filled = that number is used (it must not be in use); empty = the next number is given.",
+                    "Booking Date: optional, as DD-MM-YYYY (e.g. 01-12-2026), not in the future; empty = today. Rates are taken as on"
+                            + " that date.",
+                    "Forwarding Number: optional. The other courier's number for this shipment; it is saved on the booking and can be"
+                            + " tracked. It does not send the shipment to that courier.",
+                    "Branch: optional. The booking branch's name or code; empty = the branch picked on screen. A branch user can"
+                            + " only book from their own branch.",
                     "Service Type, Payment Mode, Package Type: the code or name as in Masters (e.g. SURFACE, AIR; PAID, TO PAY,"
                             + " TBB, COD). Payment Mode empty = TBB for a customer row, Paid for a cash row.",
                     "Sender columns: may be left empty on a customer row (the customer's name, mobile, billing address and pincode"
@@ -135,9 +152,13 @@ public final class BulkBookingSheet {
         return out;
     }
 
-    private static void write(Row r, List<String> values) {
+    private static void write(Row r, List<String> values, CellStyle asText) {
         for (int i = 0; i < values.size(); i++) {
-            if (!values.get(i).isEmpty()) r.createCell(i).setCellValue(values.get(i));
+            boolean textColumn = TEXT_COLUMNS.contains(HEADINGS.get(i));
+            if (values.get(i).isEmpty() && !textColumn) continue;
+            Cell c = r.createCell(i);
+            if (textColumn) c.setCellStyle(asText);
+            if (!values.get(i).isEmpty()) c.setCellValue(values.get(i));
         }
     }
 
@@ -167,7 +188,8 @@ public final class BulkBookingSheet {
                 boolean any = false;
                 for (String h : HEADINGS) {
                     Integer i = col.get(key(h));
-                    String v = i == null ? null : text(row.getCell(i), fmt);
+                    Cell c = i == null ? null : row.getCell(i);
+                    String v = h.equals(BOOKING_DATE) && isDate(c) ? c.getLocalDateTimeCellValue().format(DATE) : text(c, fmt);
                     fields.put(h, v);
                     any |= v != null;
                 }
@@ -199,8 +221,18 @@ public final class BulkBookingSheet {
 
     static String key(String header) {
         String k = header.trim().toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]", "");
-        // Sheets made from the older template call the column "AWB No".
-        return k.equals("awbno") || k.equals("awbnumber") ? "shipmentno" : k;
+        return switch (k) {
+            // Sheets made from the older template call the column "AWB No".
+            case "awbno", "awbnumber" -> "shipmentno";
+            // Our own reports and screens name these columns in several ways.
+            case "forwardingno", "forwarderno", "forwardernumber" -> "forwardingnumber";
+            case "bookingbranch" -> "branch";
+            default -> k;
+        };
+    }
+
+    private static boolean isDate(Cell c) {
+        return c != null && c.getCellType() == CellType.NUMERIC && DateUtil.isCellDateFormatted(c);
     }
 
     private static String text(Cell c, DataFormatter fmt) {
