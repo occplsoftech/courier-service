@@ -195,12 +195,30 @@ public class PincodeServiceImpl extends AbstractMasterDataService<Pincode> imple
         Pincode pincode = CompanyContext.runAs(GlobalMasters.PLATFORM_COMPANY_ID,
                         () -> repository.findByCodeWithinCompany(pin, GlobalMasters.PLATFORM_COMPANY_ID))
                 .orElseThrow(() -> new com.courier.shared.exception.ResourceNotFoundException("Pincode", pin));
-        return updateEntity(pincode.getId(), null, p -> p.setCoverage(network, changed(p.coverage(network), serviceable, oda, tatHours)));
+        return updateEntity(pincode.getId(), null, p -> {
+            p.setCoverage(network, changed(p.coverage(network), serviceable, oda, tatHours));
+            if (Boolean.TRUE.equals(serviceable)) {
+                switchPincodeOn(p);
+            }
+        });
+    }
+
+    /**
+     * A network switched on at a pincode that is itself off would still refuse every booking ("Pincode X is not
+     * serviceable."), so the pincode is switched on too. Switching it off had folded COD, prepaid and pickup down;
+     * prepaid and pickup come back, COD is left for the admin to decide on the pincode master.
+     */
+    static void switchPincodeOn(Pincode p) {
+        if (!p.isServiceable()) {
+            p.setServiceable(true);
+            p.setPrepaidAvailable(true);
+            p.setPickupAvailable(true);
+        }
     }
 
     static void requireSwitchable(ServiceNetwork network) {
         if (network == null || !SWITCHABLE.contains(network)) {
-            throw new BusinessRuleException("Only Premium, Air Cargo and Surface Cargo can be switched here.");
+            throw new BusinessRuleException("Choose the network to switch.");
         }
     }
 

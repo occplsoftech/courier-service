@@ -16,14 +16,14 @@ public interface PincodeService extends MasterDataService<Pincode, PincodeComman
     Pincode findByCode(String code);
 
     /** The networks the Pincode Master Sheet can switch on or off per pincode. */
-    java.util.Set<com.courier.modules.master.domain.ServiceNetwork> SWITCHABLE = java.util.EnumSet.of(
-            com.courier.modules.master.domain.ServiceNetwork.PREMIUM,
-            com.courier.modules.master.domain.ServiceNetwork.AIR_CARGO,
-            com.courier.modules.master.domain.ServiceNetwork.SURFACE_CARGO);
+    java.util.Set<com.courier.modules.master.domain.ServiceNetwork> SWITCHABLE =
+            java.util.EnumSet.allOf(com.courier.modules.master.domain.ServiceNetwork.class);
 
     /**
-     * Changes one network's coverage (Premium, Air Cargo, Surface Cargo) at a pincode: on/off, ODA and TAT hours, each
-     * left as it is when null. Same write audience as {@link #update}; audited like any pincode edit.
+     * Changes one network's coverage (Document, Surface, Air, Air Cargo, Surface Cargo, Premium) at a pincode: on/off, ODA
+     * and TAT hours, each left as it is when null. Switching a network on also switches the pincode itself on when it was
+     * off (otherwise the network switch would have no effect), with prepaid and pickup back on; COD stays as it is.
+     * Same write audience as {@link #update}; audited like any pincode edit.
      *
      * @throws com.courier.shared.exception.ResourceNotFoundException no such pincode
      */

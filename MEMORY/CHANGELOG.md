@@ -8,6 +8,20 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-21 — Pincode Master Sheet: Document, Surface and Air switchable too
+
+- Quick Booking to 412114 (Talavade) refused every service: OCCPL's pincode master (V172/V185) marks it "No Service"
+  on all six networks (`doc/surface/air/air_cargo/surface_cargo/premium_serviceable = FALSE`); the pincode itself is
+  serviceable. Only Premium, Air Cargo and Surface Cargo could be switched on from the sheet.
+- `PUT /api/v1/global-masters/pincode-sheet/{pincode}/coverage` now takes every `ServiceNetwork` (`PincodeService.SWITCHABLE`
+  = all). Switching a network on at a pincode that is itself off also switches the pincode on (prepaid and pickup back
+  on, COD left as it is) — `PincodeServiceImpl.switchPincodeOn`; audited as before.
+- The list and the switch response carry live Document / Surface / Air coverage and `livePincodeServiceable` /
+  `pincodeServiceable`. No migration: each pincode is opened by the owner from the sheet.
+- Tests: `PincodeSheetSwitchTest`.
+
+---
+
 ## 2026-12-21 — Import Old Branches: login is the sheet's Email / Contact No
 
 - A new branch's login e-mail is the sheet's Email (was always the made-up branch-code address). An Email that is
