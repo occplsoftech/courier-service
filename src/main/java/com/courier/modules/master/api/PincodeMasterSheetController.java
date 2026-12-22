@@ -19,8 +19,8 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.Locale;
 
 /**
- * OCCPL's pincode master sheet exactly as given (V176), read only, with each row's live Premium / Air Cargo / Surface Cargo
- * switches from the pincode master beside it. The switches change the pincode master (what bookings check), never the
+ * OCCPL's pincode master sheet exactly as given (V176), read only, with each row's live Document / Surface / Air / Premium /
+ * Air Cargo / Surface Cargo switches from the pincode master beside it. The switches change the pincode master (what bookings check), never the
  * sheet's own text.
  */
 @RestController
@@ -41,13 +41,16 @@ public class PincodeMasterSheetController {
         }
     }
 
-    /** The three switchable networks' live coverage at a pincode in the pincode master. */
-    public record LiveCoverage(Live premium, Live airCargo, Live surfaceCargo) {
+    /**
+     * The six networks' live coverage at a pincode in the pincode master, and whether the pincode itself is on
+     * ({@code pincodeServiceable}: when off, no network books, whatever its switch says).
+     */
+    public record LiveCoverage(Live premium, Live airCargo, Live surfaceCargo, Live document, Live surface, Live air,
+                               boolean pincodeServiceable) {
         static LiveCoverage of(com.courier.modules.master.domain.Pincode p) {
             if (p == null) return null;
-            return new LiveCoverage(Live.of(p, com.courier.modules.master.domain.ServiceNetwork.PREMIUM),
-                    Live.of(p, com.courier.modules.master.domain.ServiceNetwork.AIR_CARGO),
-                    Live.of(p, com.courier.modules.master.domain.ServiceNetwork.SURFACE_CARGO));
+            return new LiveCoverage(Live.of(p, com.courier.modules.master.domain.ServiceNetwork.PREMIUM), Live.of(p, com.courier.modules.master.domain.ServiceNetwork.AIR_CARGO), Live.of(p, com.courier.modules.master.domain.ServiceNetwork.SURFACE_CARGO),
+                    Live.of(p, com.courier.modules.master.domain.ServiceNetwork.DOCUMENT), Live.of(p, com.courier.modules.master.domain.ServiceNetwork.SURFACE), Live.of(p, com.courier.modules.master.domain.ServiceNetwork.AIR), p.isServiceable());
         }
     }
 
@@ -67,6 +70,11 @@ public class PincodeMasterSheetController {
                                    Boolean livePremium, Boolean liveAirCargo, Boolean liveSurfaceCargo,
                                    Boolean livePremiumOda, Boolean liveAirCargoOda, Boolean liveSurfaceCargoOda,
                                    Integer livePremiumTat, Integer liveAirCargoTat, Integer liveSurfaceCargoTat,
+                                   Boolean liveDocument, Boolean liveSurface, Boolean liveAir,
+                                   Boolean liveDocumentOda, Boolean liveSurfaceOda, Boolean liveAirOda,
+                                   Integer liveDocumentTat, Integer liveSurfaceTat, Integer liveAirTat,
+                                   /** The pincode's own on/off in the pincode master; null when not on file. */
+                                   Boolean livePincodeServiceable,
                                    /** True when the pincode is in the pincode master (so it can be switched). */
                                    boolean inMaster) {
         static SheetRowResponse of(PincodeMasterSheetRow r, LiveCoverage live) {
@@ -80,6 +88,13 @@ public class PincodeMasterSheetController {
                     live == null ? null : live.surfaceCargo().oda(),
                     live == null ? null : live.premium().tatHours(), live == null ? null : live.airCargo().tatHours(),
                     live == null ? null : live.surfaceCargo().tatHours(),
+                    live == null ? null : live.document().serviceable(), live == null ? null : live.surface().serviceable(),
+                    live == null ? null : live.air().serviceable(),
+                    live == null ? null : live.document().oda(), live == null ? null : live.surface().oda(),
+                    live == null ? null : live.air().oda(),
+                    live == null ? null : live.document().tatHours(), live == null ? null : live.surface().tatHours(),
+                    live == null ? null : live.air().tatHours(),
+                    live == null ? null : live.pincodeServiceable(),
                     live != null);
         }
     }
@@ -105,9 +120,10 @@ public class PincodeMasterSheetController {
     }
 
     @org.springframework.web.bind.annotation.PutMapping("/{pincode}/coverage")
-    @Operation(summary = "Change Premium, Air Cargo or Surface Cargo coverage at a pincode",
-            description = "On/off, ODA and TAT hours; each field left out stays as it is. Changes the pincode master (what "
-                    + "bookings check), never the sheet's own text. Super admin or company admin; audited like any pincode edit.")
+    @Operation(summary = "Change one network's coverage at a pincode (Document, Surface, Air, Premium, Air Cargo, Surface Cargo)",
+            description = "On/off, ODA and TAT hours; each field left out stays as it is. Switching a network on also switches "
+                    + "the pincode itself on when it was off. Changes the pincode master (what bookings check), never the "
+                    + "sheet's own text. Super admin or company admin; audited like any pincode edit.")
     public ApiResponse<LiveCoverage> switchCoverage(@org.springframework.web.bind.annotation.PathVariable String pincode,
                                                     @jakarta.validation.Valid @org.springframework.web.bind.annotation.RequestBody SwitchRequest request) {
         return ApiResponse.success(LiveCoverage.of(pincodes.setNetworkCoverage(pincode, request.network(), request.serviceable(),
@@ -116,12 +132,7 @@ public class PincodeMasterSheetController {
     }
 
     private static String label(com.courier.modules.master.domain.ServiceNetwork n) {
-        return switch (n) {
-            case PREMIUM -> "Premium";
-            case AIR_CARGO -> "Air Cargo";
-            case SURFACE_CARGO -> "Surface Cargo";
-            default -> n.name();
-        };
+        return n.label();
     }
 
     private static String blankToNull(String s) {

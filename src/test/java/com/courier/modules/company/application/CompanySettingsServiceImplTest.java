@@ -238,6 +238,27 @@ class CompanySettingsServiceImplTest {
         assertThat(saved.getCustomerGstPercentage()).isEqualByComparingTo("12.00");   // older command shape: kept
     }
 
+    @Test
+    @DisplayName("POD photo required: off by default, a shipment patch turns it on, a patch that omits it keeps it")
+    void podPhotoRequiredPatchAndKeep() throws Exception {
+        CompanySettings settings = existing();
+        assertThat(settings.isPodPhotoRequired()).isFalse();   // default
+        when(repository.findByCompanyId(TENANT)).thenReturn(Optional.of(settings));
+        var json = new com.fasterxml.jackson.databind.ObjectMapper();
+        var mapper = new com.courier.modules.company.api.CompanySettingsMapper();
+        java.util.function.Function<String, CompanySettingsCommand> cmd = body -> {
+            try {
+                return mapper.toCommand(json.readValue(body, com.courier.modules.company.api.dto.CompanySettingsRequest.class));
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+        };
+
+        assertThat(service.patchShipment(cmd.apply("{\"podPhotoRequired\": true}")).isPodPhotoRequired()).isTrue();
+        assertThat(service.patchShipment(cmd.apply("{\"awbPrefix\": \"ab\"}")).isPodPhotoRequired()).isTrue();
+        assertThat(service.patchShipment(cmd.apply("{\"podPhotoRequired\": false}")).isPodPhotoRequired()).isFalse();
+    }
+
     // ---------------------------------------------------------------------- replace
 
     @Test

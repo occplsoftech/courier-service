@@ -50,7 +50,9 @@ public record CompanySettingsResponse(
                            BigDecimal defaultChargeableWeightKg,
                            BigDecimal defaultAppointmentDeliveryCharge,
                            BigDecimal toPayCharge,
-                           BigDecimal forwardMinProfitPercent) {
+                           BigDecimal forwardMinProfitPercent,
+                           @Schema(description = "A delivery person must upload the POD photo before marking a "
+                                   + "shipment Delivered") boolean podPhotoRequired) {
     }
 
     @Schema(name = "FinanceSettings")
