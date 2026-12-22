@@ -1,0 +1,192 @@
+package com.courier.modules.cashbill.application;
+
+import com.courier.modules.cashbill.domain.CashBill;
+import com.courier.modules.cashbill.domain.CashBillRepository;
+import com.courier.modules.customerbilling.application.CustomerBillingService;
+import com.courier.modules.master.domain.PaymentMode;
+import com.courier.modules.master.domain.PaymentModeRepository;
+import com.courier.modules.shipment.application.ShipmentService;
+import com.courier.modules.shipment.domain.BookedVia;
+import com.courier.modules.shipment.domain.Shipment;
+import com.courier.modules.shipment.domain.ShipmentCharge;
+import com.courier.modules.shipment.domain.ShipmentChargeRepository;
+import com.courier.modules.shipment.domain.ShipmentExpenseRepository;
+import com.courier.modules.shipment.domain.ShipmentPayment;
+import com.courier.modules.shipment.domain.ShipmentPaymentRepository;
+import com.courier.modules.shipment.domain.ShipmentStatus;
+import com.courier.shared.audit.application.AuditService;
+import com.courier.shared.company.CompanyContext;
+import com.courier.shared.exception.BusinessRuleException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.Query;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.test.util.ReflectionTestUtils;
+
+import java.math.BigDecimal;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+class CashBillServiceTest {
+
+    private static final UUID COMPANY = UUID.randomUUID();
+    private static final UUID MODE = UUID.randomUUID();
+
+    private final CashBillRepository bills = mock(CashBillRepository.class);
+    private final ShipmentService shipments = mock(ShipmentService.class);
+    private final ShipmentChargeRepository charges = mock(ShipmentChargeRepository.class);
+    private final ShipmentExpenseRepository expenses = mock(ShipmentExpenseRepository.class);
+    private final ShipmentPaymentRepository payments = mock(ShipmentPaymentRepository.class);
+    private final PaymentModeRepository modes = mock(PaymentModeRepository.class);
+    private final CustomerBillingService billing = mock(CustomerBillingService.class);
+    private final PaymentMode mode = mock(PaymentMode.class);
+    private CashBillService service;
+    private Shipment shipment;
+    private ShipmentCharge charge;
+
+    @BeforeEach
+    void setUp() {
+        service = new CashBillService(bills, shipments, charges, expenses, payments, modes, billing, mock(AuditService.class),
+                new ObjectMapper());
+        EntityManager em = mock(EntityManager.class);
+        Query state = mock(Query.class);
+        Query rate = mock(Query.class);
+        when(em.createNativeQuery(argThat(q -> q != null && q.contains("master_states")))).thenReturn(state);
+        when(em.createNativeQuery(argThat(q -> q != null && q.contains("gst_percentage")))).thenReturn(rate);
+        when(state.setParameter(anyString(), any())).thenReturn(state);
+        when(rate.setParameter(anyString(), any())).thenReturn(rate);
+        when(state.getResultList()).thenReturn(List.of("Maharashtra"));
+        when(rate.getResultList()).thenReturn(List.of(new BigDecimal("18")));
+        ReflectionTestUtils.setField(service, "em", em);
+
+        shipment = Shipment.builder().shipmentNumber("708540").senderName("PRIYANKA").senderAddress("PUNE")
+                .senderContact("9999999999").pickupPincode("411030").paymentModeId(MODE).status(ShipmentStatus.BOOKED).build();
+        charge = ShipmentCharge.builder().freight(new BigDecimal("100")).gstAmount(new BigDecimal("18"))
+                .netAmount(new BigDecimal("118")).build();
+        when(shipments.getById(any())).thenReturn(shipment);
+        when(charges.findByShipmentIdWithinCompany(any(), any())).thenReturn(Optional.of(charge));
+        when(mode.getCode()).thenReturn("PAID");
+        when(modes.findById(MODE)).thenReturn(Optional.of(mode));
+        issuer("27ABCDE1234F1Z5");
+        when(bills.lastNo(any(), any())).thenReturn(7);
+        when(bills.saveAndFlush(any())).thenAnswer(i -> i.getArgument(0));
+        CompanyContext.setCompanyId(COMPANY);
+    }
+
+    private void issuer(String gstin) {
+        when(billing.issuer()).thenReturn(new CustomerBillingService.Issuer("OCCPL", "Pune", gstin, null, "Maharashtra", "27",
+                null, null, null, null, null, null, null, null, "996812", "Courier", List.of()));
+    }
+
+    @AfterEach
+    void tearDown() {
+        CompanyContext.clear();
+    }
+
+    private CashBill issue(String gstin) {
+        return service.issue(shipment.getId(), new CashBillService.IssueCommand(null, null, gstin)).bill();
+    }
+
+    @Test
+    @DisplayName("takes the next CB number and the sender's name; without a GSTIN the supply is where the goods were handed over")
+    void issues() {
+        CashBill b = issue(null);
+        assertThat(b.getBillNumber()).matches("CB/\\d{4}-\\d{2}/0007");
+        assertThat(b.getCustomerName()).isEqualTo("PRIYANKA");
+        assertThat(b.getSupplyStateCode()).isEqualTo("27");
+        assertThat(b.getCgstAmount()).isEqualByComparingTo("9");
+        assertThat(b.getTotalAmount()).isEqualByComparingTo("118");
+    }
+
+    @Test
+    @DisplayName("a GSTIN of another state makes it IGST for the same total; a wrong GSTIN is refused")
+    void gstin() {
+        CashBill b = issue(" 24abcde1234f1z5 ");
+        assertThat(b.getCustomerGstin()).isEqualTo("24ABCDE1234F1Z5");
+        assertThat(b.getSupplyState()).isEqualTo("GUJARAT");
+        assertThat(b.getIgstAmount()).isEqualByComparingTo("18");
+        assertThat(b.getTotalAmount()).isEqualByComparingTo("118");
+        assertThatThrownBy(() -> issue("27ABC")).isInstanceOf(BusinessRuleException.class).hasMessageContaining("GSTIN");
+    }
+
+    @Test
+    @DisplayName("a shipment that has a bill gets the same one back, no new number")
+    void sameBillAgain() {
+        CashBill live = CashBill.builder().billNumber("CB/2026-27/0001").chargeLines("[]").build();
+        when(bills.findLive(any(), any())).thenReturn(Optional.of(live));
+        assertThat(issue(null)).isSameAs(live);
+        verify(bills, never()).advanceSeries(any(), any());
+    }
+
+    @Test
+    @DisplayName("refused, and no number used: business customer, not Paid, cancelled, international, Razorpay pending, no company GSTIN")
+    void refusals() {
+        shipment.setBusinessCustomerId(UUID.randomUUID());
+        refused("business customer");
+        shipment.setBusinessCustomerId(null);
+
+        when(mode.getCode()).thenReturn("TO_PAY");
+        refused("Paid");
+        when(mode.getCode()).thenReturn("PAID");
+
+        shipment.setStatus(ShipmentStatus.CANCELLED);
+        refused("cancelled");
+        shipment.setStatus(ShipmentStatus.BOOKED);
+
+        shipment.setBookedVia(BookedVia.INTERNATIONAL);
+        refused("international");
+        shipment.setBookedVia(BookedVia.CASH);
+
+        ShipmentPayment p = new ShipmentPayment();
+        p.setMethod(ShipmentPayment.Method.RAZORPAY);
+        p.setStatus(ShipmentPayment.Status.PENDING);
+        when(payments.findByShipmentWithinCompany(any(), any())).thenReturn(Optional.of(p));
+        refused("Razorpay");
+        p.setStatus(ShipmentPayment.Status.PAID);
+
+        issuer(null);
+        refused("no GSTIN");
+        charge.setGstAmount(BigDecimal.ZERO);
+        charge.setNetAmount(new BigDecimal("100"));
+        assertThat(issue(null).getTotalAmount()).isEqualByComparingTo("100");
+    }
+
+    private void refused(String why) {
+        assertThatThrownBy(() -> issue(null)).isInstanceOf(BusinessRuleException.class).hasMessageContaining(why);
+        verify(bills, never()).advanceSeries(any(), any());
+    }
+
+    @Test
+    @DisplayName("the view says when the booking's charges changed after the bill")
+    void changedAfterwards() {
+        CashBill b = issue(null);
+        when(bills.findLive(any(), any())).thenReturn(Optional.of(b));
+        assertThat(service.state(shipment.getId()).current().changed()).isNull();
+        charge.setNetAmount(new BigDecimal("130"));
+        assertThat(service.state(shipment.getId()).current().changed()).contains("130.00");
+    }
+
+    @Test
+    @DisplayName("cancelling needs a reason")
+    void cancel() {
+        CashBill b = issue(null);
+        when(bills.findLive(any(), any())).thenReturn(Optional.of(b));
+        assertThatThrownBy(() -> service.cancel(shipment.getId(), " ")).isInstanceOf(BusinessRuleException.class);
+        service.cancel(shipment.getId(), "wrong GSTIN");
+        assertThat(b.getStatus()).isEqualTo(CashBill.Status.CANCELLED);
+    }
+}

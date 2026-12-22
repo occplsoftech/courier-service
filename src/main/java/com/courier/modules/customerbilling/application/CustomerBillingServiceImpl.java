@@ -601,6 +601,13 @@ public class CustomerBillingServiceImpl implements CustomerBillingService {
                 issuer(company), suggestion);
     }
 
+    @Override
+    @Transactional(readOnly = true)
+    @PreAuthorize("isAuthenticated()")
+    public Issuer issuer() {
+        return issuer(requireCompany());
+    }
+
     /** The company as the tax invoice prints it: profile (name, address, GSTIN, PAN, state) plus the invoice settings. */
     @SuppressWarnings("unchecked")
     private Issuer issuer(UUID company) {
