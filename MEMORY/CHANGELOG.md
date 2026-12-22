@@ -25,6 +25,20 @@ All notable changes to this project. Format based on
 - The total is what was charged at booking plus later additional charges; nothing is priced again. CGST + SGST or IGST by the
   place of supply: the customer's GSTIN, else the pickup pincode's state. A bill keeps its figures when the booking is edited later.
 - Tests: `CashBillTaxTest`, `CashBillServiceTest`, `CashBillRepositoryIT` (real MySQL); unit suite passing.
+---
+## 2026-12-22 — Self drop shows the branch that received the parcel
+
+- `PATCH /api/v1/pickups/{id}/self-drop` adds "Self drop: received at <branch>" to the shipment's history, with that branch. At
+  its booking branch the shipment stays Booked. A shipment that has already moved on (manifest, DRS) gets no extra line.
+- Any branch may receive a self drop, not only the pickup's own; the pickup becomes that branch's. Branch staff receive at their own
+  branch; an admin may send the new `branchId` (default: the pickup's branch, required when it has none). Riders and pickup partners
+  may not receive one.
+- Received at another branch than the booking branch, the shipment is In scan there: that branch puts it on a DRS or sends it on by
+  manifest. Its To Pay / commission entries are made when it first goes out from there. Refused once the shipment has moved on.
+- `GET /api/v1/pickups/self-drop?number=`: the open pickup with exactly that shipment or pickup number, in any branch.
+- Customer portal tracking: "Received at branch" with the branch's name, instead of "Picked up" in the customer's city.
+
+---
 
 ## 2026-12-21 — Company admin may create an Area (to add a pincode for a new locality)
 

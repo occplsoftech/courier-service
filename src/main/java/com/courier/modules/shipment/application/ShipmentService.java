@@ -146,6 +146,14 @@ public interface ShipmentService {
      */
     Shipment returnToSender(UUID shipmentId, String reason);
 
+    /**
+     * The customer dropped this portal-booked parcel at {@code branchId}: its history shows that branch received it. At its booking
+     * branch it stays Booked, so manifest and DRS work as before, and nothing is added once it has moved on. At another branch it is
+     * In scan there, for that branch to deliver or send on; refused once it has moved on. No {@code @PreAuthorize}: the
+     * pickup module has checked the caller may receive it.
+     */
+    void receivedBySelfDrop(UUID shipmentId, UUID branchId);
+
     /** Marks a shipment as a return pickup (a branch booked it by hand for a portal return pickup). Idempotent. */
     void markReturnPickup(UUID companyId, UUID shipmentId);
 

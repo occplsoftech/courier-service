@@ -2922,6 +2922,67 @@ class ShipmentServiceImplTest {
     }
 
     @Test
+    @DisplayName("a self drop at another branch: In scan there, delivered from there with the arrival settled once; refused once moved on")
+    void selfDropAtAnotherBranch() {
+        Shipment s = existingShipment(ShipmentStatus.BOOKED);
+        s.setDeliveryBranchId(null);
+        s.setManifestId(null);
+        UUID other = UUID.randomUUID();
+        when(shipmentRepository.findByIdWithinCompany(s.getId(), COMPANY)).thenReturn(Optional.of(s));
+        List<com.courier.modules.shipment.domain.ShipmentStatusHistory> rows = new java.util.ArrayList<>();
+        when(historyRepository.save(any())).thenAnswer(i -> { rows.add(i.getArgument(0)); return i.getArgument(0); });
+        when(historyRepository.findAllByShipmentIdWithinCompany(s.getId(), COMPANY)).thenReturn(rows);
+
+        service.receivedBySelfDrop(s.getId(), other);
+
+        assertThat(s.getStatus()).isEqualTo(ShipmentStatus.IN_SCAN);
+        assertThat(s.getCurrentLocationId()).isEqualTo(other);
+        assertThat(s.getDeliveryBranchId()).isEqualTo(other);
+        assertThat(rows).hasSize(1);
+        assertThat(rows.get(0).getBranchId()).isEqualTo(other);
+        assertThatThrownBy(() -> service.receivedBySelfDrop(s.getId(), UUID.randomUUID()))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("another branch");
+
+        PaymentMode toPay = mock(PaymentMode.class);
+        when(toPay.isCollectAtDelivery()).thenReturn(true);
+        when(paymentModeService.getById(s.getPaymentModeId())).thenReturn(toPay);
+        com.courier.modules.shipment.domain.ShipmentCharge charge = mock(com.courier.modules.shipment.domain.ShipmentCharge.class);
+        when(charge.getNetAmount()).thenReturn(new BigDecimal("35.40"));
+        when(chargeRepository.findByShipmentIdWithinCompany(s.getId(), COMPANY)).thenReturn(Optional.of(charge));
+        when(deliveryAssignmentRepository.findByShipmentIdWithinCompany(s.getId(), COMPANY)).thenReturn(Optional.empty());
+        UUID boy = UUID.randomUUID();
+        assertThat(service.assignOutForDelivery(List.of(s.getId()), boy, null, null, null).results().get(0).success()).isTrue();
+        s.forceStatus(ShipmentStatus.IN_SCAN); // the attempt failed; it goes out again
+        assertThat(service.assignOutForDelivery(List.of(s.getId()), boy, null, null, null).results().get(0).success()).isTrue();
+        var settled = org.mockito.ArgumentCaptor.forClass(Object.class);
+        verify(eventPublisher, org.mockito.Mockito.atLeastOnce()).publishEvent(settled.capture());
+        var toPayEvents = settled.getAllValues().stream().filter(ShipmentEvent.ToPayReceivedAtDeliveryBranch.class::isInstance).toList();
+        assertThat(toPayEvents).hasSize(1);
+        assertThat(toPayEvents.get(0).toString()).contains(other.toString());
+    }
+
+    @Test
+    @DisplayName("a self drop adds the receiving branch to a booked shipment's history and nothing once it has moved on")
+    void selfDropShowsTheBranch() {
+        Shipment booked = existingShipment(ShipmentStatus.BOOKED);
+        UUID branch = booked.getBookingBranchId();
+        when(shipmentRepository.findByIdWithinCompany(booked.getId(), COMPANY)).thenReturn(Optional.of(booked));
+        service.receivedBySelfDrop(booked.getId(), branch);
+        var row = org.mockito.ArgumentCaptor.forClass(com.courier.modules.shipment.domain.ShipmentStatusHistory.class);
+        verify(historyRepository).save(row.capture());
+        assertThat(row.getValue().getBranchId()).isEqualTo(branch);
+        assertThat(row.getValue().getStatus()).isEqualTo(ShipmentStatus.BOOKED);
+        assertThat(row.getValue().getPreviousStatus()).isEqualTo(ShipmentStatus.BOOKED);
+        assertThat(row.getValue().getRemarks()).startsWith("Self drop: received at ");
+        assertThat(booked.getStatus()).isEqualTo(ShipmentStatus.BOOKED);
+
+        Shipment out = existingShipment(ShipmentStatus.OUT_FOR_DELIVERY);
+        when(shipmentRepository.findByIdWithinCompany(out.getId(), COMPANY)).thenReturn(Optional.of(out));
+        service.receivedBySelfDrop(out.getId(), out.getBookingBranchId());
+        verify(historyRepository, org.mockito.Mockito.times(1)).save(any());
+    }
+
+    @Test
     @DisplayName("marking a return pickup flags the shipment once")
     void markReturnPickup() {
         Shipment s = existingShipment(ShipmentStatus.BOOKED);

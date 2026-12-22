@@ -59,11 +59,15 @@ public interface PickupService {
     PickupRequest start(UUID id);
 
     /**
-     * Self drop: the customer brought the parcel to the branch, so no pickup partner is needed. Branch staff of the pickup's branch
-     * (or any branch, for a pickup that has none yet: it becomes theirs) or the company admin. Parcels and weight default to what
-     * was expected. A pickup whose shipment the portal already issued is then Booked.
+     * Self drop: the customer brought the parcel to the branch, so no pickup partner is needed. Staff of any branch
+     * (it becomes that branch's pickup) or the company admin. Parcels and weight default to what
+     * was expected. A pickup whose shipment the portal already issued is then Booked, and that shipment's history shows the branch
+     * that received it. {@code branchId}: where an admin says it was dropped; without it the pickup's own branch.
      */
-    PickupRequest selfDrop(UUID id, Integer actualParcels, BigDecimal actualWeightKg);
+    PickupRequest selfDrop(UUID id, Integer actualParcels, BigDecimal actualWeightKg, UUID branchId);
+
+    /** The open pickup with exactly this shipment or pickup number, in any branch, for a branch about to receive it as a self drop. */
+    PickupRequest findForSelfDrop(String number);
 
     /**
      * The shipment went out for delivery: its pickup request, if still waiting for someone to be assigned, is finished, so
