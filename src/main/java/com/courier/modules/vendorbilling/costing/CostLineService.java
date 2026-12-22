@@ -406,8 +406,8 @@ public class CostLineService {
         List<String> notes = new ArrayList<>();
         if (partner == null) {
             return new Rated(null, w.role() == PartnerRole.VENDOR
-                    ? "No billing partner is linked to this Pickup-Delivery Partner branch. Add it under Billing Partners."
-                    : "No billing partner is linked to this co-loader. Add it under Billing Partners.", notes);
+                    ? "No billing partner is linked to this Pickup-Delivery Partner branch. Add it under Vendor > Partner Master."
+                    : "No billing partner is linked to this co-loader. Add it under Vendor > Partner Master.", notes);
         }
         if (card.isEmpty()) {
             return new Rated(null, "%s has no approved %s rate card covering %s.".formatted(partner.getName(),

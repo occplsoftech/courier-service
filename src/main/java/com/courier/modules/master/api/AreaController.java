@@ -42,7 +42,7 @@ import java.util.UUID;
 @RequestMapping("/api/v1/global-masters/areas")
 @RequiredArgsConstructor
 @SecurityRequirement(name = "bearerAuth")
-@Tag(name = "Global Masters - Areas", description = "Area master, within a city. Global: SUPER_ADMIN writes, anyone signed in reads.")
+@Tag(name = "Global Masters - Areas", description = "Area master, within a city. Global: SUPER_ADMIN writes (COMPANY_ADMIN may also create), anyone signed in reads.")
 public class AreaController {
 
     private final AreaService service;
@@ -51,7 +51,7 @@ public class AreaController {
 
     @PostMapping
     @Operation(summary = "Create an area",
-            description = "`COMPANY_ADMIN` only. The city must belong to this company and be active.")
+            description = "`SUPER_ADMIN` or `COMPANY_ADMIN` (so a pincode can be added for a new locality). The city must be active.")
     public ResponseEntity<ApiResponse<AreaResponse>> create(
             @Valid @RequestBody CreateAreaRequest request) {
         Area created = service.create(mapper.toCommand(request));
