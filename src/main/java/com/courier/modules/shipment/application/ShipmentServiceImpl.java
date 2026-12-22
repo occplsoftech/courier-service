@@ -4009,7 +4009,7 @@ public class ShipmentServiceImpl implements ShipmentService {
 
     @Override
     @Transactional
-    @PreAuthorize(DELIVERY_WRITERS + OpsMenuAccess.DELIVER)
+    @PreAuthorize(DELIVERY_WRITERS + OpsMenuAccess.DELIVER + DeliveryAccess.OR_BOOKING_STAFF)
     public Shipment markUndelivered(UUID shipmentId, com.courier.modules.shipment.domain.UndeliveredReason reason, String note) {
         UUID companyId = requireCompany();
         requireOwnDeliveryIfDeliveryPerson(shipmentId, companyId);
@@ -4358,9 +4358,95 @@ public class ShipmentServiceImpl implements ShipmentService {
         return saved;
     }
 
+    private static final Set<ShipmentStatus> TAKEABLE_FOR_DELIVERY = java.util.EnumSet.of(ShipmentStatus.BOOKED,
+            ShipmentStatus.READY_FOR_MANIFEST, ShipmentStatus.MANIFEST_CREATED, ShipmentStatus.DISPATCHED, ShipmentStatus.IN_SCAN);
+
     @Override
     @Transactional
-    @PreAuthorize(DELIVERY_WRITERS + OpsMenuAccess.DELIVER)
+    @PreAuthorize(WRITERS + DeliveryAccess.OR_BOOKING_STAFF)
+    public Shipment takeForDelivery(UUID shipmentId) {
+        UUID companyId = requireCompany();
+        if (SecurityUtils.requireCurrentUser().isRider()) {
+            throw new BusinessRuleException("A delivery person delivers from their own DRS.");
+        }
+        UUID caller = SecurityUtils.requireCurrentUser().userId();
+        // Locked: a dispatch or in-scan of the same parcel at this moment must not book its money twice.
+        Shipment shipment = shipmentRepository.findByIdWithinCompanyForUpdate(shipmentId, companyId)
+                .orElseThrow(() -> new ResourceNotFoundException(ENTITY, shipmentId));
+        ShipmentStatus previous = shipment.getStatus();
+        String number = shipment.getShipmentNumber();
+        if (previous == ShipmentStatus.OUT_FOR_DELIVERY) {
+            return shipment;
+        }
+        if (!TAKEABLE_FOR_DELIVERY.contains(previous)) {
+            throw new BusinessRuleException("Shipment %s is %s and cannot be delivered from here.".formatted(number, previous));
+        }
+        if (shipment.isRto()) {
+            throw new BusinessRuleException("Shipment %s is being returned to its sender: hand it back at the booking branch instead."
+                    .formatted(number));
+        }
+        UUID at = shipment.getCurrentLocationId() != null ? shipment.getCurrentLocationId()
+                : previous == ShipmentStatus.IN_SCAN ? shipment.getDeliveryBranchId() : shipment.getBookingBranchId();
+        boolean settledHere = inScannedHere(shipment, companyId);
+        // In-scanned: its To Pay freight and commission are already booked to the branch holding it.
+        boolean held = previous == ShipmentStatus.IN_SCAN || settledHere;
+        UUID own = userLookup.branchOf(caller, companyId).orElse(null);
+        boolean onItsWay = own != null && (own.equals(at) || own.equals(shipment.getBookingBranchId())
+                || own.equals(shipment.getNextLocationId()) || own.equals(shipment.getDeliveryBranchId()));
+        UUID branch = own;
+        if (SecurityUtils.requireCurrentUser().hasRole(Roles.COMPANY_ADMIN)) {
+            // An admin works for every branch, often without one of their own: the parcel's branch delivers it.
+            if (held) {
+                branch = at;
+            } else if (!onItsWay) {
+                branch = shipment.getDeliveryBranchId() != null ? shipment.getDeliveryBranchId() : at;
+            }
+        } else if (own == null) {
+            throw new BusinessRuleException("Your login has no branch, so the delivery cannot be booked to one.");
+        } else if (held && !own.equals(at)) {
+            throw new BusinessRuleException("Shipment %s is in-scanned at another branch: that branch delivers it.".formatted(number));
+        } else if (!onItsWay) {
+            throw new BusinessRuleException("Shipment %s is not booked at, going to or at your branch.".formatted(number));
+        }
+        // A partner is paid per delivery: it delivers what was sent to it, never what it picks itself.
+        if (!branch.equals(shipment.getDeliveryBranchId()) && branchService.getById(branch).getBranchType()
+                == com.courier.modules.company.domain.BranchType.PICKUP_DELIVERY_PARTNER) {
+            throw new BusinessRuleException("Shipment %s was not sent to your branch for delivery.".formatted(number));
+        }
+
+        if (previous != ShipmentStatus.IN_SCAN) {
+            if (previous == ShipmentStatus.DISPATCHED && shipment.getManifestId() != null) {
+                eventPublisher.publishEvent(new ShipmentEvent.ArrivedOffManifest(shipmentId, companyId,
+                        shipment.getManifestId(), Instant.now()));
+            } else {
+                shipment.setManifestId(null); // an open manifest must not dispatch it any more
+            }
+            shipment.forceStatus(ShipmentStatus.IN_SCAN);
+        }
+        shipment.setCurrentLocationId(branch);
+        shipment.setDeliveryBranchId(branch);
+        shipment.setNextLocationId(null);
+        Shipment arrived = shipmentRepository.save(shipment);
+        if (previous != ShipmentStatus.IN_SCAN) {
+            appendHistory(arrived, companyId, previous, ShipmentStatus.IN_SCAN,
+                    "Taken for direct delivery at this branch (was " + previous + ")", branch, arrived.getManifestId(), null);
+            if (!settledHere) {
+                settleArrivalAtDeliveryBranch(arrived, companyId, branch);
+            }
+        }
+        MovementOutcome out = assignOneOutForDelivery(companyId, shipmentId, caller, nextDrsNumber(companyId), null, null, null,
+                null, null, false, s -> true);
+        if (!out.success()) {
+            throw new BusinessRuleException(out.message());
+        }
+        log.info("Shipment {} ({}) taken for direct delivery from {} at branch {} by {}", number, shipmentId, previous,
+                branch, currentActor());
+        return arrived;
+    }
+
+    @Override
+    @Transactional
+    @PreAuthorize(DELIVERY_WRITERS + OpsMenuAccess.DELIVER + DeliveryAccess.OR_BOOKING_STAFF)
     public Shipment deliver(UUID shipmentId, DeliverCommand command) {
         UUID companyId = requireCompany();
         requireOwnDeliveryIfDeliveryPerson(shipmentId, companyId);
@@ -4790,7 +4876,7 @@ public class ShipmentServiceImpl implements ShipmentService {
     @Override
     @Transactional
     @PreAuthorize("hasAnyRole('" + Roles.COMPANY_ADMIN + "', '" + Roles.BRANCH_MANAGER + "', '" + Roles.HUB_MANAGER
-            + "', '" + Roles.OPERATOR + "')")
+            + "', '" + Roles.OPERATOR + "')" + DeliveryAccess.OR_BOOKING_STAFF)
     public ShipmentAsset addPodAttachment(UUID shipmentId, AddPodAttachmentCommand command) {
         UUID companyId = requireCompany();
         // Locked first so two uploads at once cannot both pass the cap check.
@@ -5170,7 +5256,7 @@ public class ShipmentServiceImpl implements ShipmentService {
 
     @Override
     @Transactional
-    @PreAuthorize(DELIVERY_WRITERS + OpsMenuAccess.DELIVER + OpsMenuAccess.POD_COMPANY_UPLOAD + OpsMenuAccess.POD_BULK_UPLOAD)
+    @PreAuthorize(DELIVERY_WRITERS + OpsMenuAccess.DELIVER + OpsMenuAccess.POD_COMPANY_UPLOAD + OpsMenuAccess.POD_BULK_UPLOAD + DeliveryAccess.OR_BOOKING_STAFF)
     public ShipmentAsset attachPodAsset(UUID shipmentId, String kind, String url) {
         UUID companyId = requireCompany();
         requireOwnDeliveryIfDeliveryPerson(shipmentId, companyId);
@@ -5247,7 +5333,7 @@ public class ShipmentServiceImpl implements ShipmentService {
 
     @Override
     @Transactional
-    @PreAuthorize(DELIVERY_WRITERS + OpsMenuAccess.DELIVER + OpsMenuAccess.POD_COMPANY_UPLOAD + OpsMenuAccess.POD_BULK_UPLOAD)
+    @PreAuthorize(DELIVERY_WRITERS + OpsMenuAccess.DELIVER + OpsMenuAccess.POD_COMPANY_UPLOAD + OpsMenuAccess.POD_BULK_UPLOAD + DeliveryAccess.OR_BOOKING_STAFF)
     public String uploadPodFile(UUID shipmentId, UploadPodFileCommand command) {
         UUID companyId = requireCompany();
         requireOwnDeliveryIfDeliveryPerson(shipmentId, companyId);
@@ -5281,7 +5367,7 @@ public class ShipmentServiceImpl implements ShipmentService {
 
     @Override
     @Transactional
-    @PreAuthorize(DELIVERY_WRITERS)
+    @PreAuthorize(DELIVERY_WRITERS + DeliveryAccess.OR_BOOKING_STAFF)
     public List<ShipmentAsset> addProofPhoto(UUID shipmentId, AddProofPhotoCommand command) {
         UUID companyId = requireCompany();
         // The lock must be the first statement of the transaction. On InnoDB (REPEATABLE READ) the first plain read
