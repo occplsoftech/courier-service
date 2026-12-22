@@ -486,6 +486,15 @@ public class PickupServiceImpl implements PickupService {
         return saved;
     }
 
+    @Override
+    @Transactional
+    public void closeOutForDelivery(UUID shipmentId) {
+        pickups.findByShipment(requireCompany(), shipmentId).filter(p -> p.getStatus() == PickupStatus.REQUESTED).ifPresent(p -> {
+            p.collectedByOwnStaff();
+            audit(AuditAction.PICKUP_BOOKED, pickups.save(p));
+        });
+    }
+
     /** The company admin, or the manager of the branch the pickup belongs to, may assign it to a pickup partner. */
     private void requireMayRoute(PickupRequest p) {
         AuthenticatedUser caller = SecurityUtils.requireCurrentUser();

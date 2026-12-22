@@ -17,4 +17,7 @@ public interface PortalShipmentIssuer {
      *         nothing changed
      */
     BookingOutcome issueForPickup(BookingRequest booking, String pickupNo);
+
+    /** As {@link #issueForPickup(BookingRequest, String)}, at this branch instead (the one that has the parcel). */
+    BookingOutcome issueForPickup(BookingRequest booking, String pickupNo, java.util.UUID branchId);
 }

@@ -3,6 +3,7 @@ package com.courier.modules.shipment.application;
 import com.courier.modules.shipment.application.ShipmentService.BulkMovementResult;
 import com.courier.modules.shipment.application.ShipmentService.MovementOutcome;
 import com.courier.modules.shipment.domain.DeliveryAssignmentRepository;
+import com.courier.modules.shipment.domain.PortalPickupPort;
 import com.courier.modules.shipment.domain.RiderDutyPort;
 import com.courier.modules.shipment.domain.Shipment;
 import com.courier.modules.shipment.domain.ShipmentRepository;
@@ -44,6 +45,7 @@ public class SelfDrsService {
     private final UserLookupPort userLookup;
     private final RiderDutyPort riderDuty;
     private final ShipmentService shipmentService;
+    private final PortalPickupPort portalPickups;
 
     /** One scanned or typed number. {@code mine} = already on the caller's DRS (counts as done after a lost answer). */
     public record SelfDrsCheck(boolean ok, boolean mine, UUID shipmentId, String trackingNumber, String shipmentNumber,
@@ -60,12 +62,26 @@ public class SelfDrsService {
     private record Rider(UUID companyId, UUID userId, UUID branchId) {
     }
 
-    @Transactional(readOnly = true)
+    /**
+     * Not a pure read: a customer portal booking still waiting as a pickup request gets its shipment here (once), because
+     * the delivery boy has the parcel in hand and only a shipment can go on a DRS. No transaction of its own, so a refused
+     * issue leaves nothing behind.
+     */
     public SelfDrsCheck check(String number) {
         Rider rider = requireRider();
         String wanted = number == null ? "" : number.trim().toUpperCase(Locale.ROOT);
         List<Shipment> found = wanted.isEmpty() ? List.of()
                 : shipmentRepository.findAllByCompanyIdAndTrackingNumberInOrShipmentNumberIn(rider.companyId(), List.of(wanted));
+        if (found.isEmpty() && !wanted.isEmpty()) {
+            PortalPickupPort.Issued issued = portalPickups.issueAt(rider.companyId(), wanted, rider.branchId()).orElse(null);
+            if (issued != null && issued.reason() != null) {
+                return new SelfDrsCheck(false, false, null, wanted, null, null, null, null, null, issued.reason());
+            }
+            if (issued != null) {
+                found = shipmentRepository.findByCompanyIdAndShipmentNumber(rider.companyId(), issued.shipmentNumber())
+                        .map(List::of).orElse(List.of());
+            }
+        }
         if (found.isEmpty()) {
             return new SelfDrsCheck(false, false, null, wanted, null, null, null, null, null, NOT_FOUND);
         }

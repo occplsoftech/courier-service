@@ -47,7 +47,9 @@ class SelfDrsServiceTest {
     private final UserLookupPort users = mock(UserLookupPort.class);
     private final RiderDutyPort duty = mock(RiderDutyPort.class);
     private final ShipmentService shipmentService = mock(ShipmentService.class);
-    private final SelfDrsService service = new SelfDrsService(shipments, assignments, users, duty, shipmentService);
+    private final com.courier.modules.shipment.domain.PortalPickupPort portal =
+            mock(com.courier.modules.shipment.domain.PortalPickupPort.class);
+    private final SelfDrsService service = new SelfDrsService(shipments, assignments, users, duty, shipmentService, portal);
 
     @BeforeEach
     void signIn() {
@@ -93,6 +95,40 @@ class SelfDrsServiceTest {
         assertThat(c.area()).isEqualTo("411038");
         assertThat(c.codAmount()).isEqualByComparingTo("250");
         assertThat(c.shipmentNumber()).isEqualTo("S-AWB1");
+    }
+
+    @Test
+    void checkIssuesACustomerBookingStillWaitingAsAPickup() {
+        Shipment s = stored("OCC100", ShipmentStatus.BOOKED, BRANCH, null);
+        when(shipments.findAllByCompanyIdAndTrackingNumberInOrShipmentNumberIn(eq(COMPANY), anyCollection())).thenReturn(List.of());
+        when(portal.issueAt(COMPANY, "OCC100", BRANCH)).thenReturn(Optional.of(
+                new com.courier.modules.shipment.domain.PortalPickupPort.Issued("S-OCC100", null)));
+        when(shipments.findByCompanyIdAndShipmentNumber(COMPANY, "S-OCC100")).thenReturn(Optional.of(s));
+
+        SelfDrsService.SelfDrsCheck c = service.check("occ100");
+
+        assertThat(c.ok()).isTrue();
+        assertThat(c.shipmentId()).isEqualTo(s.getId());
+    }
+
+    @Test
+    void checkSaysWhyACustomerPickupCannotBeTaken() {
+        when(shipments.findAllByCompanyIdAndTrackingNumberInOrShipmentNumberIn(eq(COMPANY), anyCollection())).thenReturn(List.of());
+        when(portal.issueAt(COMPANY, "OCC100", BRANCH)).thenReturn(Optional.of(
+                new com.courier.modules.shipment.domain.PortalPickupPort.Issued(null, "Not at your branch.")));
+
+        SelfDrsService.SelfDrsCheck c = service.check("OCC100");
+
+        assertThat(c.ok()).isFalse();
+        assertThat(c.shipmentId()).isNull();
+        assertThat(c.reason()).isEqualTo("Not at your branch.");
+    }
+
+    @Test
+    void checkOfAnExistingShipmentIssuesNothing() {
+        stored("AWB1", ShipmentStatus.BOOKED, BRANCH, null);
+        service.check("AWB1");
+        verify(portal, never()).issueAt(any(), any(), any());
     }
 
     @Test

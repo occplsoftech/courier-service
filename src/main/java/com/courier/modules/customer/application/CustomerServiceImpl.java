@@ -227,12 +227,12 @@ public class CustomerServiceImpl implements CustomerService {
     @Transactional(readOnly = true)
     @PreAuthorize(READERS)
     public Customer getById(UUID id) {
-        denyDeliveryPerson();
+        boolean rider = bookingRider();
         UUID companyId = requireCompany();
         Customer customer = loadOrThrow(id, companyId);
         // A branch user sees only the business customers assigned to their branch (V229); any other reads as not found.
         java.util.Optional<UUID> branch = restrictedToBranch(companyId);
-        if (unplacedCreatedRole(branch)) {
+        if (unplacedCreatedRole(branch) || rider && (branch.isEmpty() || customer.getCustomerType() != CustomerType.BUSINESS)) {
             throw new ResourceNotFoundException(ENTITY, id);
         }
         if (branch.isPresent() && customer.getCustomerType() == CustomerType.BUSINESS
@@ -246,13 +246,16 @@ public class CustomerServiceImpl implements CustomerService {
     @Transactional(readOnly = true)
     @PreAuthorize(READERS)
     public Page<Customer> search(CustomerCriteria criteria, Pageable pageable) {
-        denyDeliveryPerson();
+        boolean rider = bookingRider();
         CustomerCriteria safe = criteria == null ? CustomerCriteria.none() : criteria;
         org.springframework.data.jpa.domain.Specification<Customer> spec = CustomerSpecifications.matching(safe);
         UUID companyId = requireCompany();
         java.util.Optional<UUID> branch = restrictedToBranch(companyId);
-        if (unplacedCreatedRole(branch)) {
+        if (unplacedCreatedRole(branch) || rider && branch.isEmpty()) {
             return Page.empty(pageable);
+        }
+        if (rider) {
+            spec = spec.and((root, query, cb) -> cb.equal(root.get("customerType"), CustomerType.BUSINESS));
         }
         if (branch.isPresent()) {
             spec = spec.and(visibleToBranch(companyId, branch.get()));
@@ -283,6 +286,21 @@ public class CustomerServiceImpl implements CustomerService {
             return java.util.Optional.empty();
         }
         return homeBranches.branchOfUser(companyId, caller.userId());
+    }
+
+    /**
+     * True for a delivery boy given the booking permission: he books for his branch's business customers (Credit booking in
+     * the app), so he may find those and no other customer. Any other delivery boy is refused.
+     */
+    private static boolean bookingRider() {
+        var caller = SecurityUtils.requireCurrentUser();
+        if (!caller.isRider()) {
+            return false;
+        }
+        if (caller.permissions() == null || !caller.permissions().contains("SHIPMENT_CREATE")) {
+            denyDeliveryPerson();
+        }
+        return true;
     }
 
     /** A created-role caller (no built-in role) with no branch sees no customer at all, never every customer. */

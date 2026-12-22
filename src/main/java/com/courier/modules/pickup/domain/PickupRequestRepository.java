@@ -35,6 +35,18 @@ public interface PickupRequestRepository extends JpaRepository<PickupRequest, UU
     @Query("select p from PickupRequest p where p.companyId = :companyId and p.pickupNo = :pickupNo")
     Optional<PickupRequest> findByPickupNo(@Param("companyId") UUID companyId, @Param("pickupNo") String pickupNo);
 
+    /** Open requests without a shipment that carry this number, as the shipment number reserved for them or their own. Ids
+     *  only, so the row is first loaded under {@link #findByIdForUpdate}'s lock. */
+    @Query("select p.id from PickupRequest p where p.companyId = :companyId and p.shipmentId is null "
+            + "and (p.shipmentNo = :number or p.pickupNo = :number) "
+            + "and p.status not in (com.courier.modules.pickup.domain.PickupStatus.BOOKED, "
+            + "com.courier.modules.pickup.domain.PickupStatus.FAILED, com.courier.modules.pickup.domain.PickupStatus.CANCELLED)")
+    List<UUID> findIdsAwaitingShipment(@Param("companyId") UUID companyId, @Param("number") String number);
+
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @Query("select p from PickupRequest p where p.id = :id and p.companyId = :companyId")
+    Optional<PickupRequest> findByIdForUpdate(@Param("id") UUID id, @Param("companyId") UUID companyId);
+
     @Query("select p from PickupRequest p where p.companyId = :companyId and p.shipmentId = :shipmentId")
     Optional<PickupRequest> findByShipment(@Param("companyId") UUID companyId, @Param("shipmentId") UUID shipmentId);
 

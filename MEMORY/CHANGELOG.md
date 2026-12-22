@@ -8,6 +8,16 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-22 — Delivery boy: credit booking finds customers; customer pickups can go on his own DRS
+
+- **Credit booking showed no business customers to a delivery boy.** The customer list and customer details refused every
+  delivery boy, though Credit booking is offered to those with `SHIPMENT_CREATE`. One who has it now finds the business
+  customers assigned to his branch, and no other customer; without it, or without a branch, nothing changes for him.
+- **A portal booking that is still only a pickup request can go on a DRS.** `GET /me/drs/check` issues its shipment at the
+  delivery boy's branch, from the customer's own quote and with the number the pickup reserved. Only for a pickup of his
+  branch, or one no branch owns. Once out for delivery, a pickup nobody was assigned to is closed (`BOOKED`).
+- No migration.
+
 ## 2026-12-22 — GST bill for cash bookings
 
 - New module `cashbill`: `GET/POST /api/v1/shipments/{id}/cash-bill` and `POST …/cash-bill/cancel` (company admin, with a
