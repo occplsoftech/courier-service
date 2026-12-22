@@ -371,7 +371,7 @@ public class StatementService {
         }
         if (s.getForwardGst().signum() > 0) {
             if (p.getGstin() == null || p.getGstin().isBlank()) {
-                why.add("The partner has no GSTIN on file: add it under Billing Partners.");
+                why.add("The partner has no GSTIN on file: add it under Vendor > Partner Master.");
             } else if (inv.getGstin() == null || !inv.getGstin().equalsIgnoreCase(p.getGstin().trim())) {
                 why.add("Invoice GSTIN %s is not the partner's %s.".formatted(inv.getGstin() == null ? "(none)" : inv.getGstin(), p.getGstin()));
             }

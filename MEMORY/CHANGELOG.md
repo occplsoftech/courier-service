@@ -8,6 +8,12 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-21 — Vendor messages name "Partner Master"
+
+- Unpriced cost line reasons and the invoice-match GSTIN hint said "Add it under Billing Partners"; the page is now
+  Vendor > Partner Master (courier-web PR renames the Vendor page titles to the sidebar names).
+- Lines already written keep the old reason until they are priced again.
+
 ## 2026-12-21 — Pincode Master Sheet: Document, Surface and Air switchable too
 
 - Quick Booking to 412114 (Talavade) refused every service: OCCPL's pincode master (V172/V185) marks it "No Service"

@@ -158,7 +158,8 @@ class CostLineServiceTest {
         assertThat(out).hasSize(1);
         CostLine l = out.get(0);
         assertThat(l.getStatus()).isEqualTo(CostLineStatus.UNPRICED);
-        assertThat(l.getReason()).contains("No billing partner is linked to this Pickup-Delivery Partner branch");
+        assertThat(l.getReason()).contains("No billing partner is linked to this Pickup-Delivery Partner branch")
+                .endsWith("Add it under Vendor > Partner Master.");
         assertThat(l.getUnitType()).isEqualTo(CostUnitType.SHIPMENT);
         assertThat(l.getUnitRef()).isEqualTo("AWB1");
         assertThat(savedBoxes).hasSize(2).allSatisfy(b -> assertThat(b.getLive()).isEqualTo(1));
