@@ -86,19 +86,29 @@ public interface ShipmentRepository extends JpaRepository<Shipment, UUID>,
 
     boolean existsByCompanyIdAndTrackingNumber(UUID companyId, String trackingNumber);
 
-    /** International bookings (V261) of a period, newest first; branch null = every branch; q matches AWB, forward no or a name. */
+    /**
+     * International bookings (V261) of a period, newest first; branch null = every branch. A search (IS028) is two LIKE
+     * patterns, upper case with {@code !} as the escape character: {@code q} for names and the destination country,
+     * {@code qNumber} (spaces taken out, as numbers are stored) for the shipment / AWB, tracking and forwarder numbers.
+     * Both null = no search.
+     */
     @Query("""
             select s from Shipment s
             where s.companyId = :companyId and s.bookedVia = com.courier.modules.shipment.domain.BookedVia.INTERNATIONAL
               and (:branchId is null or s.bookingBranchId = :branchId)
               and s.bookingDate between :from and :to
-              and (:q is null or upper(s.shipmentNumber) like :q or upper(s.forwarderNumber) like :q
-                   or upper(s.senderName) like :q or upper(s.receiverName) like :q)
+              and (:q is null
+                   or upper(s.shipmentNumber) like :qNumber escape '!' or upper(s.trackingNumber) like :qNumber escape '!'
+                   or upper(s.forwarderNumber) like :qNumber escape '!'
+                   or upper(s.senderName) like :q escape '!' or upper(s.receiverName) like :q escape '!'
+                   or upper(s.receiverCompany) like :q escape '!'
+                   or upper(s.destinationCountryName) like :q escape '!' or upper(s.destinationCountryCode) = :code)
             order by s.bookingDate desc, s.createdAt desc
             """)
     List<Shipment> searchInternational(@Param("companyId") UUID companyId, @Param("branchId") UUID branchId,
                                        @Param("from") java.time.LocalDate from, @Param("to") java.time.LocalDate to,
-                                       @Param("q") String q);
+                                       @Param("q") String q, @Param("qNumber") String qNumber, @Param("code") String code,
+                                       org.springframework.data.domain.Pageable page);
 
     List<Shipment> findAllByCompanyIdAndIdIn(UUID companyId, Collection<UUID> ids);
 

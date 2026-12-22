@@ -29,6 +29,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -43,6 +44,9 @@ class LegacyBranchImportServiceTest {
     private final BranchService branchService = mock(BranchService.class);
     private final BranchRepository repo = mock(BranchRepository.class);
     private final PincodeService pincodes = mock(PincodeService.class);
+    private final com.courier.modules.company.domain.CompanyUserRepository users =
+            mock(com.courier.modules.company.domain.CompanyUserRepository.class);
+    private final java.util.Map<UUID, com.courier.modules.company.domain.User> created = new java.util.HashMap<>();
     private final List<Branch> ours = new ArrayList<>();
     private LegacyBranchImportService service;
 
@@ -53,10 +57,15 @@ class LegacyBranchImportServiceTest {
         when(pincodes.geography(anyString())).thenReturn(Optional.empty());
         when(pincodes.geography("411045")).thenReturn(Optional.of(new PincodeGeography("Baner", "Baner", "Pune", "Pune", "Maharashtra")));
         when(pincodes.geography("411038")).thenReturn(Optional.of(new PincodeGeography("Kothrud", "Kothrud", "Pune", "Pune", "Maharashtra")));
-        when(branchService.create(any())).thenAnswer(i -> new BranchService.BranchCreation(
-                Branch.builder().branchCode(i.<CreateBranchCommand>getArgument(0).branchCode()).build(),
-                UUID.randomUUID(), "bc0002@occpl.local", "Temp#123", true, null, null));
-        service = new LegacyBranchImportService(branchService, repo, pincodes, mock(AuditService.class));
+        when(branchService.create(any())).thenAnswer(i -> {
+            UUID id = UUID.randomUUID();
+            created.put(id, new com.courier.modules.company.domain.User());
+            return new BranchService.BranchCreation(
+                    Branch.builder().branchCode(i.<CreateBranchCommand>getArgument(0).branchCode()).build(),
+                    id, "bc0002@occpl.local", null, true, null, null);
+        });
+        when(users.findById(any())).thenAnswer(i -> Optional.ofNullable(created.get(i.<UUID>getArgument(0))));
+        service = new LegacyBranchImportService(branchService, repo, pincodes, mock(AuditService.class), users);
     }
 
     @AfterEach
@@ -109,9 +118,79 @@ class LegacyBranchImportServiceTest {
         assertThat(cmd.getValue().branchUser().firstName()).isEqualTo("Pradnya");
         assertThat(cmd.getValue().branchUser().lastName()).isEqualTo("-");
         assertThat(cmd.getValue().branchUser().mobile()).isEqualTo("8446719393");
-        assertThat(cmd.getValue().branchUser().email()).isNull();
+        assertThat(cmd.getValue().branchUser().email()).isEqualTo("branch@occpl.in");   // the sheet's Email is the login
         assertThat(r.lines().get(0).warnings()).anyMatch(w -> w.contains("MUMBAI → Pune"));
         assertThat(r.lines().get(0).login()).isEqualTo("bc0002@occpl.local");
+    }
+
+    @Test
+    @DisplayName("new branch login: the default password, to be changed at first sign-in; also without a Contact Person")
+    void newLoginGetsDefaultPassword() throws Exception {
+        Object[] noContact = old("BANER BR", "BC0002", "PUNE", 411045, "27AABCO9027D1ZK");
+        noContact[noContact.length - 1] = null;
+        Report r = service.apply(sheet(noContact), null);
+
+        ArgumentCaptor<CreateBranchCommand> cmd = ArgumentCaptor.forClass(CreateBranchCommand.class);
+        verify(branchService).create(cmd.capture());
+        assertThat(cmd.getValue().branchUser().password()).isEqualTo(LegacyBranchImportService.DEFAULT_PASSWORD);
+        assertThat(created.values()).singleElement()
+                .satisfies(u -> assertThat(u.isMustChangePassword()).isTrue());
+        assertThat(r.defaultPassword()).isEqualTo(LegacyBranchImportService.DEFAULT_PASSWORD);
+        assertThat(service.preview(sheet(noContact), null).defaultPassword()).isEqualTo(LegacyBranchImportService.DEFAULT_PASSWORD);
+    }
+
+    @Test
+    @DisplayName("template: the columns this import reads, blank first sheet, example and notes (default password) on the second")
+    void template() throws Exception {
+        byte[] xlsx = service.template();
+
+        // The first sheet is accepted as it is (headers recognised), just with no branches yet.
+        assertThatThrownBy(() -> LegacyBranchImportService.read(new ByteArrayInputStream(xlsx)))
+                .hasMessage("The sheet has no branches.");
+        try (var wb = new XSSFWorkbook(new ByteArrayInputStream(xlsx))) {
+            assertThat(wb.getSheetAt(0).getSheetName()).isEqualTo("Branches");
+            Row h = wb.getSheetAt(0).getRow(0);
+            assertThat(java.util.stream.IntStream.range(0, h.getLastCellNum()).mapToObj(i -> h.getCell(i).getStringCellValue()))
+                    .containsExactly(LegacyBranchImportService.COLUMNS.toArray(String[]::new));
+            String notes = java.util.stream.StreamSupport
+                    .stream(wb.getSheetAt(1).spliterator(), false)
+                    .flatMap(r -> java.util.stream.StreamSupport.stream(r.spliterator(), false))
+                    .map(c -> c.getStringCellValue()).reduce("", (a, b) -> a + "|" + b);
+            assertThat(notes).contains("BC0003").contains(LegacyBranchImportService.DEFAULT_PASSWORD).contains("Branch Manager");
+        }
+    }
+
+    @Test
+    @DisplayName("new branch login: the sheet's Email is the login, its Contact No the mobile to sign in with")
+    void loginFromSheetEmailAndMobile() throws Exception {
+        Report preview = service.preview(sheet(old("BANER BR", "BC0002", "PUNE", 411045, "27AABCO9027D1ZK")), null);
+        assertThat(preview.lines().get(0).message()).contains("branch@occpl.in").contains("8446719393");
+
+        service.apply(sheet(old("BANER BR", "BC0002", "PUNE", 411045, "27AABCO9027D1ZK")), null);
+
+        ArgumentCaptor<CreateBranchCommand> cmd = ArgumentCaptor.forClass(CreateBranchCommand.class);
+        verify(branchService).create(cmd.capture());
+        assertThat(cmd.getValue().branchUser().email()).isEqualTo("branch@occpl.in");
+        assertThat(cmd.getValue().branchUser().mobile()).isEqualTo("8446719393");
+    }
+
+    @Test
+    @DisplayName("new branch login: an Email that is already a login, or repeats in the sheet, falls back to the made-up address")
+    void loginEmailTakenFallsBack() throws Exception {
+        when(users.findByEmail("taken@occpl.in")).thenReturn(Optional.of(new com.courier.modules.company.domain.User()));
+        Object[] taken = old("BANER BR", "BC0002", "PUNE", 411045, "27AABCO9027D1ZK");
+        taken[3] = "Taken@occpl.in";
+        Object[] first = old("KOTHRUD BR", "BC0003", "PUNE", 411038, "27AABCO9027D1ZK");
+        Object[] again = old("HADAPSAR BR", "BC0007", "PUNE", 411038, "27AABCO9027D1ZK");
+
+        Report r = service.apply(sheet(taken, first, again), null);
+
+        ArgumentCaptor<CreateBranchCommand> cmd = ArgumentCaptor.forClass(CreateBranchCommand.class);
+        verify(branchService, org.mockito.Mockito.times(3)).create(cmd.capture());
+        assertThat(cmd.getAllValues()).extracting(c -> c.branchUser().email())
+                .containsExactly(null, "branch@occpl.in", null);
+        assertThat(r.lines().get(0).warnings()).anyMatch(w -> w.contains("taken@occpl.in") && w.contains("already"));
+        assertThat(r.lines().get(2).warnings()).anyMatch(w -> w.contains("branch@occpl.in") && w.contains("row 3"));
     }
 
     @Test

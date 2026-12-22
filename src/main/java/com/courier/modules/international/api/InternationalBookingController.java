@@ -11,6 +11,7 @@ import com.courier.modules.shipment.domain.ShipmentCharge;
 import com.courier.modules.shipment.domain.ShipmentStatus;
 import com.courier.shared.api.ApiResponse;
 import io.swagger.v3.oas.annotations.Operation;
+import jakarta.validation.Valid;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
@@ -162,7 +163,7 @@ public class InternationalBookingController {
             description = "Company admin, branch manager or booking operator. The airway number is the shipment number "
                     + "(unique). Charges and GST are typed; total, fuel (courier's %), sub total and grand total are "
                     + "worked out again by the server. A cash bill adds its grand total to the booking user's petty cash.")
-    public ResponseEntity<ApiResponse<ShipmentResponse>> book(@RequestBody BookCommand request) {
+    public ResponseEntity<ApiResponse<ShipmentResponse>> book(@Valid @RequestBody BookCommand request) {
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(ApiResponse.success(ShipmentResponse.of(service.book(request)), "Shipment booked"));
     }
@@ -170,7 +171,8 @@ public class InternationalBookingController {
     @GetMapping("/shipments")
     @Operation(summary = "International bookings of a period",
             description = "Default the last 30 days, at most a year. A company admin or finance user sees every branch "
-                    + "unless `branchId` is given; anyone else sees their own branch. `q` matches AWB, forward no or a name.")
+                    + "unless `branchId` is given; anyone else sees their own branch. `q` (any date, partial, any case) matches the "
+                    + "shipment / AWB, tracking or forward number, consigner, consignee or company, or the destination country.")
     public ApiResponse<List<ShipmentResponse>> list(
             @RequestParam(required = false) UUID branchId,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,

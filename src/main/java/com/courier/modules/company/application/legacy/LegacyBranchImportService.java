@@ -49,6 +49,11 @@ import java.util.regex.Pattern;
  *       wrong); the sheet's are used when the pincode is not on file. PAN from the GST.</li>
  *   <li>The last column (Contact Person) is the branch's user: a new branch's login is created in that name (with the
  *       branch's contact number); it is also noted in the remarks.</li>
+ *   <li>A new branch's login is the sheet's Email (owner, 2026-12-21), unless it is already a login or repeats in the
+ *       sheet: then the made-up branch-code address, with a warning. Its Contact No is the login's mobile, so the
+ *       branch can also sign in with the number.</li>
+ *   <li>Every new branch login (role Branch Manager) gets the default password {@link #DEFAULT_PASSWORD} and must set
+ *       its own at first sign-in (owner, 2026-12-21: one known password to hand out, as with the user list upload).</li>
  *   <li>Running it again changes nothing twice.</li>
  * </ul>
  */
@@ -63,6 +68,11 @@ public class LegacyBranchImportService {
     private static final Pattern CODE = Pattern.compile("^[A-Za-z0-9][A-Za-z0-9_ -]{1,48}[A-Za-z0-9]$");
     /** A choice meaning "create it as a new branch", even if one here looks the same. */
     public static final String NEW = "NEW";
+    /** The old branch master's columns, as the template writes them (read by name, any order, any case). */
+    public static final List<String> COLUMNS = List.of("Sr.", "Branch Name", "Branch Code", "Email", "Contact No", "Address",
+            "City", "State", "Pincode", "GST Number", "Contact Person");
+    /** A new branch login's first password; the login screen makes the user replace it before anything else. */
+    public static final String DEFAULT_PASSWORD = com.courier.modules.company.application.UserImportService.DEFAULT_PASSWORD;
 
     public enum Action { CREATE, UPDATE, UNCHANGED, ERROR }
 
@@ -75,7 +85,7 @@ public class LegacyBranchImportService {
     }
 
     public record Report(boolean applied, int rows, int create, int update, int unchanged, int errors, List<Option> branches,
-                         List<Line> lines) {
+                         List<Line> lines, String defaultPassword) {
     }
 
     record OldBranch(int row, String name, String code, String email, String phone, String address, String city,
@@ -86,6 +96,7 @@ public class LegacyBranchImportService {
     private final BranchRepository branches;
     private final PincodeService pincodes;
     private final AuditService auditService;
+    private final com.courier.modules.company.domain.CompanyUserRepository users;
 
     @Transactional(readOnly = true)
     @PreAuthorize(COMPANY_ADMIN)
@@ -103,6 +114,10 @@ public class LegacyBranchImportService {
                 p.branchId = created.branch().getId();
                 p.login = created.userEmail();
                 p.temporaryPassword = created.temporaryPassword();
+                users.findById(created.userId()).ifPresent(u -> {
+                    u.setMustChangePassword(true);
+                    users.save(u);
+                });
             } else if (p.action == Action.UPDATE) {
                 fill(p);
             }
@@ -137,6 +152,8 @@ public class LegacyBranchImportService {
         /** A new branch's login, shown once on the import result (as when a branch is added by hand). */
         String login;
         String temporaryPassword;
+        /** The new branch's login e-mail: the sheet's, else null (the made-up branch-code address). */
+        String loginEmail;
 
         Plan(OldBranch r) {
             this.r = r;
@@ -146,6 +163,8 @@ public class LegacyBranchImportService {
     static final class Ctx {
         UUID companyId;
         List<Branch> ours = List.of();
+        /** Login e-mails already given to a new branch in this sheet, with its row. */
+        final Map<String, Integer> loginEmails = new HashMap<>();
         final List<Plan> plans = new ArrayList<>();
     }
 
@@ -204,8 +223,11 @@ public class LegacyBranchImportService {
             }
             if (match == null) {
                 p.action = Action.CREATE;
-                p.message = p.r.contact() == null || p.r.contact().isBlank() ? "New branch (with its branch login)."
-                        : "New branch; its login for " + p.r.contact().trim() + ".";
+                p.loginEmail = loginEmail(ctx, p);
+                String who = p.r.contact() == null || p.r.contact().isBlank() ? "" : " for " + p.r.contact().trim();
+                p.message = "New branch; its login" + who + ": "
+                        + (p.loginEmail != null ? p.loginEmail : "a made-up branch-code address")
+                        + (p.mobile != null ? " or mobile " + p.mobile : "") + ", password " + DEFAULT_PASSWORD + ".";
             } else {
                 p.existing = match;
                 p.branchId = match.getId();
@@ -285,12 +307,30 @@ public class LegacyBranchImportService {
     static CreateBranchCommand.NewBranchUser branchUser(Plan p) {
         String name = p.r.contact() == null ? null : p.r.contact().replaceAll("\\s+", " ").trim();
         if (name == null || name.isEmpty()) {
-            return null;
+            // No name: the branch's own name is used for the login, still with the default password.
+            return new CreateBranchCommand.NewBranchUser(p.loginEmail, null, null, p.mobile, DEFAULT_PASSWORD);
         }
         int space = name.indexOf(' ');
         String first = cut(space < 0 ? name : name.substring(0, space), 100);
         String last = cut(space < 0 ? "-" : name.substring(space + 1), 100);
-        return new CreateBranchCommand.NewBranchUser(null, first, last, p.mobile, null);
+        return new CreateBranchCommand.NewBranchUser(p.loginEmail, first, last, p.mobile, DEFAULT_PASSWORD);
+    }
+
+    /** The sheet's e-mail as the login, if no login has it yet and no earlier row of the sheet took it. */
+    private String loginEmail(Ctx ctx, Plan p) {
+        if (p.email == null) return null;
+        String email = p.email.trim().toLowerCase(Locale.ROOT);
+        Integer row = ctx.loginEmails.get(email);
+        if (row != null) {
+            p.warnings.add("Login e-mail " + email + " is already the login of row " + row + ": a made-up address is used.");
+            return null;
+        }
+        if (users.findByEmail(email).isPresent()) {
+            p.warnings.add("Login e-mail " + email + " is already a login here: a made-up address is used.");
+            return null;
+        }
+        ctx.loginEmails.put(email, p.r.row());
+        return email;
     }
 
     /** A matched branch: the old code, and its empty fields. */
@@ -327,7 +367,8 @@ public class LegacyBranchImportService {
                 p.city, p.district, p.state, p.message, List.copyOf(p.warnings), p.login, p.temporaryPassword)).toList();
         return new Report(applied, lines.size(), count(lines, Action.CREATE), count(lines, Action.UPDATE),
                 count(lines, Action.UNCHANGED), count(lines, Action.ERROR),
-                ctx.ours.stream().map(b -> new Option(b.getId().toString(), b.getBranchCode(), b.getBranchName())).toList(), lines);
+                ctx.ours.stream().map(b -> new Option(b.getId().toString(), b.getBranchCode(), b.getBranchName())).toList(), lines,
+                DEFAULT_PASSWORD);
     }
 
     private static int count(List<Line> lines, Action a) {
@@ -335,6 +376,60 @@ public class LegacyBranchImportService {
     }
 
     // ------------------------------------------------------------------------------------------------ sheet
+
+    /**
+     * A blank branch master to fill: the "Branches" sheet (headers only, every column text so codes, numbers and pincodes
+     * keep their leading zeros) and an "Example and notes" sheet that is never imported.
+     */
+    @PreAuthorize(COMPANY_ADMIN)
+    public byte[] template() {
+        try (org.apache.poi.xssf.usermodel.XSSFWorkbook wb = new org.apache.poi.xssf.usermodel.XSSFWorkbook();
+             java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream()) {
+            org.apache.poi.ss.usermodel.CellStyle bold = wb.createCellStyle();
+            org.apache.poi.ss.usermodel.Font f = wb.createFont();
+            f.setBold(true);
+            bold.setFont(f);
+            org.apache.poi.ss.usermodel.CellStyle text = wb.createCellStyle();
+            text.setDataFormat(wb.createDataFormat().getFormat("@"));
+            int[] widths = {6, 24, 14, 26, 14, 36, 14, 16, 10, 20, 22};
+
+            Sheet branchesSheet = wb.createSheet("Branches");
+            Sheet notes = wb.createSheet("Example and notes");
+            for (Sheet sh : List.of(branchesSheet, notes)) {
+                Row h = sh.createRow(0);
+                for (int i = 0; i < COLUMNS.size(); i++) {
+                    Cell c = h.createCell(i);
+                    c.setCellValue(COLUMNS.get(i));
+                    c.setCellStyle(bold);
+                    sh.setColumnWidth(i, widths[i] * 256);
+                    sh.setDefaultColumnStyle(i, text);
+                }
+                sh.createFreezePane(0, 1);
+            }
+            String[] example = {"1", "Kothrud BR", "BC0003", "kothrud@example.com", "9876543210", "Shop 4, Paud Road, Kothrud",
+                    "Pune", "Maharashtra", "411038", "27ABCDE1234F1Z5", "Ramesh Patil"};
+            Row ex = notes.createRow(1);
+            for (int i = 0; i < example.length; i++) ex.createCell(i).setCellValue(example[i]);
+            List<String> lines = List.of(
+                    "Fill the Branches sheet, one branch per row. This sheet is never imported.",
+                    "Required: Branch Name and Branch Code. The rest may be blank. At most 500 branches per file.",
+                    "City / district / state come from the pincode master when the pincode is on file.",
+                    "Login: the branch signs in with its Email, or with its Contact No (10 digits).",
+                    "No Email, or one that is already a login: a login address is made from the branch code.",
+                    "Contact Person becomes the login user's name (else the branch name is used).",
+                    "Every new branch login: role Branch Manager, password " + DEFAULT_PASSWORD
+                            + ", to be changed at first sign-in.",
+                    "Upload at Branches > Import Old Branches: every row is checked first, imported only when you confirm.");
+            Row title = notes.createRow(3);
+            title.createCell(0).setCellValue("Notes");
+            title.getCell(0).setCellStyle(bold);
+            for (int i = 0; i < lines.size(); i++) notes.createRow(4 + i).createCell(0).setCellValue(lines.get(i));
+            wb.write(out);
+            return out.toByteArray();
+        } catch (IOException e) {
+            throw new IllegalStateException("Could not build the branch template", e);
+        }
+    }
 
     static List<OldBranch> read(InputStream in) throws IOException {
         try (Workbook wb = WorkbookFactory.create(in)) {

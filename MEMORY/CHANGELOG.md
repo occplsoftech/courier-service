@@ -8,18 +8,48 @@ All notable changes to this project. Format based on
 
 ---
 
-## 2026-12-21 — Delivery person can mark Delivered without a POD photo (QA IS005)
+## 2026-12-21 — Import Old Branches: login is the sheet's Email / Contact No
 
-Owner decision on IS005: the delivery boy must be able to deliver without uploading the POD photo. No POD setting existed, so one was added. Migration **V286** (`company_settings_config.pod_photo_required BOOLEAN NOT NULL DEFAULT FALSE`: off for every company, existing ones included).
+- A new branch's login e-mail is the sheet's Email (was always the made-up branch-code address). An Email that is
+  already a login, or repeats in the sheet, falls back to the made-up address with a warning. Contact No is the
+  login's mobile, so the branch can sign in with the number too. Preview line names the login and password.
+- Template notes updated. Tests: `loginFromSheetEmailAndMobile`, `loginEmailTakenFallsBack`.
 
-- `CompanySettings.podPhotoRequired` (default false), in the Shipment section: `PATCH /api/v1/company-settings/shipment {podPhotoRequired}`, returned as `shipment.podPhotoRequired`. `CompanySettingsCommand` gains the field at the end (older constructor shape kept, leaves it unchanged).
-- `ShipmentServiceImpl.requirePod`, delivery-person path: when the setting is off and the delivery branch is not a Pickup-Delivery Partner, the app POD photo is no longer needed (no freshness / FAIL check). Still refused for them: `overrideReason`, `photoUrl`, `signatureUrl`. Setting on, or a Pickup-Delivery Partner branch: unchanged (app POD, not FAIL, uploaded after the current dispatch). Office staff path (override reason when the shipment is with a delivery person and has no POD) unchanged. New helper `isPartnerDelivery`.
-- A POD photo uploaded is still stored and verified as before. A delivery without one has no verification and no override, so My Deliveries lists it under **POD pending** (`podState NONE`) and the web POD Review shows it without POD, for staff to chase.
-- `GET /api/v1/shipment-movement/{id}/collection` (and `/qr`, `/status`) now also return `podPhotoRequired`, which the Saarthi app reads to offer "Mark delivered" before a photo.
-- Web: Settings → Shipment checkbox "POD photo required before a delivery person marks a shipment Delivered".
+## 2026-12-21 — Import Old Branches: download template
 
----
+- `GET /api/v1/legacy-branches/import/template` (company admin): `old-branches-template.xlsx` with a blank "Branches"
+  sheet (the columns the import reads, all text) and an "Example and notes" sheet (example row, default password).
+- Test: `LegacyBranchImportServiceTest.template`.
 
+## 2026-12-21 — Import Old Branches: default password for new branch logins
+
+- Every new branch login made by Import Old Branches (role Branch Manager) now gets the default password
+  `UserImportService.DEFAULT_PASSWORD` instead of a random one, and must set its own at first sign-in
+  (`must_change_password`), as the user list upload already does. Also when the sheet has no Contact Person.
+- The preview and result report carry `defaultPassword` for the screen.
+- Test: `LegacyBranchImportServiceTest.newLoginGetsDefaultPassword`.
+## 2026-12-21 — Appointment charge no longer added on its own
+
+- A business customer's own Appointment rate was added to every credit booking for them, ticked or not. Appointment
+  now joins COD, To-Pay and Installation: added only when the clerk ticks it (`BookingChargeServiceImpl.NOT_AUTOMATIC`).
+- Test: `BookingChargeServiceImplTest.appointmentOnlyWhenTicked`.
+## 2026-12-21 — International booking validation and shipments search (QA IS027, IS028)
+
+- IS027: `BookCommand` / `PackageLine` / `Charges` carry Bean Validation (`@NotBlank`, `@NotNull`, `@Size`, `@Pattern`, `@Positive(OrZero)`, `@AssertTrue` for cross-field rules) and `POST /api/v1/international/shipments` is `@Valid`, so a bypassed form gets a 400 with one message per field. `book()` checks the same rules again through the new `IntlBookingRules`.
+- New required fields: content description, consigner pincode (6 digits, not starting with 0) and city, consignee city and phone (7 to 15 digits with the country code; it no longer falls back to the consigner's), and a consignee zip code unless the country is in `IntlBookingRules.NO_POSTCODE` (UAE, Hong Kong, Qatar, Ireland and others). The consigner contact must be a 10-digit Indian mobile (a +91 / 91 / 0 prefix is accepted and stored as the 10 digits). The email and the KYC number are checked when given (Aadhaar 12 digits, PAN, GSTIN, passport 6 to 9, IEC 10).
+- New optional `declaredValue` (rupees) on the request: required (> 0) for a non-document, stored as the shipment's declared value; a document without one keeps the grand total as before. No currency field: the value is in INR.
+- IS028: `ShipmentRepository.searchInternational` now also matches the tracking number, the consignee company and the destination country (name partial, or the exact code), escapes LIKE wildcards (`!`), compares numbers without spaces, and takes a `Pageable`. A search term looks at every booking date (at most 500 rows, newest first); no term keeps the period (default 30 days). No migration.
+## 2026-12-21 — Users screen lists staff only, not customer-portal logins (QA IS020)
+
+- `GET /api/v1/users` (Administration → Users, every tab, its counts and paging, and the staff pickers that use it) now leaves out customer-portal accounts: `UserServiceImpl.search` ANDs `UserSpecifications.staffOnly()` (`customer_id IS NULL`). Those accounts are managed from the Customer screen (`CustomerPortalAccountService`), which reads them by customer and is unchanged.
+- `company.domain.User` maps `customer_id` read-only (`insertable/updatable = false`); `auth.User` still owns it. No migration.
+- "Unlock all locked" still covers every account, customers included.
+## 2026-12-21 — Customer KYC: friendlier "SMS not available" message (QA IS025)
+
+Cause is configuration, not code: KYC mobile codes go through `DirectMessageSender.sendSms`, which needs the tenant company's own SMS channel (Communication > Settings > SMS, enabled, API URL + API key + sender ID) and `COMMUNICATION_SMS_ENABLED=true` for real sends. There is no platform-wide OTP sender (login is password-only; partner applications use the same per-company SMS).
+
+- `KycService.notSentMessage`: a business customer now reads "Phone verification by SMS isn't available yet. Please contact OCCPL support. You can carry on uploading your documents meanwhile." Staff (user/branch KYC) keep the "set up SMS in Communication settings" message.
+- Rules unchanged: uploads and e-mail never depend on SMS; COMPLETE still needs e-mail and mobile verified plus every required document approved.
 ## 2026-12-21 — Customer invoice QA: edit a booking from its proforma (IS015), zone card fuel / FOV columns (IS011)
 
 Owner decision on IS015: "Edit booking from invoice" — editing a proforma line changes the booking itself. Migration **V285** (`shipment_charges.card_fuel_charge`, `card_fov_charge`). Built on `feat/qa-invoice` (V280).
@@ -29,6 +59,18 @@ Owner decision on IS015: "Edit booking from invoice" — editing a proforma line
   - Charge columns (`applyInvoiceCharges`): each column read as the invoice reads it; freight / fuel / FOV / ODA set on the charge row (a zone card's fuel / FOV leave Other Charges for `fuel_charge` / `insurance_charge`), docket / mathadi / packing / other via `other_charges` (+ the card columns). GST delta at the company GST % (none when the booking has no GST), net re-rounded by the company rule, commission worked out again, and kept as a typed amount: `system_net_amount`, `final_amount_reason = "Proforma <no>: <reason>"`, user — so `requireFinalAmountAllowed` limits apply. Reason required; no negative charge; Other cannot go below what the booking's handling / COD / door delivery etc. hold. Paid-at-booking (collect at booking, counter COD) refused: use the booking edit screen (it settles the payment). Kept-price (portal / imported) bookings are allowed, flagged the same way.
   - Web: ✎ per line on an editable proforma (hidden in print, also with one line) opens `ProformaLineEditDialog` (consignee, pincode, weight, pieces, the charge columns with a running total before GST; reason asked when a charge changes); only changed fields are sent; the sheet shows the refreshed proforma.
 - **IS011** A staff booking priced from the customer's zone rate card now keeps the card's fuel and FOV in `card_fuel_charge` / `card_fov_charge` (`FreightCalculationResult.CardCharges` fuel/fov, `applyCardCharges`). Like docket/mathadi/packing they stay inside `other_charges`, so net amount, GST, commission and the edit/recalculation round trip are unchanged (deliberately not moved into `fuel_charge` / `insurance_charge`: re-edits read `other_charges` back as typed other). The invoice reads Fuel = `fuel_charge + card_fuel_charge`, FOV = `insurance_charge + card_fov_charge`, so they leave Other. Older bookings: NULL, still under Other.
+
+---
+
+## 2026-12-21 — Delivery person can mark Delivered without a POD photo (QA IS005)
+
+Owner decision on IS005: the delivery boy must be able to deliver without uploading the POD photo. No POD setting existed, so one was added. Migration **V286** (`company_settings_config.pod_photo_required BOOLEAN NOT NULL DEFAULT FALSE`: off for every company, existing ones included).
+
+- `CompanySettings.podPhotoRequired` (default false), in the Shipment section: `PATCH /api/v1/company-settings/shipment {podPhotoRequired}`, returned as `shipment.podPhotoRequired`. `CompanySettingsCommand` gains the field at the end (older constructor shape kept, leaves it unchanged).
+- `ShipmentServiceImpl.requirePod`, delivery-person path: when the setting is off and the delivery branch is not a Pickup-Delivery Partner, the app POD photo is no longer needed (no freshness / FAIL check). Still refused for them: `overrideReason`, `photoUrl`, `signatureUrl`. Setting on, or a Pickup-Delivery Partner branch: unchanged (app POD, not FAIL, uploaded after the current dispatch). Office staff path (override reason when the shipment is with a delivery person and has no POD) unchanged. New helper `isPartnerDelivery`.
+- A POD photo uploaded is still stored and verified as before. A delivery without one has no verification and no override, so My Deliveries lists it under **POD pending** (`podState NONE`) and the web POD Review shows it without POD, for staff to chase.
+- `GET /api/v1/shipment-movement/{id}/collection` (and `/qr`, `/status`) now also return `podPhotoRequired`, which the Saarthi app reads to offer "Mark delivered" before a photo.
+- Web: Settings → Shipment checkbox "POD photo required before a delivery person marks a shipment Delivered".
 
 ---
 

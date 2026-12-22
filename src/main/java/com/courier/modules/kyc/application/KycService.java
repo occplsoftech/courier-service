@@ -213,9 +213,7 @@ public class KycService {
             log.info("[DEV KYC CODE] {} {} {} -> {}", type, subjectId, channel, code);
         }
         if (!sent && !logCodes) {
-            throw new BusinessRuleException(channel == KycChannel.MOBILE
-                    ? "Text messages are not set up for your company yet. Ask your administrator to set up SMS in Communication settings."
-                    : "E-mail is not set up yet. Ask your administrator.");
+            throw new BusinessRuleException(notSentMessage(type, channel));
         }
         return view(subject, refresh(profile, subject));
     }
@@ -254,6 +252,21 @@ public class KycService {
     }
 
     // ------------------------------------------------------------------ internals
+
+    /**
+     * Why no code went out. A business customer cannot fix the company's SMS or e-mail set-up, so they are told to
+     * contact support and that the rest of their KYC can go on; staff are told where the set-up lives.
+     */
+    static String notSentMessage(KycSubjectType type, KycChannel channel) {
+        if (type == KycSubjectType.CUSTOMER) {
+            return channel == KycChannel.MOBILE
+                    ? "Phone verification by SMS isn't available yet. Please contact OCCPL support. You can carry on uploading your documents meanwhile."
+                    : "E-mail verification isn't available yet. Please contact OCCPL support. You can carry on uploading your documents meanwhile.";
+        }
+        return channel == KycChannel.MOBILE
+                ? "Text messages are not set up for your company yet. Ask your administrator to set up SMS in Communication settings."
+                : "E-mail is not set up yet. Ask your administrator.";
+    }
 
     private KycSubject subject(UUID companyId, KycSubjectType type, UUID id) {
         return directory.find(companyId, type, id).orElseThrow(() -> new ResourceNotFoundException(type.name(), id));
