@@ -8,6 +8,14 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-22 — GST bill for cash bookings
+
+- New module `cashbill`: `GET/POST /api/v1/shipments/{id}/cash-bill` and `POST …/cash-bill/cancel` (company admin, with a
+  reason). For a domestic Paid booking without a business customer; own series `CB/<FY>/<nnnn>` (V288), one live bill per shipment.
+- The total is what was charged at booking plus later additional charges; nothing is priced again. CGST + SGST or IGST by the
+  place of supply: the customer's GSTIN, else the pickup pincode's state. A bill keeps its figures when the booking is edited later.
+- Tests: `CashBillTaxTest`, `CashBillServiceTest`, `CashBillRepositoryIT` (real MySQL); unit suite passing.
+
 ## 2026-12-21 — Company admin may create an Area (to add a pincode for a new locality)
 
 `AreaServiceImpl.create` now allows `SUPER_ADMIN` or `COMPANY_ADMIN` (`CREATE`), like pincode create; update, delete,

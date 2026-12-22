@@ -72,6 +72,9 @@ public interface CustomerBillingService {
 
     InvoiceSettingsView settings();
 
+    /** The caller's company as its bills print it; for any signed-in staff member issuing one (cash bills). */
+    Issuer issuer();
+
     InvoiceSettingsView updateSettings(InvoiceSettingsView settings);
 
     /** Stores the company stamp printed above "Authorised Signature" (PNG, JPEG or WebP, at most 150 KB). */
