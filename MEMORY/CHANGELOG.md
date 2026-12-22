@@ -14,6 +14,20 @@ All notable changes to this project. Format based on
   Vendor > Partner Master (courier-web PR renames the Vendor page titles to the sidebar names).
 - Lines already written keep the old reason until they are priced again.
 
+## 2026-12-21 — Pincode Master Sheet: Document, Surface and Air switchable too
+
+- Quick Booking to 412114 (Talavade) refused every service: OCCPL's pincode master (V172/V185) marks it "No Service"
+  on all six networks (`doc/surface/air/air_cargo/surface_cargo/premium_serviceable = FALSE`); the pincode itself is
+  serviceable. Only Premium, Air Cargo and Surface Cargo could be switched on from the sheet.
+- `PUT /api/v1/global-masters/pincode-sheet/{pincode}/coverage` now takes every `ServiceNetwork` (`PincodeService.SWITCHABLE`
+  = all). Switching a network on at a pincode that is itself off also switches the pincode on (prepaid and pickup back
+  on, COD left as it is) — `PincodeServiceImpl.switchPincodeOn`; audited as before.
+- The list and the switch response carry live Document / Surface / Air coverage and `livePincodeServiceable` /
+  `pincodeServiceable`. No migration: each pincode is opened by the owner from the sheet.
+- Tests: `PincodeSheetSwitchTest`.
+
+---
+
 ## 2026-12-21 — Import Old Branches: login is the sheet's Email / Contact No
 
 - A new branch's login e-mail is the sheet's Email (was always the made-up branch-code address). An Email that is
@@ -65,6 +79,18 @@ Owner decision on IS015: "Edit booking from invoice" — editing a proforma line
   - Charge columns (`applyInvoiceCharges`): each column read as the invoice reads it; freight / fuel / FOV / ODA set on the charge row (a zone card's fuel / FOV leave Other Charges for `fuel_charge` / `insurance_charge`), docket / mathadi / packing / other via `other_charges` (+ the card columns). GST delta at the company GST % (none when the booking has no GST), net re-rounded by the company rule, commission worked out again, and kept as a typed amount: `system_net_amount`, `final_amount_reason = "Proforma <no>: <reason>"`, user — so `requireFinalAmountAllowed` limits apply. Reason required; no negative charge; Other cannot go below what the booking's handling / COD / door delivery etc. hold. Paid-at-booking (collect at booking, counter COD) refused: use the booking edit screen (it settles the payment). Kept-price (portal / imported) bookings are allowed, flagged the same way.
   - Web: ✎ per line on an editable proforma (hidden in print, also with one line) opens `ProformaLineEditDialog` (consignee, pincode, weight, pieces, the charge columns with a running total before GST; reason asked when a charge changes); only changed fields are sent; the sheet shows the refreshed proforma.
 - **IS011** A staff booking priced from the customer's zone rate card now keeps the card's fuel and FOV in `card_fuel_charge` / `card_fov_charge` (`FreightCalculationResult.CardCharges` fuel/fov, `applyCardCharges`). Like docket/mathadi/packing they stay inside `other_charges`, so net amount, GST, commission and the edit/recalculation round trip are unchanged (deliberately not moved into `fuel_charge` / `insurance_charge`: re-edits read `other_charges` back as typed other). The invoice reads Fuel = `fuel_charge + card_fuel_charge`, FOV = `insurance_charge + card_fov_charge`, so they leave Other. Older bookings: NULL, still under Other.
+
+---
+
+## 2026-12-21 — Delivery person can mark Delivered without a POD photo (QA IS005)
+
+Owner decision on IS005: the delivery boy must be able to deliver without uploading the POD photo. No POD setting existed, so one was added. Migration **V286** (`company_settings_config.pod_photo_required BOOLEAN NOT NULL DEFAULT FALSE`: off for every company, existing ones included).
+
+- `CompanySettings.podPhotoRequired` (default false), in the Shipment section: `PATCH /api/v1/company-settings/shipment {podPhotoRequired}`, returned as `shipment.podPhotoRequired`. `CompanySettingsCommand` gains the field at the end (older constructor shape kept, leaves it unchanged).
+- `ShipmentServiceImpl.requirePod`, delivery-person path: when the setting is off and the delivery branch is not a Pickup-Delivery Partner, the app POD photo is no longer needed (no freshness / FAIL check). Still refused for them: `overrideReason`, `photoUrl`, `signatureUrl`. Setting on, or a Pickup-Delivery Partner branch: unchanged (app POD, not FAIL, uploaded after the current dispatch). Office staff path (override reason when the shipment is with a delivery person and has no POD) unchanged. New helper `isPartnerDelivery`.
+- A POD photo uploaded is still stored and verified as before. A delivery without one has no verification and no override, so My Deliveries lists it under **POD pending** (`podState NONE`) and the web POD Review shows it without POD, for staff to chase.
+- `GET /api/v1/shipment-movement/{id}/collection` (and `/qr`, `/status`) now also return `podPhotoRequired`, which the Saarthi app reads to offer "Mark delivered" before a photo.
+- Web: Settings → Shipment checkbox "POD photo required before a delivery person marks a shipment Delivered".
 
 ---
 

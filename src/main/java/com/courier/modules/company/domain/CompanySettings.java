@@ -146,6 +146,13 @@ public class CompanySettings extends CompanyOwnedEntity {
     @Builder.Default
     private boolean manualStatusOverrideEnabled = false;
 
+    /** A delivery person must upload the POD photo from the app before marking a shipment Delivered. Off by
+     *  default: the photo is then optional (one that is uploaded is still checked and linked), and a delivery
+     *  without one stays on the POD Pending list. Office staff and Pickup-Delivery Partner rules are unchanged. */
+    @Column(name = "pod_photo_required", nullable = false)
+    @Builder.Default
+    private boolean podPhotoRequired = false;
+
     @Column(name = "auto_assign_tracking_number", nullable = false)
     @Builder.Default
     private boolean autoAssignTrackingNumber = true;

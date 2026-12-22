@@ -32,7 +32,8 @@ public class CompanySettingsMapper {
                 r.companyLogo(), r.favicon(), r.primaryColor(), r.secondaryColor(), r.theme(),
                 r.invoiceTemplate(), r.labelTemplate(), r.manifestTemplate(), r.receiptTemplate(),
                 r.version(), r.forwardMinProfitPercent(), r.upiId(), r.upiPayeeName(),
-                r.bookingSummaryEmailEnabled(), r.bookingSummaryEmailCc(), r.customerGstPercentage());
+                r.bookingSummaryEmailEnabled(), r.bookingSummaryEmailCc(), r.customerGstPercentage(),
+                r.podPhotoRequired());
     }
 
     public CompanySettingsResponse toResponse(CompanySettings s) {
@@ -50,7 +51,7 @@ public class CompanySettingsMapper {
                         s.isAllowDuplicateReferenceNumber(), s.isManualStatusOverrideEnabled(),
                         s.isAutoAssignTrackingNumber(),
                         s.getDefaultChargeableWeightKg(), s.getDefaultAppointmentDeliveryCharge(),
-                        s.getToPayCharge(), s.getForwardMinProfitPercent()),
+                        s.getToPayCharge(), s.getForwardMinProfitPercent(), s.isPodPhotoRequired()),
                 new CompanySettingsResponse.Finance(
                         s.getGstPercentage(), s.getCustomerGstPercentage(), s.getInvoicePrefix(), s.getCreditLimit(),
                         s.isWalletEnabled(), s.isCodEnabled(), s.isOnlinePaymentEnabled(),
