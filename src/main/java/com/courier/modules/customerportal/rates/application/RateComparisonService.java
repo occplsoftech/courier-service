@@ -390,10 +390,13 @@ public class RateComparisonService {
         String to = pincode(c.delivery().pincode(), "Delivery");
         PackageInput p = c.pkg();
         BigDecimal weight = positive(p.actualWeightKg(), "Actual weight", MAX_WEIGHT_KG, 3);
-        boolean inches = "IN".equalsIgnoreCase(p.dimensionUnit());
-        BigDecimal l = cm(positive(p.length(), "Length", MAX_DIMENSION_CM, 1), inches);
-        BigDecimal b = cm(positive(p.breadth(), "Breadth", MAX_DIMENSION_CM, 1), inches);
-        BigDecimal h = cm(positive(p.height(), "Height", MAX_DIMENSION_CM, 1), inches);
+        boolean document = document(p.shipmentType());
+        // A document needs no dimensions: 1 cm each (couriers require a size), so it is charged on its actual weight.
+        boolean noSize = document && (p.length() == null || p.breadth() == null || p.height() == null);
+        boolean inches = !noSize && "IN".equalsIgnoreCase(p.dimensionUnit());
+        BigDecimal l = cm(positive(noSize ? BigDecimal.ONE : p.length(), "Length", MAX_DIMENSION_CM, 1), inches);
+        BigDecimal b = cm(positive(noSize ? BigDecimal.ONE : p.breadth(), "Breadth", MAX_DIMENSION_CM, 1), inches);
+        BigDecimal h = cm(positive(noSize ? BigDecimal.ONE : p.height(), "Height", MAX_DIMENSION_CM, 1), inches);
         if (p.packageCount() == null || p.packageCount() < 1 || p.packageCount() > 999) {
             throw new BusinessRuleException("Number of packages must be 1 to 999.");
         }
@@ -409,7 +412,7 @@ public class RateComparisonService {
             codAmount = positive(p.codAmount(), "Amount to collect", MAX_VALUE, 2);
         }
         return new RateRequest(acting.companyId(), acting.customerId(), from, to, weight, l, b, h,
-                p.packageCount(), value, mode, codAmount, document(p.shipmentType()));
+                p.packageCount(), value, mode, codAmount, document);
     }
 
     /** DOCUMENT -> true; NON_DOCUMENT, empty or null -> false (a parcel); anything else is refused. */

@@ -450,4 +450,20 @@ class RateComparisonServiceTest {
         assertThat(RateComparisonService.document("")).isFalse();
         assertThatThrownBy(() -> RateComparisonService.document("LAPTOP")).isInstanceOf(BusinessRuleException.class);
     }
+
+    @Test
+    @DisplayName("a document needs no dimensions and is sized 1 cm each way; a parcel without them is refused")
+    void documentWithoutDimensions() {
+        CompareCommand c = command("110001", "0.3");
+        java.util.function.Function<String, CompareCommand> of = type -> new CompareCommand(c.pickup(), c.delivery(),
+                new PackageInput(new BigDecimal("0.3"), null, null, null, "IN", 1, "Papers", new BigDecimal("100"), "PREPAID",
+                        null, null, null, type));
+        var r = RateComparisonService.toRequest(ACTING, of.apply("DOCUMENT"));
+        assertThat(r.document()).isTrue();
+        assertThat(List.of(r.lengthCm(), r.breadthCm(), r.heightCm())).allSatisfy(d -> assertThat(d).isEqualByComparingTo("1"));
+        assertThatThrownBy(() -> RateComparisonService.toRequest(ACTING, of.apply("NON_DOCUMENT")))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("Length");
+        assertThatThrownBy(() -> RateComparisonService.toRequest(ACTING, of.apply(null)))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("Length");
+    }
 }
