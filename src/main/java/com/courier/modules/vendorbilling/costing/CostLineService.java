@@ -160,6 +160,21 @@ public class CostLineService {
         return new Backfill(n[0], n[1], n[2]);
     }
 
+    /**
+     * Writes the lines of one delivery user's deliveries and returns from a day (India) to now: the user was linked to a
+     * vendor or co-loader. Work already written is skipped. Returns [priced or provisional, unpriced].
+     */
+    @Transactional
+    public int[] recordForDeliveryUser(UUID userId, java.time.LocalDate from) {
+        UUID companyId = CompanyContext.requireCompanyId();
+        Instant since = from.atStartOfDay(CostSources.INDIA).toInstant();
+        List<CostLine> written = new ArrayList<>();
+        lines.findDeliveredByUserSince(companyId, userId, since).forEach(id -> written.addAll(record(CostSourceType.DELIVERY, id)));
+        lines.findRtoStartedWithUserSince(companyId, userId, since).forEach(id -> written.addAll(record(CostSourceType.RTO, id)));
+        int unpriced = (int) written.stream().filter(l -> l.getStatus() == CostLineStatus.UNPRICED).count();
+        return new int[] {written.size() - unpriced, unpriced};
+    }
+
     /** A cancelled shipment: its open pickup and delivery lines are no longer owed. Linehaul stays (it was carried). */
     @Transactional
     public int reverseForShipment(UUID shipmentId, String reason) {

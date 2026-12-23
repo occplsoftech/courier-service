@@ -38,7 +38,8 @@ public interface CostLineRepository extends JpaRepository<CostLine, UUID> {
     @Query("select l from CostLine l where l.companyId = :companyId "
             + "and (:partnerId is null or l.partnerId = :partnerId) and (:leg is null or l.leg = :leg) "
             + "and (:status is null or l.status = :status) and l.eventDate between :from and :to "
-            + "and (:q is null or lower(l.unitRef) like :q) order by l.eventDate desc, l.createdAt desc")
+            + "and (:q is null or lower(l.unitRef) like :q or exists (select d.id from DeliveryAssignment d "
+            + "where d.companyId = l.companyId and d.shipmentId = l.unitId and lower(d.drsNumber) like :q)) order by l.eventDate desc, l.createdAt desc")
     Page<CostLine> search(@Param("companyId") UUID companyId, @Param("partnerId") UUID partnerId, @Param("leg") Leg leg,
                           @Param("status") CostLineStatus status, @Param("from") LocalDate from, @Param("to") LocalDate to,
                           @Param("q") String q, Pageable page);
@@ -47,7 +48,8 @@ public interface CostLineRepository extends JpaRepository<CostLine, UUID> {
     @Query("select l.status, count(l), coalesce(sum(l.taxable), 0), coalesce(sum(l.gstAmount), 0) from CostLine l "
             + "where l.companyId = :companyId and (:partnerId is null or l.partnerId = :partnerId) "
             + "and (:leg is null or l.leg = :leg) and l.eventDate between :from and :to "
-            + "and (:q is null or lower(l.unitRef) like :q) group by l.status")
+            + "and (:q is null or lower(l.unitRef) like :q or exists (select d.id from DeliveryAssignment d "
+            + "where d.companyId = l.companyId and d.shipmentId = l.unitId and lower(d.drsNumber) like :q)) group by l.status")
     List<Object[]> totals(@Param("companyId") UUID companyId, @Param("partnerId") UUID partnerId, @Param("leg") Leg leg,
                           @Param("from") LocalDate from, @Param("to") LocalDate to, @Param("q") String q);
 
@@ -90,6 +92,17 @@ public interface CostLineRepository extends JpaRepository<CostLine, UUID> {
     @Query("select s.id from Shipment s where s.companyId = :companyId and s.rto = true and s.rtoStartedAt >= :from "
             + "order by s.rtoStartedAt")
     List<UUID> findRtoStartedSince(@Param("companyId") UUID companyId, @Param("from") java.time.Instant from);
+
+    @Query("select d.shipmentId from DeliveryAssignment d where d.companyId = :companyId and d.deliveryUserId = :userId "
+            + "and d.deliveredAt >= :from order by d.deliveredAt")
+    List<UUID> findDeliveredByUserSince(@Param("companyId") UUID companyId, @Param("userId") UUID userId,
+                                        @Param("from") java.time.Instant from);
+
+    @Query("select s.id from Shipment s, DeliveryAssignment d where s.companyId = :companyId and d.companyId = :companyId "
+            + "and d.shipmentId = s.id and d.deliveryUserId = :userId and s.rto = true and s.rtoStartedAt >= :from "
+            + "order by s.rtoStartedAt")
+    List<UUID> findRtoStartedWithUserSince(@Param("companyId") UUID companyId, @Param("userId") UUID userId,
+                                           @Param("from") java.time.Instant from);
 
     @Query("select p.id from PickupRequest p where p.companyId = :companyId and p.pdpBranchId is not null and p.selfDrop = false "
             + "and p.shipmentId is not null and p.pickedUpAt >= :from order by p.pickedUpAt")

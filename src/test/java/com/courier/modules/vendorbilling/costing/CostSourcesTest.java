@@ -18,6 +18,8 @@ import com.courier.modules.customerportal.rates.domain.PortalBooking;
 import com.courier.modules.customerportal.rates.domain.PortalBookingRepository;
 import com.courier.modules.vendorbilling.domain.CostSourceType;
 import com.courier.modules.vendorbilling.domain.Leg;
+import com.courier.modules.vendorbilling.domain.PartnerDeliveryUser;
+import com.courier.modules.vendorbilling.domain.PartnerDeliveryUserRepository;
 import com.courier.modules.vendorbilling.domain.PartnerRole;
 import com.courier.shared.company.CompanyContext;
 import org.junit.jupiter.api.AfterEach;
@@ -48,7 +50,9 @@ class CostSourcesTest {
     private final BranchRepository branches = mock(BranchRepository.class);
     private final ShipmentStatusHistoryRepository history = mock(ShipmentStatusHistoryRepository.class);
     private final PortalBookingRepository portalBookings = mock(PortalBookingRepository.class);
-    private final CostSources sources = new CostSources(manifests, shipments, assignments, pickups, branches, history, portalBookings);
+    private final PartnerDeliveryUserRepository partnerUsers = mock(PartnerDeliveryUserRepository.class);
+    private final CostSources sources = new CostSources(manifests, shipments, assignments, pickups, branches, history, portalBookings,
+            partnerUsers);
 
     @BeforeEach
     void setUp() {
@@ -129,6 +133,69 @@ class CostSourcesTest {
         Manifest notYet = manifest(UUID.randomUUID(), null);
         assertThat(sources.load(CostSourceType.MANIFEST_DISPATCH, own.getId())).isEmpty();
         assertThat(sources.load(CostSourceType.MANIFEST_DISPATCH, notYet.getId())).isEmpty();
+    }
+
+    /** A delivery (1 Dec in India) by a user linked to a partner from that day. */
+    private DeliveryAssignment byUser(Shipment s, UUID coLoader, UUID vendor, LocalDate from) {
+        DeliveryAssignment a = new DeliveryAssignment();
+        a.setDeliveryUserId(UUID.randomUUID());
+        a.setDeliveredAt(LATE);
+        when(assignments.findByShipmentIdWithinCompany(s.getId(), COMPANY)).thenReturn(Optional.of(a));
+        PartnerDeliveryUser u = new PartnerDeliveryUser();
+        u.setUserId(a.getDeliveryUserId());
+        u.setCoLoaderId(coLoader);
+        u.setVendorBranchId(vendor);
+        u.setFromDate(from);
+        when(partnerUsers.findByUser(COMPANY, a.getDeliveryUserId())).thenReturn(Optional.of(u));
+        return a;
+    }
+
+    @Test
+    void aDeliveryByAUserOfACoLoaderOrVendorIsThatPartnersWork() {
+        UUID partner = UUID.randomUUID();
+        Shipment s = shipment("AWB1");
+        byUser(s, partner, null, LocalDate.of(2026, 12, 1));
+        CostWork w = sources.load(CostSourceType.DELIVERY, s.getId()).orElseThrow();
+        assertThat(w.role()).isEqualTo(PartnerRole.CO_LOADER);
+        assertThat(w.coLoaderId()).isEqualTo(partner);
+
+        Shipment v = shipment("AWB2");
+        byUser(v, null, partner, LocalDate.of(2026, 12, 1));
+        CostWork x = sources.load(CostSourceType.DELIVERY, v.getId()).orElseThrow();
+        assertThat(x.role()).isEqualTo(PartnerRole.VENDOR);
+        assertThat(x.vendorBranchId()).isEqualTo(partner);
+    }
+
+    @Test
+    void aDeliveryBeforeTheUsersStartDateOrByStaffIsNotPartnerWork() {
+        Shipment early = shipment("AWB1");
+        byUser(early, UUID.randomUUID(), null, LocalDate.of(2026, 12, 2));
+        assertThat(sources.load(CostSourceType.DELIVERY, early.getId())).isEmpty();
+
+        Shipment staff = shipment("AWB2");
+        DeliveryAssignment a = byUser(staff, UUID.randomUUID(), null, LocalDate.of(2026, 12, 1));
+        when(partnerUsers.findByUser(COMPANY, a.getDeliveryUserId())).thenReturn(Optional.empty());
+        assertThat(sources.load(CostSourceType.DELIVERY, staff.getId())).isEmpty();
+    }
+
+    @Test
+    void theCoLoaderNamedOnTheDrsWinsOverTheUsersPartner() {
+        Shipment s = shipment("AWB1");
+        UUID named = UUID.randomUUID();
+        byUser(s, UUID.randomUUID(), null, LocalDate.of(2026, 12, 1)).setCoLoaderId(named);
+        assertThat(sources.load(CostSourceType.DELIVERY, s.getId()).orElseThrow().coLoaderId()).isEqualTo(named);
+    }
+
+    @Test
+    void aReturnStartedFromALinkedUsersDrsIsThePartnersReturn() {
+        Shipment s = shipment("AWB1");
+        UUID coLoader = UUID.randomUUID();
+        byUser(s, coLoader, null, LocalDate.of(2026, 12, 1));
+        s.setRto(true);
+        s.setRtoStartedAt(LATE);
+        CostWork w = sources.load(CostSourceType.RTO, s.getId()).orElseThrow();
+        assertThat(w.role()).isEqualTo(PartnerRole.CO_LOADER);
+        assertThat(w.coLoaderId()).isEqualTo(coLoader);
     }
 
     @Test
