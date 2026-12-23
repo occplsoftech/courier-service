@@ -8,13 +8,6 @@ All notable changes to this project. Format based on
 
 ---
 
-## 2026-12-23 — A role taken from a user can be given back
-
-- Assigning a role the user had before failed with "The operation conflicts with existing data": removing a role keeps its row
-  (soft delete) and `uk_user_company_roles_user_role` counts it. The old assignment is now restored. Same for the roles of a
-  user created again after a delete, and for the manager role given with a branch or hub.
-- No migration.
-
 ## 2026-12-22 — Delivery boy: credit booking finds customers; customer pickups can go on his own DRS
 
 - **Credit booking showed no business customers to a delivery boy.** The customer list and customer details refused every
@@ -94,6 +87,13 @@ Test: `AreaWriteAccessTest` (3); unit suite 3533 passing.
   picked on screen; a branch user can only name their own.
 - Older templates still upload. Other columns (Delivery Person, Status, 3PL STATUS) are ignored, as before.
 - Tests: `BulkBookingSheetTest`, `BulkBookingServiceTest`. No migration.
+
+## 2026-12-23 — A role taken from a user can be given back
+
+- Assigning a role the user had before failed with "The operation conflicts with existing data": removing a role keeps its row
+  (soft delete) and `uk_user_company_roles_user_role` counts it. The old assignment is now restored. Same for the roles of a
+  user created again after a delete, and for the manager role given with a branch or hub.
+- No migration.
 
 ## 2026-12-21 — Import Old Branches: download template
 
