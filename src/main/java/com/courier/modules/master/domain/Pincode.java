@@ -41,7 +41,8 @@ import java.util.UUID;
                 @Index(name = "idx_master_pincodes_area", columnList = "company_id, area_id"),
                 @Index(name = "idx_master_pincodes_status", columnList = "company_id, status"),
                 @Index(name = "idx_master_pincodes_serviceable",
-                        columnList = "company_id, serviceable")
+                        columnList = "company_id, serviceable"),
+                @Index(name = "idx_master_pincodes_code", columnList = "code")
         })
 @Filter(name = CompanyOwnedEntity.COMPANY_FILTER, condition = "company_id = :companyId")
 @SQLRestriction("deleted = false")

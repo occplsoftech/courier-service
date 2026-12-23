@@ -112,6 +112,12 @@ public interface ShipmentRepository extends JpaRepository<Shipment, UUID>,
 
     List<Shipment> findAllByCompanyIdAndIdIn(UUID companyId, Collection<UUID> ids);
 
+    /** Of these shipments, the ones a delivery attempt failed for and that are not out again. Rows: [id, undeliveredAt]. */
+    @Query("select s.id, s.undeliveredAt from Shipment s where s.companyId = :companyId and s.id in :ids "
+            + "and s.undeliveredAt is not null and s.status not in (com.courier.modules.shipment.domain.ShipmentStatus.OUT_FOR_DELIVERY, "
+            + "com.courier.modules.shipment.domain.ShipmentStatus.DELIVERED)")
+    List<Object[]> findFailedDeliveries(@Param("companyId") UUID companyId, @Param("ids") Collection<UUID> ids);
+
     List<Shipment> findAllByCompanyIdAndManifestIdIn(UUID companyId, Collection<UUID> manifestIds);
 
     /** Load Sheet's destination-city picker: every distinct {@code toCity} among a

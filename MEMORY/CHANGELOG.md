@@ -26,6 +26,13 @@ All notable changes to this project. Format based on
   place of supply: the customer's GSTIN, else the pickup pincode's state. A bill keeps its figures when the booking is edited later.
 - Tests: `CashBillTaxTest`, `CashBillServiceTest`, `CashBillRepositoryIT` (real MySQL); unit suite passing.
 ---
+## 2026-12-23 — Scan page: faster lists
+
+- **DRS list** asked the database once per run for failed parcels (508 runs on one branch); it now asks once for all runs.
+- **Every shipment list** looked up a delivery district by pincode without an index, reading all 19,000 pincodes for each
+  row with no delivery area. New index on `master_pincodes (code)`, in a repeatable migration (`R__`), so merge order with
+  open versioned migrations does not matter. Results are unchanged.
+
 ## 2026-12-22 — Self drop shows the branch that received the parcel
 
 - `PATCH /api/v1/pickups/{id}/self-drop` adds "Self drop: received at <branch>" to the shipment's history, with that branch. At

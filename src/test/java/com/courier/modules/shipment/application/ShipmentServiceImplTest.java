@@ -1294,7 +1294,7 @@ class ShipmentServiceImplTest {
         Shipment failed = existingShipment(ShipmentStatus.IN_SCAN);
         failed.setUndeliveredAt(assigned.plusSeconds(600));
         Shipment stillOut = existingShipment(ShipmentStatus.OUT_FOR_DELIVERY);
-        Shipment failedBeforeThisRun = existingShipment(ShipmentStatus.OUT_FOR_DELIVERY);
+        Shipment failedBeforeThisRun = existingShipment(ShipmentStatus.IN_SCAN);
         failedBeforeThisRun.setUndeliveredAt(assigned.minusSeconds(7200)); // earlier attempt, re-dispatched since
         delivered.setId(UUID.randomUUID());
         failed.setId(UUID.randomUUID());
@@ -1305,8 +1305,9 @@ class ShipmentServiceImplTest {
         when(deliveryAssignmentRepository.findByBranchAndAssignedAtBetween(org.mockito.ArgumentMatchers.eq(COMPANY), org.mockito.ArgumentMatchers.eq(DELIVERY_BRANCH), any(), any()))
                 .thenReturn(List.of(deliveredRow, da.apply(failed.getId()), da.apply(stillOut.getId()),
                         da.apply(failedBeforeThisRun.getId())));
-        when(shipmentRepository.findAllByCompanyIdAndIdIn(org.mockito.ArgumentMatchers.eq(COMPANY), any()))
-                .thenReturn(List.of(failed, stillOut, failedBeforeThisRun));
+        when(shipmentRepository.findFailedDeliveries(org.mockito.ArgumentMatchers.eq(COMPANY), any()))
+                .thenReturn(List.<Object[]>of(new Object[] {failed.getId(), failed.getUndeliveredAt()},
+                        new Object[] {failedBeforeThisRun.getId(), failedBeforeThisRun.getUndeliveredAt()}));
 
         var run = service.listDrs(null, null, DELIVERY_BRANCH).get(0);
 
@@ -1314,6 +1315,29 @@ class ShipmentServiceImplTest {
         assertThat(run.deliveredCount()).isEqualTo(1);
         assertThat(run.failedCount()).isEqualTo(1);
         assertThat(run.pendingCount()).isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("listDrs reads the failed parcels once for all runs, however many runs there are")
+    void listDrsReadsFailedParcelsOnce() {
+        java.time.Instant assigned = java.time.Instant.now().minusSeconds(3600);
+        UUID boy = UUID.randomUUID();
+        var rows = java.util.stream.IntStream.range(0, 300).mapToObj(i ->
+                com.courier.modules.shipment.domain.DeliveryAssignment.builder().shipmentId(UUID.randomUUID())
+                        .deliveryBranchId(DELIVERY_BRANCH).deliveryUserId(boy).assignedAt(assigned)
+                        .drsNumber("DRS%06d".formatted(i)).build()).toList();
+        when(deliveryAssignmentRepository.findByBranchAndAssignedAtBetween(org.mockito.ArgumentMatchers.eq(COMPANY), org.mockito.ArgumentMatchers.eq(DELIVERY_BRANCH), any(), any()))
+                .thenReturn(rows);
+        when(shipmentRepository.findFailedDeliveries(org.mockito.ArgumentMatchers.eq(COMPANY), any()))
+                .thenReturn(List.<Object[]>of(new Object[] {rows.get(7).getShipmentId(), assigned.plusSeconds(60)}));
+
+        var runs = service.listDrs(null, null, DELIVERY_BRANCH);
+
+        assertThat(runs).hasSize(300);
+        assertThat(runs).filteredOn(r -> r.failedCount() == 1).extracting(ShipmentService.DrsSummary::drsNumber)
+                .containsExactly("DRS000007");
+        verify(shipmentRepository, org.mockito.Mockito.times(1)).findFailedDeliveries(any(), any());
+        verify(shipmentRepository, never()).findAllByCompanyIdAndIdIn(any(), any());
     }
 
     @Test
