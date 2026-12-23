@@ -8,6 +8,12 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-23 — Customer portal: a document is booked without dimensions
+
+- `POST /customer-portal/rates/compare` accepts a package with `shipmentType: DOCUMENT` and no length, breadth or height. It is
+  sized 1 cm each way (couriers require a size), so it is charged on its actual weight, and the booking shows no size. A
+  parcel still needs all three. Web side: e-commerce-bussines, same branch name; this one goes live first.
+
 ## 2026-12-22 — Delivery boy: credit booking finds customers; customer pickups can go on his own DRS
 
 - **Credit booking showed no business customers to a delivery boy.** The customer list and customer details refused every

@@ -89,8 +89,9 @@ public class CustomerPortalRatesController {
         }
     }
 
-    public record Package(@NotNull BigDecimal actualWeightKg, @NotNull BigDecimal length, @NotNull BigDecimal breadth,
-                          @NotNull BigDecimal height, @Size(max = 2) String dimensionUnit, @NotNull Integer packageCount,
+    public record Package(@NotNull BigDecimal actualWeightKg,
+                          /** Length, breadth and height are required for a parcel; a DOCUMENT may leave them out. */
+                          BigDecimal length, BigDecimal breadth, BigDecimal height, @Size(max = 2) String dimensionUnit, @NotNull Integer packageCount,
                           @NotNull @Size(min = 1, max = 200) String contents, @NotNull BigDecimal declaredValue,
                           @Size(max = 10) String paymentMode,
                           /** COD only: the amount to collect from the receiver (default: the declared value). */
