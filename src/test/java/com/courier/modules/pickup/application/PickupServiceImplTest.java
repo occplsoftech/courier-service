@@ -515,6 +515,9 @@ class PickupServiceImplTest {
                 new Object[] {p.getShipmentId(), com.courier.modules.shipment.domain.ShipmentStatus.DISPATCHED}));
         assertThatThrownBy(() -> service.assign(p.getId(), UUID.randomUUID())).hasMessageContaining("1300076 is already dispatched");
         assertThatThrownBy(() -> service.selfDrop(p.getId(), 1, java.math.BigDecimal.ONE, null)).hasMessageContaining("already dispatched");
+        when(pickups.shipmentStatuses(COMPANY, java.util.List.of(p.getShipmentId()))).thenReturn(java.util.List.<Object[]>of(
+                new Object[] {p.getShipmentId(), com.courier.modules.shipment.domain.ShipmentStatus.MANIFEST_CREATED}));
+        assertThatThrownBy(() -> service.assign(p.getId(), UUID.randomUUID())).hasMessageContaining("1300076 is already outscanned");
         assertThat(p.getStatus()).isEqualTo(PickupStatus.REQUESTED);
     }
 

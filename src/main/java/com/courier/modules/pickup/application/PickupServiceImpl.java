@@ -522,7 +522,7 @@ public class PickupServiceImpl implements PickupService {
         ShipmentStatus now = shipmentStatuses(java.util.List.of(p.getShipmentId())).get(p.getShipmentId());
         if (PickupStatus.hasMoved(now)) {
             throw new BusinessRuleException("Shipment %s is already %s, so there is nothing left to pick up.".formatted(p.getShipmentNo(),
-                    now.name().toLowerCase(java.util.Locale.ROOT).replace('_', ' ')));
+                    now == ShipmentStatus.MANIFEST_CREATED ? "outscanned" : now.name().toLowerCase(java.util.Locale.ROOT).replace('_', ' ')));
         }
     }
 
