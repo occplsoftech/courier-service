@@ -132,7 +132,7 @@ public final class BulkBookingSheet {
                     "Sender columns: may be left empty on a customer row (the customer's name, mobile, billing address and pincode"
                             + " are used). Pickup Pincode empty = the booking branch's pincode.",
                     "Weight (kg): the total weight of the row's pieces. Length/Width/Height (cm): one piece, optional.",
-                    "COD Amount: required for a COD row (what the rider collects); the COD charge is added automatically.",
+                    "COD Amount: required for a COD row, optional for a credit (To Be Billed) row (what the rider collects); the COD charge is added automatically.",
                     "FOV (Y/N): Y adds risk cover (FOV) on the declared/invoice value.",
                     "Charge columns (Handling, Pick up, ...): Y = as set in the Charges Master, a number = that amount,"
                             + " empty or N = not added. Freight, ODA, FOV and fuel are worked out automatically.",

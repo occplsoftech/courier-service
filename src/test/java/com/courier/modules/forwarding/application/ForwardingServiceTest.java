@@ -150,6 +150,24 @@ class ForwardingServiceTest {
     }
 
     @Test
+    @DisplayName("a credit shipment with an amount to collect is forwarded as COD for that amount, not the declared value")
+    void creditCollectionIsForwardedAsCod() {
+        UUID creditId = UUID.randomUUID();
+        PaymentMode credit = new PaymentMode();
+        credit.setRequiresCreditAccount(true);
+        when(paymentModes.findByIdWithinCompany(creditId, COMPANY)).thenReturn(Optional.of(credit));
+        shipment.setPaymentModeId(creditId);
+        shipment.setCodAmount(new BigDecimal("3500"));
+
+        assertThat(service.options(shipment.getId()).blocker()).isNull();
+
+        ArgumentCaptor<RateRequest> req = ArgumentCaptor.forClass(RateRequest.class);
+        verify(comparison).askExternalForForwarding(req.capture());
+        assertThat(req.getValue().paymentMode()).isEqualTo(RateRequest.PaymentMode.COD);
+        assertThat(req.getValue().collectAmount()).isEqualByComparingTo("3500");
+    }
+
+    @Test
     @DisplayName("forward books the chosen service at the courier's fresh price and records its AWB, label and cost")
     void forwardBooksAndRecords() {
         when(delhivery.book(any(BookingRequest.class))).thenReturn(BookingOutcome.booked("ORD-1", "DL123", "https://lbl/1", "ok"));

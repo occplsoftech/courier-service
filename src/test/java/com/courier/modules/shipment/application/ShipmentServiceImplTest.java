@@ -1921,6 +1921,37 @@ class ShipmentServiceImplTest {
         verify(eventPublisher, never()).publishEvent(any(ShipmentEvent.PrepaidBookingConfirmed.class));
     }
 
+    private static PaymentMode creditMode() {
+        PaymentMode tbb = paymentMode(false);
+        tbb.setCollectAtDelivery(false);
+        tbb.setRequiresCreditAccount(true);
+        return tbb;
+    }
+
+    @Test
+    @DisplayName("a credit booking keeps the amount to collect, stays billed, and touches no wallet at booking")
+    void creditBookingCarriesACollectionAmount() {
+        PaymentMode tbb = creditMode();
+        when(paymentModeService.getById(PAYMENT_MODE)).thenReturn(tbb);
+
+        Shipment created = service.create(withCod(command(), "3000", UUID.randomUUID()));
+
+        assertThat(created.getPaymentModeId()).isEqualTo(PAYMENT_MODE);
+        assertThat(created.getCodAmount()).isEqualByComparingTo("3000");
+        verify(walletService, never()).getForBranch(any());
+        verify(eventPublisher, never()).publishEvent(any(ShipmentEvent.PrepaidBookingConfirmed.class));
+    }
+
+    @Test
+    @DisplayName("a paid booking ignores an amount to collect")
+    void paidBookingCarriesNoCollectionAmount() {
+        PaymentMode paid = paymentMode(true);
+        when(paymentModeService.getById(PAYMENT_MODE)).thenReturn(paid);
+        allowWallet();
+
+        assertThat(service.create(withCod(command(), "3000", null)).getCodAmount()).isNull();
+    }
+
     @Test
     @DisplayName("a COD booking without a collection amount is refused")
     void codNeedsACollectionAmount() {
@@ -5565,6 +5596,52 @@ class ShipmentServiceImplTest {
         assertThat(credit.getValue().customerId()).isEqualTo(customer);
         assertThat(credit.getValue().amount()).isEqualByComparingTo("3500.00");
         verify(eventPublisher, never()).publishEvent(any(com.courier.modules.shipment.application.event.ShipmentEvent.ToPayPaidOnline.class));
+    }
+
+    @Test
+    @DisplayName("a credit shipment's amount collected in cash: charged to the delivery branch, paid to the customer")
+    void creditCollectionInCash() {
+        Shipment s = readyToDeliver(creditMode(), "118.00");
+        UUID customer = UUID.randomUUID();
+        s.setBusinessCustomerId(customer);
+        s.setCodAmount(new BigDecimal("3500.00"));
+
+        service.deliver(s.getId(), deliverCmd(com.courier.modules.shipment.domain.DeliveryCollection.Method.CASH));
+
+        var debit = org.mockito.ArgumentCaptor.forClass(com.courier.modules.shipment.application.event.ShipmentEvent.CodCollectedAtDelivery.class);
+        verify(eventPublisher).publishEvent(debit.capture());
+        assertThat(debit.getValue().netAmount()).isEqualByComparingTo("3500.00");
+        var credit = org.mockito.ArgumentCaptor.forClass(com.courier.modules.shipment.application.event.ShipmentEvent.CodCollectedForCustomer.class);
+        verify(eventPublisher).publishEvent(credit.capture());
+        assertThat(credit.getValue().customerId()).isEqualTo(customer);
+        assertThat(credit.getValue().amount()).isEqualByComparingTo("3500.00");
+    }
+
+    @Test
+    @DisplayName("a credit shipment's amount paid online: no branch debit, no To-Pay credit back, the customer is paid")
+    void creditCollectionOnline() {
+        Shipment s = readyToDeliver(creditMode(), "118.00");
+        s.setBusinessCustomerId(UUID.randomUUID());
+        s.setCodAmount(new BigDecimal("3500.00"));
+        onlineRow(s, true, "3500.00");
+
+        service.deliver(s.getId(), deliverCmd(com.courier.modules.shipment.domain.DeliveryCollection.Method.ONLINE));
+
+        verify(eventPublisher, never()).publishEvent(any(com.courier.modules.shipment.application.event.ShipmentEvent.CodCollectedAtDelivery.class));
+        verify(eventPublisher, never()).publishEvent(any(com.courier.modules.shipment.application.event.ShipmentEvent.ToPayPaidOnline.class));
+        verify(eventPublisher).publishEvent(any(com.courier.modules.shipment.application.event.ShipmentEvent.CodCollectedForCustomer.class));
+    }
+
+    @Test
+    @DisplayName("an ordinary credit shipment collects nothing at delivery")
+    void creditWithoutCollection() {
+        Shipment s = readyToDeliver(creditMode(), "118.00");
+        s.setBusinessCustomerId(UUID.randomUUID());
+
+        service.deliver(s.getId(), deliverCmd());
+
+        verify(eventPublisher, never()).publishEvent(any(com.courier.modules.shipment.application.event.ShipmentEvent.CodCollectedAtDelivery.class));
+        verify(eventPublisher, never()).publishEvent(any(com.courier.modules.shipment.application.event.ShipmentEvent.CodCollectedForCustomer.class));
     }
 
     @Test

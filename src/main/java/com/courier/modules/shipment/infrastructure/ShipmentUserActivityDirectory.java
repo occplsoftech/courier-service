@@ -127,7 +127,7 @@ public class ShipmentUserActivityDirectory implements BranchUserActivityPort {
                 .map(d -> {
                     Shipment s = shipments.get(d.getShipmentId());
                     PaymentMode mode = modes.computeIfAbsent(s.getPaymentModeId(), paymentModeService::getById);
-                    PaymentKind kind = kindOf(mode);
+                    PaymentKind kind = DeliveryCollectionService.kindOf(s, mode);
                     BigDecimal collect = DeliveryCollectionService.amountToCollect(s, kind,
                             net.getOrDefault(s.getId(), BigDecimal.ZERO));
                     Instant deliveredAt = d.getStatus() == DeliveryAssignmentStatus.DELIVERED ? d.getDeliveredAt() : null;

@@ -554,7 +554,7 @@ public class ShipmentServiceImpl implements ShipmentService {
         ServiceType serviceType = serviceTypeService.getById(command.serviceTypeId());
 
         // Charges Master (V192): the charges the clerk ticked (COD from the master), the rest riding as Other Charges.
-        BigDecimal codAmount = codAmountFor(paymentMode, command.codAmount());
+        BigDecimal codAmount = codAmountFor(paymentMode, command.businessCustomerId(), command.codAmount());
         BigDecimal appointmentDeliveryCharge = command.appointmentDeliveryCharge() == null
                 ? BigDecimal.ZERO : command.appointmentDeliveryCharge();
         boolean credit = customerBooking(command.businessCustomerId());
@@ -1065,9 +1065,9 @@ public class ShipmentServiceImpl implements ShipmentService {
         PaymentMode updatedMode = paymentModeService.getById(command.paymentModeId());
         boolean modeChanged = !Objects.equals(command.paymentModeId(), shipment.getPaymentModeId());
         PaymentMode previousMode = modeChanged ? paymentModeService.getById(shipment.getPaymentModeId()) : updatedMode;
-        BigDecimal codAmount = codAmountFor(updatedMode, form == null ? shipment.getCodAmount() : form.codAmount());
+        BigDecimal codAmount = codAmountFor(updatedMode, customerId, form == null ? shipment.getCodAmount() : form.codAmount());
         requireUnlocked(locks, ShipmentEditRules.COD_AMOUNT, "COD amount",
-                form != null && !sameAmount(codAmount, codAmountFor(previousMode, shipment.getCodAmount())));
+                form != null && !sameAmount(codAmount, codAmountFor(previousMode, shipment.getBusinessCustomerId(), shipment.getCodAmount())));
         if (form != null && !priceKept && updatedMode.isCashOnDelivery() && codAmount == null) {
             throw new BusinessRuleException("Enter the COD collection amount: what the rider collects from the consignee.");
         }
@@ -1967,7 +1967,7 @@ public class ShipmentServiceImpl implements ShipmentService {
                 shipment.getActualWeight(), totalQuantity(items));
 
         List<com.courier.modules.charge.application.BookingChargeService.Line> previousLines = bookingChargeService.linesFor(id);
-        BigDecimal codAmount = codAmountFor(mode, shipment.getCodAmount());
+        BigDecimal codAmount = codAmountFor(mode, customerId, shipment.getCodAmount());
         // The customer's automatic charges are priced again; any other charge the clerk ticked keeps the amount booked.
         java.util.Set<com.courier.modules.charge.domain.BookingChargeCode> automatic = new java.util.HashSet<>();
         List<com.courier.modules.charge.application.BookingChargeService.Picked> auto =
@@ -4555,31 +4555,32 @@ public class ShipmentServiceImpl implements ShipmentService {
         // (scanOneIn never runs on a Direct Company Delivery shipment — see
         // ManifestServiceImpl.dispatch/markPickedUpForDirectDelivery). That money is
         // deliberately not attributed to any branch, on direct request.
-        if (paymentMode.isCollectAtDelivery() && saved.getDeliveryBranchId() != null) {
+        // A credit booking with a collection amount: its freight is billed, the amount is collected exactly like COD.
+        boolean collectsForCustomer = DeliveryCollectionService.collectsForCustomer(saved, paymentMode);
+        boolean cod = paymentMode.isCashOnDelivery() || collectsForCustomer;
+        if ((paymentMode.isCollectAtDelivery() || collectsForCustomer) && saved.getDeliveryBranchId() != null) {
             // COD's amount is the consignee's, only real once actually collected here — TO_PAY
             // already debited its freight earlier, at in-scan (see scanOneIn), so it does not
             // repeat that debit on delivery. This is cash actually collected, a debit not a
             // commission, so it fires regardless of POD status, unlike the commission credits
             // creditDeliveryCommissionsIfEligible below.
             // Paid online: the money is in the company's Razorpay account, so the branch is not charged for it.
-            if (paymentMode.isCashOnDelivery() && !paidOnline) {
+            if (cod && !paidOnline) {
                 ShipmentCharge charge = chargeRepository.findByShipmentIdWithinCompany(saved.getId(), companyId)
                         .orElseThrow(() -> new ResourceNotFoundException("ShipmentCharge", saved.getId()));
                 // A portal COD shipment collects the customer's COD amount (its freight was paid online); a counter one collects its freight.
-                boolean forCustomer = saved.getCodAmount() != null && saved.getCodAmount().signum() > 0;
                 eventPublisher.publishEvent(new ShipmentEvent.CodCollectedAtDelivery(
                         saved.getId(), companyId, saved.getDeliveryBranchId(), saved.getShipmentNumber(),
-                        forCustomer ? saved.getCodAmount() : charge.getNetAmount(), Instant.now()));
+                        collectsForCustomer ? saved.getCodAmount() : charge.getNetAmount(), Instant.now()));
             }
             // TO_PAY paid online: the freight debited from the branch at in-scan is credited back (once).
-            if (!paymentMode.isCashOnDelivery() && paidOnline) {
+            if (!cod && paidOnline) {
                 eventPublisher.publishEvent(new ShipmentEvent.ToPayPaidOnline(saved.getId(), companyId,
                         saved.getDeliveryBranchId(), saved.getShipmentNumber(), Instant.now()));
             }
         }
-        // The COD amount of a portal shipment is the customer's money: it goes into their wallet (Phase 11.3).
-        if (paymentMode.isCashOnDelivery() && saved.getCodAmount() != null && saved.getCodAmount().signum() > 0
-                && saved.getBusinessCustomerId() != null && saved.getCodCollectedAt() == null) {
+        // The amount collected for a business customer is the customer's money: it goes into their wallet (Phase 11.3).
+        if (collectsForCustomer && saved.getBusinessCustomerId() != null && saved.getCodCollectedAt() == null) {
             saved.setCodCollectedAt(Instant.now());
             shipmentRepository.save(saved);
             eventPublisher.publishEvent(new ShipmentEvent.CodCollectedForCustomer(saved.getId(), companyId, saved.getBusinessCustomerId(),
@@ -6277,9 +6278,13 @@ public class ShipmentServiceImpl implements ShipmentService {
     static final BigDecimal COD_PERCENTAGE = new BigDecimal("2");
     static final BigDecimal COD_MINIMUM = new BigDecimal("100");
 
-    /** The COD collection amount on a Cash on Delivery booking; none on any other payment mode. */
-    private static BigDecimal codAmountFor(PaymentMode paymentMode, BigDecimal amount) {
-        return paymentMode.isCashOnDelivery() && amount != null && amount.signum() > 0 ? amount : null;
+    /**
+     * What the rider collects from the receiver for the shipper: on a Cash on Delivery booking, and on a business
+     * customer's credit (To Be Billed) booking when one was typed. None on any other payment mode.
+     */
+    private static BigDecimal codAmountFor(PaymentMode paymentMode, UUID customerId, BigDecimal amount) {
+        boolean allowed = paymentMode.isCashOnDelivery() || paymentMode.isRequiresCreditAccount() && customerId != null;
+        return allowed && amount != null && amount.signum() > 0 ? amount : null;
     }
 
     /**
