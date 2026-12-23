@@ -414,6 +414,7 @@ public class ShipmentActivityService {
                     WHERE HEX(u.id) IN (:ids)""".formatted(plainName("u")), Map.of("ids", ids), r -> users.put(str(r[0]),
                     new UserDetails(str(r[1]), str(r[2]), roles(str(r[7]), str(r[8])), str(r[6]), str(r[5]), str(r[3]), str(r[4])))));
         }
+        Map<String, String> customerNames = customerNames(ids);
         // A step done through the partner API is by the API key (no user): "API: GrandSpeed".
         List<String> apiIds = ids.stream().filter(id -> !users.containsKey(id)).toList();
         Map<String, String> apiNames = new java.util.HashMap<>();
@@ -440,9 +441,22 @@ public class ShipmentActivityService {
                         .map(Origin::device).orElse(null);
             }
             if (apiNames.containsKey(hex)) plain = apiNames.get(hex);
+            if (customerNames.containsKey(hex)) plain = customerNames.get(hex);
             out.add(a.with(plain.isEmpty() ? null : plain, details, device));
         }
         return out;
+    }
+
+    /** Of these users (hex ids), the customer portal logins: the business customer they act for, "HK Data Services (CUST-012)". */
+    Map<String, String> customerNames(List<String> ids) {
+        Map<String, String> names = new java.util.HashMap<>();
+        if (!ids.isEmpty()) {
+            safely("customers", () -> rows("""
+                    SELECT HEX(u.id), COALESCE(NULLIF(TRIM(c.company_name), ''), TRIM(CONCAT_WS(' ', c.first_name, c.last_name))), c.customer_code
+                    FROM users u JOIN customers c ON c.id = u.customer_id
+                    WHERE HEX(u.id) IN (:ids)""", Map.of("ids", ids), r -> names.put(str(r[0]), str(r[1]) + " (" + str(r[2]) + ")")));
+        }
+        return names;
     }
 
     /** The company's role names when set, else the system roles ("BRANCH_MANAGER" → "Branch manager"). */

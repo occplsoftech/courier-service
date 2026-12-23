@@ -46,6 +46,15 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-23 — Pickup Requests go by where the shipment is
+
+- A pickup nobody was assigned to stayed Requested after its shipment was outscanned, dispatched or delivered. It is now listed and
+  counted under Booked (Cancelled, when the shipment was cancelled). Read from the shipment, so existing pickups are right too and a
+  shipment taken off its manifest is waiting again. One given to a partner keeps its status: the partner records the collection.
+- `GET /pickups` returns `shipmentStatus`. Assign and self drop are refused once the shipment has left Booked.
+- Shipment page, Activity: a step done from the customer portal names the business customer with its code, not the login's e-mail.
+- No migration. Tests: `PickupServiceImplTest`, `PickupMovedShipmentIT`, `ShipmentActivityCustomerIT` (real MySQL).
+
 ## 2026-12-21 — Company admin may create an Area (to add a pincode for a new locality)
 
 `AreaServiceImpl.create` now allows `SUPER_ADMIN` or `COMPANY_ADMIN` (`CREATE`), like pincode create; update, delete,

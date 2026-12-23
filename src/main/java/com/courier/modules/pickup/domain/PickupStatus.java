@@ -1,5 +1,7 @@
 package com.courier.modules.pickup.domain;
 
+import com.courier.modules.shipment.domain.ShipmentStatus;
+
 import java.util.EnumSet;
 import java.util.Map;
 import java.util.Set;
@@ -24,6 +26,22 @@ public enum PickupStatus {
 
     public boolean canMoveTo(PickupStatus next) {
         return TRANSITIONS.get(this).contains(next);
+    }
+
+    /** The shipment has left Booked (outscan, dispatch, delivery, cancelled …): there is nothing left to collect. */
+    public static boolean hasMoved(ShipmentStatus shipment) {
+        return shipment != null && shipment != ShipmentStatus.BOOKED;
+    }
+
+    /**
+     * Where the pickup is listed and counted. One nobody was assigned to, whose shipment moved on without it, is finished. One given
+     * to a partner keeps its own status: the partner still records the collection it is paid for.
+     */
+    public PickupStatus shownAs(ShipmentStatus shipment) {
+        if (this != REQUESTED || !hasMoved(shipment)) {
+            return this;
+        }
+        return shipment == ShipmentStatus.CANCELLED ? CANCELLED : BOOKED;
     }
 
     /** Still open: the partner or staff can act on it. */

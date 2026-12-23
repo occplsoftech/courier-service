@@ -69,7 +69,9 @@ public final class PickupDtos {
             UUID shipmentId, String shipmentNo, UUID bookingBranchId, String bookingBranchCode, String bookingBranchName,
             Instant createdDate, Instant updatedDate, Long version,
             /** The customer brought the parcel to the branch (V222). */
-            boolean selfDrop) {
+            boolean selfDrop,
+            /** Where the shipment is now; null without one. */
+            com.courier.modules.shipment.domain.ShipmentStatus shipmentStatus) {
     }
 
     public record StatsResponse(Map<PickupStatus, Long> byStatus, long open) {
