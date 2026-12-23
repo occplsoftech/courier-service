@@ -110,6 +110,13 @@ Test: `AreaWriteAccessTest` (3); unit suite 3533 passing.
 - Older templates still upload. Other columns (Delivery Person, Status, 3PL STATUS) are ignored, as before.
 - Tests: `BulkBookingSheetTest`, `BulkBookingServiceTest`. No migration.
 
+## 2026-12-23 — A role taken from a user can be given back
+
+- Assigning a role the user had before failed with "The operation conflicts with existing data": removing a role keeps its row
+  (soft delete) and `uk_user_company_roles_user_role` counts it. The old assignment is now restored. Same for the roles of a
+  user created again after a delete, and for the manager role given with a branch or hub.
+- No migration.
+
 ## 2026-12-21 — Import Old Branches: download template
 
 - `GET /api/v1/legacy-branches/import/template` (company admin): `old-branches-template.xlsx` with a blank "Branches"

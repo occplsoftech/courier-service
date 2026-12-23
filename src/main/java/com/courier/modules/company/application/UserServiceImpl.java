@@ -24,6 +24,7 @@ import com.courier.modules.company.domain.UserSpecifications;
 import com.courier.modules.company.domain.UserPlacementRule;
 import com.courier.modules.company.domain.UserStatus;
 import com.courier.modules.shipment.application.OpsMenuAccess;
+import com.courier.shared.domain.TimeOrderedUuid;
 import com.courier.shared.audit.application.AuditService;
 import com.courier.shared.audit.domain.AuditAction;
 import com.courier.shared.exception.BusinessRuleException;
@@ -591,7 +592,7 @@ public class UserServiceImpl implements UserService {
         }
 
         if (!userRoleRepository.existsByUserIdAndRoleId(id, roleId)) {
-            userRoleRepository.save(UserRole.assign(id, role));
+            grantRole(companyId, id, role);
             audit(AuditAction.USER_ROLE_ASSIGNED, user,
                     Map.of("email", user.getEmail(), "roleCode", role.getRoleCode()));
             eventPublisher.publishEvent(new UserEvent.RoleAssigned(
@@ -655,6 +656,18 @@ public class UserServiceImpl implements UserService {
 
     // -------------------------------------------------------------------- helpers
 
+    /** Gives the user the role, restoring the assignment if it was removed before. */
+    private void grantRole(UUID companyId, UUID userId, CompanyRole role) {
+        UserRole assignment = userRoleRepository.findAnyByUserAndRoleIncludingDeleted(TimeOrderedUuid.toBytes(companyId),
+                TimeOrderedUuid.toBytes(userId), TimeOrderedUuid.toBytes(role.getId())).orElse(null);
+        if (assignment == null) {
+            assignment = UserRole.assign(userId, role);
+        } else {
+            assignment.restore();
+        }
+        userRoleRepository.save(assignment);
+    }
+
     private List<String> assignRoles(UUID companyId, User user, List<UUID> roleIds,
                                      boolean branchManagerActor, UUID departmentId) {
         List<CompanyRole> roles = new ArrayList<>();
@@ -696,7 +709,7 @@ public class UserServiceImpl implements UserService {
 
         List<String> codes = new ArrayList<>();
         for (CompanyRole role : roles) {
-            userRoleRepository.save(UserRole.assign(user.getId(), role));
+            grantRole(companyId, user.getId(), role);
             codes.add(role.getRoleCode());
         }
         return codes;

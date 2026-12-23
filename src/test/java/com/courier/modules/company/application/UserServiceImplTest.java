@@ -378,6 +378,23 @@ class UserServiceImplTest {
         verify(userRoleRepository).save(any());
     }
 
+    @Test
+    @DisplayName("a role taken from the user before is given back by restoring its row, not adding a second")
+    void reassigningARemovedRoleRestoresIt() {
+        User user = existing("asha@legacy.test");
+        CompanyRole crm = role("CRM", false);
+        UserRole removed = UserRole.assign(user.getId(), crm);
+        removed.softDelete(null);
+        when(userRepository.findByIdWithinCompany(user.getId(), TENANT)).thenReturn(Optional.of(user));
+        when(roleRepository.findByIdWithinCompany(crm.getId(), TENANT)).thenReturn(Optional.of(crm));
+        when(userRoleRepository.findAnyByUserAndRoleIncludingDeleted(any(), any(), any())).thenReturn(Optional.of(removed));
+
+        service.assignRole(user.getId(), crm.getId());
+
+        verify(userRoleRepository).save(removed);
+        assertThat(removed.isDeleted()).isFalse();
+    }
+
     // ------------------------------------------------------------------- update
 
     private User existing(String email) {
