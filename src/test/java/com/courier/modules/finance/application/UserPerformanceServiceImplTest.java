@@ -51,9 +51,13 @@ import java.util.Set;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -80,13 +84,14 @@ class UserPerformanceServiceImplTest {
     @Mock private WalletService walletService;
     @Mock private CashHandoverRepository handovers;
     @Mock private BranchDirectoryPort branchDirectory;
+    @Mock private jakarta.persistence.EntityManager entityManager;
 
     private UserPerformanceServiceImpl service;
 
     @BeforeEach
     void setUp() {
         service = new UserPerformanceServiceImpl(activity, walletService, handovers,
-                new FinanceBranchScope(branchDirectory), CLOCK);
+                new FinanceBranchScope(branchDirectory), entityManager, CLOCK);
         CompanyContext.setCompanyId(COMPANY);
         for (UUID u : List.of(MANAGER, RAVI, SURESH)) {
             when(branchDirectory.branchOfUser(u, COMPANY)).thenReturn(Optional.of(BRANCH));
@@ -96,15 +101,19 @@ class UserPerformanceServiceImplTest {
                 .map(n -> new BranchDirectoryPort.UserRef(i.getArgument(0), COMPANY, n)));
         when(handovers.findTrackingFrom(any())).thenReturn(List.of(java.sql.Date.valueOf("2026-11-20")));
 
-        when(activity.bookings(eq(COMPANY), eq(BRANCH), eq(LocalDate.of(2026, 11, 20)), eq(D28))).thenReturn(List.of(
-                booking("B0", D25, RAVI, PaymentKind.PAID, "1000", "CASH", true, false),
+        when(activity.counterCash(COMPANY, BRANCH, LocalDate.of(2026, 11, 20), D26))
+                .thenReturn(Map.of(RAVI, new BigDecimal("1000")));
+        when(activity.deliveryCash(COMPANY, BRANCH, ist(LocalDate.of(2026, 11, 20), 0), ist(D27, 0)))
+                .thenReturn(Map.of(SURESH, new BigDecimal("250")));
+        when(activity.bookings(eq(COMPANY), eq(BRANCH), eq(D27), eq(D28))).thenReturn(List.of(
                 booking("B1", D27, RAVI, PaymentKind.PAID, "500", "CASH", true, false),
                 booking("B2", D27, RAVI, PaymentKind.PAID, "300", "UPI_QR", true, false),
                 booking("B3", D28, RAVI, PaymentKind.PAID, "200", "CASH", true, true),
                 booking("B4", D28, RAVI, PaymentKind.TO_PAY, "400", null, false, false),
                 booking("P1", D28, null, PaymentKind.CREDIT, "700", null, false, false)));
         when(activity.deliveries(eq(COMPANY), eq(BRANCH), any(), any())).thenReturn(List.of(
-                new Delivery(UUID.randomUUID(), "D0", SURESH, "DRS1", ist(D26, 9), ist(D26, 15), 0, "To Pay",
+                // On a run again in the window, but delivered (and counted) before it: already in deliveryCash.
+                new Delivery(UUID.randomUUID(), "D0", SURESH, "DRS1", ist(D27, 9), ist(D26, 15), 0, "To Pay",
                         PaymentKind.TO_PAY, new BigDecimal("250")),
                 new Delivery(UUID.randomUUID(), "D1", SURESH, "DRS2", ist(D28, 9), ist(D28, 14), 1, "COD",
                         PaymentKind.COD, new BigDecimal("900")),
@@ -115,7 +124,7 @@ class UserPerformanceServiceImplTest {
         voided.voidWith(MANAGER, Instant.now(CLOCK), "typo");
         CashHandover rejected = handover(SURESH, D28, "300");
         rejected.reject(MANAGER, Instant.now(CLOCK), "blurry");
-        when(handovers.findForBranchBetween(COMPANY, BRANCH, LocalDate.of(2026, 11, 20), D28)).thenReturn(List.of(
+        when(handovers.findForBranchBetween(eq(COMPANY), eq(BRANCH), any(), eq(D28))).thenReturn(List.of(
                 approved(RAVI, D26, "600"), approved(RAVI, D28, "500"), voided, rejected, handover(SURESH, D28, "700")));
 
         List<WalletTransaction> entries = new ArrayList<>(List.of(
@@ -145,7 +154,7 @@ class UserPerformanceServiceImplTest {
         petrol.approve(ACCOUNTS_USER, ist(D28, 20), null);
         CashHandover tea = expense(RAVI, D28, "50", ExpenseCategory.REFRESHMENTS);
         tea.approve(ACCOUNTS_USER, ist(D28, 20), null);
-        when(handovers.findForBranchBetween(COMPANY, BRANCH, LocalDate.of(2026, 11, 20), D28)).thenReturn(List.of(
+        when(handovers.findForBranchBetween(eq(COMPANY), eq(BRANCH), any(), eq(D28))).thenReturn(List.of(
                 approved(RAVI, D26, "600"), approved(RAVI, D28, "500"), petrol, tea, expense(SURESH, D28, "40", ExpenseCategory.STATIONERY)));
         signedInAs(MANAGER, Roles.BRANCH_MANAGER);
         Report r = service.report(null, D27, D28, null);
@@ -168,7 +177,7 @@ class UserPerformanceServiceImplTest {
                 .amount(new BigDecimal("300")).mode(toSuresh.getMode()).handoverDate(D28).submittedAt(toSuresh.getSubmittedAt()).build();
         moved.setCompanyId(COMPANY);
         moved.approve(SURESH, ist(D28, 20), null);
-        when(handovers.findForBranchBetween(COMPANY, BRANCH, LocalDate.of(2026, 11, 20), D28)).thenReturn(List.of(
+        when(handovers.findForBranchBetween(eq(COMPANY), eq(BRANCH), any(), eq(D28))).thenReturn(List.of(
                 approved(RAVI, D26, "600"), approved(RAVI, D28, "500"), moved));
         signedInAs(MANAGER, Roles.BRANCH_MANAGER);
         Report r = service.report(null, D27, D28, null);
@@ -191,7 +200,7 @@ class UserPerformanceServiceImplTest {
         };
         CashHandover voided = given.apply("999");
         voided.voidWith(MANAGER, ist(D28, 12), "wrong user");
-        when(handovers.findForBranchBetween(COMPANY, BRANCH, LocalDate.of(2026, 11, 20), D28)).thenReturn(List.of(
+        when(handovers.findForBranchBetween(eq(COMPANY), eq(BRANCH), any(), eq(D28))).thenReturn(List.of(
                 approved(RAVI, D26, "600"), approved(RAVI, D28, "500"), given.apply("2000"), voided));
         signedInAs(MANAGER, Roles.BRANCH_MANAGER);
         Report r = service.report(null, D27, D28, null);
@@ -223,7 +232,7 @@ class UserPerformanceServiceImplTest {
         };
         CashHandover voided = taken.apply("999");
         voided.voidWith(MANAGER, ist(D28, 12), "wrong amount");
-        when(handovers.findForBranchBetween(COMPANY, BRANCH, LocalDate.of(2026, 11, 20), D28)).thenReturn(List.of(
+        when(handovers.findForBranchBetween(eq(COMPANY), eq(BRANCH), any(), eq(D28))).thenReturn(List.of(
                 approved(RAVI, D26, "600"), approved(RAVI, D28, "500"), taken.apply("150"), voided));
         signedInAs(MANAGER, Roles.BRANCH_MANAGER);
         Report r = service.report(null, D27, D28, null);
@@ -251,7 +260,7 @@ class UserPerformanceServiceImplTest {
                 .shipmentNumber("TEST_BR-000033").handoverDate(D28).submittedAt(Instant.now(CLOCK)).build();
         forShipment.setCompanyId(COMPANY);
         forShipment.approve(SURESH, ist(D28, 20), null);
-        when(handovers.findForBranchBetween(COMPANY, BRANCH, LocalDate.of(2026, 11, 20), D28)).thenReturn(List.of(
+        when(handovers.findForBranchBetween(eq(COMPANY), eq(BRANCH), any(), eq(D28))).thenReturn(List.of(
                 approved(RAVI, D26, "600"), approved(RAVI, D28, "500"), forShipment));
         signedInAs(MANAGER, Roles.BRANCH_MANAGER);
         Report r = service.report(null, D27, D28, null);
@@ -273,12 +282,12 @@ class UserPerformanceServiceImplTest {
             return h;
         };
         signedInAs(MANAGER, Roles.BRANCH_MANAGER);
-        when(handovers.findForBranchBetween(COMPANY, BRANCH, LocalDate.of(2026, 11, 20), D28)).thenReturn(List.of(
+        when(handovers.findForBranchBetween(eq(COMPANY), eq(BRANCH), any(), eq(D28))).thenReturn(List.of(
                 approved(RAVI, D26, "600"), approved(RAVI, D28, "500"), upi.apply(false)));
         Report pending = service.report(null, D27, D28, null);
         assertThat(row(pending, RAVI).closingOutstanding()).as("400 before, plus 90 by QR/UPI not yet approved").isEqualByComparingTo("490");
 
-        when(handovers.findForBranchBetween(COMPANY, BRANCH, LocalDate.of(2026, 11, 20), D28)).thenReturn(List.of(
+        when(handovers.findForBranchBetween(eq(COMPANY), eq(BRANCH), any(), eq(D28))).thenReturn(List.of(
                 approved(RAVI, D26, "600"), approved(RAVI, D28, "500"), upi.apply(true)));
         Report done = service.report(null, D27, D28, null);
         assertThat(row(done, RAVI).closingOutstanding()).as("approved: settled").isEqualByComparingTo("400");
@@ -368,8 +377,63 @@ class UserPerformanceServiceImplTest {
     }
 
     @Test
+    @DisplayName("a report loads shipments for its own days only; older cash comes as totals")
+    void loadsOnlyTheWindow() {
+        signedInAs(MANAGER, Roles.BRANCH_MANAGER);
+        service.report(null, D27, D28, null);
+        verify(activity).bookings(COMPANY, BRANCH, D27, D28);
+        verify(activity).deliveries(COMPANY, BRANCH, ist(D27, 0), ist(D28.plusDays(1), 0));
+        verify(handovers).findForBranchBetween(COMPANY, BRANCH, LocalDate.of(2026, 11, 20), D28);
+        verify(entityManager).setFlushMode(jakarta.persistence.FlushModeType.COMMIT);
+    }
+
+    @Test
+    @DisplayName("no older cash to add when tracking starts on or after the first day; cash before it is not outstanding")
+    void trackingStartsInsideTheWindow() {
+        when(handovers.findTrackingFrom(any())).thenReturn(List.of(java.sql.Date.valueOf("2026-11-28")));
+        signedInAs(MANAGER, Roles.BRANCH_MANAGER);
+        Report r = service.report(null, D27, D28, null);
+        verify(activity, never()).counterCash(any(), any(), any(), any());
+        verify(activity, never()).deliveryCash(any(), any(), any(), any());
+        assertThat(r.rows().stream().filter(x -> RAVI.equals(x.userId())).findFirst().orElseThrow().closingOutstanding())
+                .as("the 500 taken on the 27th is before tracking; the 500 handed over on the 28th counts").isEqualByComparingTo("-500");
+        assertThat(row(r, SURESH).closingOutstanding()).isEqualByComparingTo("900");
+    }
+
+    @Test
+    @DisplayName("a drill-down reads only what its figure needs")
+    void detailsReadOnlyTheirOwn() {
+        signedInAs(RAVI, DefaultRoleCatalog.BOOKING_OPERATOR);
+        service.details(null, D27, D28, RAVI, Metric.COUNTER, null);
+        verify(activity).bookings(COMPANY, BRANCH, D27, D28);
+        verify(activity, never()).deliveries(any(), any(), any(), any());
+        verify(walletService, never()).searchTransactions(any(), any(), any());
+        verify(handovers, never()).findForBranchBetween(any(), any(), any(), any());
+
+        clearInvocations(activity);
+        service.details(null, D27, D28, RAVI, Metric.DELIVERIES, null);
+        verify(activity).deliveries(COMPANY, BRANCH, ist(D27, 0), ist(D28.plusDays(1), 0));
+        verify(activity, never()).bookings(any(), any(), any(), any());
+        verify(walletService, never()).searchTransactions(any(), any(), any());
+
+        service.details(null, D27, D28, RAVI, Metric.HANDOVERS, null);
+        verify(handovers).findForBranchBetween(COMPANY, BRANCH, D27, D28);
+    }
+
+    @Test
+    @DisplayName("a delivery person is still refused the drill-downs, also those that no longer read the wallet")
+    void riderRefused() {
+        signedInAs(SURESH, Roles.DELIVERY_PERSON);
+        for (Metric m : Metric.values()) {
+            assertThatThrownBy(() -> service.details(null, D27, D28, SURESH, m, null))
+                    .isInstanceOf(com.courier.shared.exception.ForbiddenException.class);
+        }
+    }
+
+    @Test
     @DisplayName("an online delivery is not cash in hand: only the cash To-Pay counts toward deliveryCash and outstanding")
     void onlineDeliveryNotInCashInHand() {
+        when(activity.deliveryCash(any(), any(), any(), any())).thenReturn(Map.of());
         when(activity.deliveries(eq(COMPANY), eq(BRANCH), any(), any())).thenReturn(List.of(
                 new Delivery(UUID.randomUUID(), "D1", SURESH, "DRS2", ist(D28, 9), ist(D28, 14), 0, "To Pay",
                         PaymentKind.TO_PAY, new BigDecimal("420"), false),

@@ -20,6 +20,9 @@ import com.courier.modules.finance.domain.WalletTransaction;
 import com.courier.modules.finance.domain.WalletTransactionCriteria;
 import com.courier.shared.domain.TimeOrderedUuid;
 import com.courier.shared.security.AuthenticatedUser;
+import com.courier.shared.security.SecurityUtils;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.FlushModeType;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Pageable;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -69,20 +72,24 @@ public class UserPerformanceServiceImpl implements UserPerformanceService {
     private final WalletService walletService;
     private final CashHandoverRepository handovers;
     private final FinanceBranchScope scope;
+    private final EntityManager entityManager;
     private final Clock clock;
 
     @Autowired
     public UserPerformanceServiceImpl(BranchUserActivityPort activity, WalletService walletService,
-                                      CashHandoverRepository handovers, FinanceBranchScope scope) {
-        this(activity, walletService, handovers, scope, Clock.systemUTC());
+                                      CashHandoverRepository handovers, FinanceBranchScope scope,
+                                      EntityManager entityManager) {
+        this(activity, walletService, handovers, scope, entityManager, Clock.systemUTC());
     }
 
     UserPerformanceServiceImpl(BranchUserActivityPort activity, WalletService walletService,
-                               CashHandoverRepository handovers, FinanceBranchScope scope, Clock clock) {
+                               CashHandoverRepository handovers, FinanceBranchScope scope,
+                               EntityManager entityManager, Clock clock) {
         this.activity = activity;
         this.walletService = walletService;
         this.handovers = handovers;
         this.scope = scope;
+        this.entityManager = entityManager;
         this.clock = clock;
     }
 
@@ -92,6 +99,7 @@ public class UserPerformanceServiceImpl implements UserPerformanceService {
     @Transactional
     @PreAuthorize(FinanceBranchScope.COMPANY_USERS_ONLY)
     public Report report(UUID branchId, LocalDate from, LocalDate to, Attribution attribution) {
+        flushOnlyAtCommit();
         Window w = window(branchId, from, to, attribution);
         Facts facts = load(w);
 
@@ -224,25 +232,26 @@ public class UserPerformanceServiceImpl implements UserPerformanceService {
     @PreAuthorize(FinanceBranchScope.COMPANY_USERS_ONLY)
     public List<DetailRow> details(UUID branchId, LocalDate from, LocalDate to, UUID userId, Metric metric,
                                    Attribution attribution) {
+        flushOnlyAtCommit();
         Window w = window(branchId, from, to, attribution);
         UUID who = scope.seesTeam(w.caller) ? userId : w.caller.userId();
         UUID key = key(who);
-        Facts facts = load(w);
+        SecurityUtils.denyDeliveryPerson();
         Metric m = metric == null ? Metric.BOOKINGS : metric;
         List<DetailRow> out = new ArrayList<>();
         switch (m) {
-            case BOOKINGS -> facts.bookings.stream()
+            case BOOKINGS -> bookings(w).stream()
                     .filter(b -> w.inPeriod(b.bookingDate()) && key(b.bookedBy()).equals(key))
                     .forEach(b -> out.add(new DetailRow(b.bookingDate(), b.bookedAt(), b.shipmentNumber(),
                             b.kind().name(), b.paymentMode(), b.status(), money(b.netAmount()))));
-            case COUNTER -> facts.bookings.stream()
+            case COUNTER -> bookings(w).stream()
                     .filter(b -> w.inPeriod(b.bookingDate()) && key(b.bookedBy()).equals(key)
                             && b.kind() == PaymentKind.PAID)
                     .forEach(b -> out.add(new DetailRow(b.bookingDate(), b.bookedAt(), b.shipmentNumber(),
                             b.counterMethod(), b.paymentMode(),
                             b.cancelled() ? "CANCELLED" : b.counterPaid() ? "PAID" : "PENDING",
                             money(b.counterPaid() ? b.counterAmount() : b.netAmount()))));
-            case DELIVERIES -> facts.deliveries.stream()
+            case DELIVERIES -> deliveries(w).stream()
                     .filter(d -> d.deliveryUserId().equals(key))
                     .filter(d -> d.deliveredAt() != null ? w.inPeriod(day(d.deliveredAt()))
                             : d.assignedAt() != null && w.inPeriod(day(d.assignedAt())))
@@ -254,7 +263,7 @@ public class UserPerformanceServiceImpl implements UserPerformanceService {
                                 d.deliveredAt() == null ? "PENDING" : d.paidOnline() ? "PAID_ONLINE" : "DELIVERED",
                                 money(d.amountToCollect())));
                     });
-            case WALLET -> facts.entries.forEach(e -> {
+            case WALLET -> walletEntries(w).forEach(e -> {
                 WalletTransaction t = e.entry();
                 Share s = e.share();
                 boolean mine = who == null
@@ -269,7 +278,7 @@ public class UserPerformanceServiceImpl implements UserPerformanceService {
                             t.getTransactionType().name(), detail, s.bucket().name(), money(t.getAmount())));
                 }
             });
-            case HANDOVERS -> facts.allHandovers.stream()
+            case HANDOVERS -> handovers.findForBranchBetween(w.companyId, w.branchId, w.from, w.to).stream()
                     .filter(h -> w.inPeriod(h.getHandoverDate())
                             && (h.getUserId().equals(key) || (h.isAdminEntry() && h.getToUserId().equals(key))))
                     .forEach(h -> out.add(new DetailRow(h.getHandoverDate(), h.getSubmittedAt(), h.getId().toString(),
@@ -282,6 +291,15 @@ public class UserPerformanceServiceImpl implements UserPerformanceService {
 
     // ------------------------------------------------------------------------------------------------ internals
 
+    /**
+     * Hibernate otherwise compares every shipment loaded so far with its stored copy before each further query, which took
+     * most of the report's time. Not a read-only transaction: the wallet of a branch that has none yet is created on the way,
+     * and is saved at commit.
+     */
+    private void flushOnlyAtCommit() {
+        entityManager.setFlushMode(FlushModeType.COMMIT);
+    }
+
     private Window window(UUID branchId, LocalDate from, LocalDate to, Attribution attribution) {
         UUID companyId = scope.requireCompany();
         AuthenticatedUser caller = scope.caller();
@@ -293,14 +311,24 @@ public class UserPerformanceServiceImpl implements UserPerformanceService {
                 attribution == null ? Attribution.WORK : attribution, trackingFrom);
     }
 
+    /** Shipment facts of the window's own days. Cash from before them comes as totals per user: see {@link #applyOutstanding}. */
     private Facts load(Window w) {
-        // Outstanding needs every collection since trackingFrom, so the shipment reads reach back that far.
-        LocalDate start = w.trackingFrom != null && w.trackingFrom.isBefore(w.from) ? w.trackingFrom : w.from;
-        List<Booking> bookings = activity.bookings(w.companyId, w.branchId, start, w.to);
-        List<Delivery> deliveries = activity.deliveries(w.companyId, w.branchId, startOf(start), startOf(w.to.plusDays(1)));
+        // Handovers since tracking began: they are few, and older pending ones still count as awaiting approval.
+        LocalDate start = w.countsBefore() ? w.trackingFrom : w.from;
         List<CashHandover> all = handovers.findForBranchBetween(w.companyId, w.branchId, start, w.to);
         List<CashHandover> approved = all.stream().filter(CashHandover::isApproved).toList();
+        return new Facts(bookings(w), deliveries(w), all, approved, walletEntries(w));
+    }
 
+    private List<Booking> bookings(Window w) {
+        return activity.bookings(w.companyId, w.branchId, w.from, w.to);
+    }
+
+    private List<Delivery> deliveries(Window w) {
+        return activity.deliveries(w.companyId, w.branchId, startOf(w.from), startOf(w.to.plusDays(1)));
+    }
+
+    private List<Attributed> walletEntries(Window w) {
         WalletTransactionCriteria criteria = new WalletTransactionCriteria(null, null, null, null, null, null, null,
                 null, startOf(w.from), startOf(w.to.plusDays(1)), null, null, null);
         List<WalletTransaction> entries = walletService.searchTransactions(w.branchId, criteria, Pageable.unpaged())
@@ -309,10 +337,9 @@ public class UserPerformanceServiceImpl implements UserPerformanceService {
                 .filter(t -> t.getReferenceType() == ReferenceType.SHIPMENT && t.getReferenceId() != null)
                 .map(WalletTransaction::getReferenceId).collect(Collectors.toSet());
         Map<String, ShipmentOwners> owners = activity.ownersOf(w.companyId, numbers);
-        List<Attributed> attributed = entries.stream()
+        return entries.stream()
                 .map(t -> new Attributed(t, WalletAttribution.of(t, w.branchId, owners, w.attribution)))
                 .toList();
-        return new Facts(bookings, deliveries, all, approved, attributed);
     }
 
     /** Opening and closing outstanding per user; see the class comment. */
@@ -329,13 +356,23 @@ public class UserPerformanceServiceImpl implements UserPerformanceService {
             closing.merge(user, dayAmount.getValue(), BigDecimal::add);
             if (d.isBefore(w.from)) opening.merge(user, dayAmount.getValue(), BigDecimal::add);
         };
+        if (w.countsBefore()) {
+            java.util.function.BiConsumer<UUID, BigDecimal> before = (user, amount) -> {
+                opening.merge(user, amount, BigDecimal::add);
+                closing.merge(user, amount, BigDecimal::add);
+            };
+            activity.counterCash(w.companyId, w.branchId, tf, w.from.minusDays(1)).forEach(before);
+            activity.deliveryCash(w.companyId, w.branchId, startOf(tf), startOf(w.from)).forEach(before);
+        }
         for (Booking b : facts.bookings) {
             if (b.kind() == PaymentKind.PAID && !b.cancelled() && b.counterPaid() && isCash(b) && b.bookedBy() != null) {
                 add.accept(b.bookedBy(), Map.entry(b.bookingDate(), b.counterAmount()));
             }
         }
         for (Delivery d : facts.deliveries) {
-            if (d.deliveredAt() != null && !d.paidOnline() && d.amountToCollect().signum() > 0) {
+            // A run assigned in the window but delivered before it is already in the totals above.
+            if (d.deliveredAt() != null && w.inPeriod(day(d.deliveredAt())) && !d.paidOnline()
+                    && d.amountToCollect().signum() > 0) {
                 add.accept(d.deliveryUserId(), Map.entry(day(d.deliveredAt()), d.amountToCollect()));
             }
         }
@@ -451,6 +488,11 @@ public class UserPerformanceServiceImpl implements UserPerformanceService {
                           Attribution attribution, LocalDate trackingFrom) {
         boolean inPeriod(LocalDate day) {
             return day != null && !day.isBefore(from) && !day.isAfter(to);
+        }
+
+        /** Whether cash was already being counted before the window's first day. */
+        boolean countsBefore() {
+            return trackingFrom != null && trackingFrom.isBefore(from);
         }
     }
 

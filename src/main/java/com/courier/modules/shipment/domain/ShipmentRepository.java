@@ -557,6 +557,39 @@ public interface ShipmentRepository extends JpaRepository<Shipment, UUID>,
                                                       @Param("to") java.time.Instant to,
                                                       @Param("cancelled") ShipmentStatus cancelled);
 
+    /** Who booked a shipment and where it goes; see {@link #findOwnersByShipmentNumbers}. */
+    interface OwnerRow {
+        UUID getId();
+        String getShipmentNumber();
+        UUID getCreatedBy();
+        UUID getBookingBranchId();
+        UUID getDeliveryBranchId();
+    }
+
+    /** User Performance Report: booker and branches of the shipments with these numbers, without loading the shipments. */
+    @Query("select s.id as id, s.shipmentNumber as shipmentNumber, s.createdBy as createdBy, "
+            + "s.bookingBranchId as bookingBranchId, s.deliveryBranchId as deliveryBranchId from Shipment s "
+            + "where s.companyId = :companyId and s.shipmentNumber in :numbers")
+    List<OwnerRow> findOwnersByShipmentNumbers(@Param("companyId") UUID companyId,
+                                               @Param("numbers") Collection<String> numbers);
+
+    /**
+     * Cash taken at the counter per user and payment mode, rows {@code [createdBy, paymentModeId, sum]}: the same rule as
+     * {@code ShipmentUserActivityDirectory.bookings} (a counter payment that is PAID in CASH; without one, the freight,
+     * unless an international bill was paid another way). The caller keeps the modes that collect at booking.
+     */
+    @Query("select s.createdBy, s.paymentModeId, sum(case when p.id is null then coalesce(c.netAmount, 0) "
+            + "else coalesce(p.paidAmount, p.amount) end) from Shipment s "
+            + "left join ShipmentPayment p on p.shipmentId = s.id left join ShipmentCharge c on c.shipmentId = s.id "
+            + "where s.companyId = :companyId and s.bookingBranchId = :branchId and s.bookingDate between :from and :to "
+            + "and s.status <> :cancelled and s.createdBy is not null "
+            + "and ((p.id is null and (s.intlPayBy is null or s.intlPayBy = 'CASH')) or (p.method = :cash and p.status = :paid)) "
+            + "group by s.createdBy, s.paymentModeId")
+    List<Object[]> sumCounterCash(@Param("companyId") UUID companyId, @Param("branchId") UUID branchId,
+                                  @Param("from") LocalDate from, @Param("to") LocalDate to,
+                                  @Param("cancelled") ShipmentStatus cancelled,
+                                  @Param("cash") ShipmentPayment.Method cash, @Param("paid") ShipmentPayment.Status paid);
+
     /** User Performance Report: every shipment a branch booked on the days given (booking date, inclusive). */
     List<Shipment> findAllByCompanyIdAndBookingBranchIdAndBookingDateBetween(UUID companyId, UUID bookingBranchId,
                                                                             LocalDate from, LocalDate to);

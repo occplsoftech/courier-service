@@ -161,6 +161,65 @@ class ShipmentUserActivityDirectoryTest {
         org.mockito.Mockito.verify(collections, org.mockito.Mockito.times(1)).findAllByShipmentIdIn(anyCollection());
     }
 
+    private record Owner(UUID getId, String getShipmentNumber, UUID getCreatedBy, UUID getBookingBranchId,
+                         UUID getDeliveryBranchId) implements ShipmentRepository.OwnerRow {
+    }
+
+    @Test
+    @DisplayName("owners: the run's delivery user and branch, else the shipment's branch; numbers are read in batches")
+    void ownersInBatches() {
+        Owner onRun = new Owner(UUID.randomUUID(), "N1", USER, BRANCH, UUID.randomUUID());
+        Owner booked = new Owner(UUID.randomUUID(), "N2", null, BRANCH, UUID.randomUUID());
+        Owner otherCase = new Owner(UUID.randomUUID(), "n3", USER, BRANCH, null);
+        List<Integer> sizes = new java.util.ArrayList<>();
+        when(shipments.findOwnersByShipmentNumbers(eq(COMPANY), anyCollection())).thenAnswer(i -> {
+            java.util.Collection<String> numbers = i.getArgument(1);
+            sizes.add(numbers.size());
+            return java.util.stream.Stream.of(onRun, booked, otherCase)
+                    .filter(o -> numbers.contains(o.getShipmentNumber().toUpperCase())).toList();
+        });
+        UUID rider = UUID.randomUUID();
+        UUID runBranch = UUID.randomUUID();
+        when(runs.findByShipmentIdIn(anyCollection())).thenReturn(List.of(DeliveryAssignment.builder()
+                .shipmentId(onRun.getId()).deliveryUserId(rider).deliveryBranchId(runBranch).build()));
+
+        var owners = directory.ownersOf(COMPANY, java.util.stream.IntStream.rangeClosed(1, 1201)
+                .mapToObj(i -> "N" + i).collect(java.util.stream.Collectors.toSet()));
+
+        assertThat(sizes).containsExactly(500, 500, 201);
+        assertThat(owners).as("a number differing in case is not the one asked for").containsOnlyKeys("N1", "N2");
+        assertThat(owners.get("N1")).isEqualTo(new com.courier.modules.finance.domain.BranchUserActivityPort.ShipmentOwners(
+                "N1", USER, BRANCH, rider, runBranch));
+        assertThat(owners.get("N2")).isEqualTo(new com.courier.modules.finance.domain.BranchUserActivityPort.ShipmentOwners(
+                "N2", null, BRANCH, null, booked.getDeliveryBranchId()));
+    }
+
+    @Test
+    @DisplayName("older counter cash: totals per user over the modes that collect at booking only")
+    void counterCashTotals() {
+        UUID other = UUID.randomUUID();
+        PaymentMode paid2 = mode("Cash", true, false, false, false);
+        when(paymentModes.getById(paid2.getId())).thenReturn(paid2);
+        when(shipments.sumCounterCash(COMPANY, BRANCH, DAY, DAY, ShipmentStatus.CANCELLED, ShipmentPayment.Method.CASH,
+                ShipmentPayment.Status.PAID)).thenReturn(List.of(
+                new Object[]{USER, paid.getId(), new BigDecimal("300")}, new Object[]{USER, paid2.getId(), new BigDecimal("50")},
+                new Object[]{USER, credit.getId(), new BigDecimal("999")}, new Object[]{other, toPay.getId(), new BigDecimal("70")}));
+        assertThat(directory.counterCash(COMPANY, BRANCH, DAY, DAY)).isEqualTo(Map.of(USER, new BigDecimal("350")));
+    }
+
+    @Test
+    @DisplayName("older delivery cash: the To-Pay sum for To-Pay, the COD sum for COD, nothing for paid or billed shipments")
+    void deliveryCashTotals() {
+        when(runs.sumDeliveryCash(eq(COMPANY), eq(BRANCH), any(), any(), eq(DeliveryAssignmentStatus.DELIVERED), any(), any()))
+                .thenReturn(List.of(
+                        new Object[]{USER, toPay.getId(), new BigDecimal("250"), new BigDecimal("1")},
+                        new Object[]{USER, cod.getId(), new BigDecimal("2"), new BigDecimal("1500")},
+                        new Object[]{USER, paid.getId(), new BigDecimal("40"), new BigDecimal("40")},
+                        new Object[]{USER, credit.getId(), new BigDecimal("60"), new BigDecimal("60")}));
+        assertThat(directory.deliveryCash(COMPANY, BRANCH, Instant.EPOCH, Instant.now()))
+                .isEqualTo(Map.of(USER, new BigDecimal("1750")));
+    }
+
     private static com.courier.modules.shipment.domain.DeliveryCollection collection(Shipment s,
             com.courier.modules.shipment.domain.DeliveryCollection.Method m, com.courier.modules.shipment.domain.DeliveryCollection.Status st) {
         com.courier.modules.shipment.domain.DeliveryCollection c = new com.courier.modules.shipment.domain.DeliveryCollection();
