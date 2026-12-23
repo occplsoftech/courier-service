@@ -475,7 +475,7 @@ class PickupServiceImplTest {
     void statsByBranch() {
         UUID branch = UUID.randomUUID();
         UUID mine = UUID.randomUUID();
-        when(pickups.countByStatus(COMPANY, null, branch)).thenReturn(java.util.List.<Object[]>of(new Object[] {PickupStatus.REQUESTED, 3L}));
+        when(pickups.countByStatus(COMPANY, null, branch)).thenReturn(java.util.List.<Object[]>of(new Object[] {PickupStatus.REQUESTED, null, 3L}));
         assertThat(service.stats(branch)).containsEntry(PickupStatus.REQUESTED, 3L).containsEntry(PickupStatus.BOOKED, 0L);
 
         UUID manager = UUID.randomUUID();
@@ -485,8 +485,37 @@ class PickupServiceImplTest {
         when(branchService.getById(mine)).thenReturn(partner(mine, BranchType.BRANCH, true));
         when(branches.findByIdWithinCompany(mine, COMPANY)).thenReturn(Optional.of(partner(mine, BranchType.BRANCH, true)));
         as(manager, Roles.BRANCH_MANAGER);
-        when(pickups.countByStatus(COMPANY, null, mine)).thenReturn(java.util.List.<Object[]>of(new Object[] {PickupStatus.ASSIGNED, 2L}));
+        when(pickups.countByStatus(COMPANY, null, mine)).thenReturn(java.util.List.<Object[]>of(new Object[] {PickupStatus.ASSIGNED, null, 2L}));
         assertThat(service.stats(branch)).containsEntry(PickupStatus.ASSIGNED, 2L).containsEntry(PickupStatus.REQUESTED, 0L);
+    }
+
+    @Test
+    @DisplayName("a Requested pickup whose shipment already left the branch is not counted as waiting; a partner's keeps its status")
+    void statsGoByTheShipment() {
+        var booked = com.courier.modules.shipment.domain.ShipmentStatus.BOOKED;
+        var outscan = com.courier.modules.shipment.domain.ShipmentStatus.MANIFEST_CREATED;
+        var delivered = com.courier.modules.shipment.domain.ShipmentStatus.DELIVERED;
+        var cancelled = com.courier.modules.shipment.domain.ShipmentStatus.CANCELLED;
+        when(pickups.countByStatus(COMPANY, null, null)).thenReturn(java.util.List.of(
+                new Object[] {PickupStatus.REQUESTED, null, 1L}, new Object[] {PickupStatus.REQUESTED, booked, 2L},
+                new Object[] {PickupStatus.REQUESTED, outscan, 4L}, new Object[] {PickupStatus.REQUESTED, delivered, 8L},
+                new Object[] {PickupStatus.REQUESTED, cancelled, 16L}, new Object[] {PickupStatus.ASSIGNED, delivered, 32L}));
+        assertThat(service.stats(null)).containsEntry(PickupStatus.REQUESTED, 3L).containsEntry(PickupStatus.BOOKED, 12L)
+                .containsEntry(PickupStatus.CANCELLED, 16L).containsEntry(PickupStatus.ASSIGNED, 32L);
+    }
+
+    @Test
+    @DisplayName("a pickup whose shipment was outscanned can no longer be assigned or self dropped")
+    void movedShipmentCannotBePickedUp() {
+        PickupRequest p = created(null);
+        p.setShipmentId(UUID.randomUUID());
+        p.setShipmentNo("1300076");
+        p.setBookingBranchId(UUID.randomUUID());
+        when(pickups.shipmentStatuses(COMPANY, java.util.List.of(p.getShipmentId()))).thenReturn(java.util.List.<Object[]>of(
+                new Object[] {p.getShipmentId(), com.courier.modules.shipment.domain.ShipmentStatus.DISPATCHED}));
+        assertThatThrownBy(() -> service.assign(p.getId(), UUID.randomUUID())).hasMessageContaining("1300076 is already dispatched");
+        assertThatThrownBy(() -> service.selfDrop(p.getId(), 1, java.math.BigDecimal.ONE, null)).hasMessageContaining("already dispatched");
+        assertThat(p.getStatus()).isEqualTo(PickupStatus.REQUESTED);
     }
 
     @Test

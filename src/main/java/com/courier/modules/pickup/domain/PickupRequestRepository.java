@@ -16,10 +16,23 @@ public interface PickupRequestRepository extends JpaRepository<PickupRequest, UU
     @Query("select p from PickupRequest p where p.id = :id and p.companyId = :companyId")
     Optional<PickupRequest> findByIdWithinCompany(@Param("id") UUID id, @Param("companyId") UUID companyId);
 
+    /**
+     * {@code status} goes by {@link PickupStatus#shownAs}: a pickup still Requested whose shipment has already left the booking
+     * branch is not waiting for anybody, so it is found under Booked (Cancelled, when the shipment was cancelled).
+     */
     @Query("""
             select p from PickupRequest p
+            left join Shipment s on s.id = p.shipmentId and s.companyId = p.companyId
             where p.companyId = :companyId
-              and (:status is null or p.status = :status)
+              and (:status is null
+                   or (p.status = :status and (p.status <> com.courier.modules.pickup.domain.PickupStatus.REQUESTED
+                        or s.id is null or s.status = com.courier.modules.shipment.domain.ShipmentStatus.BOOKED))
+                   or (p.status = com.courier.modules.pickup.domain.PickupStatus.REQUESTED
+                        and ((:status = com.courier.modules.pickup.domain.PickupStatus.CANCELLED
+                                and s.status = com.courier.modules.shipment.domain.ShipmentStatus.CANCELLED)
+                          or (:status = com.courier.modules.pickup.domain.PickupStatus.BOOKED
+                                and s.status not in (com.courier.modules.shipment.domain.ShipmentStatus.BOOKED,
+                                                     com.courier.modules.shipment.domain.ShipmentStatus.CANCELLED)))))
               and (:pdpBranchId is null or p.pdpBranchId = :pdpBranchId)
               and (:bookingBranchId is null or p.bookingBranchId = :bookingBranchId)
               and (:search is null or lower(p.pickupNo) like lower(concat('%', :search, '%'))
@@ -58,9 +71,15 @@ public interface PickupRequestRepository extends JpaRepository<PickupRequest, UU
     @Query("select count(p) from PickupRequest p where p.companyId = :companyId and p.createdAt >= :from and p.createdAt < :to")
     long countCreatedBetween(@Param("companyId") UUID companyId, @Param("from") Instant from, @Param("to") Instant to);
 
-    @Query("select p.status, count(p) from PickupRequest p where p.companyId = :companyId "
+    /** Rows of pickup status, status of its shipment (null without one), count. */
+    @Query("select p.status, s.status, count(p) from PickupRequest p "
+            + "left join Shipment s on s.id = p.shipmentId and s.companyId = p.companyId where p.companyId = :companyId "
             + "and (:pdpBranchId is null or p.pdpBranchId = :pdpBranchId) "
-            + "and (:bookingBranchId is null or p.bookingBranchId = :bookingBranchId) group by p.status")
+            + "and (:bookingBranchId is null or p.bookingBranchId = :bookingBranchId) group by p.status, s.status")
     List<Object[]> countByStatus(@Param("companyId") UUID companyId, @Param("pdpBranchId") UUID pdpBranchId,
                                  @Param("bookingBranchId") UUID bookingBranchId);
+
+    /** Rows of shipment id, current shipment status. */
+    @Query("select s.id, s.status from Shipment s where s.companyId = :companyId and s.id in :ids")
+    List<Object[]> shipmentStatuses(@Param("companyId") UUID companyId, @Param("ids") java.util.Collection<UUID> ids);
 }

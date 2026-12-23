@@ -11,6 +11,7 @@ import com.courier.modules.pdp.application.PdpEarningService;
 import com.courier.modules.pickup.domain.PickupRequest;
 import com.courier.modules.pickup.domain.PickupRequestRepository;
 import com.courier.modules.pickup.domain.PickupStatus;
+import com.courier.modules.shipment.domain.ShipmentStatus;
 import com.courier.shared.audit.application.AuditService;
 import com.courier.shared.audit.domain.AuditAction;
 import com.courier.shared.company.CompanyContext;
@@ -176,7 +177,7 @@ public class PickupServiceImpl implements PickupService {
         }
         Scope own = scope();
         for (Object[] row : pickups.countByStatus(requireCompany(), own.pdp(), own.booking() != null ? own.booking() : bookingBranchId)) {
-            out.put((PickupStatus) row[0], (Long) row[1]);
+            out.merge(((PickupStatus) row[0]).shownAs((ShipmentStatus) row[1]), (Long) row[2], Long::sum);
         }
         return out;
     }
@@ -187,6 +188,7 @@ public class PickupServiceImpl implements PickupService {
     public PickupRequest assign(UUID id, UUID pdpBranchId) {
         PickupRequest p = load(id);
         requireMayRoute(p);
+        requireNotMoved(p);
         requirePartner(pdpBranchId);
         p.moveTo(PickupStatus.ASSIGNED);
         p.setPdpBranchId(pdpBranchId);
@@ -460,6 +462,7 @@ public class PickupServiceImpl implements PickupService {
         denyDeliveryPerson();
         PickupRequest p = load(id);
         UUID droppedAt = dropBranch(p, branchId);
+        requireNotMoved(p);
         int parcels = actualParcels == null ? p.getExpectedParcels() : actualParcels;
         BigDecimal weight = actualWeightKg == null ? p.getExpectedWeightKg() : actualWeightKg;
         if (parcels < 1) {
@@ -499,6 +502,28 @@ public class PickupServiceImpl implements PickupService {
         }
         return pickups.findByNumber(requireCompany(), n, SELF_DROP_FROM).stream().findFirst().orElseThrow(() ->
                 new ResourceNotFoundException("No open pickup has the number " + n + ". It may already be received, collected or cancelled."));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Map<UUID, ShipmentStatus> shipmentStatuses(java.util.Collection<UUID> shipmentIds) {
+        Map<UUID, ShipmentStatus> out = new java.util.HashMap<>();
+        if (!shipmentIds.isEmpty()) {
+            pickups.shipmentStatuses(requireCompany(), shipmentIds).forEach(r -> out.put((UUID) r[0], (ShipmentStatus) r[1]));
+        }
+        return out;
+    }
+
+    /** A parcel that already left the branch can no longer be collected or dropped, e.g. from a page opened before the outscan. */
+    private void requireNotMoved(PickupRequest p) {
+        if (p.getShipmentId() == null) {
+            return;
+        }
+        ShipmentStatus now = shipmentStatuses(java.util.List.of(p.getShipmentId())).get(p.getShipmentId());
+        if (PickupStatus.hasMoved(now)) {
+            throw new BusinessRuleException("Shipment %s is already %s, so there is nothing left to pick up.".formatted(p.getShipmentNo(),
+                    now.name().toLowerCase(java.util.Locale.ROOT).replace('_', ' ')));
+        }
     }
 
     private static final java.util.Set<PickupStatus> SELF_DROP_FROM =

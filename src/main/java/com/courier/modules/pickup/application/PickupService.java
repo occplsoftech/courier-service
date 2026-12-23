@@ -75,6 +75,9 @@ public interface PickupService {
      */
     void closeOutForDelivery(UUID shipmentId);
 
+    /** Current status of these shipments, by shipment id. */
+    Map<UUID, com.courier.modules.shipment.domain.ShipmentStatus> shipmentStatuses(java.util.Collection<UUID> shipmentIds);
+
     /** Goods collected: records what was actually picked up. */
     PickupRequest complete(UUID id, int actualParcels, BigDecimal actualWeightKg);
 

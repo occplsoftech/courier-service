@@ -13,6 +13,7 @@ import com.courier.modules.pickup.application.PickupService;
 import com.courier.modules.pickup.application.PickupService.SaveCommand;
 import com.courier.modules.pickup.domain.PickupRequest;
 import com.courier.modules.pickup.domain.PickupStatus;
+import com.courier.modules.shipment.domain.ShipmentStatus;
 import com.courier.shared.api.ApiResponse;
 import com.courier.shared.api.PageResponse;
 import com.courier.shared.exception.ResourceNotFoundException;
@@ -55,7 +56,8 @@ public class PickupController {
 
     @GetMapping
     @Operation(summary = "List pickup requests", description = "Newest first. A partner-bound caller only sees "
-            + "requests assigned to their own branch. `size` capped at 100.")
+            + "requests assigned to their own branch. `size` capped at 100. `shipmentStatus` is where the shipment is now; a pickup still "
+            + "REQUESTED whose shipment already left the branch is found (and counted in /stats) under BOOKED, or CANCELLED.")
     public ApiResponse<PageResponse<PickupResponse>> list(@RequestParam(required = false) PickupStatus status,
                                                           @RequestParam(required = false) UUID pdpBranchId,
                                                           @RequestParam(required = false) UUID bookingBranchId,
@@ -65,7 +67,9 @@ public class PickupController {
         Page<PickupRequest> result = service.search(status, pdpBranchId, bookingBranchId, search,
                 PageRequest.of(Math.max(page, 0), Math.min(Math.max(size, 1), MAX_PAGE_SIZE)));
         Map<UUID, Branch> names = new HashMap<>();
-        return ApiResponse.success(PageResponse.from(result, p -> toResponse(p, names)));
+        Map<UUID, ShipmentStatus> shipments = service.shipmentStatuses(
+                result.getContent().stream().map(PickupRequest::getShipmentId).filter(java.util.Objects::nonNull).toList());
+        return ApiResponse.success(PageResponse.from(result, p -> toResponse(p, names, shipments)));
     }
 
     @GetMapping("/stats")
@@ -186,6 +190,10 @@ public class PickupController {
     }
 
     private PickupResponse toResponse(PickupRequest p, Map<UUID, Branch> cache) {
+        return toResponse(p, cache, p.getShipmentId() == null ? Map.of() : service.shipmentStatuses(java.util.List.of(p.getShipmentId())));
+    }
+
+    private PickupResponse toResponse(PickupRequest p, Map<UUID, Branch> cache, Map<UUID, ShipmentStatus> shipments) {
         Branch b = branch(p.getPdpBranchId(), cache);
         Branch own = branch(p.getBookingBranchId(), cache);
         return new PickupResponse(p.getId(), p.getPickupNo(), p.getStatus(), p.getCustomerId(), p.getContactName(),
@@ -196,7 +204,8 @@ public class PickupController {
                 p.getPickedUpAt(), p.getActualParcels(), p.getActualWeightKg(), p.getRejectReason(),
                 p.getFailReason(), p.getCancelReason(), p.getShipmentId(), p.getShipmentNo(), p.getBookingBranchId(),
                 own == null ? null : own.getBranchCode(), own == null ? null : own.getBranchName(), p.getCreatedAt(),
-                p.getUpdatedAt(), p.getVersion(), p.isSelfDrop());
+                p.getUpdatedAt(), p.getVersion(), p.isSelfDrop(),
+                p.getShipmentId() == null ? null : shipments.get(p.getShipmentId()));
     }
 
     private Branch branch(UUID id, Map<UUID, Branch> cache) {
