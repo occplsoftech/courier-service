@@ -37,6 +37,7 @@ public record VehicleResponse(
         UUID branchId,
         String remarks,
         boolean active,
+        boolean verified,
         UUID createdBy,
         Instant createdAt,
         UUID updatedBy,

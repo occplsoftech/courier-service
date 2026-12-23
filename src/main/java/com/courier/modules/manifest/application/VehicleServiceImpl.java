@@ -4,6 +4,7 @@ import com.courier.modules.manifest.application.command.CreateVehicleCommand;
 import com.courier.modules.manifest.application.command.UpdateVehicleCommand;
 import com.courier.modules.manifest.domain.Vehicle;
 import com.courier.modules.manifest.domain.VehicleRepository;
+import com.courier.modules.shipment.application.OpsMenuAccess;
 import com.courier.shared.audit.application.AuditService;
 import com.courier.shared.audit.domain.AuditAction;
 import com.courier.shared.company.CompanyContext;
@@ -19,9 +20,11 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.regex.Pattern;
 
 @Slf4j
 @Service
@@ -31,6 +34,8 @@ public class VehicleServiceImpl implements VehicleService {
     private static final String ENTITY = "Vehicle";
     private static final String WRITERS =
             "hasAnyRole('" + Roles.COMPANY_ADMIN + "', '" + Roles.BRANCH_MANAGER + "')";
+    /** Letters and digits, both present: covers state (MH12AB1234) and BH-series (22BH1234AA) plates. */
+    private static final Pattern TYPED_NUMBER = Pattern.compile("(?=.*[A-Z])(?=.*\\d)[A-Z0-9]{6,15}");
     private static final String READERS = "isAuthenticated()";
 
     private final VehicleRepository repository;
@@ -169,6 +174,46 @@ public class VehicleServiceImpl implements VehicleService {
         auditService.record(AuditAction.VEHICLE_DEACTIVATED, ENTITY, saved.getId(),
                 Map.of("vehicleNumber", saved.getVehicleNumber()));
         return saved;
+    }
+
+    @Override
+    @Transactional
+    @PreAuthorize("hasAuthority('MANIFEST_DISPATCH')" + OpsMenuAccess.DISPATCH)
+    public Vehicle findOrCreateUnverified(String vehicleNumber) {
+        UUID companyId = requireCompany();
+        String number = plainNumber(vehicleNumber);
+        if (!TYPED_NUMBER.matcher(number).matches()) {
+            throw new BusinessRuleException("Enter a valid vehicle number, for example MH12AB1234.");
+        }
+        List<Vehicle> matches = repository.findAllByCompanyIdOrderByVehicleNumberAsc(companyId).stream()
+                .filter(v -> plainNumber(v.getVehicleNumber()).equals(number)).toList();
+        if (!matches.isEmpty()) {
+            return matches.stream().filter(Vehicle::isActive).findFirst()
+                    .orElseThrow(() -> new BusinessRuleException(
+                            "Vehicle %s is not active. Ask a manager to activate it.".formatted(number)));
+        }
+        Vehicle vehicle = Vehicle.builder().vehicleNumber(number).verified(false).build();
+        vehicle.applyInvariants();
+        Vehicle saved = repository.save(vehicle);
+        auditService.record(AuditAction.VEHICLE_CREATED, ENTITY, saved.getId(),
+                Map.of("vehicleNumber", number, "verified", false));
+        return saved;
+    }
+
+    @Override
+    @Transactional
+    @PreAuthorize(WRITERS)
+    public Vehicle verify(UUID id) {
+        Vehicle vehicle = loadOrThrow(id, requireCompany());
+        vehicle.setVerified(true);
+        Vehicle saved = repository.save(vehicle);
+        auditService.record(AuditAction.VEHICLE_VERIFIED, ENTITY, saved.getId(),
+                Map.of("vehicleNumber", saved.getVehicleNumber()));
+        return saved;
+    }
+
+    private static String plainNumber(String number) {
+        return number == null ? "" : number.replaceAll("[\\s-]", "").toUpperCase(Locale.ROOT);
     }
 
     private Vehicle loadOrThrow(UUID id, UUID companyId) {

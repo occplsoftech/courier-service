@@ -127,6 +127,14 @@ public class Vehicle extends CompanyOwnedEntity {
     @Builder.Default
     private boolean active = true;
 
+    /**
+     * False for a vehicle typed at dispatch and not yet checked by a manager. It can be used like any other;
+     * the flag only tells managers which records still need checking.
+     */
+    @Column(name = "verified", nullable = false)
+    @Builder.Default
+    private boolean verified = true;
+
     // ---------------------------------------------------------------- behaviour
 
     public boolean isActive() {

@@ -28,4 +28,13 @@ public interface VehicleService {
     Vehicle activate(UUID id);
 
     Vehicle deactivate(UUID id);
+
+    /**
+     * The vehicle for a number typed at dispatch: the fleet's own record when the number is already there (spaces and
+     * hyphens ignored), otherwise a new one saved as unverified. Open to whoever may dispatch a manifest.
+     */
+    Vehicle findOrCreateUnverified(String vehicleNumber);
+
+    /** A manager has checked a vehicle that was typed at dispatch. */
+    Vehicle verify(UUID id);
 }
