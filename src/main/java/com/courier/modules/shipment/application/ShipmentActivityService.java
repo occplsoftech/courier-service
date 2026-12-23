@@ -33,7 +33,7 @@ import java.util.function.Consumer;
  * the status history (booking, manifest, dispatch, in-scan, DRS, delivery, returns), the audit log of the shipment
  * (edits, payment-mode and rate changes, documents, photos, POD files, forwarding), hub out-scans, hub exceptions,
  * payments, wallet entries, the e-way bill, POD checks, messages sent, follow-ups, tickets, SLA breaches, the pickup
- * request and the customer invoice. So shipments booked before this screen existed have their activity too.
+ * request, the customer invoice, and failed-delivery entries the server refused. So shipments booked before this screen existed have their activity too.
  *
  * <p>Staff only: a customer or a delivery person never sees it (user names, charges and internal remarks).
  */
@@ -156,12 +156,14 @@ public class ShipmentActivityService {
         byte[] c = TimeOrderedUuid.toBytes(companyId), s = TimeOrderedUuid.toBytes(shipment.getId());
         List<Activity> out = new ArrayList<>();
         Map<String, String> riders = new LinkedHashMap<>();
+        Map<String, String> riderIds = new LinkedHashMap<>();   // same keys; only a delivery boy's, not a co-loader's or vendor's
         List<Origin> origins = new ArrayList<>();
 
         safely("status history", () -> history(c, s, out));
         // A credit shipment's amounts stay with the company admin (CreditAmountPolicy): its history leaves them out.
         boolean hideAmounts = creditAmounts != null && creditAmounts.hides(shipment.getPaymentModeId());
-        safely("audit log", () -> audit(c, s, out, riders, origins, hideAmounts));
+        safely("audit log", () -> audit(c, s, out, riders, riderIds, origins, hideAmounts));
+        safely("rejected delivery attempts", () -> rejectedAttempts(c, shipment.getId(), out));
         safely("hub out-scans", () -> rows("""
                 SELECT h.scanned_at, hb.branch_name, m.manifest_number, %s
                 FROM hub_out_scans h LEFT JOIN branches hb ON hb.id = h.hub_branch_id LEFT JOIN manifests m ON m.id = h.manifest_id
@@ -279,6 +281,7 @@ public class ShipmentActivityService {
                 }
             }
         }
+        markOfficeEntries(out, riders, riderIds);
         List<Activity> done = withUsers(out, origins);
         done.sort(Comparator.comparing(Activity::at, Comparator.nullsLast(Comparator.naturalOrder())));
         return done;
@@ -316,7 +319,7 @@ public class ShipmentActivityService {
         });
     }
 
-    private void audit(byte[] c, byte[] s, List<Activity> out, Map<String, String> riders, List<Origin> origins,
+    private void audit(byte[] c, byte[] s, List<Activity> out, Map<String, String> riders, Map<String, String> riderIds, List<Origin> origins,
                        boolean hideAmounts) {
         rows("""
                 SELECT a.occurred_at, a.action, a.details, COALESCE(%s, CONCAT(COALESCE(HEX(a.actor_id), ''), '|', COALESCE(a.actor_email, ''))), a.ip_address, a.user_agent
@@ -332,7 +335,13 @@ public class ShipmentActivityService {
             }
             if ("SHIPMENT_OUT_FOR_DELIVERY_ASSIGNED".equals(action)) {
                 String rider = person(details);
-                if (rider != null) riders.put(at(r[0]).toString(), rider);
+                if (rider != null) {
+                    riders.put(at(r[0]).toString(), rider);
+                    if (details.get("deliveryUserId") != null) {
+                        riderIds.put(at(r[0]).toString(), java.util.HexFormat.of().withUpperCase().formatHex(
+                                TimeOrderedUuid.toBytes(UUID.fromString(details.get("deliveryUserId").toString()))));
+                    }
+                }
                 return;
             }
             if (action == null || SHOWN_BY_HISTORY.contains(action)) {
@@ -346,6 +355,67 @@ public class ShipmentActivityService {
             }
             out.add(new Activity(at(r[0]), kindOfAudit(action), title, describe(details, hideAmounts), who, null, null, null, null, device));
         });
+    }
+
+    /**
+     * Failed-delivery entries the server refused (e.g. a rider without the photo at the address). They change nothing on the
+     * shipment, so only the request log has them; without them an office entry made afterwards looks like the first one.
+     */
+    private void rejectedAttempts(byte[] c, UUID shipmentId, List<Activity> out) {
+        rows("""
+                SELECT l.occurred_at, l.error_message, JSON_UNQUOTE(JSON_EXTRACT(l.new_value, '$.reason')),
+                       COALESCE(%s, CONCAT(COALESCE(HEX(l.user_id), ''), '|', COALESCE(l.username, ''))), l.browser, l.os, l.ip_address
+                FROM activity_logs l LEFT JOIN users u ON u.id = l.user_id
+                WHERE l.company_id = :c AND l.entity_type = 'Shipment Movement' AND l.entity_id = :id AND l.status = 'FAILURE'
+                  AND l.request_method = 'POST' AND l.api_endpoint LIKE '%%/undelivered' AND l.deleted = 0
+                ORDER BY l.occurred_at""".formatted(name("u")), Map.of("c", c, "id", shipmentId.toString()),
+                r -> out.add(new Activity(at(r[0]), "DELIVERY", "Failed delivery not saved" + reasonSuffix(str(r[2])),
+                        "Rejected: " + (str(r[1]) == null ? "no reason recorded" : str(r[1])), str(r[3]), null, null, null, null,
+                        loggedDevice(str(r[4]), str(r[5]), str(r[6])))));
+    }
+
+    /** ": Premises closed" for PREMISES_CLOSED; nothing when the request had no known reason. */
+    static String reasonSuffix(String code) {
+        try {
+            return code == null ? "" : ": " + com.courier.modules.shipment.domain.UndeliveredReason.valueOf(code).getLabel();
+        } catch (IllegalArgumentException e) {
+            return "";
+        }
+    }
+
+    /** As {@link #device}, from the request log, which keeps the parsed browser and OS ("Unknown" for the mobile app). */
+    static String loggedDevice(String browser, String os, String ip) {
+        boolean known = browser != null && !"Unknown".equalsIgnoreCase(browser);
+        String what = !known ? "App (not a web browser)" : os == null || "Unknown".equalsIgnoreCase(os) ? browser : browser + " on " + os;
+        return join(" · ", what, ip == null ? null : "IP " + ip);
+    }
+
+    /**
+     * Says "Entered by office for rider X" on a failed attempt recorded by someone other than the rider who had the parcel: the
+     * rider of the last "Out for delivery" before it. Nothing for a co-loader's or vendor's run, or an API key's entry.
+     */
+    static void markOfficeEntries(List<Activity> list, Map<String, String> riders, Map<String, String> riderIds) {
+        for (int i = 0; i < list.size(); i++) {
+            Activity a = list.get(i);
+            int bar = a.user() == null ? -1 : a.user().indexOf('|');
+            if (a.at() == null || bar <= 0 || bar == a.user().length() - 1 || !(failedAttempt(a.title()) || failedAttempt(a.details()))) {
+                continue;
+            }
+            Instant sentOut = list.stream().filter(o -> "Out for delivery".equals(o.title()) && o.at() != null && !o.at().isAfter(a.at()))
+                    .map(Activity::at).max(Comparator.naturalOrder()).orElse(null);
+            String rider = nearest(riders, sentOut);
+            String riderId = nearest(riderIds, sentOut);
+            if (rider == null || riderId == null || !rider.startsWith("Rider: ") || riderId.equalsIgnoreCase(a.user().substring(0, bar))) {
+                continue;
+            }
+            list.set(i, new Activity(a.at(), a.kind(), a.title(),
+                    join(" · ", a.details(), "Entered by office for rider " + rider.substring("Rider: ".length())),
+                    a.user(), a.branch(), a.reference(), a.vehicle(), a.userDetails(), a.device()));
+        }
+    }
+
+    private static boolean failedAttempt(String text) {
+        return text != null && text.matches("(?s)Delivery attempt \\d+ failed: .*");
     }
 
     /** "Rider: Name" / "Co-loader: Name" / "Vendor: Name" for an assignment's audit details. */

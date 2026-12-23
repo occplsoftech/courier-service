@@ -78,4 +78,39 @@ class ShipmentActivityServiceTest {
         d.put("shipmentNumber", "PUN-7"); d.put("forwarderNumber", "CL-55871"); d.put("previousForwarderNumber", "CL-1");
         org.assertj.core.api.Assertions.assertThat(ShipmentActivityService.describe(d)).isEqualTo("Forwarding No. CL-55871 · was CL-1");
     }
+
+    private static ShipmentActivityService.Activity step(String at, String title, String details, String user) {
+        return new ShipmentActivityService.Activity(java.time.Instant.parse(at), "DELIVERY", title, details, user, null, null, null);
+    }
+
+    @Test
+    @DisplayName("a failed attempt entered by someone other than that run's rider says so; the rider's own does not")
+    void officeEntries() {
+        Map<String, String> riders = Map.of("2026-12-19T06:18:00Z", "Rider: Saurabh", "2026-12-21T05:59:00Z", "Rider: Amol",
+                "2026-12-22T06:00:00Z", "Co-loader: Fast");
+        Map<String, String> ids = Map.of("2026-12-19T06:18:00Z", "AA", "2026-12-21T05:59:00Z", "BB");
+        var list = new java.util.ArrayList<>(java.util.List.of(
+                step("2026-12-19T06:18:01Z", "Out for delivery", null, "CC|Office"),
+                step("2026-12-21T05:55:00Z", "Received (in-scan)", "Delivery attempt 1 failed: On hold (CLOSED)", "CC|Office"),
+                step("2026-12-21T05:59:01Z", "Out for delivery", null, "CC|Office"),
+                step("2026-12-21T07:00:00Z", "Delivery attempt 2 failed: On hold", null, "CC|Office"),
+                step("2026-12-21T08:00:00Z", "Delivery attempt 3 failed: On hold", null, "BB|Amol"),
+                step("2026-12-21T08:30:00Z", "Delivery attempt 4 failed: On hold", null, "DD|"),
+                step("2026-12-22T06:00:01Z", "Out for delivery", null, "CC|Office"),
+                step("2026-12-22T07:00:00Z", "Delivery attempt 5 failed: On hold", null, "CC|Office")));
+        ShipmentActivityService.markOfficeEntries(list, riders, ids);
+        assertThat(list).extracting(ShipmentActivityService.Activity::details).containsExactly(null,
+                "Delivery attempt 1 failed: On hold (CLOSED) · Entered by office for rider Saurabh", null,
+                "Entered by office for rider Amol", null, null, null, null);
+    }
+
+    @Test
+    @DisplayName("a rejected entry names the reason chosen, and app or browser")
+    void rejectedEntry() {
+        assertThat(ShipmentActivityService.reasonSuffix("PREMISES_CLOSED")).isEqualTo(": Premises closed");
+        assertThat(ShipmentActivityService.reasonSuffix("NOPE")).isEmpty();
+        assertThat(ShipmentActivityService.reasonSuffix(null)).isEmpty();
+        assertThat(ShipmentActivityService.loggedDevice("Unknown", "Unknown", "42.1.1.1")).isEqualTo("App (not a web browser) · IP 42.1.1.1");
+        assertThat(ShipmentActivityService.loggedDevice("Chrome", "Windows", null)).isEqualTo("Chrome on Windows");
+    }
 }
