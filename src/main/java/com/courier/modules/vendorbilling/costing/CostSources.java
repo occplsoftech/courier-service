@@ -17,6 +17,8 @@ import com.courier.modules.shipment.domain.ShipmentStatusHistory;
 import com.courier.modules.shipment.domain.ShipmentStatusHistoryRepository;
 import com.courier.modules.vendorbilling.domain.CostSourceType;
 import com.courier.modules.vendorbilling.domain.Leg;
+import com.courier.modules.vendorbilling.domain.PartnerDeliveryUser;
+import com.courier.modules.vendorbilling.domain.PartnerDeliveryUserRepository;
 import com.courier.modules.vendorbilling.domain.PartnerRole;
 import com.courier.shared.company.CompanyContext;
 import lombok.RequiredArgsConstructor;
@@ -36,8 +38,9 @@ import java.util.UUID;
  *   <li><b>Manifest dispatch</b> to a co-loader: linehaul, to the manifest's delivery branch (its postal code), else the
  *       first shipment's delivery pincode for a direct-delivery manifest; from the booking branch. A vendor branch on a
  *       manifest without a co-loader is not priced here: the vendor is paid for its delivery.</li>
- *   <li><b>Delivery</b>: last mile, by the vendor branch or co-loader on the shipment's DRS, else the delivery branch when
- *       it is a Pickup-Delivery Partner (as PDP billing pays today).</li>
+ *   <li><b>Delivery</b>: last mile, by the vendor branch or co-loader on the shipment's DRS, or the one its delivery user
+ *       works for ({@link PartnerDeliveryUser}, from its start day); else the delivery branch when it is a Pickup-Delivery
+ *       Partner (as PDP billing pays today).</li>
  *   <li><b>Pickup</b> by a Pickup-Delivery Partner (not a self drop), once its shipment is booked: first mile, to the
  *       pickup pincode; reverse pickup when it is a portal return pickup (collected from the customer's buyer).</li>
  *   <li><b>RTO</b>: the partner holding the parcel when its return to the sender started (the vendor or co-loader on its
@@ -59,6 +62,7 @@ public class CostSources {
     private final BranchRepository branches;
     private final ShipmentStatusHistoryRepository history;
     private final PortalBookingRepository portalBookings;
+    private final PartnerDeliveryUserRepository partnerUsers;
 
     /** The provider code of portal bookings carried by our own network (see ReturnPickupLinkListener). */
     private static final String OCCPL_NETWORK = "OCCPL_NETWORK";
@@ -125,9 +129,16 @@ public class CostSources {
         DeliveryAssignment a = assignments.findByShipmentIdWithinCompany(shipmentId, companyId).orElse(null);
         UUID vendor = a == null ? null : a.getVendorBranchId();
         UUID coLoader = a == null ? null : a.getCoLoaderId();
+        Instant at = a != null && a.getDeliveredAt() != null ? a.getDeliveredAt() : Instant.now();
+        if (vendor == null && coLoader == null) {
+            PartnerDeliveryUser u = partnerOf(a, day(at)).orElse(null);
+            if (u != null) {
+                vendor = u.getVendorBranchId();
+                coLoader = u.getCoLoaderId();
+            }
+        }
         if (vendor == null && coLoader == null && isPdp(s.getDeliveryBranchId())) vendor = s.getDeliveryBranchId();
         if (vendor == null && coLoader == null) return Optional.empty();
-        Instant at = a != null && a.getDeliveredAt() != null ? a.getDeliveredAt() : Instant.now();
         PartnerRole role = vendor != null ? PartnerRole.VENDOR : PartnerRole.CO_LOADER;
         String origin = s.getPickupPincode() != null ? s.getPickupPincode() : postalCode(s.getBookingBranchId()).orElse(null);
         return Optional.of(new CostWork(CostSourceType.DELIVERY, shipmentId, Leg.LAST_MILE, role, vendor,
@@ -172,7 +183,7 @@ public class CostSources {
     }
 
     /**
-     * Who held the parcel when the return started: the vendor or co-loader on its DRS, else the Pickup-Delivery Partner
+     * Who held the parcel when the return started: the vendor or co-loader on its DRS (or its delivery user's), else the Pickup-Delivery Partner
      * branch (the DRS's branch, or where the return started). None when it was at one of our own branches.
      */
     Optional<Holder> holder(Shipment s, List<ShipmentStatusHistory> h) {
@@ -180,6 +191,11 @@ public class CostSources {
         DeliveryAssignment a = assignments.findByShipmentIdWithinCompany(s.getId(), companyId).orElse(null);
         if (a != null && a.getVendorBranchId() != null) return Optional.of(new Holder(PartnerRole.VENDOR, a.getVendorBranchId(), null));
         if (a != null && a.getCoLoaderId() != null) return Optional.of(new Holder(PartnerRole.CO_LOADER, null, a.getCoLoaderId()));
+        Optional<PartnerDeliveryUser> u = s.getRtoStartedAt() == null ? Optional.empty() : partnerOf(a, day(s.getRtoStartedAt()));
+        if (u.isPresent()) {
+            return Optional.of(new Holder(u.get().getVendorBranchId() != null ? PartnerRole.VENDOR : PartnerRole.CO_LOADER,
+                    u.get().getVendorBranchId(), u.get().getCoLoaderId()));
+        }
         UUID at = a != null ? a.getDeliveryBranchId() : h.stream()
                 .filter(x -> x.getRemarks() != null && x.getRemarks().startsWith("Return to sender started"))
                 .map(ShipmentStatusHistory::getBranchId).filter(java.util.Objects::nonNull).reduce((x, y) -> y).orElse(null);
@@ -194,6 +210,13 @@ public class CostSources {
                 .filter(x -> s.getBookingBranchId() != null && s.getBookingBranchId().equals(x.getBranchId()))
                 .filter(x -> x.getStatus() == ShipmentStatus.IN_SCAN || x.getStatus() == ShipmentStatus.RETURNED)
                 .map(ShipmentStatusHistory::getChangedAt).findFirst();
+    }
+
+    /** The partner the DRS's delivery user works for on that day, if any. */
+    private Optional<PartnerDeliveryUser> partnerOf(DeliveryAssignment a, LocalDate on) {
+        if (a == null || a.getDeliveryUserId() == null) return Optional.empty();
+        return partnerUsers.findByUser(CompanyContext.requireCompanyId(), a.getDeliveryUserId())
+                .filter(u -> !on.isBefore(u.getFromDate()));
     }
 
     private Optional<String> postalCode(UUID branchId) {

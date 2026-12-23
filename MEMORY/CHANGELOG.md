@@ -24,6 +24,15 @@ All notable changes to this project. Format based on
   branch, or one no branch owns. Once out for delivery, a pickup nobody was assigned to is closed (`BOOKED`).
 - No migration.
 
+## 2026-12-23 — A user can work for a vendor or co-loader
+
+- `PUT/DELETE/GET /api/v1/partner-users` (company admin): a delivery user keeps the login and is picked on the DRS as before,
+  but deliveries and returns from the start date (at most 62 days back) are costed as the vendor's or co-loader's, so they
+  show in DRS / Manifest Activities. The co-loader and its billing partner are added when missing. A vendor or co-loader
+  named on the DRS itself still wins. Back to staff: lines already written stay.
+- DRS / Manifest Activities search also finds deliveries by DRS number.
+- V289 `partner_delivery_users`. Tests: `CostSourcesTest`, `PartnerUserServiceTest`.
+
 ## 2026-12-22 — GST bill for cash bookings
 
 - New module `cashbill`: `GET/POST /api/v1/shipments/{id}/cash-bill` and `POST …/cash-bill/cancel` (company admin, with a
