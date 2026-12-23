@@ -570,4 +570,36 @@ public interface ShipmentRepository extends JpaRepository<Shipment, UUID>,
                    (SELECT ps.state FROM pincode_master_sheet ps WHERE ps.pincode = s.delivery_pincode ORDER BY ps.row_no LIMIT 1)
             FROM shipments s WHERE s.id IN (:ids)""", nativeQuery = true)
     List<Object[]> findDeliveryPlaces(@Param("ids") java.util.Collection<byte[]> ids);
+
+    /**
+     * Who booked and who delivered each shipment, by name (Bulk Shipment Tracking). Rows: [id BINARY(16), bookedBy, deliveredBy].
+     * A shipment imported from the old software was created by whoever ran the import, so it names the import instead.
+     * Delivered by is set only once delivered: the delivery boy, co-loader and vendor the DRS names, else the old software's
+     * delivery person, else the courier partner it was forwarded to, else the user who marked it delivered.
+     */
+    @Query(value = """
+            SELECT s.id,
+                   CASE WHEN s.legacy_order_id IS NOT NULL THEN 'Old software'
+                        ELSE COALESCE(NULLIF(TRIM(u.display_name), ''), NULLIF(TRIM(CONCAT_WS(' ', u.first_name, u.last_name)), ''),
+                                      u.username, CASE WHEN s.booked_via = 'PORTAL' THEN 'Customer portal' END) END,
+                   CASE WHEN s.status <> 'DELIVERED' THEN NULL ELSE COALESCE(
+                     NULLIF(CONCAT_WS(' / ',
+                       COALESCE(NULLIF(TRIM(du.display_name), ''), NULLIF(TRIM(CONCAT_WS(' ', du.first_name, du.last_name)), ''), du.username),
+                       cl.name, vb.branch_name), ''),
+                     CASE WHEN da.delivery_remarks LIKE 'Old delivery person: %' THEN SUBSTRING(da.delivery_remarks, 22) END,
+                     NULLIF(TRIM(s.forward_provider), ''),
+                     (SELECT CONCAT(COALESCE(NULLIF(TRIM(hu.display_name), ''), NULLIF(TRIM(CONCAT_WS(' ', hu.first_name, hu.last_name)), ''),
+                                             hu.username), ' (marked delivered)')
+                        FROM shipment_status_history h JOIN users hu ON hu.id = h.changed_by
+                       WHERE h.shipment_id = s.id AND h.status = 'DELIVERED' AND h.date_correction = FALSE AND h.deleted = FALSE
+                         AND s.legacy_order_id IS NULL
+                       ORDER BY h.changed_at DESC LIMIT 1)) END
+            FROM shipments s
+            LEFT JOIN users u ON u.id = s.created_by
+            LEFT JOIN delivery_assignment da ON da.shipment_id = s.id AND da.company_id = s.company_id AND da.deleted = FALSE
+            LEFT JOIN users du ON du.id = da.delivery_user_id
+            LEFT JOIN co_loaders cl ON cl.id = da.co_loader_id
+            LEFT JOIN branches vb ON vb.id = da.vendor_branch_id
+            WHERE s.id IN (:ids)""", nativeQuery = true)
+    List<Object[]> findHandlers(@Param("ids") java.util.Collection<byte[]> ids);
 }

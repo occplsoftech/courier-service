@@ -403,6 +403,12 @@ public interface ShipmentService {
     record DeliveryPlace(String district, String state) {
     }
 
+    /** Who booked and who delivered each shipment (names; either may be null); one query for the batch. */
+    Map<UUID, Handlers> handlersFor(Collection<UUID> shipmentIds);
+
+    record Handlers(String bookedBy, String deliveredBy) {
+    }
+
     /** The packed items per shipment, batch-fetched for a list. A shipment missing from the map has none. */
     Map<UUID, List<ShipmentItem>> itemsFor(Collection<UUID> shipmentIds);
 

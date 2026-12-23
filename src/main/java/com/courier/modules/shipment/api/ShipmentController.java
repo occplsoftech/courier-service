@@ -287,6 +287,8 @@ public class ShipmentController {
         Map<UUID, java.time.Instant> receivedAt = shipmentService.receivedAtFor(ids);
         Map<UUID, String> ewayBillNumbers = shipmentService.ewayBillNumbersFor(ids);
 
+        Map<UUID, ShipmentService.Handlers> handlers = shipmentService.handlersFor(ids);
+
         Map<String, Shipment> matched = matchNumbers(numbers, matches);
         List<BulkTrackRowResponse> results = numbers.stream()
                 .map(n -> {
@@ -294,7 +296,9 @@ public class ShipmentController {
                     ShipmentSummaryResponse row = s == null ? null : mapper.toSummary(s, netAmounts.get(s.getId()),
                             charges.get(s.getId()), deliveredAt.get(s.getId()), invoiceNumbers.get(s.getId()),
                             receivedAt.get(s.getId()), ewayBillNumbers.get(s.getId()));
-                    return new BulkTrackRowResponse(n, row != null, row);
+                    ShipmentService.Handlers who = s == null ? null : handlers.get(s.getId());
+                    return new BulkTrackRowResponse(n, row != null, row,
+                            who == null ? null : who.bookedBy(), who == null ? null : who.deliveredBy());
                 })
                 .toList();
         long foundCount = results.stream().filter(BulkTrackRowResponse::found).count();

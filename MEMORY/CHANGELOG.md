@@ -88,6 +88,13 @@ Test: `AreaWriteAccessTest` (3); unit suite 3533 passing.
 
 ---
 
+## 2026-12-23 — Bulk Shipment Tracking: who booked and who delivered
+
+- `POST /shipments/track/bulk` rows carry `bookedBy` and `deliveredBy` (names, one query: `ShipmentRepository.findHandlers`).
+  Delivered by is the delivery boy / co-loader / vendor on the DRS, else the old software's delivery person, else the courier
+  partner, else whoever marked it delivered. Shipments imported from the old software show "Old software" as booked by.
+- Tests: `ShipmentHandlersIT` (real MySQL).
+
 ## 2026-12-21 — Import Old Branches: login is the sheet's Email / Contact No
 
 - A new branch's login e-mail is the sheet's Email (was always the made-up branch-code address). An Email that is
