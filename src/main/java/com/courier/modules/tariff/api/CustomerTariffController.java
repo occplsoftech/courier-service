@@ -1,5 +1,6 @@
 package com.courier.modules.tariff.api;
 
+import com.courier.modules.tariff.application.CustomerRateCopyService;
 import com.courier.modules.tariff.application.CustomerTariffImportService;
 import com.courier.modules.tariff.application.CustomerTariffImportService.CustomerCard;
 import com.courier.modules.tariff.application.CustomerTariffImportService.UploadOptions;
@@ -13,6 +14,7 @@ import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -31,6 +33,22 @@ import java.util.UUID;
 public class CustomerTariffController {
 
     private final CustomerTariffImportService service;
+    private final CustomerRateCopyService copyService;
+
+    @GetMapping("/copy/preview")
+    @Operation(summary = "What a copy of another customer's rates would bring and replace (saves nothing)")
+    public ApiResponse<CustomerRateCopyService.Preview> copyPreview(@PathVariable UUID customerId, @RequestParam UUID fromCustomerId) {
+        return ApiResponse.success(copyService.preview(customerId, fromCustomerId));
+    }
+
+    @PostMapping("/copy")
+    @Operation(summary = "Copy another business customer's rates to this customer",
+            description = "Rate cards, older pricing zones and rate structure, and (includeCharges, default true) their Charges "
+                    + "Master values. startDate: default today, never later. replace: required when this customer has rates.")
+    public ApiResponse<CustomerRateCopyService.RatesView> copy(@PathVariable UUID customerId,
+                                                               @RequestBody CustomerRateCopyService.CopyCommand body) {
+        return ApiResponse.success(copyService.copy(customerId, body), "Rates copied");
+    }
 
     @GetMapping("/cards")
     @Operation(summary = "The customer's own rate cards", description = "One per from zone; open one with /tariff-rate-cards/{id}.")

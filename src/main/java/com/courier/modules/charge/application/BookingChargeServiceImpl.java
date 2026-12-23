@@ -227,6 +227,48 @@ public class BookingChargeServiceImpl implements BookingChargeService {
 
     @Override
     @Transactional(readOnly = true)
+    @PreAuthorize(READ)
+    public int customerChargeCount(UUID customerId) {
+        UUID companyId = requireCompany();
+        return rates.findCustomerRates(companyId, customerId).size() + settings.findForCustomer(companyId, customerId).size();
+    }
+
+    @Override
+    @Transactional
+    @PreAuthorize(ADMIN)
+    public void copyCustomerCharges(UUID from, UUID to) {
+        UUID companyId = requireCompany();
+        requireCustomer(companyId, from);
+        requireCustomer(companyId, to);
+        UUID actor = SecurityUtils.getCurrentUserId().orElse(null);
+        List<BookingChargeRate> oldRates = rates.findCustomerRates(companyId, to);
+        oldRates.forEach(r -> r.softDelete(actor));
+        rates.saveAllAndFlush(oldRates);
+        List<CustomerBookingSetting> oldSettings = settings.findForCustomer(companyId, to);
+        oldSettings.forEach(s -> s.softDelete(actor));
+        settings.saveAllAndFlush(oldSettings);
+        rates.saveAllAndFlush(rates.findCustomerRates(companyId, from).stream().map(r -> {
+            BookingChargeRate n = BookingChargeRate.of(to, r.getServiceTypeId(), r.getCode());
+            n.set(r.getCalcMethod(), r.getValue(), r.getMinAmount(), r.isActive());
+            return n;
+        }).toList());
+        settings.saveAllAndFlush(settings.findForCustomer(companyId, from).stream().map(s -> {
+            CustomerBookingSetting n = CustomerBookingSetting.of(to, s.getServiceTypeId());
+            n.setFuelPercent(s.getFuelPercent());
+            n.setFuelOn(s.getFuelOn());
+            n.setFovPercent(s.getFovPercent());
+            n.setFovValueLimit(s.getFovValueLimit());
+            n.setFovPercentAbove(s.getFovPercentAbove());
+            n.setFovMin(s.getFovMin());
+            n.setCftSurface(s.getCftSurface());
+            n.setCftAir(s.getCftAir());
+            n.setCodSlabs(s.getCodSlabs());
+            return n;
+        }).toList());
+    }
+
+    @Override
+    @Transactional(readOnly = true)
     public Settings effectiveSettings(UUID customerId, UUID serviceTypeId) {
         if (customerId == null) {
             return Settings.NONE;
