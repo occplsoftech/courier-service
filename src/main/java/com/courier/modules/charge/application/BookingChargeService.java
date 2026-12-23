@@ -84,6 +84,12 @@ public interface BookingChargeService {
 
     void resetCustomerSettings(UUID customerId, UUID serviceTypeId);
 
+    /** How many values of their own (charges, and settings rows per service type) a customer has. */
+    int customerChargeCount(UUID customerId);
+
+    /** {@code to}'s own charges and settings, All Modes and per service type, become {@code from}'s. */
+    void copyCustomerCharges(UUID from, UUID to);
+
     /** The settings a booking uses: this service type's, else All Modes', field by field; null = the system's rule. */
     Settings effectiveSettings(UUID customerId, UUID serviceTypeId);
 

@@ -301,7 +301,8 @@ public class CustomerTariffImportService {
             part.chargesFrom = chargesFrom(p.companyId, fromZone);
             part.card = TariffRateCard.builder()
                     .customerId(p.customer.getId())
-                    .code(code(p.companyId, p.customer, fromZone, p.parts))
+                    .code(newCode(cards, p.companyId, p.customer, fromZone,
+                            p.parts.stream().map(x -> x.card.getCode()).collect(Collectors.toSet())))
                     .name(truncate(p.customer.displayName() + " rates", 100))
                     .fromZoneId(fromZone.getId())
                     .effectiveFrom(start)
@@ -345,10 +346,9 @@ public class CustomerTariffImportService {
     }
 
     /** CUST-&lt;customer code&gt;-&lt;from zone&gt;, at most 30 characters, made unique with a number. */
-    private String code(UUID companyId, Customer customer, TariffZone from, List<Part> planned) {
+    static String newCode(TariffRateCardRepository cards, UUID companyId, Customer customer, TariffZone from, Set<String> taken) {
         String who = clean(customer.getCustomerCode() != null ? customer.getCustomerCode() : customer.displayName());
         String base = truncate("CUST-" + truncate(who, 16) + "-" + truncate(clean(from.getCode()), 8), 27);
-        Set<String> taken = planned.stream().map(x -> x.card.getCode()).collect(Collectors.toSet());
         String code = base;
         for (int n = 2; taken.contains(code) || cards.existsByCode(companyId, code, null); n++) {
             code = base + "-" + n;
@@ -368,7 +368,7 @@ public class CustomerTariffImportService {
         return s == null ? "" : s.toUpperCase(Locale.ROOT).replaceAll("[^A-Z0-9]+", "-").replaceAll("^-+|-+$", "");
     }
 
-    private static String truncate(String s, int max) {
+    static String truncate(String s, int max) {
         return s.length() <= max ? s : s.substring(0, max).replaceAll("-+$", "");
     }
 
