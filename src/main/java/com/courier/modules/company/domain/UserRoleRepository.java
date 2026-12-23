@@ -21,6 +21,16 @@ public interface UserRoleRepository extends JpaRepository<UserRole, UUID> {
 
     boolean existsByUserIdAndRoleId(UUID userId, UUID roleId);
 
+    /**
+     * Including a removed (soft-deleted) assignment, which every other query here leaves out. The unique key
+     * {@code (company_id, user_id, role_id)} still counts that row, so giving the role back must restore it: a second
+     * row would be refused.
+     */
+    @Query(value = "SELECT * FROM user_company_roles "
+            + "WHERE company_id = :companyId AND user_id = :userId AND role_id = :roleId LIMIT 1", nativeQuery = true)
+    Optional<UserRole> findAnyByUserAndRoleIncludingDeleted(
+            @Param("companyId") byte[] companyId, @Param("userId") byte[] userId, @Param("roleId") byte[] roleId);
+
     long countByUserId(UUID userId);
 
     /** Assignments for several users at once, so a list page avoids an N+1 per row. */

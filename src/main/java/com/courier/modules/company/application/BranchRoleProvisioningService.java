@@ -12,6 +12,7 @@ import com.courier.modules.company.domain.RolePermissionRepository;
 import com.courier.modules.company.domain.RoleStatus;
 import com.courier.modules.company.domain.UserRole;
 import com.courier.modules.company.domain.UserRoleRepository;
+import com.courier.shared.domain.TimeOrderedUuid;
 import com.courier.shared.audit.application.AuditService;
 import com.courier.shared.audit.domain.AuditAction;
 import lombok.RequiredArgsConstructor;
@@ -144,7 +145,7 @@ public class BranchRoleProvisioningService {
 
         boolean granted = false;
         if (!userRoleRepository.existsByUserIdAndRoleId(userId, role.getId())) {
-            userRoleRepository.save(UserRole.assign(userId, role));
+            grantRole(companyId, userId, role);
             granted = true;
             auditService.record(AuditAction.USER_ROLE_ASSIGNED, "User", userId,
                     Map.of("roleCode", role.getRoleCode(),
@@ -153,6 +154,18 @@ public class BranchRoleProvisioningService {
         }
 
         return new BranchManagerRoleAssignment(role, roleCreated, granted);
+    }
+
+    /** Gives the user the role, restoring the assignment if it was removed before. */
+    private void grantRole(UUID companyId, UUID userId, CompanyRole role) {
+        UserRole assignment = userRoleRepository.findAnyByUserAndRoleIncludingDeleted(TimeOrderedUuid.toBytes(companyId),
+                TimeOrderedUuid.toBytes(userId), TimeOrderedUuid.toBytes(role.getId())).orElse(null);
+        if (assignment == null) {
+            assignment = UserRole.assign(userId, role);
+        } else {
+            assignment.restore();
+        }
+        userRoleRepository.save(assignment);
     }
 
     /**
