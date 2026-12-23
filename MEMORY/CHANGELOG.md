@@ -18,13 +18,6 @@ All notable changes to this project. Format based on
   branch, or one no branch owns. Once out for delivery, a pickup nobody was assigned to is closed (`BOOKED`).
 - No migration.
 
-## 2026-12-23 — Copy rates from one business customer to another
-
-- `GET /api/v1/customer-tariff/{id}/copy/preview` and `POST …/copy` (company admin): the customer gets the other's rate cards
-  (lanes and charges), older pricing zones and rate structure, and, unless left out, Charges Master values, from a start date up
-  to today. Rates the customer already has are replaced only with `replace: true`: cards that started earlier end the day before.
-- No migration. Tests: `CustomerRateCopyServiceTest`.
-
 ## 2026-12-22 — GST bill for cash bookings
 
 - New module `cashbill`: `GET/POST /api/v1/shipments/{id}/cash-bill` and `POST …/cash-bill/cancel` (company admin, with a
@@ -33,6 +26,13 @@ All notable changes to this project. Format based on
   place of supply: the customer's GSTIN, else the pickup pincode's state. A bill keeps its figures when the booking is edited later.
 - Tests: `CashBillTaxTest`, `CashBillServiceTest`, `CashBillRepositoryIT` (real MySQL); unit suite passing.
 ---
+## 2026-12-23 — Copy rates from one business customer to another
+
+- `GET /api/v1/customer-tariff/{id}/copy/preview` and `POST …/copy` (company admin): the customer gets the other's rate cards
+  (lanes and charges), older pricing zones and rate structure, and, unless left out, Charges Master values, from a start date up
+  to today. Rates the customer already has are replaced only with `replace: true`: cards that started earlier end the day before.
+- No migration. Tests: `CustomerRateCopyServiceTest`.
+
 ## 2026-12-22 — Self drop shows the branch that received the parcel
 
 - `PATCH /api/v1/pickups/{id}/self-drop` adds "Self drop: received at <branch>" to the shipment's history, with that branch. At
