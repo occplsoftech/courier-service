@@ -65,6 +65,19 @@ public interface BranchUserActivityPort {
     /** Shipments on the branch's delivery runs that were assigned or delivered in {@code [from, to)}. */
     List<Delivery> deliveries(UUID companyId, UUID branchId, Instant from, Instant to);
 
+    /**
+     * Cash each user took at the counter for shipments the branch booked on the days given (booking date, inclusive):
+     * the sum of {@code counterAmount} over the {@link #bookings} that are Paid, not cancelled, paid and in cash.
+     * Added up in the database, for the opening balance of a report: months of history without loading a shipment.
+     */
+    Map<UUID, BigDecimal> counterCash(UUID companyId, UUID branchId, LocalDate from, LocalDate to);
+
+    /**
+     * Cash each delivery user collected on the branch's runs delivered in {@code [from, to)}: the sum of
+     * {@code amountToCollect} over the {@link #deliveries} not paid online. Added up in the database, as above.
+     */
+    Map<UUID, BigDecimal> deliveryCash(UUID companyId, UUID branchId, Instant from, Instant to);
+
     /** Booker and deliverer of each shipment number given; unknown numbers are left out. */
     Map<String, ShipmentOwners> ownersOf(UUID companyId, Collection<String> shipmentNumbers);
 

@@ -89,6 +89,27 @@ public interface DeliveryAssignmentRepository extends JpaRepository<DeliveryAssi
             @Param("branchId") UUID branchId, @Param("shipmentStatus") ShipmentStatus shipmentStatus,
             @Param("q") String q, org.springframework.data.domain.Pageable pageable);
 
+    /**
+     * What was to be collected on a branch's runs delivered in {@code [from, to)}, without those paid online. Rows
+     * {@code [deliveryUserId, paymentModeId, sum if To-Pay, sum if COD]}: the caller picks the sum by the mode's kind, as in
+     * {@code DeliveryCollectionService.amountToCollect} (To-Pay: the freight; COD: the COD amount, else the freight).
+     */
+    @Query("select d.deliveryUserId, s.paymentModeId, "
+            + "sum(case when c.netAmount > 0 then c.netAmount else 0 end), "
+            + "sum(case when s.codAmount > 0 then s.codAmount when c.netAmount > 0 then c.netAmount else 0 end) "
+            + "from DeliveryAssignment d join Shipment s on s.id = d.shipmentId and s.companyId = d.companyId "
+            + "left join ShipmentCharge c on c.shipmentId = d.shipmentId "
+            + "where d.companyId = :companyId and d.deliveryBranchId = :branchId and d.status = :delivered "
+            + "and d.deliveredAt >= :from and d.deliveredAt < :to and d.deliveryUserId is not null "
+            + "and not exists (select 1 from DeliveryCollection o where o.shipmentId = d.shipmentId "
+            + "and o.method = :online and o.status = :paid) "
+            + "group by d.deliveryUserId, s.paymentModeId")
+    List<Object[]> sumDeliveryCash(@Param("companyId") UUID companyId, @Param("branchId") UUID branchId,
+                                   @Param("from") Instant from, @Param("to") Instant to,
+                                   @Param("delivered") DeliveryAssignmentStatus delivered,
+                                   @Param("online") DeliveryCollection.Method online,
+                                   @Param("paid") DeliveryCollection.Status paid);
+
     /** User Performance Report: a branch's DRS rows assigned or delivered in {@code [from, to)}. */
     @Query("select d from DeliveryAssignment d where d.companyId = :companyId and d.deliveryBranchId = :branchId "
             + "and ((d.assignedAt >= :from and d.assignedAt < :to) or (d.deliveredAt >= :from and d.deliveredAt < :to))")

@@ -45,6 +45,8 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class ShipmentUserActivityDirectory implements BranchUserActivityPort {
 
+    static final int OWNERS_BATCH = 500;
+
     private final ShipmentRepository shipmentRepository;
     private final ShipmentPaymentRepository paymentRepository;
     private final ShipmentChargeRepository chargeRepository;
@@ -139,19 +141,53 @@ public class ShipmentUserActivityDirectory implements BranchUserActivityPort {
 
     @Override
     @Transactional(readOnly = true)
+    public Map<UUID, BigDecimal> counterCash(UUID companyId, UUID branchId, LocalDate from, LocalDate to) {
+        Map<UUID, BigDecimal> cash = new HashMap<>();
+        for (Object[] row : shipmentRepository.sumCounterCash(companyId, branchId, from, to, ShipmentStatus.CANCELLED,
+                ShipmentPayment.Method.CASH, ShipmentPayment.Status.PAID)) {
+            if (kindOf(paymentModeService.getById((UUID) row[1])) == PaymentKind.PAID) {
+                cash.merge((UUID) row[0], (BigDecimal) row[2], BigDecimal::add);
+            }
+        }
+        return cash;
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Map<UUID, BigDecimal> deliveryCash(UUID companyId, UUID branchId, Instant from, Instant to) {
+        Map<UUID, BigDecimal> cash = new HashMap<>();
+        for (Object[] row : deliveryAssignmentRepository.sumDeliveryCash(companyId, branchId, from, to,
+                DeliveryAssignmentStatus.DELIVERED, com.courier.modules.shipment.domain.DeliveryCollection.Method.ONLINE,
+                com.courier.modules.shipment.domain.DeliveryCollection.Status.PAID)) {
+            PaymentKind kind = kindOf(paymentModeService.getById((UUID) row[1]));
+            if (kind == PaymentKind.TO_PAY || kind == PaymentKind.COD) {
+                cash.merge((UUID) row[0], (BigDecimal) row[kind == PaymentKind.COD ? 3 : 2], BigDecimal::add);
+            }
+        }
+        return cash;
+    }
+
+    @Override
+    @Transactional(readOnly = true)
     public Map<String, ShipmentOwners> ownersOf(UUID companyId, Collection<String> shipmentNumbers) {
         if (shipmentNumbers == null || shipmentNumbers.isEmpty()) {
             return Map.of();
         }
-        List<Shipment> shipments = shipmentRepository
-                .findAllByCompanyIdAndTrackingNumberInOrShipmentNumberIn(companyId, shipmentNumbers).stream()
-                .filter(s -> shipmentNumbers.contains(s.getShipmentNumber()))
-                .toList();
+        // By shipment number alone and in batches, so MySQL uses the (company, shipment number) index: with "or tracking
+        // number", or thousands of numbers in one list, it reads every shipment of the company.
+        List<ShipmentRepository.OwnerRow> shipments = new ArrayList<>();
+        List<String> numbers = List.copyOf(shipmentNumbers);
+        for (int i = 0; i < numbers.size(); i += OWNERS_BATCH) {
+            shipmentRepository.findOwnersByShipmentNumbers(companyId,
+                            numbers.subList(i, Math.min(i + OWNERS_BATCH, numbers.size()))).stream()
+                    .filter(s -> shipmentNumbers.contains(s.getShipmentNumber()))
+                    .forEach(shipments::add);
+        }
         Map<UUID, DeliveryAssignment> runs = deliveryAssignmentRepository
-                .findByShipmentIdIn(shipments.stream().map(Shipment::getId).toList()).stream()
+                .findByShipmentIdIn(shipments.stream().map(ShipmentRepository.OwnerRow::getId).toList()).stream()
                 .collect(Collectors.toMap(DeliveryAssignment::getShipmentId, Function.identity(), (a, b) -> a));
         Map<String, ShipmentOwners> owners = new HashMap<>();
-        for (Shipment s : shipments) {
+        for (ShipmentRepository.OwnerRow s : shipments) {
             DeliveryAssignment run = runs.get(s.getId());
             owners.put(s.getShipmentNumber(), new ShipmentOwners(s.getShipmentNumber(), s.getCreatedBy(),
                     s.getBookingBranchId(), run == null ? null : run.getDeliveryUserId(),

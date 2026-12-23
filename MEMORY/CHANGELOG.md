@@ -53,6 +53,15 @@ Test: `AreaWriteAccessTest` (3); unit suite 3533 passing.
   failed the same way. `StatementQueryService.lineRefs` now returns a map that takes a null lookup.
 - Test: `StatementQueryServiceNoteTest`.
 
+## 2026-12-23 — My Petty Cash and User Performance: faster
+
+- Each list on My Petty Cash (`user-performance/details`) read every booking, delivery and wallet entry of the branch
+  since cash tracking began. It now reads only its own kind of row, for the days chosen.
+- The report did the same to work out the opening cash. Cash from before the chosen days is now added up in the database
+  (`counterCash`, `deliveryCash`), one total per user. The figures are unchanged.
+- The wallet part looked shipments up by "shipment number or tracking number", which read every shipment of the company.
+  It now uses the shipment number index.
+
 ## 2026-12-21 — Vendor messages name "Partner Master"
 
 - Unpriced cost line reasons and the invoice-match GSTIN hint said "Add it under Billing Partners"; the page is now
