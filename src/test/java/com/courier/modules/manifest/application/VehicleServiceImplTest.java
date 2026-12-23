@@ -6,6 +6,7 @@ import com.courier.modules.manifest.domain.Vehicle;
 import com.courier.modules.manifest.domain.VehicleRepository;
 import com.courier.modules.manifest.domain.VehicleStatus;
 import com.courier.modules.manifest.domain.VehicleType;
+import com.courier.modules.shipment.application.OpsMenuAccess;
 import com.courier.shared.audit.application.AuditService;
 import com.courier.shared.company.CompanyContext;
 import com.courier.shared.exception.BusinessRuleException;
@@ -14,18 +15,24 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
+import org.springframework.security.access.prepost.PreAuthorize;
 
 import java.math.BigDecimal;
+import java.util.List;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -119,5 +126,77 @@ class VehicleServiceImplTest {
 
         assertThat(updated.getVehicleType()).isEqualTo(VehicleType.VAN);
         assertThat(updated.getStatus()).isEqualTo(VehicleStatus.MAINTENANCE);
+    }
+
+    private static Vehicle stored(String number) {
+        return Vehicle.builder().vehicleNumber(number).vehicleType(VehicleType.TRUCK).build();
+    }
+
+    @Test
+    @DisplayName("a number typed at dispatch is saved as an active, unverified vehicle")
+    void typedNumberIsSavedUnverified() {
+        when(repository.findAllByCompanyIdOrderByVehicleNumberAsc(COMPANY)).thenReturn(List.of());
+
+        Vehicle saved = service.findOrCreateUnverified(" mh-12 ab 1234 ");
+
+        assertThat(saved.getVehicleNumber()).isEqualTo("MH12AB1234");
+        assertThat(saved.isVerified()).isFalse();
+        assertThat(saved.isActive()).isTrue();
+        assertThat(saved.getVehicleType()).isEqualTo(VehicleType.OTHER);
+    }
+
+    @Test
+    @DisplayName("a typed number that is already in the fleet reuses that vehicle, however it was spaced")
+    void typedNumberReusesExisting() {
+        Vehicle existing = stored("MH 12 AB-1234");
+        when(repository.findAllByCompanyIdOrderByVehicleNumberAsc(COMPANY)).thenReturn(List.of(existing));
+
+        assertThat(service.findOrCreateUnverified("mh12ab1234")).isSameAs(existing);
+        assertThat(existing.isVerified()).isTrue();
+        verify(repository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("typing the number of a deactivated vehicle is refused, not a way around deactivation")
+    void typedNumberOfDeactivatedVehicleIsRefused() {
+        Vehicle existing = stored("MH12AB1234");
+        existing.deactivate();
+        when(repository.findAllByCompanyIdOrderByVehicleNumberAsc(COMPANY)).thenReturn(List.of(existing));
+
+        assertThatThrownBy(() -> service.findOrCreateUnverified("MH12AB1234"))
+                .isInstanceOf(BusinessRuleException.class)
+                .hasMessageContaining("not active");
+        verify(repository, never()).save(any());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "MH12", "ABCDEFGH", "12345678", "MH12AB1234567890"})
+    @DisplayName("text that is not a vehicle number is refused")
+    void nonVehicleNumberIsRefused(String typed) {
+        assertThatThrownBy(() -> service.findOrCreateUnverified(typed))
+                .isInstanceOf(BusinessRuleException.class)
+                .hasMessageContaining("valid vehicle number");
+    }
+
+    @Test
+    @DisplayName("a manager's own vehicle is verified from the start; verify marks a typed one")
+    void verifyMarksVehicle() {
+        assertThat(service.create(createCommand("MH12AB1234", VehicleType.TRUCK, null)).isVerified()).isTrue();
+
+        Vehicle typed = stored("MH14CD5678");
+        typed.setVerified(false);
+        when(repository.findByIdWithinCompany(any(), eq(COMPANY))).thenReturn(java.util.Optional.of(typed));
+        assertThat(service.verify(UUID.randomUUID()).isVerified()).isTrue();
+    }
+
+    @Test
+    @DisplayName("dispatch staff may save a typed vehicle; only managers may verify one")
+    void accessRules() throws Exception {
+        String typed = VehicleServiceImpl.class.getMethod("findOrCreateUnverified", String.class)
+                .getAnnotation(PreAuthorize.class).value();
+        String verify = VehicleServiceImpl.class.getMethod("verify", UUID.class)
+                .getAnnotation(PreAuthorize.class).value();
+        assertThat(typed).isEqualTo("hasAuthority('MANIFEST_DISPATCH')" + OpsMenuAccess.DISPATCH);
+        assertThat(verify).isEqualTo("hasAnyRole('COMPANY_ADMIN', 'BRANCH_MANAGER')");
     }
 }

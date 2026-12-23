@@ -72,7 +72,7 @@ public class ManifestMapper {
                 v.getChassisNumber(), v.getEngineNumber(), v.getDealerName(), v.getFuelType(), v.getCapacityKg(),
                 v.getCurrentOdometer(), v.getPurchaseDate(), v.getRegistrationDate(), v.getInsuranceExpiry(),
                 v.getPucExpiry(), v.getFitnessExpiry(), v.getPermitExpiry(), v.getStatus(), v.getBranchId(),
-                v.getRemarks(), v.isActive(), v.getCreatedBy(), v.getCreatedAt(), v.getUpdatedBy(), v.getUpdatedAt(),
+                v.getRemarks(), v.isActive(), v.isVerified(), v.getCreatedBy(), v.getCreatedAt(), v.getUpdatedBy(), v.getUpdatedAt(),
                 v.getVersion());
     }
 }

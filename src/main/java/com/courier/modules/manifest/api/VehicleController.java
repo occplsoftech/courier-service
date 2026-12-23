@@ -1,6 +1,7 @@
 package com.courier.modules.manifest.api;
 
 import com.courier.modules.manifest.api.dto.CreateVehicleRequest;
+import com.courier.modules.manifest.api.dto.UnverifiedVehicleRequest;
 import com.courier.modules.manifest.api.dto.UpdateVehicleRequest;
 import com.courier.modules.manifest.api.dto.VehicleResponse;
 import com.courier.modules.manifest.application.VehicleService;
@@ -47,6 +48,14 @@ public class VehicleController {
                 .body(ApiResponse.success(mapper.toResponse(created), "Vehicle created"));
     }
 
+    @PostMapping("/unverified")
+    @Operation(summary = "Vehicle for a number typed at dispatch", description = "Returns the fleet's vehicle with "
+            + "this number (spaces and hyphens ignored), or saves a new one as unverified. For anyone who may "
+            + "dispatch a manifest. Safe to repeat.")
+    public ApiResponse<VehicleResponse> findOrCreateUnverified(@Valid @RequestBody UnverifiedVehicleRequest request) {
+        return ApiResponse.success(mapper.toResponse(vehicleService.findOrCreateUnverified(request.vehicleNumber())));
+    }
+
     @PutMapping("/{id}")
     @Operation(summary = "Update a vehicle", description = "Full replacement of the editable "
             + "fields. `version` required; a stale value returns 409. Active/inactive has its "
@@ -78,5 +87,10 @@ public class VehicleController {
     @PatchMapping("/{id}/deactivate")
     public ApiResponse<VehicleResponse> deactivate(@PathVariable UUID id) {
         return ApiResponse.success(mapper.toResponse(vehicleService.deactivate(id)), "Vehicle deactivated");
+    }
+
+    @PatchMapping("/{id}/verify")
+    public ApiResponse<VehicleResponse> verify(@PathVariable UUID id) {
+        return ApiResponse.success(mapper.toResponse(vehicleService.verify(id)), "Vehicle verified");
     }
 }
