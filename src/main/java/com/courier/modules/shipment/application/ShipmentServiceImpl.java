@@ -5565,6 +5565,8 @@ public class ShipmentServiceImpl implements ShipmentService {
         }
 
         Map<UUID, String> names = new java.util.HashMap<>();
+        // Read once for every run: a branch has hundreds of runs in the range, and Scan loads this list after each action.
+        Map<UUID, Instant> failedAt = failedDeliveriesOf(rows, companyId);
         return rows.stream()
                 // One row per DRS number: two runs the same day with the same delivery boy stay apart. Rows from before
                 // DRS numbers existed (null) still group by delivery boy + branch + day.
@@ -5574,7 +5576,7 @@ public class ShipmentServiceImpl implements ShipmentService {
                 .map(e -> {
                     long delivered = e.getValue().stream()
                             .filter(d -> d.getStatus() == DeliveryAssignmentStatus.DELIVERED).count();
-                    int failed = failedOnRun(e.getValue(), companyId);
+                    int failed = failedOnRun(e.getValue(), failedAt);
                     return new DrsSummary(e.getKey().deliveryUserId(), e.getKey().deliveryBranchId(),
                             e.getKey().runDate(), representativeDrsNumber(e.getValue()), e.getValue().size(),
                             (int) delivered, e.getValue().size() - (int) delivered - failed, e.getKey().coLoaderId(),
@@ -5594,19 +5596,20 @@ public class ShipmentServiceImpl implements ShipmentService {
      * before the run's {@code assignedAt}. A re-dispatch refreshes {@code assignedAt} and puts the shipment back out for
      * delivery, so an earlier attempt's marker never counts.
      */
-    private int failedOnRun(List<DeliveryAssignment> run, UUID companyId) {
-        List<DeliveryAssignment> open = run.stream().filter(d -> d.getStatus() != DeliveryAssignmentStatus.DELIVERED).toList();
-        if (open.isEmpty()) {
-            return 0;
-        }
-        Map<UUID, DeliveryAssignment> byShipment = new java.util.HashMap<>();
-        open.forEach(d -> byShipment.put(d.getShipmentId(), d));
-        return (int) shipmentRepository.findAllByCompanyIdAndIdIn(companyId, byShipment.keySet()).stream()
-                .filter(s -> s.getStatus() != ShipmentStatus.OUT_FOR_DELIVERY && s.getStatus() != ShipmentStatus.DELIVERED)
-                .filter(s -> s.getUndeliveredAt() != null && byShipment.get(s.getId()) != null
-                        && byShipment.get(s.getId()).getAssignedAt() != null
-                        && !s.getUndeliveredAt().isBefore(byShipment.get(s.getId()).getAssignedAt()))
+    private static int failedOnRun(List<DeliveryAssignment> run, Map<UUID, Instant> failedAt) {
+        return (int) run.stream().filter(d -> d.getStatus() != DeliveryAssignmentStatus.DELIVERED)
+                .filter(d -> d.getAssignedAt() != null && failedAt.containsKey(d.getShipmentId())
+                        && !failedAt.get(d.getShipmentId()).isBefore(d.getAssignedAt()))
                 .count();
+    }
+
+    /** When the last delivery attempt failed, for the undelivered parcels of these runs that are not out again. */
+    private Map<UUID, Instant> failedDeliveriesOf(List<DeliveryAssignment> rows, UUID companyId) {
+        Set<UUID> open = rows.stream().filter(d -> d.getStatus() != DeliveryAssignmentStatus.DELIVERED)
+                .map(DeliveryAssignment::getShipmentId).collect(Collectors.toSet());
+        if (open.isEmpty()) return Map.of();
+        return shipmentRepository.findFailedDeliveries(companyId, open).stream()
+                .collect(Collectors.toMap(r -> (UUID) r[0], r -> (Instant) r[1]));
     }
 
     @Override
