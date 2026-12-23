@@ -213,7 +213,7 @@ public class LegacyStatusCheckService {
         if (LegacyShipmentImportService.rank(target) < LegacyShipmentImportService.rank(now)) return "Further ahead here than in the sheet.";
         if (s.getLegacyOrderId() == null) {
             if (target == ShipmentStatus.CANCELLED) return "Booked here: cancel it on its own page, so its payment is handled.";
-            if (collectLater.contains(s.getPaymentModeId())) {
+            if (collectLater.contains(s.getPaymentModeId()) || s.getCodAmount() != null && s.getCodAmount().signum() > 0) {
                 return "COD / To Pay booked here: update it on the normal screens, so the collection is recorded.";
             }
         }

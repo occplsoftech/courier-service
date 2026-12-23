@@ -309,8 +309,8 @@ public class BulkBookingService {
         if (payment.isCashOnDelivery() && codAmount == null) {
             throw new BusinessRuleException("Fill the COD Amount: what the rider collects from the receiver.");
         }
-        if (!payment.isCashOnDelivery() && codAmount != null) {
-            throw new BusinessRuleException("COD Amount is only for a COD payment mode.");
+        if (!payment.isCashOnDelivery() && !payment.isRequiresCreditAccount() && codAmount != null) {
+            throw new BusinessRuleException("COD Amount is only for a COD or a credit (To Be Billed) payment mode.");
         }
         String description = or(f.get(DESCRIPTION), document ? "Document" : "Parcel");
         List<ShipmentItemCommand> items = List.of(new ShipmentItemCommand(description, pieces, weight, length, width, height,
@@ -330,8 +330,8 @@ public class BulkBookingService {
                 if (amount.signum() > 0) charges.add(new BookingChargeService.Picked(code, amount));
             }
         }
-        // COD charge on a COD row, as the booking screen adds it: only when COD is active in the Charges Master.
-        if (payment.isCashOnDelivery() && bookingCharges.quote(credit ? customer.getId() : null, service.getId(), BigDecimal.ZERO,
+        // COD charge on a row with an amount to collect, as the booking screen adds it: only when COD is active in the Charges Master.
+        if (codAmount != null && bookingCharges.quote(credit ? customer.getId() : null, service.getId(), BigDecimal.ZERO,
                 weight, pieces, codAmount).lines().stream().anyMatch(q -> q.code() == BookingChargeCode.COD)) {
             charges.add(new BookingChargeService.Picked(BookingChargeCode.COD, null));
         }

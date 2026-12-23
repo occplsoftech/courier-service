@@ -136,6 +136,20 @@ class DeliveryCollectionServiceTest {
     }
 
     @Test
+    @DisplayName("a credit shipment collects its collection amount, never its freight; without one, nothing")
+    void creditCollectsOnlyItsCollectionAmount() {
+        PaymentMode credit = mode(false, false, false);
+        credit.setRequiresCreditAccount(true);
+        shipment(credit, new BigDecimal("3500"), "420.00");
+        assertThat(service.view(SHIPMENT).amount()).isEqualByComparingTo("3500");
+        assertThat(service.view(SHIPMENT).kind()).isEqualTo("COD");
+
+        shipment(credit, null, "420.00");
+        assertThat(service.view(SHIPMENT).amount()).isEqualByComparingTo("0");
+        assertThat(service.view(SHIPMENT).kind()).isEqualTo("NONE");
+    }
+
+    @Test
     @DisplayName("a COD shipment with no COD amount collects its net charge")
     void codWithoutAmountIsNetCharge() {
         shipment(mode(false, true, false), null, "420.00");

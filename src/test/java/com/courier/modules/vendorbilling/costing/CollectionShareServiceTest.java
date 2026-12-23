@@ -127,6 +127,18 @@ class CollectionShareServiceTest {
     }
 
     @Test
+    void aCreditDeliveryRecordsOnlyTheAmountCollectedForTheCustomer() {
+        toPay.setCollectAtDelivery(false);
+        toPay.setRequiresCreditAccount(true);
+        shipment.setCodAmount(new BigDecimal("3500"));
+
+        List<PartnerCollection> out = service.recordFor(line);
+
+        assertThat(out).extracting(PartnerCollection::getComponent).containsExactly(CollectionComponent.COD);
+        assertThat(out.get(0).getAmount()).isEqualByComparingTo("3500");
+    }
+
+    @Test
     void reversingTheLineReversesItsShares() {
         PartnerCollection p = new PartnerCollection();
         when(collections.findByLine(COMPANY, line.getId())).thenReturn(List.of(p));

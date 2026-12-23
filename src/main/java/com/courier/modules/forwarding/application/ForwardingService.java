@@ -15,6 +15,7 @@ import com.courier.modules.customerportal.rates.domain.RateRequest;
 import com.courier.modules.master.application.PincodeService;
 import com.courier.modules.master.domain.PaymentMode;
 import com.courier.modules.master.domain.PaymentModeRepository;
+import com.courier.modules.shipment.application.DeliveryCollectionService;
 import com.courier.modules.shipment.application.ShipmentService;
 import com.courier.modules.shipment.application.command.ForwardRecord;
 import com.courier.modules.shipment.domain.Shipment;
@@ -263,7 +264,7 @@ public class ForwardingService {
         BigDecimal declared = s.getDeclaredValue() == null || s.getDeclaredValue().signum() <= 0 ? BigDecimal.ONE : s.getDeclaredValue();
         return new RateRequest(companyId, s.getBusinessCustomerId(), hub.getPostalCode().trim(), s.getDeliveryPincode(),
                 s.getActualWeight(), dims[0], dims[1], dims[2], s.getNumberOfPackages() == null ? 1 : Math.max(1, s.getNumberOfPackages()),
-                declared, paymentMode(s, companyId));
+                declared, paymentMode(s, companyId), s.getCodAmount());
     }
 
     private BookingRequest bookingRequest(Shipment s, Branch hub, RateRequest rate, ProviderRate quoted, BigDecimal cost, UUID companyId) {
@@ -291,7 +292,7 @@ public class ForwardingService {
 
     private RateRequest.PaymentMode paymentMode(Shipment s, UUID companyId) {
         PaymentMode m = s.getPaymentModeId() == null ? null : paymentModes.findByIdWithinCompany(s.getPaymentModeId(), companyId).orElse(null);
-        if (m != null && m.isCashOnDelivery()) {
+        if (m != null && (m.isCashOnDelivery() || DeliveryCollectionService.collectsForCustomer(s, m))) {
             return RateRequest.PaymentMode.COD;
         }
         return RateRequest.PaymentMode.PREPAID;

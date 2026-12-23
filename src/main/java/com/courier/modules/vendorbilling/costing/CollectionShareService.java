@@ -5,6 +5,7 @@ import com.courier.modules.charge.domain.ShipmentBookingCharge;
 import com.courier.modules.charge.domain.ShipmentBookingChargeRepository;
 import com.courier.modules.master.domain.PaymentMode;
 import com.courier.modules.master.domain.PaymentModeRepository;
+import com.courier.modules.shipment.application.DeliveryCollectionService;
 import com.courier.modules.shipment.domain.Shipment;
 import com.courier.modules.shipment.domain.ShipmentCharge;
 import com.courier.modules.shipment.domain.ShipmentChargeRepository;
@@ -52,12 +53,14 @@ public class CollectionShareService {
         Shipment s = shipments.findByIdWithinCompany(l.getUnitId(), l.getCompanyId()).orElse(null);
         if (s == null || s.getPaymentModeId() == null) return List.of();
         PaymentMode mode = paymentModes.findByIdWithinCompany(s.getPaymentModeId(), l.getCompanyId()).orElse(null);
-        if (mode == null || !mode.isCollectAtDelivery()) return List.of();
+        if (mode == null) return List.of();
+        boolean forCustomer = DeliveryCollectionService.collectsForCustomer(s, mode);
+        if (!mode.isCollectAtDelivery() && !forCustomer) return List.of();
         ShipmentCharge c = charges.findByShipmentIdWithinCompany(s.getId(), l.getCompanyId()).orElse(null);
         BigDecimal docket = bookingCharges.findForShipment(l.getCompanyId(), s.getId()).stream()
                 .filter(b -> b.getCode() == BookingChargeCode.AWB).map(ShipmentBookingCharge::getAmount)
                 .filter(java.util.Objects::nonNull).reduce(BigDecimal.ZERO, BigDecimal::add);
-        CollectionShares.Booked booked = new CollectionShares.Booked(mode.isCashOnDelivery(), s.getCodAmount(),
+        CollectionShares.Booked booked = new CollectionShares.Booked(mode.isCashOnDelivery() || forCustomer, s.getCodAmount(),
                 c == null ? null : c.getFreight(), c == null ? null : c.getToPayCharge(), docket, c == null ? null : c.getCodCharge());
         Map<CollectionComponent, BigDecimal> pct = new EnumMap<>(CollectionComponent.class);
         for (RateCollectionShare r : cardShares.findByCard(l.getCompanyId(), l.getCardId())) pct.put(r.getComponent(), r.getVendorSharePct());
