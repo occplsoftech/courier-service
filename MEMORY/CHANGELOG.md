@@ -8,13 +8,6 @@ All notable changes to this project. Format based on
 
 ---
 
-## 2026-12-23 — Bulk Shipment Tracking: who booked and who delivered
-
-- `POST /shipments/track/bulk` rows carry `bookedBy` and `deliveredBy` (names, one query: `ShipmentRepository.findHandlers`).
-  Delivered by is the delivery boy / co-loader / vendor on the DRS, else the old software's delivery person, else the courier
-  partner, else whoever marked it delivered. Shipments imported from the old software show "Old software" as booked by.
-- Tests: `ShipmentHandlersIT` (real MySQL).
-
 ## 2026-12-22 — Delivery boy: credit booking finds customers; customer pickups can go on his own DRS
 
 - **Credit booking showed no business customers to a delivery boy.** The customer list and customer details refused every
@@ -79,6 +72,13 @@ Test: `AreaWriteAccessTest` (3); unit suite 3533 passing.
 - Tests: `PincodeSheetSwitchTest`.
 
 ---
+
+## 2026-12-23 — Bulk Shipment Tracking: who booked and who delivered
+
+- `POST /shipments/track/bulk` rows carry `bookedBy` and `deliveredBy` (names, one query: `ShipmentRepository.findHandlers`).
+  Delivered by is the delivery boy / co-loader / vendor on the DRS, else the old software's delivery person, else the courier
+  partner, else whoever marked it delivered. Shipments imported from the old software show "Old software" as booked by.
+- Tests: `ShipmentHandlersIT` (real MySQL).
 
 ## 2026-12-21 — Import Old Branches: login is the sheet's Email / Contact No
 
