@@ -72,7 +72,12 @@ public class TariffQuoteServiceImpl implements TariffQuoteService {
      * Where shipments start on the date and the cards that price them: the business customer's own card ({@code
      * customerCard}, may be null) first, lane by lane, then the company's ({@code card}, may be null). At least one is set.
      */
-    private record Origin(UUID companyId, TariffZoneService.Resolution from, TariffRateCard card, TariffRateCard customerCard) {
+    private record Origin(UUID companyId, TariffZoneService.Resolution companyFrom, TariffRateCard card,
+                          TariffZoneService.Resolution customerFrom, TariffRateCard customerCard) {
+        /** The zone {@code priced} (one of the two cards) starts from. */
+        TariffZoneService.Resolution from(TariffRateCard priced) {
+            return priced == customerCard ? customerFrom : companyFrom;
+        }
     }
 
     /**
@@ -122,6 +127,14 @@ public class TariffQuoteServiceImpl implements TariffQuoteService {
     public Optional<Quote> quoteIfApplies(QuoteInput in) {
         requireTypes(in);
         return origin(in).map(origin -> priceLane(origin, destination(in), in));
+    }
+
+    @Override
+    @Transactional(readOnly = true, noRollbackFor = BusinessRuleException.class)
+    @PreAuthorize("isAuthenticated()")
+    public boolean hasCustomerCard(String originPincode, LocalDate bookingDate, UUID customerId) {
+        return customerId != null && origin(new QuoteInput(originPincode, null, null, null, null, null, null, null, null, null,
+                false, bookingDate, customerId)).filter(o -> o.customerCard() != null).isPresent();
     }
 
     @Override
@@ -204,31 +217,39 @@ public class TariffQuoteServiceImpl implements TariffQuoteService {
         TariffZoneService.Resolution from = zoneService.resolve(in.originPincode(), ZoneUsage.FROM)
                 .orElseThrow(() -> new BusinessRuleException("No from zone covers pickup pincode " + in.originPincode().trim()
                         + ". Add it (or its city, district or state) to a from zone."));
-        return originAt(companyId, from, in).orElseThrow(() -> new BusinessRuleException("No active rate card for from zone %s on %s."
-                .formatted(from.zone().getCode(), dateOf(in))));
+        return originAt(companyId, from, in).orElseThrow(() -> {
+            TariffZoneService.Resolution zone = originZone(companyId, from, in.originPincode());
+            return new BusinessRuleException("No active rate card for from zone %s%s on %s.".formatted(from.zone().getCode(),
+                    zone == null ? "" : " or " + zone.zone().getCode(), dateOf(in)));
+        });
     }
 
     /**
-     * The cards for a pickup in {@code from} (the pickup pincode's Region). A business customer with no card from the
-     * Region is priced from their card for the pickup pincode's Zone (NORTH, SOUTH, EAST, WEST, CENTRAL), the same "first
-     * the Region, then the zone" rule as the destination: a reverse-pickup customer's rates from CENTRAL to PUNE price a
-     * pickup in Nagpur (owner, 2026-12-02).
+     * The cards for a pickup in {@code from} (the pickup pincode's Region): the card from the Region, and only when there is
+     * none, the card from the pickup pincode's Zone (NORTH, SOUTH, EAST, WEST, CENTRAL) — the same "first the Region, then
+     * the zone" rule as the destination. It holds for a business customer's own card (a reverse-pickup customer's rates from
+     * CENTRAL to PUNE price a pickup in Nagpur; owner, 2026-12-02) and for the company's cash card (the Mumbai branches'
+     * card from WEST prices a pickup in Andheri, Region MAHARASHTRA; owner, 2026-12-24), each looked up on its own.
      */
     private Optional<Origin> originAt(UUID companyId, TariffZoneService.Resolution from, QuoteInput in) {
         LocalDate date = dateOf(in);
         TariffRateCard company = activeCard(companyId, from, date).orElse(null);
-        TariffZoneService.Resolution at = from;
         TariffRateCard customer = customerCard(companyId, in.customerId(), from, date).orElse(null);
-        if (customer == null && in.customerId() != null) {
+        TariffZoneService.Resolution companyFrom = from;
+        TariffZoneService.Resolution customerFrom = from;
+        if (company == null || (customer == null && in.customerId() != null)) {
             TariffZoneService.Resolution zone = originZone(companyId, from, in.originPincode());
-            if (zone != null) {
+            if (zone != null && company == null) {
+                company = activeCard(companyId, zone, date).orElse(null);
+                companyFrom = zone;
+            }
+            if (zone != null && customer == null) {
                 customer = customerCard(companyId, in.customerId(), zone, date).orElse(null);
-                if (customer != null) {
-                    at = zone;
-                }
+                customerFrom = zone;
             }
         }
-        return company == null && customer == null ? Optional.empty() : Optional.of(new Origin(companyId, at, company, customer));
+        return company == null && customer == null ? Optional.empty()
+                : Optional.of(new Origin(companyId, companyFrom, company, customerFrom, customer));
     }
 
     /** The from zone the pickup pincode master's Zone names (NORTH, SOUTH…), when it is an active from zone other than {@code from}. */
@@ -353,7 +374,7 @@ public class TariffQuoteServiceImpl implements TariffQuoteService {
 
     private Quote price(Origin origin, TariffRateCard card, Destination destination, QuoteInput in, ServiceType serviceType,
                         PackageType packageType, List<TariffRateSlab> lane, List<TariffChargeRule> rules) {
-        UUID fromState = origin.from().place().stateId();
+        UUID fromState = origin.from(card).place().stateId();
         UUID toState = destination.to().place().stateId();
         // Cash (company card) rates: no Air or Air Cargo between two places in the same state (e.g. inside
         // Maharashtra), even where the sheet has an Air rate to a zone in it. A client's own card keeps its lanes.
@@ -378,7 +399,7 @@ public class TariffQuoteServiceImpl implements TariffQuoteService {
                 packageType.getId(), fromState != null && Objects.equals(fromState, toState),
                 serviceDivisor(serviceType)); // used only when the card has no divisor of its own
         TariffPriceCalculator.Price price = TariffPriceCalculator.price(card, lane, rules, shipment);
-        return new Quote(card, origin.from(), destination.to(), serviceType.getId(), serviceType.getCode(),
+        return new Quote(card, origin.from(card), destination.to(), serviceType.getId(), serviceType.getCode(),
                 serviceType.getName(), deliveryDays, packageType.getId(), packageType.getCode(), oda, price, tatHours);
     }
 

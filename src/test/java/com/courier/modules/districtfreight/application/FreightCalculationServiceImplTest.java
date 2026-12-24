@@ -654,4 +654,30 @@ class FreightCalculationServiceImplTest {
         assertThat(dlfPriced.baseFreight()).isEqualByComparingTo("170.00");
         assertThat(dlfPriced.defaultRate()).isFalse();
     }
+
+    @Test
+    @DisplayName("credit client: their own card at the booking branch wins over the company's cash card at the sender")
+    void customerOwnCardBeatsCashCardAtSender() {
+        when(coverageLookup.findByPincode(DESTINATION_PINCODE)).thenReturn(Optional.of(SERVICEABLE_NON_ODA));
+        when(branchLookup.findPostalCode(BRANCH, COMPANY)).thenReturn(Optional.of("411030"));
+        when(zoneTariff.price("411030", DESTINATION_PINCODE, SERVICE, PACKAGE, new BigDecimal("5"), 1, null, null, CUSTOMER))
+                .thenReturn(Optional.of(new ZoneTariffPort.TariffPrice("Zone tariff CUST-OCCPL0054-PUNE", "y",
+                        new BigDecimal("115"), BigDecimal.ZERO, true)));
+        org.mockito.Mockito.lenient().when(zoneTariff.price("400069", DESTINATION_PINCODE, SERVICE, PACKAGE, new BigDecimal("5"), 1, null, null, CUSTOMER))
+                .thenReturn(Optional.of(new ZoneTariffPort.TariffPrice("Zone tariff MUMBAI_WEST_CASH", "y",
+                        new BigDecimal("310"), BigDecimal.ZERO)));
+        when(zoneTariff.hasCustomerCard("400069", null, CUSTOMER)).thenReturn(false);
+        when(zoneTariff.hasCustomerCard("411030", null, CUSTOMER)).thenReturn(true);
+        FreightCalculationService.TariffInput fromMumbai = new FreightCalculationService.TariffInput(SERVICE, PACKAGE, 1, null, "400069");
+
+        FreightCalculationResult own = service.calculate(BRANCH, DESTINATION_PINCODE, null, new BigDecimal("5"), CUSTOMER, null, fromMumbai);
+        assertThat(own.baseFreight()).isEqualByComparingTo("115.00");
+        assertThat(own.defaultRate()).isFalse();
+
+        // No card of their own anywhere: the sender's cash card, as the default rate.
+        when(zoneTariff.hasCustomerCard("411030", null, CUSTOMER)).thenReturn(false);
+        FreightCalculationResult cash = service.calculate(BRANCH, DESTINATION_PINCODE, null, new BigDecimal("5"), CUSTOMER, null, fromMumbai);
+        assertThat(cash.baseFreight()).isEqualByComparingTo("310.00");
+        assertThat(cash.defaultRate()).isTrue();
+    }
 }
