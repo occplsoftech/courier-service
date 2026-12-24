@@ -1,5 +1,7 @@
 package com.courier.modules.company.api;
 
+import com.courier.modules.shipment.application.BookingDeskAccess;
+import com.courier.shared.security.AuthenticatedUser;
 import com.courier.modules.company.api.dto.BranchResponse;
 import com.courier.modules.company.api.dto.BranchSearchRequest;
 import com.courier.modules.company.api.dto.BranchSummaryResponse;
@@ -94,6 +96,21 @@ public class BranchMapper {
                         created.temporaryPassword(), created.assignedAsManager(),
                         created.branchManagerRoleId(), created.branchManagerRoleCode()),
                 branch.courierPickupLocation());
+    }
+
+    /** For reading: head-office Customer Service opens every branch, but not its commission terms and PAN. */
+    public BranchResponse toReaderResponse(Branch b, AuthenticatedUser caller) {
+        BranchResponse r = toResponse(b);
+        if (!BookingDeskAccess.deskOnly(caller) || !BookingDeskAccess.companyWideWhenUnplaced(caller)) {
+            return r;
+        }
+        return new BranchResponse(r.id(), r.companyId(), r.branchCode(), r.branchName(), r.branchType(), r.status(),
+                r.email(), r.mobile(), r.alternateMobile(), r.managerId(),
+                r.addressLine1(), r.addressLine2(), r.country(), r.state(), r.city(), r.district(), r.taluka(), r.postalCode(),
+                r.latitude(), r.longitude(), r.openingTime(), r.closingTime(), r.workingDays(),
+                r.allowBooking(), r.allowDelivery(), r.allowPickup(), r.allowManifest(), r.allowCashCollection(), r.allowWallet(),
+                r.instantCommission(), r.remarks(), r.gstNumber(), null, r.gstPercentage(), null, null, null, null, null, null,
+                r.createdBy(), r.createdDate(), r.updatedBy(), r.updatedDate(), r.version(), null, r.courierPickupLocation());
     }
 
     public BranchResponse toResponse(Branch b) {

@@ -1,5 +1,6 @@
 package com.courier.modules.crossing.application;
 
+import com.courier.modules.shipment.application.BookingDeskAccess;
 import static com.courier.shared.security.SecurityUtils.denyDeliveryPerson;
 import com.courier.modules.crossing.domain.CrossingBranchDirectoryPort;
 import com.courier.modules.crossing.domain.CrossingDetail;
@@ -47,7 +48,7 @@ public class CrossingServiceImpl implements CrossingService {
 
     @Override
     @Transactional
-    @PreAuthorize(WRITERS + OpsMenuAccess.BOOK)
+    @PreAuthorize(WRITERS + OpsMenuAccess.BOOK + BookingDeskAccess.OR_MAY_BOOK)
     public List<CrossingDetail> createLegs(UUID shipmentId, List<UUID> branchIds, BigDecimal charge) {
         UUID companyId = requireCompany();
         if (shipmentId == null) {
@@ -90,14 +91,14 @@ public class CrossingServiceImpl implements CrossingService {
 
     @Override
     @Transactional(readOnly = true)
-    @PreAuthorize(WRITERS)
+    @PreAuthorize(WRITERS + BookingDeskAccess.OR_DESK_EDIT)
     public List<CrossingDetail> routeOf(UUID shipmentId) {
         return repository.findByShipmentWithinCompany(shipmentId, requireCompany());
     }
 
     @Override
     @Transactional
-    @PreAuthorize(WRITERS)
+    @PreAuthorize(WRITERS + BookingDeskAccess.OR_DESK_EDIT)
     public void replaceLegs(UUID shipmentId, List<UUID> branchIds, BigDecimal charge) {
         List<CrossingDetail> old = repository.findByShipmentWithinCompany(shipmentId, requireCompany());
         if (old.stream().anyMatch(hop -> hop.getStatus() != CrossingStatus.PENDING)) {

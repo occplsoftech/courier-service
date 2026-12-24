@@ -147,6 +147,21 @@ public class UserController {
                 user -> mapper.toSummary(user, counts.getOrDefault(user.getId(), 0))));
     }
 
+    /** One driver or delivery boy as the Drivers page shows it: no username, roles or employment details. */
+    public record DriverRow(UUID id, String displayName, String mobile, String email, String designation, UUID branchId,
+                            com.courier.modules.company.domain.UserStatus status) {
+    }
+
+    @GetMapping("/drivers")
+    @Operation(summary = "List drivers and delivery boys", description = "Needs DRIVER_READ. Held to the caller's own branch or hub.")
+    public ApiResponse<PageResponse<DriverRow>> drivers(
+            @org.springframework.web.bind.annotation.RequestParam(required = false) String search,
+            @ParameterObject @PageableDefault(size = 20, sort = "displayName") Pageable pageable) {
+        return ApiResponse.success(PageResponse.from(service.searchDrivers(search, sanitise(pageable)),
+                u -> new DriverRow(u.getId(), u.effectiveDisplayName(), u.getMobile(), u.getEmail(), u.getDesignation(),
+                        u.getBranchId(), u.getStatus())));
+    }
+
     @DeleteMapping("/{id}")
     @Operation(summary = "Delete a user",
             description = "Soft delete. The account disappears from every read and can no "

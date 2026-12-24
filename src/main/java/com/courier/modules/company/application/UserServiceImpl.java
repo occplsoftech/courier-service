@@ -23,6 +23,7 @@ import com.courier.modules.company.domain.UserRoleRepository;
 import com.courier.modules.company.domain.UserSpecifications;
 import com.courier.modules.company.domain.UserPlacementRule;
 import com.courier.modules.company.domain.UserStatus;
+import com.courier.modules.shipment.application.BookingDeskAccess;
 import com.courier.modules.shipment.application.OpsMenuAccess;
 import com.courier.shared.domain.TimeOrderedUuid;
 import com.courier.shared.audit.application.AuditService;
@@ -103,6 +104,14 @@ public class UserServiceImpl implements UserService {
     // (see UserPermissionServiceImpl) — not just the four roles that get it by default.
     // Without this, checking the "Users" menu's Read box for a non-manager does nothing:
     // every read here still 403s regardless of what the permission override UI grants.
+    /**
+     * Your own record needs no Users right. Searches, manifests, pickups and reports all start by looking up the caller's
+     * own branch here, so without this a role lacking USER_READ (a booking operator) was refused the whole page.
+     */
+    private static final String OR_SELF =
+            " or (#id != null and #id.equals(T(com.courier.shared.security.SecurityUtils).getCurrentUserId().orElse(null)))";
+    private static final Set<String> DRIVER_ROLES = Set.of(Roles.DRIVER, Roles.DELIVERY_PERSON, Roles.DELIVERY_OPERATOR);
+
     private static final String READERS = "hasAnyRole('" + Roles.COMPANY_ADMIN + "', '"
             + Roles.SUPER_ADMIN + "', '" + Roles.BRANCH_MANAGER + "', '" + Roles.HUB_MANAGER
             + "') or hasAuthority('USER_READ')";
@@ -341,7 +350,7 @@ public class UserServiceImpl implements UserService {
 
     @Override
     @Transactional(readOnly = true)
-    @PreAuthorize(READERS + OpsMenuAccess.STAFF_PICKER)
+    @PreAuthorize(READERS + OpsMenuAccess.STAFF_PICKER + BookingDeskAccess.OR_SERVICE_ASSIGN)
     public java.util.Map<UUID, Integer> roleCounts(java.util.Collection<UUID> userIds) {
         denyDeliveryPerson();
         if (userIds == null || userIds.isEmpty()) {
@@ -356,7 +365,7 @@ public class UserServiceImpl implements UserService {
 
     @Override
     @Transactional(readOnly = true)
-    @PreAuthorize(READERS)
+    @PreAuthorize(READERS + OR_SELF)
     public User getById(UUID id) {
         AuthenticatedUser caller = SecurityUtils.requireCurrentUser();
 
@@ -373,7 +382,29 @@ public class UserServiceImpl implements UserService {
 
     @Override
     @Transactional(readOnly = true)
-    @PreAuthorize(READERS + OpsMenuAccess.STAFF_PICKER)
+    @PreAuthorize("hasAuthority('DRIVER_READ')")
+    public Page<User> searchDrivers(String search, Pageable pageable) {
+        denyDeliveryPerson();
+        AuthenticatedUser caller = SecurityUtils.requireCurrentUser();
+        UUID companyId = CompanyContext.requireCompanyId();
+        UserCriteria criteria = new UserCriteria(companyId, null, null, null, null, null, null, null, null, null, search, null);
+        if (!caller.hasRole(Roles.COMPANY_ADMIN)) {
+            User self = self(caller);
+            if (self.getBranchId() != null) {
+                criteria = criteria.withBranchId(self.getBranchId());
+            } else if (self.getHubId() != null) {
+                criteria = criteria.withHubId(self.getHubId());
+            } else if (!BookingDeskAccess.companyWideWhenUnplaced(caller)) {
+                return Page.empty(pageable);
+            }
+        }
+        return userRepository.findAll(UserSpecifications.matching(criteria).and(UserSpecifications.staffOnly())
+                .and(UserSpecifications.holdingAnyRole(DRIVER_ROLES)), pageable);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    @PreAuthorize(READERS + OpsMenuAccess.STAFF_PICKER + BookingDeskAccess.OR_SERVICE_ASSIGN)
     public Page<User> search(UserCriteria criteria, Pageable pageable) {
         denyDeliveryPerson();
         UserCriteria safe = criteria == null ? UserCriteria.none() : criteria;

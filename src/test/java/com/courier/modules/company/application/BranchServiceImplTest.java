@@ -9,6 +9,7 @@ import com.courier.modules.company.application.geocoding.GeocodingPort;
 import com.courier.modules.company.domain.Branch;
 import com.courier.modules.company.domain.BranchRepository;
 import com.courier.modules.company.domain.BranchStatus;
+import com.courier.modules.company.domain.BranchCriteria;
 import com.courier.modules.company.domain.BranchType;
 import com.courier.modules.company.domain.Company;
 import com.courier.modules.company.domain.CompanyRepository;
@@ -657,5 +658,63 @@ class BranchServiceImplTest {
 
         assertThat(service.getById(ownId)).isSameAs(own);
         assertThatThrownBy(() -> service.getById(otherId)).isInstanceOf(ResourceNotFoundException.class);
+    }
+
+    private BranchCriteria searchedAs(String role, Set<String> rights, UUID ownBranch, Set<BranchType> types) {
+        AuthenticatedUser principal = new AuthenticatedUser(CALLER, TENANT, "x@legacy.test", Set.of(role), rights, "jti");
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken(principal, null, principal.authorities()));
+        User me = user(CALLER);
+        me.setBranchId(ownBranch);
+        when(userRepository.findByIdWithinCompany(CALLER, TENANT)).thenReturn(Optional.of(me));
+        when(repository.findAll(org.mockito.ArgumentMatchers.<org.springframework.data.jpa.domain.Specification<Branch>>any(), any(org.springframework.data.domain.Pageable.class)))
+                .thenReturn(org.springframework.data.domain.Page.empty());
+        try (org.mockito.MockedStatic<com.courier.modules.company.domain.BranchSpecifications> specs =
+                     org.mockito.Mockito.mockStatic(com.courier.modules.company.domain.BranchSpecifications.class)) {
+            org.mockito.ArgumentCaptor<BranchCriteria> used = org.mockito.ArgumentCaptor.forClass(BranchCriteria.class);
+            service.search(new BranchCriteria(null, types, null, null, null, null, null, null, null, null, null, null),
+                    org.springframework.data.domain.PageRequest.of(0, 20));
+            specs.verify(() -> com.courier.modules.company.domain.BranchSpecifications.matching(used.capture()), org.mockito.Mockito.atLeastOnce());
+            return used.getValue();
+        }
+    }
+
+    @Test
+    @DisplayName("the hub list shows every hub to whoever holds HUB_READ; other branches stay limited to one's own")
+    void hubsAreTheWholeNetwork() {
+        UUID own = UUID.randomUUID();
+        Set<BranchType> hubs = Set.of(BranchType.HUB);
+        assertThat(searchedAs(Roles.BRANCH_MANAGER, Set.of("HUB_READ"), own, hubs).branchIds()).isNull();
+        assertThat(searchedAs(Roles.BRANCH_MANAGER, Set.of(), own, hubs).branchIds()).containsExactly(own);
+        assertThat(searchedAs(Roles.BRANCH_MANAGER, Set.of("HUB_READ", "BRANCH_READ"), own, null).branchIds()).containsExactly(own);
+    }
+
+    @Test
+    @DisplayName("customer service at head office lists every branch; with a branch, only their own")
+    void headOfficeCustomerServiceListsBranches() {
+        UUID own = UUID.randomUUID();
+        assertThat(searchedAs("CUSTOMER_SERVICE", Set.of("BRANCH_READ"), null, null).branchIds()).isNull();
+        assertThat(searchedAs("CUSTOMER_SERVICE", Set.of(), null, null).branchIds()).isEmpty();
+        assertThat(searchedAs("CUSTOMER_SERVICE", Set.of("BRANCH_READ"), own, null).branchIds()).containsExactly(own);
+        assertThat(searchedAs("CRM", Set.of("BRANCH_READ"), null, null).branchIds()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("customer service at head office opens any branch, but its commission terms and PAN are blanked")
+    void headOfficeCustomerServiceOpensABranch() {
+        Branch branch = existing("PUN");
+        branch.setPanNumber("ABCDE1234F");
+        branch.setCommissionOnBasicFreight(new java.math.BigDecimal("12"));
+        when(repository.findByIdWithinCompany(branch.getId(), TENANT)).thenReturn(Optional.of(branch));
+        when(userRepository.findByIdWithinCompany(CALLER, TENANT)).thenReturn(Optional.of(user(CALLER)));
+        AuthenticatedUser principal = new AuthenticatedUser(CALLER, TENANT, "x@legacy.test", Set.of("CUSTOMER_SERVICE"), Set.of("BRANCH_READ"), "jti");
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken(principal, null, principal.authorities()));
+
+        assertThat(service.getById(branch.getId())).isSameAs(branch);
+        var shown = new com.courier.modules.company.api.BranchMapper().toReaderResponse(branch, principal);
+        assertThat(shown.panNumber()).isNull();
+        assertThat(shown.commissionOnBasicFreight()).isNull();
+        assertThat(shown.branchName()).isEqualTo(branch.getBranchName());
     }
 }

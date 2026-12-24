@@ -128,7 +128,7 @@ public class BranchController {
             description = "A non-admin sees only the branch they manage or are assigned to; "
                     + "any other id returns 404.")
     public ApiResponse<BranchResponse> get(@PathVariable UUID id) {
-        return ApiResponse.success(mapper.toResponse(service.getById(id)));
+        return ApiResponse.success(mapper.toReaderResponse(service.getById(id), com.courier.shared.security.SecurityUtils.requireCurrentUser()));
     }
 
     @GetMapping
