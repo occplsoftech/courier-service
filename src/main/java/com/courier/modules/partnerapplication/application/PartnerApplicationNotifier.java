@@ -3,6 +3,7 @@ package com.courier.modules.partnerapplication.application;
 import com.courier.modules.communication.application.provider.SentMessageContent;
 import com.courier.modules.communication.application.DirectMessageSender;
 import com.courier.modules.partnerapplication.domain.PartnerApplication;
+import com.courier.modules.partnerapplication.domain.PartnerApplicationKind;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -41,18 +42,30 @@ public class PartnerApplicationNotifier {
 
     public void submitted(UUID companyId, PartnerApplication a) {
         String ref = a.getReferenceNo();
+        String thanks = switch (a.getKind()) {
+            case FRANCHISE -> "Thank you for applying to become an OCCPL franchise partner.";
+            case RIDER -> "Thank you for applying to become an OCCPL delivery partner.";
+            case BUSINESS_CLIENT -> "Thank you for your interest in shipping with OCCPL.";
+        };
+        String what = a.getKind() == PartnerApplicationKind.BUSINESS_CLIENT ? "business client enquiry"
+                : a.getKind() == PartnerApplicationKind.RIDER ? "delivery partner application" : "franchise application";
+        String detail = switch (a.getKind()) {
+            case FRANCHISE -> "Franchise type: " + a.getFranchiseType();
+            case RIDER -> "Vehicle: " + a.getVehicleType().label();
+            case BUSINESS_CLIENT -> "Shipments per day: " + a.getShipmentsPerDay();
+        };
         try {
-            sender.sendSms(companyId, a.getMobile(), "Thank you for applying to become an OCCPL franchise partner. "
-                    + "Your reference number is " + ref + ". Our team will contact you soon.");
+            sender.sendSms(companyId, a.getMobile(), thanks
+                    + " Your reference number is " + ref + ". Our team will contact you soon.");
         } catch (RuntimeException e) {
             log.warn("Partner application {} confirmation SMS failed: {}", ref, e.getMessage());
         }
         if (a.getEmail() != null && !a.getEmail().isBlank()) {
             try {
-                sender.sendEmail(companyId, a.getEmail(), "Your OCCPL franchise application " + ref,
+                sender.sendEmail(companyId, a.getEmail(), "Your OCCPL " + what + " " + ref,
                         "<p>Hello " + HtmlUtils.htmlEscape(a.getOwnerName()) + ",</p>"
-                                + "<p>Thank you for applying to become an OCCPL franchise partner. Your reference number is <strong>"
-                                + ref + "</strong>.</p><p>Our team will review your application and contact you soon.</p>"
+                                + "<p>" + thanks + " Your reference number is <strong>"
+                                + ref + "</strong>.</p><p>Our team will review it and contact you soon.</p>"
                                 + "<p>OCCPL Logistics Pvt. Ltd.</p>");
             } catch (RuntimeException e) {
                 log.warn("Partner application {} confirmation e-mail failed: {}", ref, e.getMessage());
@@ -61,13 +74,13 @@ public class PartnerApplicationNotifier {
         for (String to : Arrays.stream(teamEmails == null ? new String[0] : teamEmails.split(","))
                 .map(String::trim).filter(s -> !s.isEmpty()).toList()) {
             try {
-                sender.sendEmail(companyId, to, "New franchise application " + ref,
-                        "<p>A new franchise application came in from the website.</p><ul>"
+                sender.sendEmail(companyId, to, "New " + what + " " + ref,
+                        "<p>A new " + what + " came in from the website.</p><ul>"
                                 + "<li>Reference: <strong>" + ref + "</strong></li>"
                                 + "<li>Applicant: " + HtmlUtils.htmlEscape(a.getOwnerName())
                                 + (a.getFirmName() == null ? "" : " (" + HtmlUtils.htmlEscape(a.getFirmName()) + ")") + "</li>"
-                                + "<li>Franchise type: " + a.getFranchiseType() + "</li>"
-                                + "<li>Office: " + HtmlUtils.htmlEscape(String.valueOf(a.getOfficePincode()))
+                                + "<li>" + detail + "</li>"
+                                + "<li>" + (a.isFranchise() ? "Office" : a.getKind() == PartnerApplicationKind.RIDER ? "Home" : "Pickup") + ": " + HtmlUtils.htmlEscape(String.valueOf(a.getOfficePincode()))
                                 + (a.getOfficeDistrict() == null ? "" : ", " + HtmlUtils.htmlEscape(a.getOfficeDistrict())) + "</li>"
                                 + "</ul><p>Open Partner Applications in the admin app to review it.</p>");
             } catch (RuntimeException e) {

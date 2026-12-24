@@ -6,6 +6,7 @@ import com.courier.modules.partnerapplication.api.dto.PartnerApplicationResponse
 import com.courier.modules.partnerapplication.application.PartnerApplicationService;
 import com.courier.modules.partnerapplication.domain.PartnerApplication;
 import com.courier.modules.partnerapplication.domain.PartnerApplicationHistory;
+import com.courier.modules.partnerapplication.domain.PartnerApplicationKind;
 import com.courier.modules.partnerapplication.domain.PartnerApplicationPincode;
 
 import java.util.List;
@@ -38,7 +39,10 @@ final class PartnerApplicationMapper {
                         p.getFirstCutoffTime(), p.getSecondCutoffTime())).toList(),
                 a.getAreaType(), a.getAreaType() == null ? null : a.getAreaType().suggestedTier(), a.getIndustryServed(),
                 a.getNearestAirport(), a.getAirportDistanceKm(), a.getExistingTieUps(), a.getShipmentsPerDay(),
-                a.getKeyShippers(), a.getMapLink(), a.getLeadSource());
+                a.getKeyShippers(), a.getMapLink(), a.getLeadSource(),
+                a.getVehicleType(), a.getHasDrivingLicence(), a.getHasSmartphone(), a.getWorkType(), a.getCanStart(),
+                a.getDesignation(), a.getGoodsType(), a.getUsualWeight(),
+                a.getKind() == PartnerApplicationKind.BUSINESS_CLIENT ? a.clientServices() : null, a.getShipsTo());
     }
 
     static PartnerApplicationHistoryResponse toResponse(PartnerApplicationHistory h, String changedByName) {

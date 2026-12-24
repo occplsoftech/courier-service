@@ -32,6 +32,7 @@ All notable changes to this project. Format based on
 - A PIN code another branch delivers cannot be taken. Removing one, or moving one over from the franchise's hub, is for a company
   admin. See `modules/partner-applications.md`.
 - No migration. Test: `FranchiseAreaServiceTest`.
+
 ## 2026-12-24 — Every staff user can track a shipment
 
 - Opening a shipment by number or id no longer needs `SHIPMENT_READ` or an Operations menu tick: any company staff user may.

@@ -2,6 +2,8 @@ package com.courier.modules.partnerapplication.api;
 
 import com.courier.modules.partnerapplication.api.dto.PublicApplicationRequest;
 import com.courier.modules.partnerapplication.api.dto.PublicApplicationResponse;
+import com.courier.modules.partnerapplication.api.dto.PublicClientRequest;
+import com.courier.modules.partnerapplication.api.dto.PublicRiderRequest;
 import com.courier.modules.partnerapplication.api.dto.SendCodeRequest;
 import com.courier.modules.partnerapplication.api.dto.SendCodeResponse;
 import com.courier.modules.partnerapplication.application.PublicPartnerApplicationService;
@@ -24,7 +26,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("/api/v1/public/partner-applications")
 @RequiredArgsConstructor
-@Tag(name = "Join with us (public)", description = "Apply to become a franchise partner from the website: no login")
+@Tag(name = "Join with us (public)", description = "Apply from the website as a franchise partner, delivery partner or business client: no login")
 public class PublicPartnerApplicationController {
 
     private final PublicPartnerApplicationService service;
@@ -53,6 +55,22 @@ public class PublicPartnerApplicationController {
                 new PublicPartnerApplicationService.Market(r.areaType(), r.industryServed(), r.nearestAirport(),
                         r.airportDistanceKm(), r.existingTieUps(), r.shipmentsPerDay(), r.keyShippers(), r.mapLink(),
                         r.leadSource())), clientIp(http));
+        return ApiResponse.success(new PublicApplicationResponse(result.referenceNo(), result.alreadyApplied()));
+    }
+
+    @PostMapping("/rider")
+    @Operation(summary = "Apply to become a delivery partner", description = "Returns the reference number (RD-…), or that of "
+            + "this mobile's open delivery partner application.")
+    public ApiResponse<PublicApplicationResponse> submitRider(@Valid @RequestBody PublicRiderRequest r, HttpServletRequest http) {
+        var result = service.submitRider(r.command(), clientIp(http));
+        return ApiResponse.success(new PublicApplicationResponse(result.referenceNo(), result.alreadyApplied()));
+    }
+
+    @PostMapping("/business-client")
+    @Operation(summary = "Ask to become a business client", description = "Returns the reference number (BC-…), or that of "
+            + "this mobile's open enquiry.")
+    public ApiResponse<PublicApplicationResponse> submitClient(@Valid @RequestBody PublicClientRequest r, HttpServletRequest http) {
+        var result = service.submitClient(r.command(), clientIp(http));
         return ApiResponse.success(new PublicApplicationResponse(result.referenceNo(), result.alreadyApplied()));
     }
 

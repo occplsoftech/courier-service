@@ -1,12 +1,15 @@
 package com.courier.modules.partnerapplication.api.dto;
 
 import com.courier.modules.partnerapplication.domain.AreaType;
+import com.courier.modules.partnerapplication.domain.ClientService;
 import com.courier.modules.partnerapplication.domain.FranchiseOwnership;
 import com.courier.modules.partnerapplication.domain.FranchiseType;
 import com.courier.modules.partnerapplication.domain.LocationTier;
 import com.courier.modules.partnerapplication.domain.PartnerApplicationKind;
 import com.courier.modules.partnerapplication.domain.PartnerApplicationStatus;
 import com.courier.modules.partnerapplication.domain.PartnerService;
+import com.courier.modules.partnerapplication.domain.RiderVehicle;
+import com.courier.modules.partnerapplication.domain.WorkType;
 
 import java.time.Instant;
 import java.time.LocalTime;
@@ -68,7 +71,19 @@ public record PartnerApplicationResponse(
         Integer shipmentsPerDay,
         String keyShippers,
         String mapLink,
-        String leadSource
+        String leadSource,
+        // Delivery partner only.
+        RiderVehicle vehicleType,
+        Boolean hasDrivingLicence,
+        Boolean hasSmartphone,
+        WorkType workType,
+        String canStart,
+        // Business client only; services is null for the other kinds.
+        String designation,
+        String goodsType,
+        String usualWeight,
+        Set<ClientService> clientServices,
+        String shipsTo
 ) {
     public record Pincode(String pincode, String area, String taluka, String district, String state, String zone,
                           Set<PartnerService> services, LocalTime firstCutoff, LocalTime secondCutoff) {

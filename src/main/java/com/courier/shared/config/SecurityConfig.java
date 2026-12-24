@@ -68,7 +68,8 @@ public class SecurityConfig {
             "/api/v1/public/rates/pincodes/*", // the calculator's pincode -> area/city/district, read-only, rate-limited
             "/api/v1/leads",              // marketing site's Contact/Request-a-Quote form -> Ticket
             "/api/v1/public/partner-applications", "/api/v1/public/partner-applications/otp", // website's "Join with us"
-                                                 // form: OTP-verified, rate-limited, see PublicPartnerApplicationController
+            "/api/v1/public/partner-applications/rider", "/api/v1/public/partner-applications/business-client",
+                                                 // forms: rate-limited, see PublicPartnerApplicationController
             "/api/v1/branch-wallet/webhook/**", // Razorpay calls this with no bearer token;
                                                  // authenticity is a whole-payload HMAC, not a JWT —
                                                  // see RazorpayWebhookController
@@ -204,6 +205,8 @@ public class SecurityConfig {
         // Join with us: the website posts its franchise application (and the optional mobile code) from its own domain.
         source.registerCorsConfiguration("/api/v1/public/partner-applications", trackingCorsConfiguration());
         source.registerCorsConfiguration("/api/v1/public/partner-applications/otp", trackingCorsConfiguration());
+        source.registerCorsConfiguration("/api/v1/public/partner-applications/rider", trackingCorsConfiguration());
+        source.registerCorsConfiguration("/api/v1/public/partner-applications/business-client", trackingCorsConfiguration());
         source.registerCorsConfiguration("/**", configuration);
         return source;
     }

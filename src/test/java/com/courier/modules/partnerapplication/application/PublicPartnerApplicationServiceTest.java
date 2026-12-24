@@ -6,6 +6,10 @@ import com.courier.modules.master.application.PincodeGeography;
 import com.courier.modules.partnerapplication.domain.AreaType;
 import com.courier.modules.partnerapplication.domain.FranchiseType;
 import com.courier.modules.partnerapplication.domain.PartnerApplication;
+import com.courier.modules.partnerapplication.domain.WorkType;
+import com.courier.modules.partnerapplication.domain.RiderVehicle;
+import com.courier.modules.partnerapplication.domain.ClientService;
+import com.courier.modules.partnerapplication.domain.PartnerApplicationKind;
 import com.courier.modules.partnerapplication.domain.PartnerApplicationHistory;
 import com.courier.modules.partnerapplication.domain.PartnerApplicationHistoryRepository;
 import com.courier.modules.partnerapplication.domain.PartnerApplicationOtp;
@@ -324,5 +328,132 @@ class PublicPartnerApplicationServiceTest {
         assertThat(app.getValue().getOfficeAreaSqft()).isNull();
         assertThat(app.getValue().getTwoWheelers()).isNull();
         assertThat(app.getValue().getStaffCount()).isZero();
+    }
+
+    // ------------------------------------------------------------------ delivery partners and business clients
+
+    private static PublicPartnerApplicationService.Contact contact(String email, String honeypot) {
+        return new PublicPartnerApplicationService.Contact(" Sunil  More ", "+91 98765 43210", null, email, "411005",
+                "Room 2, Karve Road", "Google search", null, true, honeypot);
+    }
+
+    private static PublicPartnerApplicationService.RiderCommand rider(RiderVehicle vehicle, boolean licence, boolean adult,
+                                                                      List<String> pins) {
+        return new PublicPartnerApplicationService.RiderCommand(contact(null, null), adult, vehicle, licence, true,
+                WorkType.PART_TIME, "1–3 years", "This week", pins);
+    }
+
+    private static PublicPartnerApplicationService.ClientCommand client(String email, String gst, Set<ClientService> services) {
+        return new PublicPartnerApplicationService.ClientCommand(contact(email, null), "More Textiles", "Owner", gst,
+                "Garments", "1 to 5 kg", 40, services, "All India", "Blue Dart");
+    }
+
+    private PartnerApplication savedApplication() {
+        ArgumentCaptor<PartnerApplication> app = ArgumentCaptor.forClass(PartnerApplication.class);
+        verify(applications).save(app.capture());
+        return app.getValue();
+    }
+
+    @Test
+    @DisplayName("a delivery partner is saved as RD- with the answers, and each PIN code once, without services")
+    void rider() {
+        var result = service.submitRider(rider(RiderVehicle.MOTORCYCLE, true, true, List.of("411005", " 411004 ", "411005")), "9.9.9.1");
+
+        assertThat(result.referenceNo()).isEqualTo("RD-000123");
+        PartnerApplication a = savedApplication();
+        assertThat(a.getKind()).isEqualTo(PartnerApplicationKind.RIDER);
+        assertThat(a.getStatus()).isEqualTo(PartnerApplicationStatus.NEW);
+        assertThat(a.getOwnerName()).isEqualTo("Sunil More");
+        assertThat(a.getVehicleType()).isEqualTo(RiderVehicle.MOTORCYCLE);
+        assertThat(a.getWorkType()).isEqualTo(WorkType.PART_TIME);
+        assertThat(a.getOfficeDistrict()).isEqualTo("Pune");
+        ArgumentCaptor<PartnerApplicationPincode> pin = ArgumentCaptor.forClass(PartnerApplicationPincode.class);
+        verify(pincodes, org.mockito.Mockito.times(2)).save(pin.capture());
+        assertThat(pin.getAllValues()).extracting(PartnerApplicationPincode::getPincode).containsExactly("411005", "411004");
+        assertThat(pin.getAllValues().get(0).getServices()).isEmpty();
+        assertThat(pin.getAllValues().get(0).services()).isEmpty();
+        verify(notifier).submitted(COMPANY, a);
+    }
+
+    @Test
+    @DisplayName("a rider must be an adult, licensed for a motor vehicle, and name 1 to 20 valid PIN codes")
+    void riderRefused() {
+        List<String> one = List.of("411005");
+        assertThatThrownBy(() -> service.submitRider(rider(RiderVehicle.MOTORCYCLE, true, false, one), "9.9.8.1"))
+                .hasMessageContaining("18 or older");
+        assertThatThrownBy(() -> service.submitRider(rider(RiderVehicle.VAN, false, true, one), "9.9.8.2"))
+                .hasMessageContaining("driving licence");
+        assertThatThrownBy(() -> service.submitRider(rider(RiderVehicle.VAN, true, true, List.of()), "9.9.8.3"))
+                .hasMessageContaining("at least one PIN code");
+        assertThatThrownBy(() -> service.submitRider(rider(RiderVehicle.VAN, true, true, List.of("41100")), "9.9.8.4"))
+                .hasMessageContaining("6 digits");
+        List<String> many = java.util.stream.IntStream.range(0, 21).mapToObj(i -> String.valueOf(411000 + i)).toList();
+        assertThatThrownBy(() -> service.submitRider(rider(RiderVehicle.VAN, true, true, many), "9.9.8.5"))
+                .hasMessageContaining("at most 20");
+        verify(applications, never()).save(any());
+
+        service.submitRider(rider(RiderVehicle.BICYCLE, false, true, one), "9.9.8.6");
+        assertThat(savedApplication().getHasDrivingLicence()).isFalse();
+    }
+
+    @Test
+    @DisplayName("a business client is saved as BC- with the company, contact and what they ship")
+    void client() {
+        var result = service.submitClient(client("a@b.in", "27abcde1234f1z5",
+                EnumSet.of(ClientService.COD, ClientService.DOMESTIC_PARCEL)), "9.9.7.1");
+
+        assertThat(result.referenceNo()).isEqualTo("BC-000123");
+        PartnerApplication a = savedApplication();
+        assertThat(a.getKind()).isEqualTo(PartnerApplicationKind.BUSINESS_CLIENT);
+        assertThat(a.getFirmName()).isEqualTo("More Textiles");
+        assertThat(a.getOwnerName()).isEqualTo("Sunil More");
+        assertThat(a.getGstNumber()).isEqualTo("27ABCDE1234F1Z5");
+        assertThat(a.getClientServices()).isEqualTo("DOMESTIC_PARCEL,COD");
+        assertThat(a.getExistingTieUps()).isEqualTo("Blue Dart");
+        verify(pincodes, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("a business client needs an e-mail, a proper GST number if any, and a service")
+    void clientRefused() {
+        Set<ClientService> cod = Set.of(ClientService.COD);
+        assertThatThrownBy(() -> service.submitClient(client(null, null, cod), "9.9.6.1")).hasMessageContaining("e-mail");
+        assertThatThrownBy(() -> service.submitClient(client("a@b.in", "27AB", cod), "9.9.6.2")).hasMessageContaining("GST");
+        assertThatThrownBy(() -> service.submitClient(client("a@b.in", null, Set.of()), "9.9.6.3")).hasMessageContaining("service");
+        verify(applications, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("an open application counts only for its own kind")
+    void openPerKind() {
+        PartnerApplication franchise = new PartnerApplication();
+        franchise.setReferenceNo("FR-000007");
+        franchise.setStatus(PartnerApplicationStatus.CONTACTED);
+        PartnerApplication before = new PartnerApplication();
+        before.setKind(PartnerApplicationKind.RIDER);
+        before.setReferenceNo("RD-000008");
+        before.setStatus(PartnerApplicationStatus.NEW);
+        when(applications.findByMobile(COMPANY, MOBILE)).thenReturn(List.of(franchise));
+        var first = service.submitRider(rider(RiderVehicle.NONE, false, true, List.of("411005")), "9.9.5.1");
+        assertThat(first.alreadyApplied()).isFalse();
+        when(applications.findByMobile(COMPANY, MOBILE)).thenReturn(List.of(before, franchise));
+        var second = service.submitRider(rider(RiderVehicle.NONE, false, true, List.of("411005")), "9.9.5.1");
+        assertThat(second.referenceNo()).isEqualTo("RD-000008");
+        assertThat(second.alreadyApplied()).isTrue();
+    }
+
+    @Test
+    @DisplayName("the honeypot and the five-an-hour limit cover the new forms, counted together")
+    void botsAndLimit() {
+        var bot = new PublicPartnerApplicationService.RiderCommand(contact(null, "http://spam"), true, RiderVehicle.NONE, false,
+                true, WorkType.FULL_TIME, null, null, List.of("411005"));
+        assertThatThrownBy(() -> service.submitRider(bot, "9.9.4.1")).hasMessageContaining("could not be accepted");
+        var r = rider(RiderVehicle.NONE, false, true, List.of("411005"));
+        var c = client("a@b.in", null, Set.of(ClientService.COD));
+        service.submitRider(r, "9.9.4.1");
+        service.submitClient(c, "9.9.4.1");
+        service.submitRider(r, "9.9.4.1");
+        service.submitClient(c, "9.9.4.1");
+        assertThatThrownBy(() -> service.submitClient(c, "9.9.4.1")).isInstanceOf(BusinessRuleException.class);
     }
 }
