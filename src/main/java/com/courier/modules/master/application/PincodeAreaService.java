@@ -49,6 +49,7 @@ public class PincodeAreaService {
     private final MasterNameResolver names;
     private final PincodePostalLookupProvider postalLookup;
     private final GeographyAutoResolver geographyResolver;
+    private final AreaService areaService;
 
     public record Row(PincodeArea link, String areaName, String cityName) {
     }
@@ -67,13 +68,17 @@ public class PincodeAreaService {
     @Transactional
     @PreAuthorize(WRITE)
     public Row updateOda(UUID pincodeId, UUID linkId, Boolean odaApplicable, BigDecimal odaAmount) {
-        return update(pincodeId, linkId, odaApplicable, odaAmount, null);
+        return update(pincodeId, linkId, odaApplicable, odaAmount, null, null);
     }
 
-    /** ODA and/or serviceability of one area of a pincode; each field optional. */
+    /**
+     * ODA and/or serviceability of one area of a pincode, and/or the area's name; each field optional. The name is the
+     * area's own, so it changes for every pincode and company using that area.
+     */
     @Transactional
     @PreAuthorize(WRITE)
-    public Row update(UUID pincodeId, UUID linkId, Boolean odaApplicable, BigDecimal odaAmount, Boolean serviceable) {
+    public Row update(UUID pincodeId, UUID linkId, Boolean odaApplicable, BigDecimal odaAmount, Boolean serviceable,
+                      String areaName) {
         return CompanyContext.runAs(GlobalMasters.PLATFORM_COMPANY_ID, () -> {
             UUID companyId = GlobalMasters.PLATFORM_COMPANY_ID;
             PincodeArea link = pincodeAreas.findByIdAndCompanyIdAndPincodeId(linkId, companyId, pincodeId)
@@ -86,6 +91,9 @@ public class PincodeAreaService {
             }
             if (serviceable != null) {
                 link.setServiceable(serviceable);
+            }
+            if (areaName != null) {
+                areaService.rename(link.getAreaId(), areaName);
             }
             link.applyInvariants();
             PincodeArea saved = pincodeAreas.saveAndFlush(link);

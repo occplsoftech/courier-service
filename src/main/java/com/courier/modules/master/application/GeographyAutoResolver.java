@@ -128,6 +128,7 @@ public class GeographyAutoResolver {
 
     private Area findOrCreateArea(UUID companyId, UUID cityId, String name) {
         return areas.findByCompanyIdAndCityIdAndNameIgnoreCase(companyId, cityId, name)
+                .or(() -> areas.findFirstByCompanyIdAndCityIdAndPostalNameIgnoreCaseOrderByCreatedAtAsc(companyId, cityId, name))
                 .orElseGet(() -> {
                     Area area = new Area();
                     area.setCode(uniqueCode(MasterTable.AREAS, companyId, name));
