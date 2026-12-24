@@ -32,6 +32,11 @@ All notable changes to this project. Format based on
 - **A PIN code taken off one branch can now be given to another.** The unique key on `branch_pincode_mapping` counted removed
   rows, so the second branch was refused.
 - Migration: V292. The website form's API is unchanged.
+## 2026-12-24 — Reports: destination state in bulk tracking, booking date on a DRS
+
+- `POST /api/v1/shipments/track/bulk` rows carry `deliveryDistrict` and `deliveryState`, as the shipment list already does.
+- DRS detail rows carry `bookingDate`.
+- No migration.
 
 ## 2026-12-23 — Customer portal: a document is booked without dimensions
 

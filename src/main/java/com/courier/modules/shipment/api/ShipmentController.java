@@ -288,14 +288,17 @@ public class ShipmentController {
         Map<UUID, String> ewayBillNumbers = shipmentService.ewayBillNumbersFor(ids);
 
         Map<UUID, ShipmentService.Handlers> handlers = shipmentService.handlersFor(ids);
+        Map<UUID, ShipmentService.DeliveryPlace> places = shipmentService.deliveryPlacesFor(ids);
 
         Map<String, Shipment> matched = matchNumbers(numbers, matches);
         List<BulkTrackRowResponse> results = numbers.stream()
                 .map(n -> {
                     Shipment s = matched.get(n);
+                    ShipmentService.DeliveryPlace place = s == null ? null : places.get(s.getId());
                     ShipmentSummaryResponse row = s == null ? null : mapper.toSummary(s, netAmounts.get(s.getId()),
                             charges.get(s.getId()), deliveredAt.get(s.getId()), invoiceNumbers.get(s.getId()),
-                            receivedAt.get(s.getId()), ewayBillNumbers.get(s.getId()));
+                            receivedAt.get(s.getId()), ewayBillNumbers.get(s.getId()), List.of(),
+                            place == null ? null : place.district(), place == null ? null : place.state());
                     ShipmentService.Handlers who = s == null ? null : handlers.get(s.getId());
                     return new BulkTrackRowResponse(n, row != null, row,
                             who == null ? null : who.bookedBy(), who == null ? null : who.deliveredBy());
