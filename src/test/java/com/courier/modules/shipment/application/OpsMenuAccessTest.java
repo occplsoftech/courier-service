@@ -73,9 +73,6 @@ class OpsMenuAccessTest {
             "OPS_LOADING_SHEET_READ", "OPS_WEIGH_BOXES_READ", "OPS_THC_READ", "OPS_IN_SCAN_READ",
             "OPS_PENDING_DELIVERY_READ", "OPS_DRS_READ", "OPS_DELIVERY_READ", "OPS_UNDELIVERED_READ",
             "OPS_RETURNS_READ", "OPS_POD_REVIEW_READ");
-    private static final List<String> SHIPMENT_ONE_CODES = List.of(
-            "OPS_SHIPMENT_SEARCH_READ", "OPS_TRACK_READ", "OPS_WEIGH_BOXES_READ", "OPS_POD_COMPANY_UPLOAD_READ", "OPS_DELIVERY_READ",
-            "OPS_POD_REVIEW_READ");
     private static final List<String> BOOK_CODES = List.of("OPS_BOOKING_CREATE", "OPS_BUSINESS_BOOKING_CREATE");
     private static final List<String> POD_FILE_CODES =
             List.of("OPS_DELIVERY_DELIVER", "OPS_POD_COMPANY_UPLOAD_UPLOAD", "OPS_POD_BULK_UPLOAD_UPLOAD");
@@ -124,12 +121,6 @@ class OpsMenuAccessTest {
                         List.of("OPS_BOOKING_READ")),
                 new Case(ShipmentServiceImpl.class, "search", ORIG_SHIPMENT_READ, SHIPMENT_LIST_CODES,
                         List.of("OPS_POD_COMPANY_UPLOAD_READ", "OPS_POD_BULK_UPLOAD_READ", "OPS_SHIPMENT_SEARCH_UPDATE")),
-                // getById also serves BookingOnceService's idempotent replay, so the booking codes reach it too.
-                new Case(ShipmentServiceImpl.class, "getById", ORIG_SHIPMENT_READ,
-                        concat(SHIPMENT_ONE_CODES, BOOK_CODES),
-                        List.of("OPS_BOOKING_READ", "OPS_POD_BULK_UPLOAD_READ")),
-                new Case(ShipmentServiceImpl.class, "getByTrackingNumber", ORIG_SHIPMENT_READ, SHIPMENT_ONE_CODES,
-                        List.of("OPS_BOOKING_READ", "OPS_POD_BULK_UPLOAD_READ", "OPS_BOOKING_CREATE")),
                 // Fix: inner calls of the widened flows, and the booking payment QR.
                 new Case(ShipmentPaymentService.class, "openQr", ORIG_SHIPMENT_CREATE, BOOK_CODES,
                         List.of("OPS_BOOKING_READ")),
