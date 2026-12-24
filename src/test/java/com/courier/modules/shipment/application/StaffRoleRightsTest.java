@@ -85,4 +85,19 @@ class StaffRoleRightsTest {
         assertThat(PreAuthorizeProbe.allows(ShipmentServiceImpl.class, "assignOutForDelivery", Set.of(Roles.HUB_MANAGER), Set.of("SHIPMENT_ASSIGN"))).isFalse();
         assertThat(PreAuthorizeProbe.allows(ShipmentServiceImpl.class, "cancel", Set.of(SERVICE), Set.of("SHIPMENT_UPDATE", "SHIPMENT_ASSIGN"))).isFalse();
     }
+
+    @Test
+    @DisplayName("any company staff user tracks a shipment without a right; customers and the platform do not")
+    void everyStaffUserTracks() {
+        for (String method : Set.of("getById", "getByTrackingNumber")) {
+            for (String role : Set.of(Roles.COMPANY_ADMIN, Roles.BRANCH_MANAGER, Roles.HUB_MANAGER, Roles.OPERATOR, Roles.DRIVER,
+                    Roles.DELIVERY_PERSON, Roles.VIEWER, "ACCOUNTS", SERVICE, CREATED)) {
+                assertThat(PreAuthorizeProbe.allows(ShipmentServiceImpl.class, method, Set.of(role), Set.of())).as("%s %s", method, role).isTrue();
+            }
+            for (String role : Set.of(Roles.CUSTOMER, Roles.SUPER_ADMIN, Roles.PLATFORM_ADMIN)) {
+                assertThat(PreAuthorizeProbe.allows(ShipmentServiceImpl.class, method, Set.of(role), Set.of())).as("%s %s", method, role).isFalse();
+            }
+        }
+        assertThat(PreAuthorizeProbe.allows(ShipmentServiceImpl.class, "search", Set.of(SERVICE), Set.of())).isFalse();
+    }
 }
