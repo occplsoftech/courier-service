@@ -1,5 +1,6 @@
 package com.courier.modules.partnerapplication.api.dto;
 
+import com.courier.modules.partnerapplication.domain.AreaType;
 import com.courier.modules.partnerapplication.domain.FranchiseType;
 import com.courier.modules.partnerapplication.domain.PartnerService;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -44,9 +45,18 @@ public record PublicApplicationRequest(
         @NotEmpty(message = "Add at least one serviceable PIN code") @Size(max = 50) List<@Valid Pincode> pincodes,
         @Size(max = 2000, message = "Keep the reason under 2000 characters") String reason,
         boolean consent,
-        @Size(max = 200) String website
+        @Size(max = 200) String website,
+        AreaType areaType,
+        @Size(max = 150) String industryServed,
+        @Size(max = 100) String nearestAirport,
+        Integer airportDistanceKm,
+        @Size(max = 500) String existingTieUps,
+        Integer shipmentsPerDay,
+        @Size(max = 500) String keyShippers,
+        @Size(max = 500) String mapLink,
+        @Size(max = 40) String leadSource
 ) {
-    /** {@code firstCutoff} / {@code secondCutoff} ("HH:mm"): required with DOCUMENT (Premium / Document), else ignored. */
+    /** {@code firstCutoff} / {@code secondCutoff} ("HH:mm"): the first is required with DOCUMENT (Premium / Document), else optional. */
     public record Pincode(@NotBlank @Size(max = 6) String pincode, @NotEmpty Set<PartnerService> services,
                           LocalTime firstCutoff, LocalTime secondCutoff) {
     }

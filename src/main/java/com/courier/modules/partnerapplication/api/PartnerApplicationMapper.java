@@ -35,7 +35,10 @@ final class PartnerApplicationMapper {
                 branch == null ? null : branch.getBranchCode(), branch == null ? null : branch.getBranchName(),
                 pins == null ? null : pins.stream().map(p -> new PartnerApplicationResponse.Pincode(p.getPincode(),
                         p.getArea(), p.getTaluka(), p.getDistrict(), p.getState(), p.getZone(), p.services(),
-                        p.getFirstCutoffTime(), p.getSecondCutoffTime())).toList());
+                        p.getFirstCutoffTime(), p.getSecondCutoffTime())).toList(),
+                a.getAreaType(), a.getAreaType() == null ? null : a.getAreaType().suggestedTier(), a.getIndustryServed(),
+                a.getNearestAirport(), a.getAirportDistanceKm(), a.getExistingTieUps(), a.getShipmentsPerDay(),
+                a.getKeyShippers(), a.getMapLink(), a.getLeadSource());
     }
 
     static PartnerApplicationHistoryResponse toResponse(PartnerApplicationHistory h, String changedByName) {

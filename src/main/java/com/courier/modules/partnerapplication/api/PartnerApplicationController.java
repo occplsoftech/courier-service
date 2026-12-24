@@ -8,11 +8,14 @@ import com.courier.modules.partnerapplication.api.dto.DecideApprovalRequest;
 import com.courier.modules.partnerapplication.api.dto.ChangeStatusRequest;
 import com.courier.modules.partnerapplication.api.dto.PartnerApplicationHistoryResponse;
 import com.courier.modules.partnerapplication.api.dto.PartnerApplicationResponse;
+import com.courier.modules.partnerapplication.api.dto.OnboardingDtos;
 import com.courier.modules.partnerapplication.application.FranchiseBranchService;
+import com.courier.modules.partnerapplication.application.FranchiseOnboardingService;
 import com.courier.modules.partnerapplication.application.PartnerApplicationService;
 import com.courier.modules.partnerapplication.domain.FranchiseOwnership;
 import com.courier.modules.partnerapplication.domain.FranchiseType;
 import com.courier.modules.partnerapplication.domain.LocationTier;
+import com.courier.modules.partnerapplication.domain.OnboardingStep;
 import com.courier.modules.partnerapplication.domain.PartnerApplicationStatus;
 import com.courier.shared.api.ApiResponse;
 import com.courier.shared.api.PageResponse;
@@ -32,6 +35,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -53,6 +57,7 @@ public class PartnerApplicationController {
 
     private final PartnerApplicationService service;
     private final FranchiseBranchService branchSetup;
+    private final FranchiseOnboardingService onboarding;
 
     @GetMapping
     @Operation(summary = "Search applications", description = "Newest first by default. q matches reference, name, "
@@ -166,6 +171,29 @@ public class PartnerApplicationController {
         var steps = service.decide(id, r.step(), r.decision(), r.remarks());
         return ApiResponse.success(steps.stream().map(PartnerApplicationController::toResponse).toList(),
                 r.decision() == com.courier.modules.partnerapplication.domain.ApprovalDecision.APPROVED ? "Approved" : "Rejected");
+    }
+
+    @GetMapping("/{id}/onboarding")
+    @Operation(summary = "The onboarding steps, from the screening call to go-live", description = "Each with its checklist, "
+            + "whether it can be worked on now, and what it waits for. Our own franchise (SELF) has fewer steps.")
+    public ApiResponse<OnboardingDtos.OnboardingResponse> onboarding(@PathVariable UUID id) {
+        return ApiResponse.success(onboarding.get(id));
+    }
+
+    @PutMapping("/{id}/onboarding/{step}")
+    @Operation(summary = "Save an onboarding step", description = "complete=true also finishes it, which needs its whole "
+            + "checklist. Margin and deposit count for COMMERCIAL_TERMS, the agreement dates for AGREEMENT.")
+    public ApiResponse<OnboardingDtos.OnboardingResponse> saveStep(@PathVariable UUID id, @PathVariable OnboardingStep step,
+                                                                   @Valid @RequestBody OnboardingDtos.SaveStepRequest r) {
+        return ApiResponse.success(onboarding.save(id, step, r), r.complete() ? step.label() + " finished" : "Saved");
+    }
+
+    @PostMapping("/{id}/onboarding/{step}/reopen")
+    @Operation(summary = "Open a finished onboarding step again", description = "Refused while a finished step, or a "
+            + "department's decision, builds on it.")
+    public ApiResponse<OnboardingDtos.OnboardingResponse> reopenStep(@PathVariable UUID id, @PathVariable OnboardingStep step,
+                                                                     @Valid @RequestBody OnboardingDtos.ReopenStepRequest r) {
+        return ApiResponse.success(onboarding.reopen(id, step, r.reason()), step.label() + " reopened");
     }
 
     private static ApprovalStepResponse toResponse(PartnerApplicationService.StepView v) {

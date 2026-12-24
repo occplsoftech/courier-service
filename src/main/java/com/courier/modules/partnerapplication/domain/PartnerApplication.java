@@ -14,7 +14,9 @@ import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.annotations.SQLRestriction;
 import org.hibernate.type.SqlTypes;
 
+import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.UUID;
 
 /**
@@ -158,4 +160,52 @@ public class PartnerApplication extends CompanyOwnedEntity {
 
     @Column(name = "source_ip", length = 45)
     private String sourceIp;
+
+    // Asked on the website form since V295; null on older applications.
+
+    @Enumerated(EnumType.STRING)
+    @JdbcTypeCode(SqlTypes.VARCHAR)
+    @Column(name = "area_type", length = 20)
+    private AreaType areaType;
+
+    @Column(name = "industry_served", length = 150)
+    private String industryServed;
+
+    @Column(name = "nearest_airport", length = 100)
+    private String nearestAirport;
+
+    @Column(name = "airport_distance_km")
+    private Integer airportDistanceKm;
+
+    /** Coloaders, transporters and delivery partners they already work with. */
+    @Column(name = "existing_tie_ups", length = 500)
+    private String existingTieUps;
+
+    @Column(name = "shipments_per_day")
+    private Integer shipmentsPerDay;
+
+    @Column(name = "key_shippers", length = 500)
+    private String keyShippers;
+
+    /** A Google Maps link to the office; checked on submission, so it is safe to show as a link. */
+    @Column(name = "map_link", length = 500)
+    private String mapLink;
+
+    /** How they heard of us. */
+    @Column(name = "lead_source", length = 40)
+    private String leadSource;
+
+    // The terms agreed with an outside owner, set in the onboarding steps.
+
+    @Column(name = "margin_percent", precision = 5, scale = 2)
+    private BigDecimal marginPercent;
+
+    @Column(name = "deposit_amount", precision = 12, scale = 2)
+    private BigDecimal depositAmount;
+
+    @Column(name = "agreement_signed_on")
+    private LocalDate agreementSignedOn;
+
+    @Column(name = "agreement_valid_till")
+    private LocalDate agreementValidTill;
 }

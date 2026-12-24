@@ -13,6 +13,15 @@ All notable changes to this project. Format based on
 - `GET /shipments/{id}/delivery-run` also returns `deliveryPerson`: the name of the delivery user, co-loader or vendor on the
   DRS. Before, only the user id came back, so a role that may not list users, or a co-loader / vendor run, showed no name.
 - No migration. Test: `ShipmentHandlersIT.namesWhoHasTheDeliveryRun` (needs MySQL).
+## 2026-12-24 — Franchise module, part 2: onboarding steps and new form answers
+
+- A franchise application now has onboarding steps with checklists: screening, interview, commercial terms, KYC and site check,
+  agreement, training, rate card, go-live. Each opens when what it needs is done. See `modules/partner-applications.md`.
+- **Accounts can approve only after the commercial terms (margin and deposit) are finished.** Approvals already begun carry on.
+- The website form's API takes nine more optional answers (area type, airport, tie-ups, volume, map link and so on), shown on the
+  application and in the export. Cut-off times are now kept for every service, not only Premium / Document.
+- Migration: V295. The present website form still works; the new one goes live after this.
+
 ## 2026-12-24 — Franchise module, part 1: an approved partner application becomes a branch
 
 - Staff set who owns the franchise (Self / Other), its location tier (1 airport, 2 metro, 3 industrial belt) and one of three
