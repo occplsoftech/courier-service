@@ -58,13 +58,9 @@ public class ShipwayPartnerTrackingAdapter implements PartnerTrackingPort {
                 && (t.getStoppedReason() == null || "EXPIRED".equals(t.getStoppedReason()));
         List<PartnerTracking.Scan> scans = scans(t).stream()
                 .map(s -> new PartnerTracking.Scan(ShipwayTimes.iso(s.time()), s.location(), s.status())).toList();
-        return new PartnerTracking(t.getCourier(), t.getAwb(), usable ? t.getStatusText() : null,
-                usable ? ShipwayTimes.iso(t.getStatusAt()) : null, t.getLocation(), t.getExpectedOn(), link(t.getTrackingUrl()),
+        return new PartnerTracking(t.getAwb(), usable ? t.getStatusText() : null,
+                usable ? ShipwayTimes.iso(t.getStatusAt()) : null, t.getLocation(), t.getExpectedOn(),
                 withCourier, scans);
-    }
-
-    private static String link(String url) {
-        return url != null && url.matches("(?i)https?://.+") ? url : null;
     }
 
     private static List<Scan> scans(ShipwayTracking t) {

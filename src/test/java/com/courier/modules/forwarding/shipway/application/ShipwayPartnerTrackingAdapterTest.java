@@ -73,10 +73,9 @@ class ShipwayPartnerTrackingAdapterTest {
     }
 
     @Test
-    void onlyAWebLinkIsPassedOn() {
-        row.setTrackingUrl("javascript:alert(1)");
-        assertThat(find(ShipmentStatus.OUT_FOR_DELIVERY).orElseThrow().trackingUrl()).isNull();
+    void theCourierIsNeverNamed() throws Exception {
         row.setTrackingUrl("https://trackon.in/500");
-        assertThat(find(ShipmentStatus.OUT_FOR_DELIVERY).orElseThrow().trackingUrl()).isEqualTo("https://trackon.in/500");
+        String json = new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(find(ShipmentStatus.OUT_FOR_DELIVERY).orElseThrow());
+        assertThat(json).doesNotContainIgnoringCase("trackon").contains("NASHIK HUB");
     }
 }

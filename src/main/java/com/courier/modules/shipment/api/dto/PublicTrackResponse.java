@@ -37,7 +37,7 @@ public record PublicTrackResponse(
         String companyLogo,
         @io.swagger.v3.oas.annotations.media.Schema(description = "The branch the shipment is at now (name, city), or null when not known or for an outside courier's booking")
         String currentLocation,
-        @io.swagger.v3.oas.annotations.media.Schema(description = "An OCCPL shipment handed to an outside courier: that courier's status, place and scans; else null")
+        @io.swagger.v3.oas.annotations.media.Schema(description = "An OCCPL shipment handed to an outside courier: that courier's status, place and scans, without its name; else null")
         com.courier.modules.shipment.domain.PartnerTracking partner
 ) {
     /** An OCCPL shipment: no outside courier. */
