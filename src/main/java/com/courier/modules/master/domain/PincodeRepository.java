@@ -72,4 +72,13 @@ public interface PincodeRepository extends MasterDataRepository<Pincode> {
             where p.companyId = :companyId and p.code in :codes
             """)
     List<Place> findPlaces(@Param("companyId") UUID companyId, @Param("codes") java.util.Collection<String> codes);
+
+    interface Code {
+        UUID getId();
+
+        String getCode();
+    }
+
+    @Query("select p.id as id, p.code as code from Pincode p where p.companyId = :companyId and p.id in :ids")
+    List<Code> findCodes(@Param("companyId") UUID companyId, @Param("ids") java.util.Collection<UUID> ids);
 }

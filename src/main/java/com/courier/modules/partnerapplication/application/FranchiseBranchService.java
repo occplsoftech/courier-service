@@ -6,10 +6,8 @@ import com.courier.modules.company.application.command.CreateBranchCommand;
 import com.courier.modules.company.domain.Branch;
 import com.courier.modules.company.domain.BranchPincodeMapping;
 import com.courier.modules.company.domain.BranchPincodeMappingRepository;
-import com.courier.modules.company.domain.BranchRepository;
 import com.courier.modules.company.domain.BranchType;
 import com.courier.modules.company.domain.CompanyUserRepository;
-import com.courier.modules.master.domain.GlobalMasters;
 import com.courier.modules.master.domain.PincodeRepository;
 import com.courier.modules.partnerapplication.api.dto.BranchSetupDtos.CreateFranchiseBranchRequest;
 import com.courier.modules.partnerapplication.api.dto.BranchSetupDtos.FranchiseBranchResponse;
@@ -30,27 +28,20 @@ import com.courier.modules.partnerapplication.domain.PartnerApplicationPincode;
 import com.courier.modules.partnerapplication.domain.PartnerApplicationPincodeRepository;
 import com.courier.modules.partnerapplication.domain.PartnerApplicationRepository;
 import com.courier.modules.partnerapplication.domain.PartnerApplicationStatus;
-import com.courier.modules.partnerapplication.domain.PartnerService;
 import com.courier.shared.company.CompanyContext;
 import com.courier.shared.exception.BusinessRuleException;
 import com.courier.shared.exception.ResourceNotFoundException;
 import com.courier.shared.security.Roles;
 import com.courier.shared.security.SecurityUtils;
 import lombok.RequiredArgsConstructor;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
-import java.util.Collection;
-import java.util.EnumSet;
-import java.util.HashMap;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -69,19 +60,15 @@ import java.util.stream.Collectors;
 public class FranchiseBranchService {
 
     private static final String COMPANY_ADMIN = "hasRole('" + Roles.COMPANY_ADMIN + "')";
-    static final int MAX_PLACES = 200;
-    /** Matches nothing: the half of the place search that is not in use. */
-    private static final String NOTHING = "";
 
     private final PartnerApplicationRepository applications;
     private final PartnerApplicationPincodeRepository requested;
     private final PartnerApplicationHistoryRepository history;
     private final FranchiseServiceAreaRepository serviceAreas;
-    private final PincodeRepository pincodes;
+    private final FranchisePlaces places;
     private final BranchService branchService;
     private final BranchPincodeMappingService mappingService;
     private final BranchPincodeMappingRepository mappings;
-    private final BranchRepository branches;
     private final CompanyUserRepository users;
 
     // ---------------------------------------------------------------- what the form starts with
@@ -91,14 +78,14 @@ public class FranchiseBranchService {
     public SetupResponse setup(UUID id) {
         PartnerApplication a = ready(id);
         List<PartnerApplicationPincode> asked = requested.findByApplication(a.getId(), a.getCompanyId());
-        Map<String, Place> places = withHolders(a.getCompanyId(),
-                places(asked.stream().map(PartnerApplicationPincode::getPincode).toList())).stream()
+        Map<String, Place> byCode = places.withHolders(a.getCompanyId(),
+                places.find(asked.stream().map(PartnerApplicationPincode::getPincode).toList())).stream()
                 .collect(Collectors.toMap(Place::pincode, Function.identity()));
         String email = blankToNull(a.getEmail());
         boolean taken = email != null && users.findByEmail(email.toLowerCase(Locale.ROOT)).isPresent();
         return new SetupResponse(branchType(a.getFranchiseType()), a.getFirmName() == null ? a.getOwnerName() : a.getFirmName(),
                 taken ? null : email, taken, a.getGstNumber(),
-                asked.stream().map(p -> new RequestedPincode(p.getPincode(), places.get(p.getPincode()),
+                asked.stream().map(p -> new RequestedPincode(p.getPincode(), byCode.get(p.getPincode()),
                         p.services().stream().map(s -> new ServiceCutoffs(s, p.getFirstCutoffTime(), p.getSecondCutoffTime()))
                                 .toList())).toList());
     }
@@ -108,17 +95,7 @@ public class FranchiseBranchService {
     @PreAuthorize(COMPANY_ADMIN)
     public PlaceSearchResponse searchPlaces(UUID id, String q) {
         UUID companyId = load(id).getCompanyId();
-        String text = q == null ? "" : q.trim();
-        if (text.length() < 3) {
-            throw new BusinessRuleException("Type at least 3 digits or letters.");
-        }
-        boolean digits = text.chars().allMatch(Character::isDigit);
-        String like = text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
-        List<PincodeRepository.Place> found = CompanyContext.runAs(GlobalMasters.PLATFORM_COMPANY_ID,
-                () -> pincodes.searchPlaces(GlobalMasters.PLATFORM_COMPANY_ID, digits ? like : NOTHING,
-                        digits ? NOTHING : "%" + like, PageRequest.of(0, MAX_PLACES + 1)));
-        boolean more = found.size() > MAX_PLACES;
-        return new PlaceSearchResponse(withHolders(companyId, more ? found.subList(0, MAX_PLACES) : found), more);
+        return places.search(companyId, q);
     }
 
     // ---------------------------------------------------------------- create
@@ -135,16 +112,16 @@ public class FranchiseBranchService {
         if (type == FranchiseType.SUPER && r.hubId() != null) {
             throw new BusinessRuleException("A Super franchise is a hub itself. Leave its hub empty.");
         }
-        Map<String, PincodeServices> wanted = validated(r.pincodes());
-        Map<String, PincodeRepository.Place> places = places(wanted.keySet()).stream()
+        Map<String, PincodeServices> wanted = FranchisePlaces.validated(r.pincodes());
+        Map<String, PincodeRepository.Place> found = places.find(wanted.keySet()).stream()
                 .collect(Collectors.toMap(PincodeRepository.Place::getCode, Function.identity()));
-        List<String> unknown = wanted.keySet().stream().filter(p -> !places.containsKey(p)).toList();
+        List<String> unknown = wanted.keySet().stream().filter(p -> !found.containsKey(p)).toList();
         if (!unknown.isEmpty()) {
             throw new BusinessRuleException("Not in the pincode master: " + String.join(", ", unknown)
                     + ". Add them there first or remove them here.");
         }
 
-        Map<UUID, BranchPincodeMapping> held = held(companyId, places.values());
+        Map<UUID, BranchPincodeMapping> held = places.held(companyId, found.values());
         List<UUID> toMap = new ArrayList<>();
         List<BranchPincodeMapping> toMove = new ArrayList<>();
         List<String> deliveryPincodes = new ArrayList<>();
@@ -152,9 +129,9 @@ public class FranchiseBranchService {
         List<String> kept = new ArrayList<>();
         List<String> blocked = new ArrayList<>();
         if (type != FranchiseType.BOOKING) {
-            Map<UUID, String> names = names(companyId, held.values());
+            Map<UUID, String> names = places.names(companyId, held.values());
             for (String pin : wanted.keySet()) {
-                UUID pincodeId = places.get(pin).getId();
+                UUID pincodeId = found.get(pin).getId();
                 BranchPincodeMapping holder = held.get(pincodeId);
                 if (holder != null && type == FranchiseType.SUPER) {
                     kept.add(pin);
@@ -204,7 +181,7 @@ public class FranchiseBranchService {
             area.setCompanyId(companyId);
             area.setApplicationId(a.getId());
             area.setBranchId(branch.getId());
-            area.setPincodeId(places.get(pin).getId());
+            area.setPincodeId(found.get(pin).getId());
             area.setPincode(pin);
             area.setService(s.service());
             area.setFirstCutoffTime(s.firstCutoff());
@@ -225,30 +202,6 @@ public class FranchiseBranchService {
         history.save(h);
         return new FranchiseBranchResponse(branch.getId(), branch.getBranchCode(), branch.getBranchName(), made.userEmail(),
                 made.temporaryPassword(), deliveryPincodes, moved, kept);
-    }
-
-    /** Every PIN code once, every service once with two cut-offs, the second later than the first. */
-    private static Map<String, PincodeServices> validated(List<PincodeServices> rows) {
-        Map<String, PincodeServices> out = new LinkedHashMap<>();
-        for (PincodeServices row : rows) {
-            if (out.putIfAbsent(row.pincode(), row) != null) {
-                throw new BusinessRuleException("PIN code " + row.pincode() + " is listed twice.");
-            }
-            Set<PartnerService> seen = EnumSet.noneOf(PartnerService.class);
-            for (ServiceCutoffs s : row.services()) {
-                if (!seen.add(s.service())) {
-                    throw new BusinessRuleException("PIN code " + row.pincode() + " has the same service twice.");
-                }
-                if (s.firstCutoff() == null || s.secondCutoff() == null) {
-                    throw new BusinessRuleException("Enter both cut-off times for every service at PIN code " + row.pincode() + ".");
-                }
-                if (!s.secondCutoff().isAfter(s.firstCutoff())) {
-                    throw new BusinessRuleException("At PIN code " + row.pincode()
-                            + ", the second cut-off must be later than the first.");
-                }
-            }
-        }
-        return out;
     }
 
     private static CreateBranchCommand command(PartnerApplication a, CreateFranchiseBranchRequest r) {
@@ -300,34 +253,6 @@ public class FranchiseBranchService {
     private PartnerApplication load(UUID id) {
         return applications.findByIdWithinCompany(id, CompanyContext.requireCompanyId())
                 .orElseThrow(() -> new ResourceNotFoundException("PartnerApplication", id));
-    }
-
-    private List<PincodeRepository.Place> places(Collection<String> codes) {
-        return codes.isEmpty() ? List.of() : CompanyContext.runAs(GlobalMasters.PLATFORM_COMPANY_ID,
-                () -> pincodes.findPlaces(GlobalMasters.PLATFORM_COMPANY_ID, codes));
-    }
-
-    private Map<UUID, BranchPincodeMapping> held(UUID companyId, Collection<PincodeRepository.Place> places) {
-        return places.isEmpty() ? Map.of() : mappings.findByCompanyIdAndPincodeIdIn(companyId,
-                        places.stream().map(PincodeRepository.Place::getId).toList()).stream()
-                .collect(Collectors.toMap(BranchPincodeMapping::getPincodeId, Function.identity()));
-    }
-
-    private Map<UUID, String> names(UUID companyId, Collection<BranchPincodeMapping> held) {
-        Map<UUID, String> names = new HashMap<>();
-        held.stream().map(BranchPincodeMapping::getBranchId).distinct().forEach(b ->
-                branches.findByIdWithinCompany(b, companyId).ifPresent(x -> names.put(b, x.getBranchName())));
-        return names;
-    }
-
-    private List<Place> withHolders(UUID companyId, List<PincodeRepository.Place> found) {
-        Map<UUID, BranchPincodeMapping> held = held(companyId, found);
-        Map<UUID, String> names = names(companyId, held.values());
-        return found.stream().map(p -> {
-            UUID holder = held.containsKey(p.getId()) ? held.get(p.getId()).getBranchId() : null;
-            return new Place(p.getCode(), p.getArea(), p.getTaluka(), p.getDistrict(), p.getState(), p.isServiceable(),
-                    holder, holder == null ? null : names.getOrDefault(holder, "Another branch"));
-        }).toList();
     }
 
     private static String cut(String s) {

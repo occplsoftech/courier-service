@@ -125,6 +125,17 @@ Design: `docs/superpowers/specs/2026-12-24-franchise-part2-design.md`. `Franchis
 `suggestedTier`), `industryServed`, `nearestAirport`, `airportDistanceKm`, `existingTieUps`, `shipmentsPerDay`, `keyShippers`,
 `mapLink` (Google Maps links only, because staff open it), `leadSource`. The website form offers only the three types.
 
+## The franchise's own PIN codes (franchise module, part 3, no migration)
+Design: `docs/superpowers/specs/2026-12-24-franchise-part3-design.md`. `FranchiseAreaService`, `/api/v1/franchise-areas`, for the
+franchise's BRANCH_MANAGER or HUB_MANAGER (own branch) and COMPANY_ADMIN (any franchise, `?branchId=`).
+
+- `GET /mine` `{franchise}`: whether the menu shows. `GET`: PIN codes with services and cut-offs, also those only mapped to the
+  branch by the office (no services yet). `GET /places?q=`: PIN codes to add.
+- `PUT` `{added, changed, removed}`: only what changed, all or nothing. A PIN code in `changed` gets exactly the services sent.
+  One already added, or no longer there, is refused with "Reload the page".
+- `removed`, and taking a PIN code over from the franchise's own hub, are for COMPANY_ADMIN only.
+- Counts at once, without an approval. Written on the application's timeline as `AREAS_CHANGED`.
+- Mapping follows the table above (DELIVERY, SUPER, BOOKING).
+
 ## Later parts
-- **Part 3:** the franchise login manages its own PIN codes, services and cut-offs.
 - **Part 4:** monthly demand report. Rider and business client forms are also still to do.

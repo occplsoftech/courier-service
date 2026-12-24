@@ -75,7 +75,7 @@ class FranchiseBranchServiceTest {
     private final BranchRepository branches = mock(BranchRepository.class);
     private final CompanyUserRepository users = mock(CompanyUserRepository.class);
     private final FranchiseBranchService service = new FranchiseBranchService(applications, requested, history, areas,
-            pincodes, branchService, mappingService, mappings, branches, users);
+            new FranchisePlaces(pincodes, mappings, branches), branchService, mappingService, mappings, users);
 
     private final PartnerApplication app = new PartnerApplication();
     private final Map<String, UUID> master = new HashMap<>();

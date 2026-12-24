@@ -8,6 +8,14 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-24 — Franchise module, part 3: the franchise keeps its own PIN codes
+
+- A franchise's manager can add PIN codes to their own branch, choose the services at each and set both cut-off times
+  (`/api/v1/franchise-areas`). It counts at once and is written on the application's timeline.
+- A PIN code another branch delivers cannot be taken. Removing one, or moving one over from the franchise's hub, is for a company
+  admin. See `modules/partner-applications.md`.
+- No migration. Test: `FranchiseAreaServiceTest`.
+
 ## 2026-12-24 — GST % per customer for invoices
 
 - A customer can have its own GST % (0 to 100) for its invoices. Blank keeps the company's Credit customer GST %. Only a

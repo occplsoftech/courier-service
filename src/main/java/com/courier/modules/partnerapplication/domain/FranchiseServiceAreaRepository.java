@@ -12,4 +12,8 @@ public interface FranchiseServiceAreaRepository extends JpaRepository<FranchiseS
     @Query("select s from FranchiseServiceArea s where s.companyId = :companyId and s.applicationId = :applicationId "
             + "order by s.pincode asc, s.service asc")
     List<FranchiseServiceArea> findByApplication(@Param("applicationId") UUID applicationId, @Param("companyId") UUID companyId);
+
+    @Query("select s from FranchiseServiceArea s where s.companyId = :companyId and s.branchId = :branchId "
+            + "order by s.pincode asc, s.service asc")
+    List<FranchiseServiceArea> findByBranch(@Param("branchId") UUID branchId, @Param("companyId") UUID companyId);
 }
