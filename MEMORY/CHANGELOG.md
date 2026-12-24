@@ -8,6 +8,15 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-24 — Franchise module, part 4: monthly demand for PIN codes we do not serve
+
+- Every time someone asks for a delivery PIN code, area or service that is off, it is logged with the day, who asked and where
+  (counter, customer portal, website, API). The same person asking again that day counts once. Website addresses are not stored.
+- `/api/v1/pincode-demand` ranks a month's PIN codes, names the nearest delivering branch, and downloads as Excel. A company admin
+  can plan one to switch on from the 1st of next month with a branch, or keep watching it.
+- `PincodePlanJob` (00:05 India time) switches planned PIN codes on and tells the branch. See `modules/partner-applications.md`.
+- Migration: V297. The log starts empty: earlier requests are only in the all-time list.
+
 ## 2026-12-24 — Franchise module, part 3: the franchise keeps its own PIN codes
 
 - A franchise's manager can add PIN codes to their own branch, choose the services at each and set both cut-off times

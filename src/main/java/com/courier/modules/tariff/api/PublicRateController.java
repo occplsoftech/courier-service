@@ -113,7 +113,7 @@ public class PublicRateController {
         limiter.check(clientIp(http));
         List<TariffQuoteService.Quote> quotes = service.rates(new QuoteInput(r.originPincode(), r.destinationPincode(),
                 null, null, r.actualWeightKg(), r.lengthCm(), r.widthCm(), r.heightCm(), r.pieces(), r.declaredValue(),
-                r.cod(), null)).quotes();
+                r.cod(), null), clientIp(http)).quotes();
         Set<UUID> documents = service.documentPackageTypes(quotes.stream().map(TariffQuoteService.Quote::packageTypeId).toList());
         return ApiResponse.success(new RatesResponse(quotes.stream()
                 .map(q -> rate(q, documents.contains(q.packageTypeId()))).toList()));

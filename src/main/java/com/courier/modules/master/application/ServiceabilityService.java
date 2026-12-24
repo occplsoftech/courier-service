@@ -78,6 +78,14 @@ public class ServiceabilityService {
         this.newTx.setPropagationBehavior(TransactionTemplate.PROPAGATION_REQUIRES_NEW);
     }
 
+    /** Logs a delivery PIN code we do not serve for the demand report. Absent in tests built by hand. */
+    private PincodeDemandLog demand;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setDemand(PincodeDemandLog demand) {
+        this.demand = demand;
+    }
+
     /** {@code reason} null when serviceable; {@code message} is what the booking screen shows. */
     public record Check(String pincode, UUID areaId, String areaName, String cityName, boolean serviceable, Reason reason, String message) {
     }
@@ -94,6 +102,10 @@ public class ServiceabilityService {
         Check c = evaluate(pincodeCode, areaId);
         if (!c.serviceable()) {
             record(c, branchId, source);
+            // The portal logs its own misses: it knows the customer and the product.
+            if (demand != null && source == Source.STAFF) {
+                demand.missed(c.pincode(), areaId, null, null, branchId);
+            }
         }
         return c;
     }

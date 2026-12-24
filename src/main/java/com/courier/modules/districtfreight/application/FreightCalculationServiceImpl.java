@@ -53,6 +53,21 @@ public class FreightCalculationServiceImpl implements FreightCalculationService 
     /** Optional so hand-built instances (tests) still work; always present in the application. */
     private NetworkCoveragePort networkCoverage;
 
+    /** Logs a delivery PIN code we do not serve for the demand report. Absent in tests built by hand. */
+    private com.courier.modules.master.application.PincodeDemandLog demand;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setDemand(com.courier.modules.master.application.PincodeDemandLog demand) {
+        this.demand = demand;
+    }
+
+    private void missed(String pincode, UUID areaId, String networkLabel, UUID customerId, UUID branchId) {
+        if (demand != null) {
+            demand.missed(pincode, areaId, java.util.Arrays.stream(com.courier.modules.master.domain.ServiceNetwork.values())
+                    .filter(n -> n.label().equals(networkLabel)).findFirst().orElse(null), customerId, branchId);
+        }
+    }
+
     /** A business customer's imported rate structure (V177); optional for hand-built instances (tests). */
     private com.courier.modules.customerpricing.application.CustomerRateStructureService rateStructure;
 
@@ -95,10 +110,17 @@ public class FreightCalculationServiceImpl implements FreightCalculationService 
         PincodeCoverageLookupPort.CoverageRef coverage = (destinationAreaId == null
                 ? coverageLookup.findByPincode(destinationPincode)
                 : coverageLookup.findByPincodeAndArea(destinationPincode, destinationAreaId))
-                .orElseThrow(() -> new BusinessRuleException(
-                        "Pincode %s is not on file or has no resolvable district — cannot calculate freight."
-                                .formatted(destinationPincode)));
+                .orElseThrow(() -> {
+                    // With an area picked the pincode is on file, so this is a setup gap.
+                    if (destinationAreaId == null) {
+                        missed(destinationPincode, null, null, businessCustomerId, bookingBranchId);
+                    }
+                    return new BusinessRuleException(
+                            "Pincode %s is not on file or has no resolvable district — cannot calculate freight."
+                                    .formatted(destinationPincode));
+                });
         if (!coverage.serviceable()) {
+            missed(destinationPincode, destinationAreaId, null, businessCustomerId, bookingBranchId);
             throw new BusinessRuleException(destinationAreaId == null
                     ? "Pincode %s is not serviceable.".formatted(coverage.pincodeCode())
                     : "Service unavailable for %s (%s).".formatted(coverage.cityName(), coverage.pincodeCode()));
@@ -108,6 +130,7 @@ public class FreightCalculationServiceImpl implements FreightCalculationService 
                 : networkCoverage.coverage(coverage.pincodeCode(), tariff.serviceTypeId(), tariff.packageTypeId())
                         .orElse(null);
         if (network != null && !network.serviceable()) {
+            missed(destinationPincode, null, network.networkLabel(), businessCustomerId, bookingBranchId);
             throw new BusinessRuleException("%s service does not deliver to pincode %s."
                     .formatted(network.networkLabel(), coverage.pincodeCode()));
         }

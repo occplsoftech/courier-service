@@ -35,6 +35,7 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -66,6 +67,20 @@ public class TariffQuoteServiceImpl implements TariffQuoteService {
     @Autowired(required = false)
     void setCustomerLookup(CustomerPortalLookup customerLookup) {
         this.customerLookup = customerLookup;
+    }
+
+    /** Logs a delivery PIN code we do not serve for the demand report. Absent in tests built by hand. */
+    private com.courier.modules.master.application.PincodeDemandLog demand;
+
+    @Autowired(required = false)
+    void setDemand(com.courier.modules.master.application.PincodeDemandLog demand) {
+        this.demand = demand;
+    }
+
+    private void missed(QuoteInput in, ServiceNetwork product) {
+        if (demand != null) {
+            demand.missed(in.destinationPincode(), null, product, in.customerId(), null);
+        }
     }
 
     /**
@@ -182,6 +197,7 @@ public class TariffQuoteServiceImpl implements TariffQuoteService {
         Map<UUID, List<TariffChargeRule>> rulesByCard = new HashMap<>();
         List<Quote> quotes = new ArrayList<>();
         List<Unavailable> unavailable = new ArrayList<>();
+        Set<ServiceNetwork> notServed = EnumSet.noneOf(ServiceNetwork.class);
         for (Map.Entry<String, List<TariffRateSlab>> entry : lanes.entrySet()) {
             List<TariffRateSlab> lane = entry.getValue();
             TariffRateCard card = laneCard.get(entry.getKey());
@@ -192,12 +208,20 @@ public class TariffQuoteServiceImpl implements TariffQuoteService {
                     || (documents != null && packageType.isDocumentType() != documents)) {
                 continue;
             }
+            ServiceNetwork network = ServiceNetwork.of(packageType.isDocumentType(), serviceType.getNetwork());
+            if (!destination.location().serviceableBy(network)) {
+                notServed.add(network);
+            }
             try {
                 quotes.add(price(origin, card, destination.at(laneZone.get(entry.getKey())), in, serviceType, packageType, lane, rules));
             } catch (BusinessRuleException tooHeavy) {
                 // This lane has no slab for the weight; the others may.
                 unavailable.add(new Unavailable(serviceType.getCode(), serviceType.getName(), packageType.getCode(), tooHeavy.getMessage()));
             }
+        }
+        // One service off while another delivers is not a PIN code we could not serve.
+        if (quotes.isEmpty()) {
+            notServed.forEach(network -> missed(in, network));
         }
         quotes.sort(Comparator.comparing(q -> q.price().total()));
         return new Options(quotes, unavailable);
@@ -321,10 +345,16 @@ public class TariffQuoteServiceImpl implements TariffQuoteService {
     }
 
     private Destination destination(QuoteInput in) {
+        Optional<PincodeLocation> onFile = in.destinationPincode() == null ? Optional.empty()
+                : pincodeService.location(in.destinationPincode().trim());
+        // Before the zone, which refuses a pincode that is not on file. One on file and served but in no zone is a setup gap.
+        if (onFile.isEmpty() || !onFile.get().serviceable()) {
+            missed(in, null);
+        }
         TariffZoneService.Resolution to = zoneService.resolve(in.destinationPincode(), ZoneUsage.TO)
                 .orElseThrow(() -> new BusinessRuleException("No to zone covers delivery pincode " + in.destinationPincode().trim()
                         + ". Add it (or its city, district or state) to a to zone."));
-        PincodeLocation location = pincodeService.location(in.destinationPincode().trim()).orElseThrow();
+        PincodeLocation location = onFile.orElseThrow();
         if (!location.serviceable()) {
             throw new BusinessRuleException("Delivery pincode " + in.destinationPincode().trim() + " is not serviceable.");
         }
@@ -387,6 +417,10 @@ public class TariffQuoteServiceImpl implements TariffQuoteService {
         ServiceNetwork network = ServiceNetwork.of(packageType.isDocumentType(), serviceType.getNetwork());
         PincodeLocation where = destination.location();
         if (!where.serviceableBy(network)) {
+            // Only when this service was asked for; pricing every lane at once decides for itself.
+            if (in.serviceTypeId() != null) {
+                missed(in, network);
+            }
             throw new BusinessRuleException("%s service does not deliver to pincode %s."
                     .formatted(network.label(), in.destinationPincode().trim()));
         }

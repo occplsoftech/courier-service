@@ -215,6 +215,9 @@ class FreightCalculationServiceImplTest {
     void networkCoverageDecides() {
         NetworkCoveragePort network = org.mockito.Mockito.mock(NetworkCoveragePort.class);
         service.setNetworkCoverage(network);
+        com.courier.modules.master.application.PincodeDemandLog demand =
+                org.mockito.Mockito.mock(com.courier.modules.master.application.PincodeDemandLog.class);
+        service.setDemand(demand);
         UUID serviceType = UUID.randomUUID();
         UUID packageType = UUID.randomUUID();
         FreightCalculationService.TariffInput tariff = new FreightCalculationService.TariffInput(serviceType, packageType, 1, null);
@@ -225,6 +228,8 @@ class FreightCalculationServiceImplTest {
                 .thenReturn(Optional.of(new NetworkCoveragePort.NetworkCoverageRef("Air", false, null, null)));
         assertThatThrownBy(() -> service.calculate(BRANCH, DESTINATION_PINCODE, null, new BigDecimal("20"), null, null, tariff))
                 .hasMessageContaining("Air service does not deliver to pincode " + DESTINATION_PINCODE);
+        org.mockito.Mockito.verify(demand).missed(DESTINATION_PINCODE, null,
+                com.courier.modules.master.domain.ServiceNetwork.AIR, null, BRANCH);
 
         // the pincode itself is not ODA, but the surface network reaches it as ODA
         when(network.coverage(DESTINATION_PINCODE, serviceType, packageType))
@@ -309,11 +314,15 @@ class FreightCalculationServiceImplTest {
     @Test
     @DisplayName("a pincode not on file / with no resolvable district is a clear, blocking error")
     void unresolvableDestinationRejected() {
+        com.courier.modules.master.application.PincodeDemandLog demand =
+                org.mockito.Mockito.mock(com.courier.modules.master.application.PincodeDemandLog.class);
+        service.setDemand(demand);
         when(coverageLookup.findByPincode(DESTINATION_PINCODE)).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> service.calculate(BRANCH, DESTINATION_PINCODE, null, new BigDecimal("20")))
                 .isInstanceOf(BusinessRuleException.class)
                 .hasMessageContaining("not on file");
+        org.mockito.Mockito.verify(demand).missed(DESTINATION_PINCODE, null, null, null, BRANCH);
     }
 
     @Test

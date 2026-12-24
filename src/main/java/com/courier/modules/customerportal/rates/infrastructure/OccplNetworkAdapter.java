@@ -86,6 +86,14 @@ public class OccplNetworkAdapter implements CourierProviderAdapter,
         this.serviceability = serviceability;
     }
 
+    /** Logs a delivery PIN code we do not serve for the demand report. Absent in tests built by hand. */
+    private com.courier.modules.master.application.PincodeDemandLog demand;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setDemand(com.courier.modules.master.application.PincodeDemandLog demand) {
+        this.demand = demand;
+    }
+
     /** Keeps the quote's docket / mathadi / packing apart on the issued shipment, for the tax invoice. Absent in tests built by hand. */
     private com.courier.modules.shipment.application.ShipmentChargeBreakupService chargeBreakup;
 
@@ -144,6 +152,10 @@ public class OccplNetworkAdapter implements CourierProviderAdapter,
         PincodeLocation delivery = pincodes.location(r.deliveryPincode()).orElse(null);
         if (delivery == null || !delivery.serviceable() || delivery.districtId() == null) {
             countUnserviceable(r.deliveryPincode());
+            if (demand != null) {
+                demand.missed(r.deliveryPincode(), null, r.document() ? com.courier.modules.master.domain.ServiceNetwork.DOCUMENT : null,
+                        r.customerId(), null);
+            }
             return unavailable("OCCPL network does not deliver to " + r.deliveryPincode() + ".");
         }
         if (r.cod() && !delivery.codAvailable()) {

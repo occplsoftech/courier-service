@@ -137,5 +137,13 @@ franchise's BRANCH_MANAGER or HUB_MANAGER (own branch) and COMPANY_ADMIN (any fr
 - Counts at once, without an approval. Written on the application's timeline as `AREAS_CHANGED`.
 - Mapping follows the table above (DELIVERY, SUPER, BOOKING).
 
-## Later parts
-- **Part 4:** monthly demand report. Rider and business client forms are also still to do.
+## Demand for PIN codes we do not serve (part 4, module `pincodedemand`)
+- `PincodeDemandLog.missed(...)` is called wherever a delivery PIN code is refused. Add it to any new place that refuses one.
+- One request = one asker (customer, else user, else website visitor) on one day. Never fails the caller.
+- A plan (`pincode_plans`, one per company and PIN code) is PLANNED, WATCH, DONE or FAILED. `PincodePlanJob` does the due ones daily
+  (`app.pincode-plans.cron`), and catches up after a day the server was down.
+- The PIN code master is shared, so switching one on applies to every company.
+- Design: `docs/superpowers/specs/2026-12-24-franchise-part4-design.md`.
+
+## Still to do
+- Rider and business client forms, co-loader routes, and handing over to another carrier where no branch serves.

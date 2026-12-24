@@ -3,6 +3,7 @@ package com.courier.modules.tariff.application;
 import com.courier.modules.company.domain.CompanyRepository;
 import com.courier.modules.master.application.PincodeGeography;
 import com.courier.modules.master.application.PackageTypeService;
+import com.courier.modules.master.application.PincodeDemandLog;
 import com.courier.modules.master.application.PincodeService;
 import com.courier.shared.security.AuthenticatedUser;
 import com.courier.shared.company.CompanyContext;
@@ -15,6 +16,7 @@ import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 
+import java.nio.charset.StandardCharsets;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
@@ -34,6 +36,8 @@ public class PublicRateService {
 
     static final String NO_RATE = "We do not have an online rate for this shipment. Check the pincodes and weight, or contact us for a rate.";
     private static final UUID PUBLIC_ACTOR = new UUID(0L, 0L);
+    /** Made anew at each start and never stored, so a visitor id cannot be turned back into an address. */
+    private static final String VISITOR_SALT = UUID.randomUUID().toString();
 
     private final TariffQuoteService quotes;
     private final CompanyRepository companies;
@@ -43,11 +47,13 @@ public class PublicRateService {
     @Value("${app.public-rates.company-code:}")
     private String companyCode;
 
-    public TariffQuoteService.Options rates(TariffQuoteService.QuoteInput input) {
+    /** {@code address}: the caller's, only to tell visitors apart in the demand report. */
+    public TariffQuoteService.Options rates(TariffQuoteService.QuoteInput input, String address) {
+        UUID visitor = UUID.nameUUIDFromBytes((VISITOR_SALT + address).getBytes(StandardCharsets.UTF_8));
         UUID companyId = companyId();
         TariffQuoteService.Options options;
         try {
-            options = CompanyContext.runAs(companyId, () -> asPublic(companyId, () -> quotes.quoteAll(input)));
+            options = CompanyContext.runAs(companyId, () -> asPublic(companyId, visitor, () -> quotes.quoteAll(input)));
         } catch (BusinessRuleException internal) {
             // The staff message names zones, cards and how to set them up; the public gets the outcome only.
             throw new BusinessRuleException(NO_RATE);
@@ -90,9 +96,14 @@ public class PublicRateService {
     }
 
     private static <T> T asPublic(UUID companyId, Supplier<T> action) {
+        return asPublic(companyId, PUBLIC_ACTOR, action);
+    }
+
+    private static <T> T asPublic(UUID companyId, UUID visitor, Supplier<T> action) {
         SecurityContext previous = SecurityContextHolder.getContext();
         SecurityContext scoped = SecurityContextHolder.createEmptyContext();
-        AuthenticatedUser actor = new AuthenticatedUser(PUBLIC_ACTOR, companyId, "public@website", Set.of(), "public-rates");
+        AuthenticatedUser actor = new AuthenticatedUser(visitor, companyId, "public@website", Set.of(),
+                PincodeDemandLog.WEBSITE_TOKEN);
         scoped.setAuthentication(new UsernamePasswordAuthenticationToken(actor, null, actor.authorities()));
         SecurityContextHolder.setContext(scoped);
         try {
