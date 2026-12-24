@@ -4,11 +4,12 @@ import java.util.Locale;
 import java.util.Optional;
 import java.util.regex.Pattern;
 
-/** The three department approvals an application needs before it is APPROVED, in the order they are shown. */
+/** The three department approvals an application needs before it is APPROVED, in the order they are given:
+ * each waits for the one before it. ADMIN_LEGAL is the Accounts step (the Admin and Legal departments may decide it too). */
 public enum ApprovalStep {
-    OPERATION("Operation", Pattern.compile("operation|\\bops\\b")),
-    TECH("Tech / IT", Pattern.compile("tech|\\bit\\b|information technology")),
-    ADMIN_LEGAL("Admin, Accounts & Legal", Pattern.compile("admin|account|legal"));
+    ADMIN_LEGAL("Accounts", Pattern.compile("admin|account|legal")),
+    TECH("IT & Tech", Pattern.compile("tech|\\bit\\b|information technology")),
+    OPERATION("Operation", Pattern.compile("operation|\\bops\\b"));
 
     private final String label;
     private final Pattern department;

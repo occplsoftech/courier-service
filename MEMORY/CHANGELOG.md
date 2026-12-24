@@ -8,6 +8,17 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-24 — Franchise module, part 1: an approved partner application becomes a branch
+
+- Staff set who owns the franchise (Self / Other), its location tier (1 airport, 2 metro, 3 industrial belt) and one of three
+  types: Super, Booking, Delivery. Both new fields are filters on the list and columns in the export.
+- Approvals go in order: Accounts, IT & Tech, Operation. Nobody can decide a step before the one ahead of it.
+- A company admin then assigns PIN codes or whole areas with services and two cut-off times each, and one save creates the
+  branch, its login and its PIN codes. PIN codes held by another branch are shown. See `modules/partner-applications.md`.
+- **A PIN code taken off one branch can now be given to another.** The unique key on `branch_pincode_mapping` counted removed
+  rows, so the second branch was refused.
+- Migration: V292. The website form's API is unchanged.
+
 ## 2026-12-23 — Customer portal: a document is booked without dimensions
 
 - `POST /customer-portal/rates/compare` accepts a package with `shipmentType: DOCUMENT` and no length, breadth or height. It is
