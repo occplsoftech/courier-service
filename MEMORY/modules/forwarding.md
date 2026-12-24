@@ -42,3 +42,20 @@ Bulk forwarding from a list; syncing a forwarded shipment's `DELIVERED` back ont
 ## Pickup location (V156)
 
 Delhivery and Shiprocket collect from an address registered in their panel under a name. Each branch/hub stores that name in `courier_pickup_location` (company admin sets it); forwarding uses it and refuses Delhivery/Shiprocket for a hub without one, instead of silently collecting from the company default. Shipyaari takes the hub address we send.
+
+## Booking for a partner carrier (V301)
+
+For a delivery PIN code our own network does not serve, `forwarding/carrierquote` offers the connected couriers at booking.
+
+- **When:** the PIN code or area is off, or no active service of the company delivers there. It must be in Masters → Pincode.
+- **Price before GST:** the courier's price without its tax, plus the Pricing Markup Rule (10% on freight when none is set), and at
+  least what leaves `forwardMinProfitPercent`. The branch's commission comes out of that profit. The courier's price to us is
+  stored as `carrier_quotes.courier_cost` and never returned.
+- **Quote:** each option is a `carrier_quotes` row, good for 30 minutes and only for the same branch, PIN code, area, customer,
+  weight, volume, pieces and COD amount. Booking reads it through `PartnerCarrierPort`, so no courier is called inside the
+  booking's transaction. Quotes nobody booked are deleted two days after they expire.
+- **Shipment:** `carrier_provider`, `carrier_service_code`, `carrier_service_name`, `carrier_quote_id`. Nothing is booked with the
+  courier until the hub forwards it; another courier can be picked then. Forwarding refuses it only when it costs more than the
+  customer paid, as the profit was already in the price.
+- **Afterwards:** the price, PIN code and parcels are locked, and repricing skips it.
+- Design: `docs/superpowers/specs/2026-12-24-carrier-fallback-design.md`.

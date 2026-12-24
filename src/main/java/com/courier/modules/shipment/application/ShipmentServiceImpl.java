@@ -193,6 +193,20 @@ public class ShipmentServiceImpl implements ShipmentService {
 
     private final ShipmentRepository shipmentRepository;
     private final ShipmentItemRepository itemRepository;
+
+    /** Prices of partner carriers for PIN codes we do not serve (V301); optional so hand-built instances (tests) still work. */
+    private com.courier.modules.shipment.domain.PartnerCarrierPort partnerCarriers;
+    private com.courier.modules.master.application.PincodeDemandLog pincodeDemand;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setPartnerCarriers(com.courier.modules.shipment.domain.PartnerCarrierPort partnerCarriers) {
+        this.partnerCarriers = partnerCarriers;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setPincodeDemand(com.courier.modules.master.application.PincodeDemandLog pincodeDemand) {
+        this.pincodeDemand = pincodeDemand;
+    }
     /** Blanks credit (To Be Billed) amounts for users below company admin; absent in plain unit tests. */
     private CreditAmountPolicy creditAmounts;
 
@@ -273,6 +287,7 @@ public class ShipmentServiceImpl implements ShipmentService {
         UUID companyId = requireCompany();
         // Everything that can refuse or price the booking, shared with preview so that the two cannot differ.
         BookingQuote quote = quote(command, companyId, true);
+        com.courier.modules.shipment.domain.PartnerCarrierPort.Carrier carrier = quote.carrier();
         List<ShipmentItem> items = quote.items();
         WeightSummary weight = quote.weight();
         LocalDate bookingDate = quote.bookingDate();
@@ -350,8 +365,9 @@ public class ShipmentServiceImpl implements ShipmentService {
                 .packageTypeId(command.packageTypeId())
                 .paymentModeId(command.paymentModeId())
                 .shipmentType(command.shipmentType() == null ? ShipmentType.NON_DOCUMENT : command.shipmentType())
-                .expectedDeliveryDate(expectedDeliveryDate(bookingDate, serviceType, command.deliveryPincode(),
-                        command.packageTypeId()))
+                .expectedDeliveryDate(carrier != null
+                        ? carrier.etaMaxDays() == null ? null : bookingDate.plusDays(carrier.etaMaxDays())
+                        : expectedDeliveryDate(bookingDate, serviceType, command.deliveryPincode(), command.packageTypeId()))
                 .actualWeight(weight.actualWeight())
                 .volumetricWeight(weight.volumetricWeight())
                 .chargeableWeight(weight.chargeableWeight())
@@ -372,8 +388,22 @@ public class ShipmentServiceImpl implements ShipmentService {
                 .build();
         shipment.setUcode(command.ucode() == null || command.ucode().isBlank() ? null : command.ucode().trim());
         shipment.setReturnPickup(command.returnPickup());
+        if (carrier != null) {
+            shipment.setCarrierQuoteId(carrier.quoteId());
+            shipment.setCarrierProvider(carrier.providerCode());
+            shipment.setCarrierServiceCode(carrier.serviceCode());
+            shipment.setCarrierServiceName(carrier.serviceName());
+        }
         shipment.applyInvariants();
         Shipment saved = shipmentRepository.save(shipment);
+        if (carrier != null) {
+            partnerCarriers.booked(carrier.quoteId());
+            if (pincodeDemand != null) {
+                // Still a PIN code we do not serve: it counts towards switching it on.
+                pincodeDemand.missed(command.deliveryPincode(), command.destinationAreaId(), null, command.businessCustomerId(),
+                        command.bookingBranchId());
+            }
+        }
 
         if (ewayBillRequired) {
             ewayBillService.generatePartAForShipment(saved.getId(), command.ewayBill(),
@@ -399,6 +429,9 @@ public class ShipmentServiceImpl implements ShipmentService {
             chargeRepository.save(savedCharge);
         }
         String booked = command.returnPickup() ? "Reverse shipment booked (return pickup to the business customer)" : "Shipment booked";
+        if (carrier != null) {
+            booked += " for " + carrier.serviceName() + ": we do not deliver to " + command.deliveryPincode();
+        }
         appendHistory(saved, companyId, null, ShipmentStatus.BOOKED, finalAmount == null ? booked
                 : booked + "; final amount changed from %s to %s: %s".formatted(systemNetAmount.stripTrailingZeros().toPlainString(),
                 finalAmount.stripTrailingZeros().toPlainString(), command.finalAmountReason().trim()));
@@ -413,6 +446,9 @@ public class ShipmentServiceImpl implements ShipmentService {
                 "trackingNumber", saved.getTrackingNumber(), "netAmount", netAmount.toPlainString()));
         if (command.returnPickup()) {
             auditValues.put("returnPickup", true);
+        }
+        if (carrier != null) {
+            auditValues.put("partnerCarrier", carrier.serviceName());
         }
         if (finalAmount != null) {
             auditValues.put("systemNetAmount", systemNetAmount.toPlainString());
@@ -474,7 +510,60 @@ public class ShipmentServiceImpl implements ShipmentService {
             BigDecimal otherCharges, BigDecimal appointmentDeliveryCharge, boolean insuranceApplicable,
             DeliveryType deliveryType, BigDecimal doorDeliveryCharge, BigDecimal toPayCharge, BigDecimal codCharge,
             BigDecimal fovAmount, List<com.courier.modules.charge.application.BookingChargeService.Line> chargeLines,
-            BigDecimal systemNetAmount, BigDecimal finalAmount, BigDecimal netAmount, boolean paidAtBooking) {
+            BigDecimal systemNetAmount, BigDecimal finalAmount, BigDecimal netAmount, boolean paidAtBooking,
+            com.courier.modules.shipment.domain.PartnerCarrierPort.Carrier carrier) {
+    }
+
+    /** The partner carrier this booking is for, checked to have priced exactly this; null for our own network. */
+    private com.courier.modules.shipment.domain.PartnerCarrierPort.Carrier partnerCarrier(CreateShipmentCommand command,
+            List<ShipmentItem> items, WeightSummary weight, FlowType flowType) {
+        if (command.carrierQuoteId() == null) {
+            return null;
+        }
+        if (partnerCarriers == null || flowType == FlowType.MSRTC) {
+            throw new BusinessRuleException("This booking cannot be made for a partner carrier.");
+        }
+        if (command.returnPickup()) {
+            throw new BusinessRuleException("A reverse shipment (return pickup) cannot be booked for a partner carrier.");
+        }
+        PaymentMode mode = paymentModeService.getById(command.paymentModeId());
+        if (mode.isCollectAtDelivery() && !mode.isCashOnDelivery()) {
+            throw new BusinessRuleException("To Pay is not possible with a partner carrier: it cannot collect our freight from the receiver.");
+        }
+        return partnerCarriers.require(command.carrierQuoteId(), new com.courier.modules.shipment.domain.PartnerCarrierPort.Booking(
+                command.bookingBranchId(), command.deliveryPincode(), command.destinationAreaId(), command.businessCustomerId(),
+                weight.actualWeight(), volume(items), command.numberOfPackages() == null ? 1 : command.numberOfPackages(),
+                codAmountFor(mode, command.businessCustomerId(), command.codAmount())));
+    }
+
+    private static BigDecimal volume(List<ShipmentItem> items) {
+        return items.stream().filter(i -> i.getLengthCm() != null && i.getWidthCm() != null && i.getHeightCm() != null)
+                .map(i -> i.getLengthCm().multiply(i.getWidthCm()).multiply(i.getHeightCm())
+                        .multiply(BigDecimal.valueOf(i.getQuantity() == null ? 1 : i.getQuantity())))
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+    }
+
+    /** The carrier's quoted freight in the place of our own rate card's. */
+    private static FreightCalculationResult carrierFreight(com.courier.modules.shipment.domain.PartnerCarrierPort.Carrier carrier,
+            com.courier.modules.company.domain.Branch branch, String deliveryPincode, BigDecimal chargeableWeight) {
+        BigDecimal none = BigDecimal.ZERO.setScale(MONEY_SCALE);
+        return new FreightCalculationResult(null, branch.getId(), branch.getBranchCode(), branch.getBranchName(), null, null,
+                carrier.city(), null, deliveryPincode, carrier.city(), chargeableWeight, carrier.serviceName(),
+                carrier.freight().divide(chargeableWeight, 2, java.math.RoundingMode.HALF_UP), carrier.freight(), false, none,
+                carrier.freight());
+    }
+
+    /** What the carrier priced stays: an edit of a partner carrier booking may correct names and addresses, not the parcels. */
+    private static void requireSameForCarrier(Shipment s, UpdateShipmentCommand command, List<ShipmentItem> before,
+                                              List<ShipmentItem> items, WeightSummary weight) {
+        boolean same = Objects.equals(s.getDeliveryPincode(), command.deliveryPincode())
+                && (command.destinationAreaId() == null || Objects.equals(s.getDestinationAreaId(), command.destinationAreaId()))
+                && sameAmount(s.getActualWeight(), weight.actualWeight()) && sameAmount(volume(before), volume(items))
+                && (command.numberOfPackages() == null || Objects.equals(s.getNumberOfPackages(), command.numberOfPackages()));
+        if (!same) {
+            throw new BusinessRuleException(("Shipment %s is booked with %s at its price for this PIN code and these parcels. "
+                    + "Cancel it and book again to change them.").formatted(s.getShipmentNumber(), s.getCarrierServiceName()));
+        }
     }
 
     /** @param booking false for a preview, which reports a missing E-Way Bill instead of refusing it */
@@ -533,7 +622,10 @@ public class ShipmentServiceImpl implements ShipmentService {
         // `priceIt` (which still supplies fuel/handling/insurance/discount/round-off/GST%,
         // untouched) so a missing configuration blocks the booking before anything else
         // is validated. See `FreightCalculationServiceImpl` for the full sequence.
-        FreightCalculationResult freightCalc = freightCalculationService.calculate(
+        com.courier.modules.shipment.domain.PartnerCarrierPort.Carrier carrier = partnerCarrier(command, items, weight, flowType);
+        FreightCalculationResult freightCalc = carrier != null
+                ? carrierFreight(carrier, bookingBranch, command.deliveryPincode(), weight.chargeableWeight())
+                : freightCalculationService.calculate(
                 command.bookingBranchId(), command.deliveryPincode(), command.destinationAreaId(),
                 weight.chargeableWeight(), command.businessCustomerId(), command.declaredValue(),
                 new FreightCalculationService.TariffInput(command.serviceTypeId(), command.packageTypeId(),
@@ -601,7 +693,7 @@ public class ShipmentServiceImpl implements ShipmentService {
                 msrtcDeliveryBranchId, manualShipmentNumber, ewayBillRequired, freightCalc, priced, serviceType,
                 codAmount, otherCharges, appointmentDeliveryCharge, insuranceApplicable, deliveryType,
                 doorDeliveryCharge, toPayCharge, codCharge, fovAmount, chargeLines, systemNetAmount, finalAmount,
-                netAmount, paidAtBooking);
+                netAmount, paidAtBooking, carrier);
     }
 
     // ------------------------------------------------------------------- forwarding to a courier partner
@@ -1054,6 +1146,9 @@ public class ShipmentServiceImpl implements ShipmentService {
             weight = new WeightSummary(shipment.getActualWeight(), shipment.getVolumetricWeight(), shipment.getChargeableWeight());
         }
         requireWithinPackageTypeCeiling(command.packageTypeId(), weight.actualWeight());
+        if (shipment.isForPartnerCarrier()) {
+            requireSameForCarrier(shipment, command, previousItems, items, weight);
+        }
 
         LocalDate bookingDate = command.bookingDate() == null ? shipment.getBookingDate() : command.bookingDate();
 
@@ -1155,7 +1250,8 @@ public class ShipmentServiceImpl implements ShipmentService {
         // platform company, and a query there would first flush this (by then changed) shipment under that
         // company — which the company-isolation listener refuses ("Cross-company update blocked for Shipment").
         LocalDate outscan = outscanDate(id, companyId);
-        LocalDate expectedDelivery = expectedDeliveryDate(outscan != null ? outscan : bookingDate, serviceType,
+        LocalDate expectedDelivery = shipment.isForPartnerCarrier() ? shipment.getExpectedDeliveryDate()
+                : expectedDeliveryDate(outscan != null ? outscan : bookingDate, serviceType,
                 command.deliveryPincode(), command.packageTypeId());
         String toCity = priceKept ? cityOnKeptPrice(shipment, command) : freightCalc.destinationCityName();
         boolean wasPaid = previousMode.isCollectAtBooking() || counterCod(shipment, storedCharge);
@@ -1928,6 +2024,9 @@ public class ShipmentServiceImpl implements ShipmentService {
         if (shipment.isInternational()) {
             return skip.apply("International booking.");
         }
+        if (shipment.isForPartnerCarrier()) {
+            return skip.apply("Booked with a partner carrier: it keeps the price it was booked at.");
+        }
         if (shipment.keepsPrice()) {
             return skip.apply("Booked on the customer portal, partner API or imported from the old software: it keeps the price it was booked at.");
         }
@@ -2286,6 +2385,10 @@ public class ShipmentServiceImpl implements ShipmentService {
     private ShipmentCharge recalculate(Shipment shipment, ShipmentCharge stored, UUID companyId,
                                        UUID paymentModeId, BigDecimal ratePerKgOverride,
                                        BigDecimal toPayCharge, boolean markShipment) {
+        if (shipment.isForPartnerCarrier()) {
+            throw new BusinessRuleException("Shipment %s is booked with %s at its price. Cancel it and book again to change it."
+                    .formatted(shipment.getShipmentNumber(), shipment.getCarrierServiceName()));
+        }
         List<ShipmentItem> items = itemRepository.findAllByShipmentIdWithinCompany(shipment.getId(), companyId);
         FreightCalculationResult freightCalc = freightCalculationService.calculate(
                 shipment.getBookingBranchId(), shipment.getDeliveryPincode(), shipment.getDestinationAreaId(),
@@ -5871,7 +5974,7 @@ public class ShipmentServiceImpl implements ShipmentService {
         Map<UUID, ServiceType> types = new java.util.HashMap<>();
         Map<UUID, LocalDate> out = new java.util.HashMap<>();
         for (Shipment shipment : shipments) {
-            if (outscanned.contains(shipment.getId()) || shipment.getServiceTypeId() == null) continue;
+            if (outscanned.contains(shipment.getId()) || shipment.getServiceTypeId() == null || shipment.isForPartnerCarrier()) continue;
             ServiceType type = types.computeIfAbsent(shipment.getServiceTypeId(), serviceTypeService::getById);
             out.put(shipment.getId(), expectedDeliveryDate(today, type, shipment.getDeliveryPincode(),
                     shipment.getPackageTypeId()));
@@ -5885,7 +5988,7 @@ public class ShipmentServiceImpl implements ShipmentService {
     public void refreshExpectedDelivery(UUID shipmentId) {
         UUID companyId = requireCompany();
         Shipment shipment = loadOrThrow(shipmentId, companyId);
-        if (shipment.getServiceTypeId() == null) return;
+        if (shipment.getServiceTypeId() == null || shipment.isForPartnerCarrier()) return;
         LocalDate outscan = outscanDate(shipmentId, companyId);
         LocalDate expected = expectedDeliveryDate(outscan != null ? outscan : shipment.getBookingDate(),
                 serviceTypeService.getById(shipment.getServiceTypeId()), shipment.getDeliveryPincode(),

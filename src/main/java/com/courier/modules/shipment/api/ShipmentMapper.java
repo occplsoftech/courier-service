@@ -97,7 +97,7 @@ public class ShipmentMapper {
                 toPicked(r.additionalCharges()),
                 r.ucode(), Boolean.TRUE.equals(r.returnPickup()),
                 r.bookedVia() != null && r.bookedVia().isScreen() ? r.bookedVia() : null,
-                r.fovCharge(), r.fuelCharge());
+                r.fovCharge(), r.fuelCharge(), r.carrierQuoteId());
     }
 
     private static List<com.courier.modules.charge.application.BookingChargeService.Picked> toPicked(
@@ -202,7 +202,8 @@ public class ShipmentMapper {
                 podOverride(pod), installation(s), international(s),
                 pod != null && s.getForwarderNumber() != null && !s.getForwarderNumber().isBlank()
                         ? partnerStatuses(List.of(s.getId())).get(s.getId()) : null,
-                s.isDefaultRate());
+                s.isDefaultRate(),
+                s.isForPartnerCarrier() ? new ShipmentResponse.PartnerCarrier(s.getCarrierProvider(), s.getCarrierServiceName()) : null);
     }
 
     static ShipmentResponse.InternationalInfo international(Shipment s) {
@@ -343,7 +344,7 @@ public class ShipmentMapper {
                 s.getActualWeight(), s.getReceiverAddress(), s.getForwarderNumber(),
                 s.getServiceTypeId(), s.getDeliveryPincode(), s.getDestinationAreaId(),
                 s.getPickupPincode(), s.getForwardProvider(), s.getForwardAwb(), boxes.isEmpty() ? null : boxes,
-                deliveryDistrict, deliveryState);
+                deliveryDistrict, deliveryState, s.getCarrierServiceName());
     }
 
     public ShipmentItemResponse toResponse(ShipmentItem i) {

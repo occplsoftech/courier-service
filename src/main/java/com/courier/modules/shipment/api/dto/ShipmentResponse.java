@@ -58,8 +58,14 @@ public record ShipmentResponse(
         @Schema(description = "Set only on an international booking (booked from International Booking): it cannot be edited on a domestic booking screen") InternationalInfo international,
         @Schema(description = "The co-loader's courier's latest status from Shipway; null when the shipment is not tracked") com.courier.modules.shipment.domain.PartnerStatus partnerStatus,
         @Schema(description = "A Business Customer's booking priced at the default rate: they had no rate of their own for "
-                + "the service, so the company zone tariff or District Level Freight priced it. False for a cash booking") boolean defaultRate
+                + "the service, so the company zone tariff or District Level Freight priced it. False for a cash booking") boolean defaultRate,
+        @Schema(description = "The partner carrier it was booked for, because we do not serve its PIN code; null for our own network. "
+                + "It is with that carrier once `forward` says so") PartnerCarrier partnerCarrier
 ) {
+
+    @Schema(name = "ShipmentPartnerCarrier")
+    public record PartnerCarrier(String provider, String service) {
+    }
 
     /** An international export / import booking: direction, the courier it went with, the destination country and the consignee. */
     @Schema(name = "ShipmentInternationalInfo")

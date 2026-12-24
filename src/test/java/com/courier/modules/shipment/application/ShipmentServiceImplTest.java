@@ -4849,6 +4849,96 @@ class ShipmentServiceImplTest {
                 () -> service.create(msrtcCommand(java.util.UUID.randomUUID(), true)));
     }
 
+    // ---------------------------------------------------------------- partner carrier (V301)
+
+    private static final java.util.UUID CARRIER_QUOTE = java.util.UUID.randomUUID();
+
+    private static CreateShipmentCommand forCarrier(CreateShipmentCommand c) {
+        try {
+            var parts = CreateShipmentCommand.class.getRecordComponents();
+            Object[] values = new Object[parts.length];
+            Class<?>[] types = new Class<?>[parts.length];
+            for (int i = 0; i < parts.length; i++) {
+                types[i] = parts[i].getType();
+                values[i] = parts[i].getName().equals("carrierQuoteId") ? CARRIER_QUOTE : parts[i].getAccessor().invoke(c);
+            }
+            return CreateShipmentCommand.class.getDeclaredConstructor(types).newInstance(values);
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private com.courier.modules.shipment.domain.PartnerCarrierPort carrierPriced(String freight) {
+        var port = mock(com.courier.modules.shipment.domain.PartnerCarrierPort.class);
+        when(port.require(eq(CARRIER_QUOTE), any())).thenReturn(new com.courier.modules.shipment.domain.PartnerCarrierPort.Carrier(
+                CARRIER_QUOTE, "DELHIVERY", "Delhivery", "SURFACE", "Delhivery Surface", 7, new BigDecimal(freight), "Port Blair"));
+        service.setPartnerCarriers(port);
+        return port;
+    }
+
+    @Test
+    @DisplayName("booked for a partner carrier: its quoted freight, its delivery time and our own number; the demand is still logged")
+    void booksForPartnerCarrier() {
+        var port = carrierPriced("220.00");
+        var demand = mock(com.courier.modules.master.application.PincodeDemandLog.class);
+        service.setPincodeDemand(demand);
+        when(paymentModeService.getById(PAYMENT_MODE)).thenReturn(paymentMode(true));
+        Wallet wallet = mock(Wallet.class);
+        when(wallet.getAvailableBalance()).thenReturn(new BigDecimal("100000.00"));
+        when(walletService.getForBranch(any())).thenReturn(wallet);
+
+        Shipment created = service.create(forCarrier(command()));
+
+        verify(freightCalculationService, never()).calculate(any(), any(), any(), any(), any(), any(), any());
+        assertThat(created.getCarrierServiceName()).isEqualTo("Delhivery Surface");
+        assertThat(created.getForwardState()).isNull();     // the hub hands it over later
+        assertThat(created.getShipmentNumber()).isEqualTo(thisMonth() + "0001");
+        assertThat(created.getToCity()).isEqualTo("Port Blair");
+        assertThat(created.getExpectedDeliveryDate()).isEqualTo(created.getBookingDate().plusDays(7));
+        assertThat(created.keepsPrice()).isTrue();
+        var charge = org.mockito.ArgumentCaptor.forClass(com.courier.modules.shipment.domain.ShipmentCharge.class);
+        verify(chargeRepository).save(charge.capture());
+        assertThat(charge.getValue().getFreight()).isEqualByComparingTo("220.00");
+        verify(port).booked(CARRIER_QUOTE);
+        verify(demand).missed(eq(DELIVERY_PINCODE), any(), any(), any(), eq(BOOKING_BRANCH));
+        var asked = org.mockito.ArgumentCaptor.forClass(com.courier.modules.shipment.domain.PartnerCarrierPort.Booking.class);
+        verify(port).require(eq(CARRIER_QUOTE), asked.capture());
+        assertThat(asked.getValue().weightKg()).isEqualByComparingTo("5.000");
+    }
+
+    @Test
+    @DisplayName("a To Pay booking cannot be made for a partner carrier")
+    void noToPayForPartnerCarrier() {
+        carrierPriced("220.00");
+        PaymentMode toPay = new PaymentMode();
+        toPay.setCollectAtDelivery(true);
+        when(paymentModeService.getById(any())).thenReturn(toPay);
+
+        assertThatThrownBy(() -> service.create(forCarrier(command()))).hasMessageContaining("To Pay is not possible");
+        verify(shipmentRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("an edit of a partner carrier booking keeps its price, and may not change the PIN code or the parcels")
+    void editKeepsCarrierPrice() {
+        Shipment s = existingShipment(ShipmentStatus.BOOKED);
+        var stored = editable(s, true);
+        stored.setNetAmount(new BigDecimal("260.00"));
+        s.setCarrierProvider("DELHIVERY");
+        s.setCarrierServiceName("Delhivery Surface");
+        org.mockito.Mockito.clearInvocations(freightCalculationService);
+
+        service.update(s.getId(), updateCommand(0L));       // same PIN code and weight as the first edit left
+
+        assertThat(stored.getNetAmount()).isEqualByComparingTo("260.00");
+        verify(freightCalculationService, never()).calculate(any(), any(), any(), any(), any(), any(), any());
+
+        s.setDeliveryPincode("744101");
+        assertThatThrownBy(() -> service.update(s.getId(), updateCommand(0L))).hasMessageContaining("booked with Delhivery Surface at its price");
+        assertThat(ShipmentEditRules.locks(s, new ShipmentEditRules.Facts(true, null, null, false, java.util.Set.of())))
+                .containsKeys(ShipmentEditRules.PAYMENT_MODE, ShipmentEditRules.FINAL_AMOUNT, ShipmentEditRules.CLIENT);
+    }
+
     private static CreateShipmentCommand command() {
         return command("Asha Shah", "221B Baker Street, Pune", "9876543210");
     }

@@ -8,6 +8,16 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-24 — Partner carrier for PIN codes we do not serve
+
+- `POST /api/v1/carrier-quotes`: for a delivery PIN code none of our services delivers to, the connected couriers' services with
+  what the customer pays and the delivery days. Our own network comes first: a PIN code we deliver to gets no carriers.
+- Booking names the quote (`carrierQuoteId` on `POST /shipments`): the price shown is the price booked, with our own shipment
+  number and tracking. The hub hands the parcel over later with Forward to courier, where the booked carrier goes first.
+- Such a booking keeps its price, PIN code and parcels; another price needs a cancel and a new booking. Every one still counts as
+  demand for the PIN code. No To Pay and no return pickups.
+- Migration: V301. See `modules/forwarding.md`.
+
 ## 2026-12-24 — Delivery partner and business client applications
 
 - The website's "Join with us" now takes delivery partner and business client applications as well as franchises:

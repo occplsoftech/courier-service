@@ -171,5 +171,5 @@ franchise's BRANCH_MANAGER or HUB_MANAGER (own branch) and COMPANY_ADMIN (any fr
 - Rates and claims are left out of the answer for anyone but a COMPANY_ADMIN.
 - Design: `docs/superpowers/specs/2026-12-24-co-loader-lanes-design.md`.
 
-## Still to do
-- Handing over to another carrier where no branch serves.
+## PIN codes no branch serves
+- They can be booked for a partner carrier (V301): see `forwarding.md`.

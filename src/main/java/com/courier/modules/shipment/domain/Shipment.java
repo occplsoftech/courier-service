@@ -491,9 +491,28 @@ public class Shipment extends CompanyOwnedEntity {
     @Column(name = "booked_via", length = 20, updatable = false)
     private BookedVia bookedVia;
 
-    /** Its price was agreed outside the rate card (portal quote, old software): an edit keeps it. */
+    // ---- booked for a partner carrier, to a PIN code we do not serve (V301)
+
+    @org.hibernate.annotations.JdbcTypeCode(org.hibernate.type.SqlTypes.BINARY)
+    @Column(name = "carrier_quote_id", columnDefinition = "BINARY(16)", updatable = false)
+    private UUID carrierQuoteId;
+
+    @Column(name = "carrier_provider", length = 40, updatable = false)
+    private String carrierProvider;
+
+    @Column(name = "carrier_service_code", length = 80, updatable = false)
+    private String carrierServiceCode;
+
+    @Column(name = "carrier_service_name", length = 150, updatable = false)
+    private String carrierServiceName;
+
+    public boolean isForPartnerCarrier() {
+        return carrierProvider != null;
+    }
+
+    /** Its price was agreed outside the rate card (portal quote, old software, partner carrier): an edit keeps it. */
     public boolean keepsPrice() {
-        return legacyOrderId != null || bookedVia != null && bookedVia.keepsPrice();
+        return isForPartnerCarrier() || legacyOrderId != null || bookedVia != null && bookedVia.keepsPrice();
     }
 
     // ---------------------------------------------------------------- international (V261)

@@ -87,7 +87,18 @@ public class ForwardingService {
 
     /** What a hub sees: where the courier would collect, why forwarding is not possible (if so), and the couriers' prices. */
     public record ForwardOptions(UUID shipmentId, String shipmentNumber, String blocker, String collectFrom,
-                                 List<ForwardOption> options, List<Unavailable> unavailable) {
+                                 List<ForwardOption> options, List<Unavailable> unavailable, BookedFor bookedFor) {
+    }
+
+    /** The partner carrier the shipment was booked for (we do not serve its PIN code): it goes first in the options. */
+    public record BookedFor(String providerCode, String serviceCode, String serviceName) {
+        static BookedFor of(Shipment s) {
+            return s.isForPartnerCarrier() ? new BookedFor(s.getCarrierProvider(), s.getCarrierServiceCode(), s.getCarrierServiceName()) : null;
+        }
+
+        boolean is(ForwardOption o) {
+            return providerCode.equals(o.providerCode()) && serviceCode.equals(o.serviceCode());
+        }
     }
 
     public record ForwardResult(UUID shipmentId, String outcome, String message, String provider, String serviceName, String awb,
@@ -103,7 +114,7 @@ public class ForwardingService {
         requireMayForward(s);
         String blocker = blocker(s, companyId);
         if (blocker != null) {
-            return new ForwardOptions(s.getId(), s.getShipmentNumber(), blocker, null, List.of(), List.of());
+            return new ForwardOptions(s.getId(), s.getShipmentNumber(), blocker, null, List.of(), List.of(), BookedFor.of(s));
         }
         Branch hub = hub(s, companyId);
         BigDecimal limit = maxCost(s, companyId);
@@ -129,15 +140,16 @@ public class ForwardingService {
                         rate.charges().stream().map(c -> new Line(c.label(), c.amount())).toList()));
             }
         }
-        options.sort(Comparator.comparing(ForwardOption::cost));
+        BookedFor bookedFor = BookedFor.of(s);
+        options.sort(Comparator.comparing((ForwardOption o) -> bookedFor == null || !bookedFor.is(o)).thenComparing(ForwardOption::cost));
         // The couriers' rates are not shown when forwarding: cheapest first, but no price leaves the server.
         options.replaceAll(o -> new ForwardOption(o.providerCode(), o.providerName(), o.serviceCode(), o.serviceName(),
                 o.transportMode(), o.etaMinDays(), o.etaMaxDays(), o.chargeableWeightKg(), null, List.of()));
         if (!tooDear.isEmpty()) {
             unavailable.add(new Unavailable("PROFIT", "Below the profit margin", "Leave less than the "
-                    + money(minProfitPercent()) + "% profit set in Settings: " + String.join(", ", tooDear) + "."));
+                    + money(profitToKeep(s)) + "% profit set in Settings: " + String.join(", ", tooDear) + "."));
         }
-        return new ForwardOptions(s.getId(), s.getShipmentNumber(), null, hub.getBranchName() + ", " + hub.getPostalCode(), options, unavailable);
+        return new ForwardOptions(s.getId(), s.getShipmentNumber(), null, hub.getBranchName() + ", " + hub.getPostalCode(), options, unavailable, bookedFor);
     }
 
     // ------------------------------------------------------------------ forward
@@ -174,7 +186,7 @@ public class ForwardingService {
         BigDecimal limit = maxCost(s, companyId);
         if (limit != null && cost != null && cost.compareTo(limit) > 0) {
             throw new BusinessRuleException("%s %s leaves less than the %s%% profit set in Settings. Choose another courier."
-                    .formatted(adapter.displayName(), rate.serviceName(), money(minProfitPercent())));
+                    .formatted(adapter.displayName(), rate.serviceName(), money(profitToKeep(s))));
         }
 
         shipmentService.beginForward(s.getId(), providerCode, rate.serviceName());
@@ -368,6 +380,11 @@ public class ForwardingService {
         return "DELHIVERY".equals(providerCode) || "SHIPROCKET".equals(providerCode);
     }
 
+    /** True when this courier only collects from an address registered with it, and the branch has none. */
+    public static boolean pickupLocationMissing(Branch branch, String providerCode) {
+        return needsRegisteredPickup(providerCode) && blank(branch.getCourierPickupLocation());
+    }
+
     private static String noPickupLocation(Branch hub, String courier) {
         return hub.getBranchName() + " has no pickup location set for couriers, so " + courier + " would collect from the company's "
                 + "default address instead. The company admin sets it on the branch (the name exactly as registered in " + courier + ").";
@@ -386,8 +403,16 @@ public class ForwardingService {
         if (booked == null || booked.signum() <= 0) {
             return null;
         }
-        BigDecimal keep = BigDecimal.valueOf(100).subtract(minProfitPercent()).max(BigDecimal.ZERO);
+        BigDecimal keep = BigDecimal.valueOf(100).subtract(profitToKeep(s)).max(BigDecimal.ZERO);
         return booked.multiply(keep).divide(BigDecimal.valueOf(100), 2, java.math.RoundingMode.HALF_UP);
+    }
+
+    /**
+     * The profit was already in the price of a shipment booked for a partner carrier, and we cannot deliver it ourselves: a carrier
+     * that got dearer since is refused only once it costs more than the customer paid.
+     */
+    private BigDecimal profitToKeep(Shipment s) {
+        return s.isForPartnerCarrier() ? BigDecimal.ZERO : minProfitPercent();
     }
 
     private BigDecimal minProfitPercent() {

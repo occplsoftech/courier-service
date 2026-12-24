@@ -125,7 +125,9 @@ public record CreateShipmentCommand(
         /** The FOV amount the clerk typed in place of the system's (customer rule, else 0.2% / min 100). Null: the system's. */
         BigDecimal fovCharge,
         /** The fuel surcharge the clerk typed in place of the customer's fuel %. Null: the system's. */
-        BigDecimal fuelCharge
+        BigDecimal fuelCharge,
+        /** Booked for a partner carrier at this quote (V301), to a PIN code we do not serve. Null: our own network. */
+        UUID carrierQuoteId
 ) {
     /** The same booking, marked with how it was made. */
     public CreateShipmentCommand bookedVia(com.courier.modules.shipment.domain.BookedVia via) {
@@ -136,7 +138,7 @@ public record CreateShipmentCommand(
                 crossingBranchIds, crossingCharge, invoiceValue, ewayBill, destinationAreaId, ratePerKgOverride,
                 appointmentDelivery, appointmentDate, appointmentTimeSlot, appointmentDeliveryCharge,
                 insuranceApplicable, deliveryType, doorDeliveryCharge, flowType, deliveryBranchId, businessCustomerId,
-                codAmount, finalAmount, finalAmountReason, additionalCharges, ucode, returnPickup, via, fovCharge, fuelCharge);
+                codAmount, finalAmount, finalAmountReason, additionalCharges, ucode, returnPickup, via, fovCharge, fuelCharge, carrierQuoteId);
     }
 
     /** Without how it was booked. */
@@ -197,7 +199,7 @@ public record CreateShipmentCommand(
                 crossingBranchIds, crossingCharge, invoiceValue, ewayBill, destinationAreaId, ratePerKgOverride,
                 appointmentDelivery, appointmentDate, appointmentTimeSlot, appointmentDeliveryCharge,
                 insuranceApplicable, deliveryType, doorDeliveryCharge, flowType, deliveryBranchId, businessCustomerId,
-                codAmount, finalAmount, finalAmountReason, additionalCharges, ucode, returnPickup, null, null, null);
+                codAmount, finalAmount, finalAmountReason, additionalCharges, ucode, returnPickup, null, null, null, null);
     }
 
     /** A forward booking (not a return pickup). */

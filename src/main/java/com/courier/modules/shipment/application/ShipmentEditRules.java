@@ -63,7 +63,13 @@ final class ShipmentEditRules {
                 : !booked ? "Can be changed only while the shipment is BOOKED." : null);
         put(locks, COD_AMOUNT, portal ? "The customer set it in their portal." : null);
 
-        if (s.keepsPrice()) {
+        if (s.isForPartnerCarrier()) {
+            // The money moved at booking for exactly this: another price needs another quote.
+            String carrier = "Booked with %s at its price. Cancel it and book again to change this.".formatted(s.getCarrierServiceName());
+            for (String field : List.of(BRANCH, CLIENT, PAYMENT_MODE, PAYMENT_METHOD, COD_AMOUNT, CHARGES, FINAL_AMOUNT)) {
+                locks.put(field, carrier);
+            }
+        } else if (s.keepsPrice()) {
             put(locks, CHARGES, portal ? "Booked in the customer portal: the price the customer accepted is kept."
                     : "Imported from the old software: its price is kept.");
             put(locks, FINAL_AMOUNT, f.admin() ? null : "Only the company admin can change the amount of this shipment.");

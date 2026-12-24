@@ -371,4 +371,21 @@ class ForwardingServiceTest {
         assertThatThrownBy(() -> service.forward(shipment.getId(), "DELHIVERY", "EXPRESS"))
                 .isInstanceOf(com.courier.shared.exception.BusinessRuleException.class).hasMessageContaining("less than the 10% profit");
     }
+
+    @Test
+    @DisplayName("booked for a partner carrier: that service goes first, and the profit already in its price does not hide it")
+    void bookedCarrierGoesFirst() {
+        shipment.setCarrierProvider("DELHIVERY");
+        shipment.setCarrierServiceCode("EXPRESS");
+        shipment.setCarrierServiceName("Delhivery Express");
+        when(charges.findByShipmentIdWithinCompany(shipment.getId(), COMPANY)).thenReturn(Optional.of(
+                com.courier.modules.shipment.domain.ShipmentCharge.builder().netAmount(new BigDecimal("310")).build()));
+        when(companySettings.get()).thenReturn(com.courier.modules.company.domain.CompanySettings.builder()
+                .forwardMinProfitPercent(new BigDecimal("10")).build());
+
+        ForwardOptions o = service.options(shipment.getId());
+
+        assertThat(o.options()).extracting(ForwardingService.ForwardOption::serviceCode).containsExactly("EXPRESS", "SURFACE");
+        assertThat(o.bookedFor().serviceName()).isEqualTo("Delhivery Express");
+    }
 }
