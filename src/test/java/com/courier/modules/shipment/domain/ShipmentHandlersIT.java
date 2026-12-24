@@ -57,6 +57,30 @@ class ShipmentHandlersIT {
         assertThat(who(old)).containsExactly("Old software", "Suresh");
     }
 
+    @Test
+    void namesWhoHasTheDeliveryRun() {
+        jdbc.execute("SET FOREIGN_KEY_CHECKS = 0");
+        UUID out = shipment(null, "OUT_FOR_DELIVERY", null, null, null);
+        assignment(out, user("Ravi", "Kale"), null);
+        UUID old = shipment(null, "OUT_FOR_DELIVERY", "ORD-1", null, null);
+        assignment(old, null, "Old delivery person: Suresh");
+        UUID nobody = shipment(null, "OUT_FOR_DELIVERY", null, null, null);
+        assignment(nobody, null, null);
+        UUID coLoader = shipment(null, "OUT_FOR_DELIVERY", null, null, null);
+        assignment(coLoader, null, null);
+        UUID loader = UUID.randomUUID();
+        jdbc.update("UPDATE delivery_assignment SET co_loader_id = ? WHERE shipment_id = ?", bytes(loader), bytes(coLoader));
+        jdbc.update("INSERT INTO co_loaders (id, company_id, name, created_at, updated_at) VALUES (?,?,'DTDC',NOW(6),NOW(6))",
+                bytes(loader), bytes(company));
+
+        assertThat(repository.findDeliveryPerson(bytes(out), bytes(company))).containsExactly("Ravi Kale");
+        assertThat(repository.findDeliveryPerson(bytes(old), bytes(company))).containsExactly("Suresh");
+        assertThat(repository.findDeliveryPerson(bytes(coLoader), bytes(company))).containsExactly("DTDC");
+        assertThat(repository.findDeliveryPerson(bytes(nobody), bytes(company))).containsExactly((String) null);
+        assertThat(repository.findDeliveryPerson(bytes(shipment(null, "BOOKED", null, null, null)), bytes(company))).isEmpty();
+        assertThat(repository.findDeliveryPerson(bytes(out), bytes(UUID.randomUUID()))).as("another company").isEmpty();
+    }
+
     private String[] who(UUID id) {
         List<Object[]> rows = repository.findHandlers(List.of(bytes(id)));
         assertThat(rows).hasSize(1);

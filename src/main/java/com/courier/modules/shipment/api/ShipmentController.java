@@ -516,7 +516,8 @@ public class ShipmentController {
         return ApiResponse.success(new com.courier.modules.shipment.api.dto.ShipmentDrsResponse(
                 d.getDrsNumber(), d.getDeliveryBranchId(), d.getDeliveryUserId(), d.getVehicleId(),
                 d.getFuelCost(), d.getDeliveryCharge(), d.getStatus().name(),
-                d.getAssignedAt(), d.getDeliveredAt(), d.getReceiverName(), d.getDeliveryRemarks()));
+                d.getAssignedAt(), d.getDeliveredAt(), d.getReceiverName(), d.getDeliveryRemarks(),
+                shipmentService.getDeliveryPerson(id)));
     }
 
     @GetMapping("/{id}/items")
