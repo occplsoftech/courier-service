@@ -113,6 +113,10 @@ public class Customer extends CompanyOwnedEntity {
     @Builder.Default
     private BillingFrequency billingFrequency = BillingFrequency.MONTHLY;
 
+    /** The GST rate on this customer's invoices; null = the company's Credit customer GST %. Booking prices do not use it. */
+    @Column(name = "gst_percentage", precision = 5, scale = 2)
+    private java.math.BigDecimal gstPercentage;
+
     /** The branch this business customer belongs to (13.2): its couriers are the customer's default. Null when none. */
     @org.hibernate.annotations.JdbcTypeCode(org.hibernate.type.SqlTypes.BINARY)
     @Column(name = "home_branch_id", columnDefinition = "BINARY(16)")

@@ -455,8 +455,8 @@ public class CustomerInvoiceGenerator {
     }
 
     /**
-     * The GST rate (Company Settings → Finance → Credit customer GST %, default 18%: an invoice is always for a credit
-     * customer), the company's state code and the customer's (place of supply).
+     * The GST rate (the customer's own GST %, else Company Settings → Finance → Credit customer GST %, default 18%: an
+     * invoice is always for a credit customer), the company's state code and the customer's (place of supply).
      */
     @Transactional(readOnly = true)
     @SuppressWarnings("unchecked")
@@ -471,8 +471,11 @@ public class CustomerInvoiceGenerator {
         List<Object[]> co = em.createNativeQuery("SELECT gst_number, state FROM companies WHERE company_id = :c")
                 .setParameter("c", c).getResultList();
         String companyCode = co.isEmpty() ? null : InvoiceTax.stateCode(str(co.get(0)[0]), str(co.get(0)[1]));
-        List<Object[]> cu = em.createNativeQuery("SELECT gst_number, billing_state FROM customers WHERE id = :id AND company_id = :c")
+        List<Object[]> cu = em.createNativeQuery("SELECT gst_number, billing_state, gst_percentage FROM customers WHERE id = :id AND company_id = :c")
                 .setParameter("id", TimeOrderedUuid.toBytes(customerId)).setParameter("c", c).getResultList();
+        if (!cu.isEmpty() && cu.get(0)[2] != null) {
+            pct = new BigDecimal(cu.get(0)[2].toString());
+        }
         String supplyCode = cu.isEmpty() ? null : InvoiceTax.stateCode(str(cu.get(0)[0]), str(cu.get(0)[1]));
         if (supplyCode == null) {
             supplyCode = companyCode;

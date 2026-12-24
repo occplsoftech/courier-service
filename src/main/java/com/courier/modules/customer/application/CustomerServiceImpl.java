@@ -79,6 +79,7 @@ public class CustomerServiceImpl implements CustomerService {
         }
         requireMobileAvailable(companyId, trimOrNull(command.mobile()), null);
 
+        requireMayChangeGst(null, command.gstPercentage());
         Customer customer = Customer.builder()
                 .customerCode(code)
                 .customerType(command.customerType())
@@ -103,6 +104,7 @@ public class CustomerServiceImpl implements CustomerService {
                 .billingCity(command.billingCity())
                 .billingState(command.billingState())
                 .billingPincode(command.billingPincode())
+                .gstPercentage(command.gstPercentage())
                 .status(CustomerStatus.ACTIVE)
                 .build();
 
@@ -180,6 +182,8 @@ public class CustomerServiceImpl implements CustomerService {
         String mobile = trimOrNull(command.mobile());
         requireMobileAvailable(companyId, mobile, id);
 
+        requireMayChangeGst(customer.getGstPercentage(), command.gstPercentage());
+
         Map<String, Object> before = snapshot(customer);
 
         String code = Customer.normaliseCode(command.customerCode());
@@ -210,6 +214,7 @@ public class CustomerServiceImpl implements CustomerService {
         customer.setBillingCity(command.billingCity());
         customer.setBillingState(command.billingState());
         customer.setBillingPincode(command.billingPincode());
+        customer.setGstPercentage(command.gstPercentage());
 
         customer.applyInvariants();
         Customer saved = repository.save(customer);
@@ -447,6 +452,14 @@ public class CustomerServiceImpl implements CustomerService {
         return SecurityUtils.getCurrentUserId().map(UUID::toString).orElse("system");
     }
 
+    /** A customer's own GST % changes the tax on their invoices: a company admin's to set, as the company's rate is. */
+    private static void requireMayChangeGst(java.math.BigDecimal stored, java.math.BigDecimal wanted) {
+        boolean same = stored == null || wanted == null ? stored == wanted : stored.compareTo(wanted) == 0;
+        if (!same && !SecurityUtils.getCurrentUser().map(u -> u.hasRole(Roles.COMPANY_ADMIN)).orElse(false)) {
+            throw new BusinessRuleException("Only a company admin can change a customer's GST %.");
+        }
+    }
+
     private Map<String, Object> snapshot(Customer c) {
         Map<String, Object> v = new LinkedHashMap<>();
         v.put("customerCode", c.getCustomerCode());
@@ -459,6 +472,7 @@ public class CustomerServiceImpl implements CustomerService {
         v.put("alternateMobile", c.getAlternateMobile());
         v.put("email", c.getEmail());
         v.put("gstNumber", c.getGstNumber());
+        v.put("gstPercentage", c.getGstPercentage() == null ? null : c.getGstPercentage().stripTrailingZeros().toPlainString());
         v.put("panNumber", c.getPanNumber());
         v.put("website", c.getWebsite());
         v.put("contactPerson", c.getContactPerson());
