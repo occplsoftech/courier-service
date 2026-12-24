@@ -33,6 +33,17 @@ All notable changes to this project. Format based on
 - DRS / Manifest Activities search also finds deliveries by DRS number.
 - V289 `partner_delivery_users`. Tests: `CostSourcesTest`, `PartnerUserServiceTest`.
 
+## 2026-12-24 — One cash bill for several shipments
+
+- `POST /api/v1/cash-bills/preview` and `POST /api/v1/cash-bills` (booking staff): one `CB/<FY>/<nnnn>` bill for up to 50 cash
+  bookings of a customer. Refused as a whole, naming the shipment, when one cannot be billed or is on a bill already.
+- `gst` / `gstPercent` as on a single bill; GST is added, and the total rounded, once for the whole bill. When one booking was
+  charged GST the whole bill has it at that rate. A bill with GST covers one destination state; without GST, any.
+- V294 `cash_bill_shipments`: the shipments of each bill as billed (amount without GST); earlier bills get their one line.
+  `GET …/cash-bill` finds the bill from any of its shipments, and cancelling it frees all of them.
+- V294 must go live after V291 (Premium across India), V292 (franchise) and V293 (customer GST %): Flyway refuses an older
+  migration that arrives later.
+
 ## 2026-12-24 — Cash bill: GST or not, and CGST + SGST or IGST
 
 - Owner: choose on the cash bill whether GST is needed. A booking charged without GST gets it added on top at the company's rate (the credit customers'

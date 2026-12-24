@@ -2,6 +2,7 @@ package com.courier.modules.cashbill.api;
 
 import com.courier.modules.cashbill.application.CashBillService;
 import com.courier.modules.cashbill.domain.CashBill;
+import com.courier.modules.cashbill.domain.CashBillShipment;
 import com.courier.modules.customerbilling.application.CustomerBillingService;
 import com.courier.shared.api.ApiResponse;
 import io.swagger.v3.oas.annotations.Operation;
@@ -47,19 +48,30 @@ public class CashBillController {
         }
     }
 
+    /** A shipment on the bill, as billed; {@code amount} is without GST. */
+    public record BillShipment(UUID shipmentId, String shipmentNumber, LocalDate bookingDate, String fromCity, String toCity,
+                               String receiverName, int numberOfPackages, BigDecimal chargeableWeight, BigDecimal amount) {
+        static BillShipment of(CashBillShipment l) {
+            return new BillShipment(l.getShipmentId(), l.getShipmentNumber(), l.getBookingDate(), l.getFromCity(), l.getToCity(),
+                    l.getReceiverName(), l.getNumberOfPackages(), l.getChargeableWeight(), l.getAmount());
+        }
+    }
+
+    /** {@code shipmentNumber}: the first shipment's; all of them are in {@code shipments}. */
     public record BillResponse(UUID id, String billNumber, LocalDate billDate, String shipmentNumber, String customerName,
                                String customerAddress, String customerMobile, String customerGstin, String supplyStateCode,
                                String supplyState, List<CashBillService.BillLine> lines, BigDecimal taxableAmount,
                                BigDecimal nonTaxableAmount, BigDecimal gstPercent, BigDecimal cgstAmount, BigDecimal sgstAmount,
                                BigDecimal igstAmount, BigDecimal roundOff, BigDecimal totalAmount, IssuerResponse issuer,
-                               String changed) {
+                               String changed, List<BillShipment> shipments) {
         static BillResponse of(CashBillService.View v) {
             CashBill b = v.bill();
             return new BillResponse(b.getId(), b.getBillNumber(), b.getBillDate(), b.getShipmentNumber(), b.getCustomerName(),
                     b.getCustomerAddress(), b.getCustomerMobile(), b.getCustomerGstin(), b.getSupplyStateCode(),
                     b.getSupplyState(), v.lines(), b.getTaxableAmount(), b.getNonTaxableAmount(), b.getGstPercent(),
                     b.getCgstAmount(), b.getSgstAmount(), b.getIgstAmount(), b.getRoundOff(), b.getTotalAmount(),
-                    IssuerResponse.of(v.issuer()), v.changed());
+                    IssuerResponse.of(v.issuer()), v.changed(),
+                    v.shipments().stream().map(BillShipment::of).toList());
         }
     }
 
@@ -68,21 +80,23 @@ public class CashBillController {
                                 boolean gstCharged, CashBillService.GstType gstType, BigDecimal gstPercent, String destinationState,
                                 BigDecimal nonTaxableAmount, BigDecimal cgstAmount, BigDecimal sgstAmount, BigDecimal igstAmount,
                                 BigDecimal roundOff, BigDecimal bookedTotal) {
+        static StateResponse of(CashBillService.State s) {
+            return new StateResponse(s.current() == null ? null : BillResponse.of(s.current()), s.notAllowed(),
+                    s.customerName(), s.customerAddress(), s.customerMobile(), s.taxable(), s.gst(), s.total(),
+                    s.gstCharged(), s.gstType(), s.gstPercent(), s.destinationState(), s.nonTaxable(), s.cgst(), s.sgst(), s.igst(),
+                    s.roundOff(), s.bookedTotal());
+        }
     }
 
     @GetMapping
-    @Operation(summary = "A shipment's cash bill, or what one would show",
+    @Operation(summary = "The cash bill a shipment is on, or what one would show",
             description = "Company admin, branch manager or booking operator. `bill` is null until one is issued; `notAllowed` says why "
                     + "none can be. `bill.changed` is set when the booking changed after the bill was issued. The amounts are for the "
                     + "asked `gst` (left out: as charged at booking) and "
                     + "`gstPercent` (left out: the company's rate).")
     public ApiResponse<StateResponse> get(@PathVariable UUID shipmentId, @RequestParam(required = false) Boolean gst,
                                           @RequestParam(required = false) BigDecimal gstPercent) {
-        CashBillService.State s = service.state(shipmentId, gst, gstPercent);
-        return ApiResponse.success(new StateResponse(s.current() == null ? null : BillResponse.of(s.current()), s.notAllowed(),
-                s.customerName(), s.customerAddress(), s.customerMobile(), s.taxable(), s.gst(), s.total(),
-                s.gstCharged(), s.gstType(), s.gstPercent(), s.destinationState(), s.nonTaxable(), s.cgst(), s.sgst(), s.igst(),
-                s.roundOff(), s.bookedTotal()));
+        return ApiResponse.success(StateResponse.of(service.state(shipmentId, gst, gstPercent)));
     }
 
     @PostMapping
@@ -99,7 +113,8 @@ public class CashBillController {
     }
 
     @PostMapping("/cancel")
-    @Operation(summary = "Cancel the cash bill", description = "Company admin only, with a reason. The number is not used again.")
+    @Operation(summary = "Cancel the cash bill", description = "Company admin only, with a reason. The number is not used again. "
+            + "A bill for several shipments is cancelled for all of them.")
     public ApiResponse<Void> cancel(@PathVariable UUID shipmentId, @RequestBody(required = false) CancelRequest r) {
         service.cancel(shipmentId, r == null ? null : r.reason());
         return ApiResponse.success("Bill cancelled");
