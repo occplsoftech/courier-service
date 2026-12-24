@@ -39,6 +39,15 @@ public class CustomerPortalLookup {
                 .filter(Customer::isActive);
     }
 
+    /** Every ACTIVE business customer of that company, by name. */
+    @Transactional(readOnly = true)
+    public List<Customer> activeBusinessCustomers(UUID companyId) {
+        return customerRepository.findActiveBusinessCustomers(companyId).stream()
+                .sorted(java.util.Comparator.comparing(Customer::displayName, String.CASE_INSENSITIVE_ORDER)
+                        .thenComparing(Customer::getCustomerCode))
+                .toList();
+    }
+
     /**
      * The customers below this one: the customers it registered, the ones they registered, and so on, active or not (a
      * deactivated sub-customer's old shipments stay visible to its parent). Never the customer itself, its parent or its
