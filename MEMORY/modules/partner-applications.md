@@ -1,13 +1,15 @@
 # Partner Applications ("Join with us")
 
 Package: `com.courier.modules.partnerapplication`. Migrations: V223; V225 (code optional); V227 (revised form); V292
-(from application to branch); V295 (onboarding steps, new form answers).
+(from application to branch); V295 (onboarding steps, new form answers);
+V300 (delivery partner and business client).
 
 ## What it is
 The public website's "Join with us" form. A visitor verifies their mobile with a one-time code and applies to become
 a franchise partner. Applications land in the website's company and are reviewed in the admin app.
 
-Phase 1 covers franchise partners only (`kind = FRANCHISE`). RIDER and BUSINESS_CLIENT come in phase 2.
+Three kinds: `FRANCHISE` (FR-), `RIDER` = delivery partner (RD-) and `BUSINESS_CLIENT` (BC-), on one shared counter. Everything
+below is about franchises unless it says otherwise; the other two are described under "Delivery partner and business client".
 
 | Franchise type | Becomes (phase 3) |
 |---|---|
@@ -106,6 +108,22 @@ Design: `docs/superpowers/specs/2026-12-24-franchise-part1-design.md`.
 | BOOKING | CP, no delivery | Never mapped, so lookups by PIN code do not pick it |
 | DELIVERY | PICKUP_DELIVERY_PARTNER, no booking | All mapped. One held by another branch stops the save, unless its own hub holds it: it moves |
 
+## Delivery partner and business client (V300)
+Design: `docs/superpowers/specs/2026-12-24-join-forms-design.md`.
+
+- `POST /api/v1/public/partner-applications/rider`: name, mobile, home PIN code and address, `adult`, `vehicle`, `drivingLicence`
+  (must be true for MOTORCYCLE, THREE_WHEELER and VAN), `smartphone`, `workType`, experience, `canStart`, 1–20 `pincodes`.
+- `POST /api/v1/public/partner-applications/business-client`: company, contact, mobile, email, pickup PIN code and address,
+  `goodsType`, `shipmentsPerDay` (0 is allowed), `services`, and optional GST, designation, weight, destinations, current courier.
+- Consent, the honeypot and the 5 an hour per IP limit are as for a franchise; the limit is shared by the three forms. An open
+  application is looked up per kind, so one mobile can apply as two kinds.
+- Stored in the same columns where the meaning is the same: contact in `owner_name`, company in `firm_name`, address in `office_*`,
+  message in `reason`, current courier in `existing_tie_ups`, experience in `business_experience`.
+- No licence or identity number is asked for.
+- Staff: `GET ?kind=`, `GET /export?kind=`, `GET /summary?kind=` and `GET /summary/new` (how many are NEW per kind). Approved by
+  `PATCH /{id}/status`. Franchise-only actions (details, approvals, onboarding, branch) are refused for these kinds.
+- The approved page links to New User or New Customer with only the application's id; the screen reads the answers itself.
+
 ## Onboarding steps (franchise module, part 2, V295)
 Design: `docs/superpowers/specs/2026-12-24-franchise-part2-design.md`. `FranchiseOnboardingService`, steps and checklists in
 `OnboardingStep`, progress in `partner_application_steps` (a row only once something is saved).
@@ -154,4 +172,4 @@ franchise's BRANCH_MANAGER or HUB_MANAGER (own branch) and COMPANY_ADMIN (any fr
 - Design: `docs/superpowers/specs/2026-12-24-co-loader-lanes-design.md`.
 
 ## Still to do
-- Rider and business client forms, and handing over to another carrier where no branch serves.
+- Handing over to another carrier where no branch serves.

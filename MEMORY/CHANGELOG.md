@@ -8,6 +8,14 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-24 — Delivery partner and business client applications
+
+- The website's "Join with us" now takes delivery partner and business client applications as well as franchises:
+  `POST /api/v1/public/partner-applications/rider` and `/business-client`. Reference numbers start with RD- and BC-.
+- Partner Applications lists each kind on its own (`kind`), counts what is new per kind and adds their answers to the Excel file.
+- They are approved by a status change; the three departments, onboarding and branch creation stay for franchises only.
+- Migration: V300. See `modules/partner-applications.md`.
+
 ## 2026-12-24 — Co-loader lanes
 
 - `/api/v1/co-loader-lanes`: hub-to-hub lanes with a primary and a backup co-loader, rate, transit days, departure and liability.
