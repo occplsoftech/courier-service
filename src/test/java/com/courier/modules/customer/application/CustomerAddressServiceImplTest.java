@@ -224,6 +224,18 @@ class CustomerAddressServiceImplTest {
 
     // ---------------------------------------------------------------- helpers
 
+    @Test
+    @DisplayName("a booking operator may not add an address to a business customer")
+    void bookingDeskKeepsOffBusinessAddresses() {
+        customer.setCustomerType(CustomerType.BUSINESS);
+        signedIn("BOOKING_OPERATOR");
+        CreateCustomerAddressCommand command = new CreateCustomerAddressCommand(
+                AddressType.HOME, null, null, null, null, null, null, UUID.randomUUID(),
+                "MG Road", null, null, null, null, false, false);
+        assertThatThrownBy(() -> service.create(customer.getId(), command))
+                .isInstanceOf(com.courier.shared.exception.ForbiddenException.class);
+    }
+
     private void signedIn(String role) {
         AuthenticatedUser principal = new AuthenticatedUser(
                 CALLER, COMPANY, "admin@legacy.test", Set.of(role), "jti");

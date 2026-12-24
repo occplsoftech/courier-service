@@ -964,8 +964,9 @@ public class ShipmentServiceImpl implements ShipmentService {
 
     @Override
     @Transactional
-    @PreAuthorize(WRITERS)
+    @PreAuthorize(WRITERS + BookingDeskAccess.OR_DESK_EDIT)
     public Shipment update(UUID id, UpdateShipmentCommand command) {
+        requireDeskOwnBranch(loadOrThrow(id, requireCompany()));
         return update(id, command, false, ShipmentFieldChange.EDIT);
     }
 
@@ -1556,10 +1557,11 @@ public class ShipmentServiceImpl implements ShipmentService {
 
     @Override
     @Transactional(readOnly = true)
-    @PreAuthorize(WRITERS)
+    @PreAuthorize(WRITERS + BookingDeskAccess.OR_DESK_EDIT)
     public com.courier.modules.shipment.api.dto.ShipmentEditFormResponse editForm(UUID id) {
         UUID companyId = requireCompany();
         Shipment shipment = loadOrThrow(id, companyId);
+        requireDeskOwnBranch(shipment);
         if (shipment.isInternational()) {
             throw new BusinessRuleException("Shipment %s is an international booking: it cannot be edited here. Cancel it in International Shipments and book it again."
                     .formatted(shipment.getShipmentNumber()));
@@ -1832,7 +1834,7 @@ public class ShipmentServiceImpl implements ShipmentService {
 
     @Override
     @Transactional
-    @PreAuthorize(WRITERS + OpsMenuAccess.SEARCH_UPDATE)
+    @PreAuthorize(WRITERS + OpsMenuAccess.SEARCH_UPDATE + BookingDeskAccess.OR_DESK_EDIT)
     public List<BookingDateChange> changeBookingDate(List<UUID> shipmentIds, LocalDate bookingDate) {
         UUID companyId = requireCompany();
         if (bookingDate == null) {
@@ -1849,7 +1851,7 @@ public class ShipmentServiceImpl implements ShipmentService {
             throw new BusinessRuleException("Change at most %d shipments at a time.".formatted(MAX_BULK_DATE_CHANGE));
         }
         boolean admin = SecurityUtils.requireCurrentUser().hasRole(Roles.COMPANY_ADMIN);
-        java.util.function.Predicate<Shipment> inScope = ownBranchFilterIfCreatedRole();
+        java.util.function.Predicate<Shipment> inScope = deskOwnBranch();
 
         List<BookingDateChange> results = new java.util.ArrayList<>();
         for (UUID id : ids) {
@@ -2212,6 +2214,7 @@ public class ShipmentServiceImpl implements ShipmentService {
     public List<ShipmentItem> setDescription(UUID id, String description) {
         UUID companyId = requireCompany();
         Shipment shipment = loadOrThrow(id, companyId);
+        requireDeskOwnBranch(shipment);
         if (shipment.getStatus() == ShipmentStatus.CANCELLED) {
             throw new BusinessRuleException("Shipment %s is cancelled; its description cannot be changed."
                     .formatted(shipment.getShipmentNumber()));
@@ -2786,7 +2789,8 @@ public class ShipmentServiceImpl implements ShipmentService {
         }
         // A created-role caller is let into search by an OPS_* tick and usually lacks the user admin read that
         // UserService.getById checks, so their branch comes from the unsecured lookup port; built-in callers as before.
-        UUID ownBranchId = CreatedRoles.onlyCreatedRoles(caller)
+        // Customer Service too: from head office it has no branch, which getById answers with "not found".
+        UUID ownBranchId = CreatedRoles.onlyCreatedRoles(caller) || BookingDeskAccess.companyWideWhenUnplaced(caller)
                 ? userLookup.branchOf(caller.userId(), requireCompany()).orElse(null)
                 : userService.getById(caller.userId()).getBranchId();
         if (ownBranchId == null && CreatedRoles.onlyCreatedRoles(caller)) {
@@ -3087,10 +3091,11 @@ public class ShipmentServiceImpl implements ShipmentService {
 
     @Override
     @Transactional
-    @PreAuthorize(WRITERS)
+    @PreAuthorize(WRITERS + BookingDeskAccess.OR_DESK_UPLOAD)
     public ShipmentDocument addDocument(UUID shipmentId, AddDocumentCommand command) {
         UUID companyId = requireCompany();
         Shipment shipment = loadOrThrow(shipmentId, companyId);
+        requireDeskOwnBranch(shipment);
 
         ShipmentDocumentType type = parseDocumentType(command.documentType());
 
@@ -3636,7 +3641,7 @@ public class ShipmentServiceImpl implements ShipmentService {
 
     @Override
     @Transactional
-    @PreAuthorize(WRITERS + OpsMenuAccess.ASSIGN_DRS)
+    @PreAuthorize(WRITERS + OpsMenuAccess.ASSIGN_DRS + BookingDeskAccess.OR_SERVICE_ASSIGN)
     public BulkMovementResult assignOutForDelivery(Collection<UUID> shipmentIds, UUID deliveryUserId,
                                                     UUID vehicleId, BigDecimal fuelCost, BigDecimal deliveryCharge) {
         return assignOutForDelivery(shipmentIds, deliveryUserId, vehicleId, fuelCost, deliveryCharge, null);
@@ -3644,7 +3649,7 @@ public class ShipmentServiceImpl implements ShipmentService {
 
     @Override
     @Transactional
-    @PreAuthorize(WRITERS + OpsMenuAccess.ASSIGN_DRS)
+    @PreAuthorize(WRITERS + OpsMenuAccess.ASSIGN_DRS + BookingDeskAccess.OR_SERVICE_ASSIGN)
     public BulkMovementResult assignOutForDelivery(Collection<UUID> shipmentIds, UUID deliveryUserId,
                                                     UUID vehicleId, BigDecimal fuelCost, BigDecimal deliveryCharge,
                                                     UUID coLoaderId, Map<UUID, String> forwarderNumbers) {
@@ -3654,7 +3659,7 @@ public class ShipmentServiceImpl implements ShipmentService {
 
     @Override
     @Transactional
-    @PreAuthorize(WRITERS + OpsMenuAccess.ASSIGN_DRS)
+    @PreAuthorize(WRITERS + OpsMenuAccess.ASSIGN_DRS + BookingDeskAccess.OR_SERVICE_ASSIGN)
     public BulkMovementResult assignOutForDelivery(Collection<UUID> shipmentIds, UUID deliveryUserId,
                                                     UUID vehicleId, BigDecimal fuelCost, BigDecimal deliveryCharge,
                                                     UUID coLoaderId, UUID vendorBranchId,
@@ -3689,7 +3694,7 @@ public class ShipmentServiceImpl implements ShipmentService {
 
     @Override
     @Transactional
-    @PreAuthorize(WRITERS + OpsMenuAccess.ASSIGN_DRS)
+    @PreAuthorize(WRITERS + OpsMenuAccess.ASSIGN_DRS + BookingDeskAccess.OR_SERVICE_ASSIGN)
     public BulkMovementResult assignOutForDelivery(Collection<UUID> shipmentIds, UUID deliveryUserId,
                                                     UUID vehicleId, BigDecimal fuelCost, BigDecimal deliveryCharge,
                                                     UUID coLoaderId) {
@@ -3723,8 +3728,8 @@ public class ShipmentServiceImpl implements ShipmentService {
             throw new BusinessRuleException("Choose who delivers these shipments: a delivery boy, a co-loader or a vendor.");
         }
         if (deliveryUserId != null) {
-            if (CreatedRoles.onlyCreatedRoles(SecurityUtils.requireCurrentUser())) {
-                // A created-role caller is let in by an OPS_* tick and usually lacks the user admin read that
+            if (BookingDeskAccess.deskOnly(SecurityUtils.requireCurrentUser())) {
+                // A created-role caller (or Customer Service) is let in by an OPS_* tick and usually lacks the user admin read that
                 // UserService.getById checks, so the delivery boy is checked through the lookup port, held to the same
                 // placement rule (caller's branch/hub, or a delivery boy ticked for that branch).
                 userLookup.contactVisibleTo(deliveryUserId, SecurityUtils.requireCurrentUser().userId(), companyId)
@@ -3742,7 +3747,7 @@ public class ShipmentServiceImpl implements ShipmentService {
 
         String drsNumber = nextDrsNumber(companyId);
         List<MovementOutcome> outcomes = new ArrayList<>();
-        java.util.function.Predicate<Shipment> inScope = ownBranchFilterIfCreatedRole();
+        java.util.function.Predicate<Shipment> inScope = deskOwnBranch();
         for (UUID shipmentId : shipmentIds) {
             outcomes.add(assignOneOutForDelivery(companyId, shipmentId, deliveryUserId, drsNumber,
                     vehicleId, fuelCost, deliveryCharge, coLoaderId, vendorBranchId, false, inScope));
@@ -3940,14 +3945,14 @@ public class ShipmentServiceImpl implements ShipmentService {
 
     @Override
     @Transactional
-    @PreAuthorize(WRITERS + OpsMenuAccess.DRS_OTP)
+    @PreAuthorize(WRITERS + OpsMenuAccess.DRS_OTP + BookingDeskAccess.OR_SERVICE_ASSIGN)
     public DeliveryOtpIssued requestDeliveryDispatchOtp(UUID deliveryUserId) {
         UUID companyId = requireCompany();
         // Same delivery-boy check assignOutForDelivery itself uses (a created-role caller reads the delivery boy
         // through the lookup port, held to the placement rule: their own branch/hub, or a delivery boy ticked for it).
         String mobile;
         String deliveryUserName;
-        if (CreatedRoles.onlyCreatedRoles(SecurityUtils.requireCurrentUser())) {
+        if (BookingDeskAccess.deskOnly(SecurityUtils.requireCurrentUser())) {
             com.courier.modules.shipment.domain.UserLookupPort.Contact deliveryUser = userLookup.contactVisibleTo(deliveryUserId, SecurityUtils.requireCurrentUser().userId(), companyId)
                     .orElseThrow(() -> new ResourceNotFoundException("User", deliveryUserId));
             mobile = deliveryUser.mobile();
@@ -3988,7 +3993,7 @@ public class ShipmentServiceImpl implements ShipmentService {
 
     @Override
     @Transactional
-    @PreAuthorize(WRITERS + OpsMenuAccess.DRS_OTP)
+    @PreAuthorize(WRITERS + OpsMenuAccess.DRS_OTP + BookingDeskAccess.OR_SERVICE_ASSIGN)
     public void verifyDeliveryDispatchOtp(UUID deliveryUserId, String otp) {
         UUID companyId = requireCompany();
         DeliveryDispatchOtp challenge = deliveryDispatchOtpRepository
@@ -5342,11 +5347,12 @@ public class ShipmentServiceImpl implements ShipmentService {
 
     @Override
     @Transactional
-    @PreAuthorize(WRITERS + OpsMenuAccess.BOOK + OpsMenuAccess.SEARCH_UPDATE)
+    @PreAuthorize(WRITERS + OpsMenuAccess.BOOK + OpsMenuAccess.SEARCH_UPDATE + BookingDeskAccess.OR_DESK_UPLOAD)
     public String uploadShipmentImage(UUID shipmentId, UploadShipmentImageCommand command) {
         UUID companyId = requireCompany();
         Shipment shipment = loadOrThrow(shipmentId, companyId);
         requireOwnBranchIfCreatedRole(shipment);
+        requireDeskOwnBranch(shipment);
 
         String extension = extensionOf(command.filename());
         if (!BOOKING_IMAGE_EXTENSIONS.contains(extension)) {
@@ -6786,6 +6792,25 @@ public class ShipmentServiceImpl implements ShipmentService {
         }
         UUID own = userLookup.branchOf(SecurityUtils.requireCurrentUser().userId(), requireCompany()).orElse(null);
         return own == null ? s -> false : s -> ShipmentBranchGuard.touches(s, own);
+    }
+
+    /** The counter desk, Customer Service and created roles reach only shipments their own branch's search shows; anyone else: always true, no lookup. */
+    private java.util.function.Predicate<Shipment> deskOwnBranch() {
+        AuthenticatedUser caller = SecurityUtils.requireCurrentUser();
+        if (!BookingDeskAccess.deskOnly(caller)) {
+            return s -> true;
+        }
+        UUID own = userLookup.branchOf(caller.userId(), requireCompany()).orElse(null);
+        if (own == null) {
+            return s -> BookingDeskAccess.companyWideWhenUnplaced(caller);
+        }
+        return s -> ShipmentBranchGuard.touches(s, own);
+    }
+
+    private void requireDeskOwnBranch(Shipment s) {
+        if (!deskOwnBranch().test(s)) {
+            throw new ResourceNotFoundException(ENTITY, s.getId());
+        }
     }
 
     private void requireOwnBranchIfCreatedRole(Shipment s) {

@@ -4731,6 +4731,67 @@ class ShipmentServiceImplTest {
         verify(userLookup, never()).branchOf(any(), any());
     }
 
+    @Test
+    @DisplayName("a booking operator edits only shipments that touch their own branch; any other is not found")
+    void bookingDeskEditsOwnBranchOnly() {
+        Shipment s = existingShipment(ShipmentStatus.BOOKED);
+        editable(s, true);
+        signedIn("BOOKING_OPERATOR");
+        when(userLookup.branchOf(CALLER, COMPANY)).thenReturn(Optional.of(OTHER_BRANCH));
+        LocalDate day = LocalDate.of(2026, 8, 2);
+
+        assertThatThrownBy(() -> service.update(s.getId(), updateCommand(0L))).isInstanceOf(com.courier.shared.exception.ResourceNotFoundException.class);
+        assertThatThrownBy(() -> service.editForm(s.getId())).isInstanceOf(com.courier.shared.exception.ResourceNotFoundException.class);
+        assertThatThrownBy(() -> service.addDocument(s.getId(), null)).isInstanceOf(com.courier.shared.exception.ResourceNotFoundException.class);
+        assertThatThrownBy(() -> service.uploadShipmentImage(s.getId(), null)).isInstanceOf(com.courier.shared.exception.ResourceNotFoundException.class);
+        assertThat(service.changeBookingDate(List.of(s.getId()), day)).singleElement()
+                .satisfies(r -> assertThat(r.outcome()).isEqualTo("REFUSED"));
+
+        when(userLookup.branchOf(CALLER, COMPANY)).thenReturn(Optional.of(BOOKING_BRANCH));
+        assertThat(service.changeBookingDate(List.of(s.getId()), day)).singleElement()
+                .satisfies(r -> assertThat(r.outcome()).isEqualTo("CHANGED"));
+        assertThat(service.update(s.getId(), updateCommand(0L)).getReceiverName()).isEqualTo("Rahul Verma (updated)");
+    }
+
+    @Test
+    @DisplayName("customer service: held to their branch when they have one, company-wide from head office, like their search")
+    void customerServiceEditScope() {
+        Shipment s = existingShipment(ShipmentStatus.BOOKED);
+        editable(s, true);
+        signedIn("CUSTOMER_SERVICE");
+        when(userLookup.branchOf(CALLER, COMPANY)).thenReturn(Optional.of(OTHER_BRANCH));
+        assertThatThrownBy(() -> service.setDescription(s.getId(), "Books")).isInstanceOf(com.courier.shared.exception.ResourceNotFoundException.class);
+        assertThatThrownBy(() -> service.editForm(s.getId())).isInstanceOf(com.courier.shared.exception.ResourceNotFoundException.class);
+
+        when(userLookup.branchOf(CALLER, COMPANY)).thenReturn(Optional.empty());
+        assertThat(service.update(s.getId(), updateCommand(0L)).getReceiverName()).isEqualTo("Rahul Verma (updated)");
+    }
+
+    @Test
+    @DisplayName("a created role with SHIPMENT_UPDATE edits only its own branch's shipments; with no branch, none")
+    void createdRoleEditScope() {
+        Shipment s = existingShipment(ShipmentStatus.BOOKED);
+        editable(s, true);
+        signedIn("CRM");
+        when(userLookup.branchOf(CALLER, COMPANY)).thenReturn(Optional.empty());
+        assertThatThrownBy(() -> service.editForm(s.getId())).isInstanceOf(com.courier.shared.exception.ResourceNotFoundException.class);
+        when(userLookup.branchOf(CALLER, COMPANY)).thenReturn(Optional.of(OTHER_BRANCH));
+        assertThatThrownBy(() -> service.editForm(s.getId())).isInstanceOf(com.courier.shared.exception.ResourceNotFoundException.class);
+    }
+
+    @Test
+    @DisplayName("head-office customer service searches the whole company without the Users right")
+    void headOfficeCustomerServiceSearches() {
+        signedIn("CUSTOMER_SERVICE");
+        when(userLookup.branchOf(CALLER, COMPANY)).thenReturn(Optional.empty());
+        when(userService.getById(CALLER)).thenThrow(new com.courier.shared.exception.ResourceNotFoundException("User", CALLER));
+        when(shipmentRepository.findAll(org.mockito.ArgumentMatchers.<org.springframework.data.jpa.domain.Specification<Shipment>>any(),
+                any(org.springframework.data.domain.Pageable.class))).thenReturn(org.springframework.data.domain.Page.empty());
+        assertThat(service.search(null, org.springframework.data.domain.Pageable.unpaged())).isEmpty();
+        verify(shipmentRepository).findAll(org.mockito.ArgumentMatchers.<org.springframework.data.jpa.domain.Specification<Shipment>>any(),
+                any(org.springframework.data.domain.Pageable.class));
+    }
+
     // ---------------------------------------------------------------- helpers
 
     private void signedIn(String role) {

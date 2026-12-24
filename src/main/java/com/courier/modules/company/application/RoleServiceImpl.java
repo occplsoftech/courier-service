@@ -59,6 +59,8 @@ public class RoleServiceImpl implements RoleService {
 
     private static final String ENTITY = "Role";
     private static final String COMPANY_ADMIN_ONLY = "hasRole('" + Roles.COMPANY_ADMIN + "')";
+    /** Looking at roles, never changing them: whoever holds ROLE_READ (a branch manager does). */
+    private static final String OR_ROLE_READ = " or hasAuthority('ROLE_READ')";
     private static final String COMPANY_ADMIN_OR_SUPER_ADMIN =
             "hasAnyRole('" + Roles.COMPANY_ADMIN + "', '" + Roles.SUPER_ADMIN + "')";
     // A branch manager staffs their own branch (UserServiceImpl's BRANCH_WRITERS) and
@@ -152,7 +154,7 @@ public class RoleServiceImpl implements RoleService {
 
     @Override
     @Transactional(readOnly = true)
-    @PreAuthorize(COMPANY_ADMIN_OR_SUPER_ADMIN)
+    @PreAuthorize(COMPANY_ADMIN_OR_SUPER_ADMIN + OR_ROLE_READ)
     public CompanyRole getById(UUID id) {
         // A super admin has no company of their own and may read any company's role; a
         // company admin is pinned to theirs.
@@ -163,7 +165,7 @@ public class RoleServiceImpl implements RoleService {
 
     @Override
     @Transactional(readOnly = true)
-    @PreAuthorize(COMPANY_ADMIN_OR_SUPER_ADMIN)
+    @PreAuthorize(COMPANY_ADMIN_OR_SUPER_ADMIN + OR_ROLE_READ)
     public Page<CompanyRole> search(RoleCriteria criteria, Pageable pageable) {
         RoleCriteria safe = criteria == null ? RoleCriteria.none() : criteria;
 

@@ -70,6 +70,23 @@ class ShipmentBranchGuardTest {
     }
 
     @Test
+    @DisplayName("counter desk check: own branch passes, another branch or none is not found, a manager is never looked up")
+    void deskOwnBranch() {
+        signedInAs("BOOKING_OPERATOR");
+        when(userLookup.branchOf(CALLER, COMPANY)).thenReturn(Optional.of(BOOKING));
+        assertThatCode(() -> guard.requireOwnBranchIfBookingDesk(SHIPMENT)).doesNotThrowAnyException();
+        when(userLookup.branchOf(CALLER, COMPANY)).thenReturn(Optional.of(OTHER));
+        assertThatThrownBy(() -> guard.requireOwnBranchIfBookingDesk(SHIPMENT)).isInstanceOf(ResourceNotFoundException.class);
+        when(userLookup.branchOf(CALLER, COMPANY)).thenReturn(Optional.empty());
+        assertThatThrownBy(() -> guard.requireOwnBranchIfBookingDesk(SHIPMENT)).isInstanceOf(ResourceNotFoundException.class);
+
+        org.mockito.Mockito.clearInvocations(userLookup);
+        signedInAs(Roles.BRANCH_MANAGER);
+        assertThatCode(() -> guard.requireOwnBranchIfBookingDesk(SHIPMENT)).doesNotThrowAnyException();
+        verify(userLookup, never()).branchOf(any(), any());
+    }
+
+    @Test
     @DisplayName("a created role passes for a shipment touching their branch")
     void createdRoleOwnBranchPasses() {
         signedInAs("JYOTI_ROLE");
