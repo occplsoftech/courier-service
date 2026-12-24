@@ -2602,6 +2602,19 @@ public class ShipmentServiceImpl implements ShipmentService {
 
     @Override
     @Transactional(readOnly = true)
+    @PreAuthorize(READERS)
+    public DeliveryHolders getDeliveryHolders(UUID shipmentId) {
+        UUID companyId = requireCompany();
+        requireOwnDeliveryIfDeliveryPerson(shipmentId, companyId);
+        requireOwnBranchIfCreatedRole(shipmentId, companyId);
+        return shipmentRepository.findDeliveryHolders(TimeOrderedUuid.toBytes(shipmentId), TimeOrderedUuid.toBytes(companyId))
+                .stream().findFirst()
+                .map(r -> new DeliveryHolders((String) r[0], (String) r[1], (String) r[2]))
+                .orElse(new DeliveryHolders(null, null, null));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
     @PreAuthorize("hasAuthority('SHIPMENT_READ')" + OpsMenuAccess.SHIPMENT_LIST)
     public Page<Shipment> search(ShipmentCriteria criteria, Pageable pageable) {
         denyDeliveryPerson();

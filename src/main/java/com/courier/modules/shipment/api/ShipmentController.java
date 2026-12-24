@@ -516,11 +516,13 @@ public class ShipmentController {
         if (d == null) {
             return ApiResponse.<com.courier.modules.shipment.api.dto.ShipmentDrsResponse>success(null, null);
         }
+        var holders = shipmentService.getDeliveryHolders(id);
         return ApiResponse.success(new com.courier.modules.shipment.api.dto.ShipmentDrsResponse(
                 d.getDrsNumber(), d.getDeliveryBranchId(), d.getDeliveryUserId(), d.getVehicleId(),
                 d.getFuelCost(), d.getDeliveryCharge(), d.getStatus().name(),
                 d.getAssignedAt(), d.getDeliveredAt(), d.getReceiverName(), d.getDeliveryRemarks(),
-                shipmentService.getDeliveryPerson(id)));
+                shipmentService.getDeliveryPerson(id), holders.deliveryUser(), holders.coLoader(), holders.vendor(),
+                mapper.courierTracking(shipmentService.getById(id))));
     }
 
     @GetMapping("/{id}/items")
