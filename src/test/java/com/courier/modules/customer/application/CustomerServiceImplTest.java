@@ -258,6 +258,34 @@ class CustomerServiceImplTest {
                 null, null, null, null, null, null, null, null, 2L, code);
     }
 
+    private static UpdateCustomerCommand gstUpdate(String gst) {
+        return new UpdateCustomerCommand(
+                CustomerType.BUSINESS, "Acme", "Asha", null, "Shah",
+                "9876500000", null, null, "27AAPFU0939F1ZV", null, null, true, true, true,
+                null, null, null, null, null, null, null, null, 2L, null, gst == null ? null : new java.math.BigDecimal(gst));
+    }
+
+    @Test
+    @DisplayName("a customer's own GST %: a company admin sets and clears it; others may save the customer but not change it")
+    void customerGstPercentage() {
+        Customer c = existing("OCCPL0013", "9876500000");
+        c.setVersion(2L);
+        when(repository.findByIdWithinCompany(c.getId(), COMPANY)).thenReturn(Optional.of(c));
+        when(repository.save(any(Customer.class))).thenAnswer(i -> i.getArgument(0));
+
+        assertThat(service.update(c.getId(), gstUpdate("5")).getGstPercentage()).isEqualByComparingTo("5");
+        assertThat(service.update(c.getId(), gstUpdate(null)).getGstPercentage()).isNull();
+        service.update(c.getId(), gstUpdate("12.00"));
+
+        signedIn(Roles.OPERATOR);
+        assertThat(service.update(c.getId(), gstUpdate("12")).getGstPercentage()).isEqualByComparingTo("12");
+        for (String other : new String[]{"0", null}) {
+            assertThatThrownBy(() -> service.update(c.getId(), gstUpdate(other)))
+                    .isInstanceOf(BusinessRuleException.class).hasMessageContaining("company admin");
+        }
+        assertThat(c.getGstPercentage()).isEqualByComparingTo("12");
+    }
+
     @Test
     @DisplayName("update changes the customer code when a free one is given, normalised and checked")
     void updateChangesCustomerCode() {

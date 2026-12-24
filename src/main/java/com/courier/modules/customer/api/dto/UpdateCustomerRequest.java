@@ -4,12 +4,17 @@ import com.courier.modules.customer.domain.BillingFrequency;
 import com.courier.modules.customer.domain.CustomerPaymentMode;
 import com.courier.modules.customer.domain.CustomerType;
 import io.swagger.v3.oas.annotations.media.Schema;
+import jakarta.validation.constraints.DecimalMax;
+import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.PositiveOrZero;
 import jakarta.validation.constraints.Size;
+
+import java.math.BigDecimal;
 
 /**
  * Body of {@code PUT /api/v1/customers/{id}}. Full replacement of the editable fields.
@@ -63,6 +68,10 @@ public record UpdateCustomerRequest(
         @Pattern(regexp = "^$|^[0-9]{6}$", message = "must be a 6-digit pincode") String billingPincode,
 
         @NotNull @PositiveOrZero
-        @Schema(description = "Version last read; a stale value returns 409") Long version
+        @Schema(description = "Version last read; a stale value returns 409") Long version,
+
+        @DecimalMin("0.0") @DecimalMax("100.0") @Digits(integer = 3, fraction = 2)
+        @Schema(description = "GST % on this customer's invoices, 0–100. Null = the company's Credit customer GST %. "
+                + "Only a company admin may change it", example = "18.00") BigDecimal gstPercentage
 ) {
 }

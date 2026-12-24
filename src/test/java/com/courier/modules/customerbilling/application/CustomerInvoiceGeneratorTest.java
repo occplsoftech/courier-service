@@ -129,4 +129,30 @@ class CustomerInvoiceGeneratorTest {
         assertThat(invoice.getGstAmount()).isEqualByComparingTo("180.00");
         assertThat(invoice.getTotalAmount()).isEqualByComparingTo("1180.00");
     }
+
+    @Test
+    @DisplayName("a customer's own GST % replaces the company's, 0 included; without one the company's applies")
+    void taxContextPrefersTheCustomersOwnRate() {
+        for (String[] c : new String[][]{{"5.00", "5"}, {"0.00", "0"}, {null, "12"}}) {
+            EntityManager em = mock(EntityManager.class);
+            when(em.createNativeQuery(anyString())).thenAnswer(inv -> {
+                String sql = inv.getArgument(0);
+                Query q = mock(Query.class);
+                when(q.setParameter(anyString(), any())).thenReturn(q);
+                List<?> rows = sql.contains("company_settings_config") ? List.of(new BigDecimal("12.00"))
+                        : sql.contains("gst_percentage FROM customers")
+                        ? List.<Object[]>of(new Object[]{"24AAAAA0000A1Z5", "Gujarat", c[0] == null ? null : new BigDecimal(c[0])})
+                        : List.of();
+                when(q.getResultList()).thenAnswer(x -> rows);
+                return q;
+            });
+            CustomerInvoiceGenerator generator = new CustomerInvoiceGenerator(null, null, null, null);
+            ReflectionTestUtils.setField(generator, "em", em);
+
+            var tax = generator.taxContext(UUID.randomUUID(), UUID.randomUUID());
+
+            assertThat(tax.gstPercent()).isEqualByComparingTo(c[1]);
+            assertThat(tax.supplyStateCode()).isEqualTo("24");
+        }
+    }
 }

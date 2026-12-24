@@ -32,7 +32,7 @@ public class CustomerMapper {
                 r.whatsappEnabled(), r.smsEnabled(), r.emailEnabled(),
                 r.contactPerson(), r.defaultPaymentMode(), r.billingFrequency(),
                 r.billingAddressLine1(), r.billingAddressLine2(), r.billingCity(),
-                r.billingState(), r.billingPincode());
+                r.billingState(), r.billingPincode(), r.gstPercentage());
     }
 
     public UpdateCustomerCommand toCommand(UpdateCustomerRequest r) {
@@ -44,7 +44,7 @@ public class CustomerMapper {
                 r.whatsappEnabled(), r.smsEnabled(), r.emailEnabled(),
                 r.contactPerson(), r.defaultPaymentMode(), r.billingFrequency(),
                 r.billingAddressLine1(), r.billingAddressLine2(), r.billingCity(),
-                r.billingState(), r.billingPincode(), r.version(), r.customerCode());
+                r.billingState(), r.billingPincode(), r.version(), r.customerCode(), r.gstPercentage());
     }
 
     public CustomerCriteria toCriteria(CustomerSearchRequest r) {
@@ -79,7 +79,7 @@ public class CustomerMapper {
                 c.getBillingAddressLine1(), c.getBillingAddressLine2(), c.getBillingCity(),
                 c.getBillingState(), c.getBillingPincode(), c.getStatus(),
                 c.getCreatedBy(), c.getCreatedAt(), c.getUpdatedBy(), c.getUpdatedAt(), c.getVersion(),
-                addresses.stream().map(this::toResponse).toList(), c.getHomeBranchId());
+                addresses.stream().map(this::toResponse).toList(), c.getHomeBranchId(), c.getGstPercentage());
     }
 
     public CustomerSummaryResponse toSummary(Customer c) {
