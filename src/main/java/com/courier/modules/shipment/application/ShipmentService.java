@@ -84,6 +84,18 @@ public interface ShipmentService {
                                  List<com.courier.modules.shipment.domain.ShipmentItem> items, boolean credit,
                                  String historyRemarks);
 
+    /**
+     * Saves a corrected international booking, already checked by the international booking screen: {@code next} holds the
+     * new details, {@code charge} and {@code items} replace the stored ones. Only while BOOKED. The airway number, the
+     * branch and who booked it stay. On a customer invoice only the company admin may change the customer or the amount.
+     */
+    Shipment updateInternational(UUID id, Long expectedVersion, com.courier.modules.shipment.domain.Shipment next,
+                                 com.courier.modules.shipment.domain.ShipmentCharge charge,
+                                 List<com.courier.modules.shipment.domain.ShipmentItem> items, boolean credit);
+
+    /** The customer invoice an international booking is on; null when on none. */
+    String internationalInvoiceNumber(UUID id);
+
     /** Whether a shipment of the company already has this shipment number. No {@code @PreAuthorize}: the portal checks a customer's own. */
     boolean isShipmentNumberInUse(UUID companyId, String shipmentNumber);
 

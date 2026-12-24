@@ -291,7 +291,21 @@ public class InternationalBookingService {
     }
 
     /** An international booking: the shipment, its charges (null only on a row without one) and its box rows. */
-    public record Booked(Shipment shipment, ShipmentCharge charge, List<Box> boxes) {
+    public record Booked(Shipment shipment, ShipmentCharge charge, List<Box> boxes, String invoiceNumber) {
+        public Booked(Shipment shipment, ShipmentCharge charge, List<Box> boxes) {
+            this(shipment, charge, boxes, null);
+        }
+    }
+
+    /** The courier as a booking keeps it: its fuel % is that of the booking day. */
+    private record CourierUsed(UUID id, String name, String forwarder, BigDecimal fuelPercent) {
+        static CourierUsed of(IntlCourier c) {
+            return new CourierUsed(c.getId(), c.getName(), c.getForwarder(), c.getFuelSurchargePercent());
+        }
+    }
+
+    /** A checked booking request: the shipment's details (without number and branch), its charges and box rows. */
+    private record Prepared(Shipment shipment, ShipmentCharge charge, List<Box> boxes, List<ShipmentItem> items) {
     }
 
     @Transactional
@@ -303,21 +317,8 @@ public class InternationalBookingService {
         UUID companyId = scope.requireCompany();
         AuthenticatedUser caller = scope.caller();
         UUID branchId = scope.resolveBranch(c.branchId(), companyId, caller);
-        LocalDate today = LocalDate.now(clock.withZone(INDIA));
-        LocalDate date = c.bookingDate() == null ? today : c.bookingDate();
-        if (date.isAfter(today)) {
-            throw new BusinessRuleException("The booking date cannot be in the future.");
-        }
-        if (c.direction() == null || c.billType() == null || c.product() == null || c.payBy() == null) {
-            throw new BusinessRuleException("Choose export / import, the bill type, the product and how it is paid.");
-        }
-        if (c.courierId() == null) {
-            throw new BusinessRuleException("Choose the courier.");
-        }
-        IntlCourier courier = loadCourier(c.courierId(), companyId);
-        if (!courier.isActive()) {
-            throw new BusinessRuleException(courier.getName() + " is inactive: choose another courier.");
-        }
+        requireChoices(c);
+        CourierUsed courier = CourierUsed.of(activeCourier(c.courierId(), companyId));
         String awb = required(c.awbNo(), "the airway number", 40).toUpperCase(Locale.ROOT).replace(" ", "");
         if (!AWB.matcher(awb).matches()) {
             throw new BusinessRuleException("The airway number can only have letters, digits and '-' (4 to 30).");
@@ -325,6 +326,74 @@ public class InternationalBookingService {
         if (shipments.existsByCompanyIdAndShipmentNumber(companyId, awb)
                 || shipments.existsByCompanyIdAndTrackingNumber(companyId, awb)) {
             throw new DuplicateResourceException("Airway number " + awb + " is already booked.");
+        }
+        Prepared p = prepare(c, companyId, courier, LocalDate.now(clock.withZone(INDIA)));
+        p.shipment().setShipmentNumber(awb);
+        p.shipment().setBookingBranchId(branchId);
+        Shipment saved = shipmentService.createInternational(p.shipment(), p.charge(), p.items(), c.billType() == BillType.CREDIT,
+                "International " + c.direction().name().toLowerCase(Locale.ROOT) + " booked with " + courier.name());
+        return new Booked(saved, p.charge(), p.boxes());
+    }
+
+    /**
+     * Corrects a booking that is still BOOKED, checked as {@link #book}. The airway number and the branch stay; a request
+     * naming another is refused rather than ignored. The booked courier keeps the fuel % of the booking day (also when it
+     * is inactive or removed by now); another courier brings its own.
+     */
+    @Transactional
+    @PreAuthorize(WRITERS)
+    public Booked update(UUID id, Long version, BookCommand c) {
+        if (c == null) {
+            throw new BusinessRuleException("Enter the booking.");
+        }
+        Shipment current = loadVisible(id);
+        UUID companyId = current.getCompanyId();
+        if (!current.isEditable()) {
+            throw new BusinessRuleException("Shipment " + current.getShipmentNumber() + " can only be edited while BOOKED.");
+        }
+        if (c.awbNo() == null || !current.getShipmentNumber().equals(c.awbNo().toUpperCase(Locale.ROOT).replace(" ", ""))) {
+            throw new BusinessRuleException("The airway number cannot be changed. Cancel this booking and book it with the right number.");
+        }
+        if (c.branchId() != null && !c.branchId().equals(current.getBookingBranchId())) {
+            throw new BusinessRuleException("The branch of a booking cannot be changed.");
+        }
+        requireChoices(c);
+        CourierUsed courier;
+        if (c.courierId().equals(current.getIntlCourierId())) {
+            BigDecimal fuel = charges.findByShipmentIdWithinCompany(id, companyId).map(ShipmentCharge::getIntlFuelPercent)
+                    .orElse(null);
+            courier = new CourierUsed(current.getIntlCourierId(), current.getIntlCourierName(), current.getIntlForwarder(), fuel);
+        } else {
+            courier = CourierUsed.of(activeCourier(c.courierId(), companyId));
+        }
+        Prepared p = prepare(c, companyId, courier, current.getBookingDate());
+        Shipment saved = shipmentService.updateInternational(id, version, p.shipment(), p.charge(), p.items(),
+                c.billType() == BillType.CREDIT);
+        return new Booked(saved, p.charge(), p.boxes(), shipmentService.internationalInvoiceNumber(id));
+    }
+
+    private static void requireChoices(BookCommand c) {
+        if (c.direction() == null || c.billType() == null || c.product() == null || c.payBy() == null) {
+            throw new BusinessRuleException("Choose export / import, the bill type, the product and how it is paid.");
+        }
+        if (c.courierId() == null) {
+            throw new BusinessRuleException("Choose the courier.");
+        }
+    }
+
+    private IntlCourier activeCourier(UUID courierId, UUID companyId) {
+        IntlCourier courier = loadCourier(courierId, companyId);
+        if (!courier.isActive()) {
+            throw new BusinessRuleException(courier.getName() + " is inactive: choose another courier.");
+        }
+        return courier;
+    }
+
+    /** Checks the request and works out its weights and charges; {@code defaultDate} when it gives no booking date. */
+    private Prepared prepare(BookCommand c, UUID companyId, CourierUsed courier, LocalDate defaultDate) {
+        LocalDate date = c.bookingDate() == null ? defaultDate : c.bookingDate();
+        if (date.isAfter(LocalDate.now(clock.withZone(INDIA)))) {
+            throw new BusinessRuleException("The booking date cannot be in the future.");
         }
         if (c.billType() == BillType.CREDIT) {
             if (c.customerId() == null) {
@@ -341,15 +410,13 @@ public class InternationalBookingService {
         }
 
         Shipment s = Shipment.builder().build();
-        s.setShipmentNumber(awb);
         s.setBookingDate(date);
-        s.setBookingBranchId(branchId);
         s.setIntlDirection(c.direction().name());
         s.setIntlBillType(c.billType().name());
         s.setShipmentType(c.product() == Product.DOCUMENT ? ShipmentType.DOCUMENT : ShipmentType.NON_DOCUMENT);
-        s.setIntlCourierId(courier.getId());
-        s.setIntlCourierName(courier.getName());
-        s.setIntlForwarder(courier.getForwarder());
+        s.setIntlCourierId(courier.id());
+        s.setIntlCourierName(courier.name());
+        s.setIntlForwarder(courier.forwarder());
         s.setForwarderNumber(optional(c.forwardNo(), "the forward number", 60));
         s.setRemarks(required(c.description(), "the content description", 500));
         s.setBusinessCustomerId(c.customerId());
@@ -423,7 +490,7 @@ public class InternationalBookingService {
         s.setVolumetricWeight(BigDecimal.ZERO);
         s.setChargeableWeight(chargeable);
 
-        ShipmentCharge charge = charges(c.charges(), courier.getFuelSurchargePercent());
+        ShipmentCharge charge = charges(c.charges(), courier.fuelPercent());
         // The declared (customs) value in rupees; a non-document shipment must have one. A document without one keeps
         // the bill's grand total, as a shipment needs a declared value.
         BigDecimal declared = c.declaredValue();
@@ -444,9 +511,7 @@ public class InternationalBookingService {
                 .quantity(b.boxes()).weight(b.actualWeight())
                 .lengthCm(b.lengthCm()).widthCm(b.widthCm()).heightCm(b.heightCm())
                 .build()).toList();
-        Shipment saved = shipmentService.createInternational(s, charge, new ArrayList<>(rows), c.billType() == BillType.CREDIT,
-                "International " + c.direction().name().toLowerCase(Locale.ROOT) + " booked with " + courier.getName());
-        return new Booked(saved, charge, boxes);
+        return new Prepared(s, charge, boxes, new ArrayList<>(rows));
     }
 
     /** The pickup pincode of a booking whose consigner has none (a shipment needs one). */
@@ -639,7 +704,7 @@ public class InternationalBookingService {
         for (int i = 0; i < rows.size(); i++) {
             boxes.add(box(i + 1, rows.get(i)));
         }
-        return new Booked(s, charge, boxes);
+        return new Booked(s, charge, boxes, shipmentService.internationalInvoiceNumber(s.getId()));
     }
 
     private Shipment loadVisible(UUID id) {

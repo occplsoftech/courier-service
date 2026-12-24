@@ -3788,6 +3788,107 @@ class ShipmentServiceImplTest {
     }
 
     @Test
+    @DisplayName("international edit: saves details and charges on the stored rows, switches the payment mode with the bill type, needs the version")
+    void updateInternational() {
+        Shipment s = international();
+        var stored = intlCharge("1000");
+        when(chargeRepository.findByShipmentIdWithinCompany(s.getId(), COMPANY)).thenReturn(Optional.of(stored));
+        PaymentMode credit = creditMode();
+        credit.setCompanyId(COMPANY);
+        when(paymentModeRepository.findAll()).thenReturn(List.of(credit));
+        var log = mock(ShipmentChangeLog.class);
+        service.setChangeLog(log);
+        Shipment next = internationalDetails("CREDIT", "CREDIT");
+
+        assertThatThrownBy(() -> service.updateInternational(s.getId(), 99L, next, intlCharge("1500"), List.of(), true))
+                .isInstanceOf(org.springframework.orm.ObjectOptimisticLockingFailureException.class);
+
+        service.updateInternational(s.getId(), s.getVersion(), next, intlCharge("1500"), List.of(), true);
+
+        assertThat(s.getReceiverName()).isEqualTo("New Receiver");
+        assertThat(s.getShipmentNumber()).isEqualTo("AWB123");
+        assertThat(s.getPaymentModeId()).isEqualTo(credit.getId());
+        assertThat(stored.getNetAmount()).isEqualByComparingTo("1500");
+        verify(itemRepository).deleteAllByShipmentIdAndCompanyId(s.getId(), COMPANY);
+        @SuppressWarnings("unchecked")
+        org.mockito.ArgumentCaptor<java.util.Map<String, String>> after = org.mockito.ArgumentCaptor.forClass(java.util.Map.class);
+        verify(log).record(eq(COMPANY), eq(s.getId()), any(), after.capture(), eq("INTERNATIONAL"));
+        assertThat(after.getValue()).containsEntry("Total amount", "1500").containsEntry("KYC number", "…234F");
+        verify(walletService, never()).debitForBooking(any());
+    }
+
+    @Test
+    @DisplayName("international edit: only while BOOKED; on an invoice only the admin changes the amount; a domestic one is not found")
+    void updateInternationalRefused() {
+        Shipment s = international();
+        when(chargeRepository.findByShipmentIdWithinCompany(s.getId(), COMPANY)).thenReturn(Optional.of(intlCharge("1000")));
+        var lookup = mock(ShipmentEditLookup.class);
+        when(lookup.invoiceNumber(COMPANY, s.getId())).thenReturn("INV-12");
+        service.setEditLookup(lookup);
+        Shipment next = internationalDetails("CASH", "CASH");
+
+        signedIn("BOOKING_OPERATOR");
+        assertThatThrownBy(() -> service.updateInternational(s.getId(), null, next, intlCharge("1500"), List.of(), false))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("INV-12");
+        service.updateInternational(s.getId(), null, next, intlCharge("1000"), List.of(), false);
+        signedIn(Roles.COMPANY_ADMIN);
+        service.updateInternational(s.getId(), null, next, intlCharge("1500"), List.of(), false);
+
+        when(shipmentPaymentService.findForEdit(s.getId(), COMPANY))
+                .thenReturn(Optional.of(new com.courier.modules.shipment.domain.ShipmentPayment()));
+        assertThatThrownBy(() -> service.updateInternational(s.getId(), null, next, intlCharge("1700"), List.of(), false))
+                .hasMessageContaining("Track page");
+
+        s.setStatus(ShipmentStatus.MANIFEST_CREATED);
+        assertThatThrownBy(() -> service.updateInternational(s.getId(), null, next, intlCharge("1500"), List.of(), false))
+                .hasMessageContaining("only be edited while BOOKED");
+        Shipment domestic = existingShipment(ShipmentStatus.BOOKED);
+        when(shipmentRepository.findByIdWithinCompany(domestic.getId(), COMPANY)).thenReturn(Optional.of(domestic));
+        assertThatThrownBy(() -> service.updateInternational(domestic.getId(), null, next, intlCharge("1500"), List.of(), false))
+                .isInstanceOf(com.courier.shared.exception.ResourceNotFoundException.class);
+    }
+
+    private Shipment international() {
+        Shipment s = existingShipment(ShipmentStatus.BOOKED);
+        s.setBookedVia(com.courier.modules.shipment.domain.BookedVia.INTERNATIONAL);
+        s.setShipmentNumber("AWB123");
+        s.setIntlBillType("CASH");
+        s.setIntlPayBy("CASH");
+        when(shipmentRepository.findByIdWithinCompany(s.getId(), COMPANY)).thenReturn(Optional.of(s));
+        when(shipmentPaymentService.findForEdit(any(), any())).thenReturn(Optional.empty());
+        return s;
+    }
+
+    private static Shipment internationalDetails(String bill, String payBy) {
+        Shipment n = Shipment.builder().build();
+        n.setBookingDate(LocalDate.of(2026, 12, 1));
+        n.setIntlBillType(bill);
+        n.setIntlPayBy(payBy);
+        n.setSenderName("Ravi");
+        n.setSenderAddress("12 MG Road");
+        n.setSenderContact("9876543210");
+        n.setPickupPincode("411001");
+        n.setReceiverName("New Receiver");
+        n.setReceiverAddress("1 High St");
+        n.setReceiverContact("+44 20 7946 0000");
+        n.setDeliveryPincode("SW1A 1AA");
+        n.setKycNumber("ABCDE1234F");
+        n.setActualWeight(new BigDecimal("2"));
+        n.setVolumetricWeight(BigDecimal.ZERO);
+        n.setChargeableWeight(new BigDecimal("2"));
+        n.setNumberOfPackages(1);
+        n.setDeclaredValue(new BigDecimal("500"));
+        return n;
+    }
+
+    private static com.courier.modules.shipment.domain.ShipmentCharge intlCharge(String net) {
+        var c = com.courier.modules.shipment.domain.ShipmentCharge.builder().build();
+        c.setFreight(new BigDecimal(net));
+        c.setNetAmount(new BigDecimal(net));
+        return c;
+    }
+
+    @Test
     @DisplayName("edit form: switching Cash to Razorpay returns the wallet debit; a payment Razorpay received locks mode and method")
     void paymentMethodOnEdit() {
         Shipment s = existingShipment(ShipmentStatus.BOOKED);

@@ -8,6 +8,15 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-24 — Edit an international booking
+
+- `PUT /international/shipments/{id}?version=` corrects a booking while it is BOOKED (company admin; branch manager and booking
+  operator for their own branch). Same body and checks as booking. The airway number and the branch cannot change.
+- The booked courier keeps the fuel % of the booking day; another courier brings its own.
+- On a customer invoice only the company admin may change the customer, the bill type or the amount. The invoice is not changed.
+- Every changed field goes to the shipment's change history. The booking detail also returns `declaredValue`, `version` and
+  `invoiceNumber`. No migration.
+
 ## 2026-12-24 — GST % per customer for invoices
 
 - A customer can have its own GST % (0 to 100) for its invoices. Blank keeps the company's Credit customer GST %. Only a
