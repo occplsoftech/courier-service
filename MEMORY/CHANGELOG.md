@@ -8,6 +8,12 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-23 — Customer portal: a document is booked without dimensions
+
+- `POST /customer-portal/rates/compare` accepts a package with `shipmentType: DOCUMENT` and no length, breadth or height. It is
+  sized 1 cm each way (couriers require a size), so it is charged on its actual weight, and the booking shows no size. A
+  parcel still needs all three. Web side: e-commerce-bussines, same branch name; this one goes live first.
+
 ## 2026-12-24 — Premium is offered across India (V291)
 
 - Premium was on at only the 259 pincodes the owner's sheet marks "Yes" (V185), so e.g. 400614 and 422001 refused it. The
@@ -16,12 +22,6 @@ All notable changes to this project. Format based on
 - There Premium takes the pincode's Air ODA flag and TAT (else Document, Surface, Air Cargo, Surface Cargo), so remote
   places show 5-8 days and carry the ODA charge. The 259 are unchanged. Applies to every company (platform pincodes).
 - A single pincode can still be switched off on Zone Tariff > Pincode Master Sheet.
-
-## 2026-12-23 — Customer portal: a document is booked without dimensions
-
-- `POST /customer-portal/rates/compare` accepts a package with `shipmentType: DOCUMENT` and no length, breadth or height. It is
-  sized 1 cm each way (couriers require a size), so it is charged on its actual weight, and the booking shows no size. A
-  parcel still needs all three. Web side: e-commerce-bussines, same branch name; this one goes live first.
 
 ## 2026-12-22 — Delivery boy: credit booking finds customers; customer pickups can go on his own DRS
 
