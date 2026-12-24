@@ -10,7 +10,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 /**
- * Prices a shipment on the zone tariff: the pickup pincode's FROM zone picks the active rate card, the delivery
+ * Prices a shipment on the zone tariff: the pickup pincode's Region (else its Zone) picks the active rate card, the delivery
  * pincode's TO zone picks the lane, and the card's slabs, charges and GST do the rest.
  */
 public interface TariffQuoteService {
@@ -23,6 +23,9 @@ public interface TariffQuoteService {
      * or lane is still refused, not skipped.
      */
     Optional<Quote> quoteIfApplies(QuoteInput input);
+
+    /** True when the business customer's own active card prices pickups at the pincode on the date (null = today). */
+    boolean hasCustomerCard(String originPincode, LocalDate bookingDate, UUID customerId);
 
     /**
      * Every lane the applicable card has to the delivery pincode's zone for documents ({@code documents}) or for

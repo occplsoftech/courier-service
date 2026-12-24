@@ -39,6 +39,16 @@ All notable changes to this project. Format based on
   branch, or one no branch owns. Once out for delivery, a pickup nobody was assigned to is closed (`BOOKED`).
 - No migration.
 
+## 2026-12-24 — Cash rates: the pickup's Region card, else its Zone card
+
+- Owner: "first check rate for region, if not available then go for zone". A company (cash) rate card from the pickup
+  pincode's Zone (WEST, NORTH…) now prices it when no active card starts from its Region, as customers' own cards already
+  did. E.g. Andheri 400069 (Region MAHARASHTRA, Zone WEST) is priced from `MUMBAI_WEST_CASH`. The zone needs From usage.
+- A card from the Region still wins, whole: a service it leaves out is not taken from the Zone's card.
+- Credit clients: when their own card prices from the booking branch but not from the sender, the branch goes first, so a
+  cash card at the sender (now found by Zone) does not replace their own rates.
+- No migration.
+
 ## 2026-12-23 — A user can work for a vendor or co-loader
 
 - `PUT/DELETE/GET /api/v1/partner-users` (company admin): a delivery user keeps the login and is picked on the DRS as before,
