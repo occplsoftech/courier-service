@@ -26,6 +26,7 @@ import org.mockito.ArgumentCaptor;
 
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -128,6 +129,26 @@ class PartnerUserServiceTest {
         assertThatThrownBy(() -> service.link(UUID.randomUUID(), new LinkCommand(PartnerRole.CO_LOADER, onTime.getId(), null, null, null)))
                 .isInstanceOf(ResourceNotFoundException.class);
         verify(links, never()).saveAndFlush(any());
+    }
+
+    @Test
+    void theListNamesEachUserAndLeavesOutADeletedOne() {
+        PartnerDeliveryUser mohan = new PartnerDeliveryUser();
+        mohan.setUserId(userId);
+        mohan.setVendorBranchId(branch(BranchType.PICKUP_DELIVERY_PARTNER).getId());
+        PartnerDeliveryUser gone = new PartnerDeliveryUser();
+        gone.setUserId(UUID.randomUUID());
+        gone.setCoLoaderId(onTime.getId());
+        when(links.findAllInCompany(COMPANY)).thenReturn(List.of(mohan, gone));
+        User user = User.builder().displayName("Mohan - On Time Express").build();
+        user.setId(userId);
+        when(users.findAllByIdInWithinCompany(any(), any())).thenReturn(List.of(user));
+
+        var list = service.list();
+
+        assertThat(list).hasSize(1);
+        assertThat(list.get(0).userName()).isEqualTo("Mohan - On Time Express");
+        assertThat(list.get(0).partnerName()).isEqualTo("Nagpur Partner");
     }
 
     private void refused(LinkCommand c, String message) {

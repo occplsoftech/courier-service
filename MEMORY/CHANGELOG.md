@@ -8,6 +8,10 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-24 — Partner Master names the users who work for a partner
+
+- `GET /api/v1/partner-users` rows carry `userName`; a deleted user is left out. No migration. Test: `PartnerUserServiceTest`.
+
 ## 2026-12-23 — Customer portal: a document is booked without dimensions
 
 - `POST /customer-portal/rates/compare` accepts a package with `shipmentType: DOCUMENT` and no length, breadth or height. It is

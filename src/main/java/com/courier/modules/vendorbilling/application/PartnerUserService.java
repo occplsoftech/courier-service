@@ -29,6 +29,7 @@ import java.time.ZoneId;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 /**
  * Users → Change to vendor / co-loader: a delivery user who works for an outside partner. The login, roles and DRS picking
@@ -58,7 +59,8 @@ public class PartnerUserService {
     public record LinkCommand(PartnerRole role, UUID coLoaderId, String newCoLoaderName, UUID vendorBranchId, LocalDate from) {
     }
 
-    public record LinkView(UUID userId, PartnerRole role, UUID coLoaderId, UUID vendorBranchId, String partnerName, LocalDate from) {
+    /** {@code userName}: shown under the partner in Partner Master. */
+    public record LinkView(UUID userId, String userName, PartnerRole role, UUID coLoaderId, UUID vendorBranchId, String partnerName, LocalDate from) {
     }
 
     /** {@code priced} / {@code unpriced}: lines written now for past deliveries. */
@@ -68,7 +70,14 @@ public class PartnerUserService {
     @Transactional(readOnly = true)
     @PreAuthorize(ADMIN)
     public List<LinkView> list() {
-        return links.findAllInCompany(CompanyContext.requireCompanyId()).stream().map(l -> view(l, nameOf(l))).toList();
+        UUID companyId = CompanyContext.requireCompanyId();
+        List<PartnerDeliveryUser> all = links.findAllInCompany(companyId);
+        if (all.isEmpty()) return List.of();
+        // A deleted user is not found, and is left out.
+        Map<UUID, String> names = users.findAllByIdInWithinCompany(all.stream().map(PartnerDeliveryUser::getUserId).toList(), companyId)
+                .stream().collect(Collectors.toMap(User::getId, User::effectiveDisplayName));
+        return all.stream().filter(l -> names.containsKey(l.getUserId()))
+                .map(l -> view(l, names.get(l.getUserId()), nameOf(l))).toList();
     }
 
     @Transactional
@@ -112,7 +121,7 @@ public class PartnerUserService {
                 Map.of("user", user.getEmail(), "role", c.role().name(), "partner", name, "from", from.toString()));
 
         int[] n = costLines.recordForDeliveryUser(userId, from);
-        return new LinkResult(view(l, name), n[0], n[1]);
+        return new LinkResult(view(l, user.effectiveDisplayName(), name), n[0], n[1]);
     }
 
     /** Back to staff: later deliveries are no longer the partner's. Lines already written stay. */
@@ -154,8 +163,8 @@ public class PartnerUserService {
                 : branches.findByIdWithinCompany(l.getVendorBranchId(), companyId).map(Branch::getBranchName).orElse(null);
     }
 
-    private static LinkView view(PartnerDeliveryUser l, String name) {
-        return new LinkView(l.getUserId(), l.getCoLoaderId() != null ? PartnerRole.CO_LOADER : PartnerRole.VENDOR, l.getCoLoaderId(),
+    private static LinkView view(PartnerDeliveryUser l, String userName, String name) {
+        return new LinkView(l.getUserId(), userName, l.getCoLoaderId() != null ? PartnerRole.CO_LOADER : PartnerRole.VENDOR, l.getCoLoaderId(),
                 l.getVendorBranchId(), name, l.getFromDate());
     }
 }
