@@ -8,6 +8,12 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-24 — GST % per customer for invoices
+
+- A customer can have its own GST % (0 to 100) for its invoices. Blank keeps the company's Credit customer GST %. Only a
+  company admin can set or change it. Booking prices and final invoices are unchanged.
+- V296 adds `customers.gst_percentage` (written as V293, renumbered because V294 and V295 went live first).
+
 ## 2026-12-24 — The shipment page is told who has the parcel
 
 - `GET /shipments/{id}/delivery-run` also returns `deliveryPerson`: the name of the delivery user, co-loader or vendor on the
@@ -90,8 +96,8 @@ All notable changes to this project. Format based on
   charged GST the whole bill has it at that rate. A bill with GST covers one destination state; without GST, any.
 - V294 `cash_bill_shipments`: the shipments of each bill as billed (amount without GST); earlier bills get their one line.
   `GET …/cash-bill` finds the bill from any of its shipments, and cancelling it frees all of them.
-- V294 must go live after V291 (Premium across India), V292 (franchise) and V293 (customer GST %): Flyway refuses an older
-  migration that arrives later.
+- V294 must go live after V291 (Premium across India) and V292 (franchise): Flyway refuses an older migration that
+  arrives later.
 
 ## 2026-12-24 — Cash bill: GST or not, and CGST + SGST or IGST
 
