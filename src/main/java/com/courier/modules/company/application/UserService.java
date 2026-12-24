@@ -41,6 +41,9 @@ public interface UserService {
 
     Page<User> search(UserCriteria criteria, Pageable pageable);
 
+    /** Drivers and delivery boys only, for the Drivers page: read-only, needs DRIVER_READ instead of the Users right. */
+    Page<User> searchDrivers(String search, Pageable pageable);
+
     /** Soft delete. The row is retained; the account can no longer authenticate. */
     void delete(UUID id);
 

@@ -197,7 +197,7 @@ public class RolePermissionServiceImpl implements RolePermissionService {
 
     @Override
     @Transactional(readOnly = true)
-    @PreAuthorize("hasAnyRole('" + Roles.COMPANY_ADMIN + "', '" + Roles.SUPER_ADMIN + "')")
+    @PreAuthorize("hasAnyRole('" + Roles.COMPANY_ADMIN + "', '" + Roles.SUPER_ADMIN + "') or hasAuthority('ROLE_READ')")
     public List<RolePermission> listGrants(UUID roleId) {
         // A super admin has no bound company and may inspect any role for support; a
         // company admin is pinned to their own by the company predicate.
@@ -207,7 +207,7 @@ public class RolePermissionServiceImpl implements RolePermissionService {
 
     @Override
     @Transactional(readOnly = true)
-    @PreAuthorize("hasAnyRole('" + Roles.COMPANY_ADMIN + "', '" + Roles.SUPER_ADMIN + "')")
+    @PreAuthorize("hasAnyRole('" + Roles.COMPANY_ADMIN + "', '" + Roles.SUPER_ADMIN + "') or hasAuthority('ROLE_READ')")
     public List<Permission> listPermissions(UUID roleId) {
         List<String> codes = listGrants(roleId).stream()
                 .map(RolePermission::getPermissionCode)
@@ -217,7 +217,7 @@ public class RolePermissionServiceImpl implements RolePermissionService {
 
     @Override
     @Transactional(readOnly = true)
-    @PreAuthorize("hasAnyRole('" + Roles.COMPANY_ADMIN + "', '" + Roles.SUPER_ADMIN + "')")
+    @PreAuthorize("hasAnyRole('" + Roles.COMPANY_ADMIN + "', '" + Roles.SUPER_ADMIN + "') or hasAuthority('ROLE_READ')")
     public List<String> resolveEffectiveCodes(Collection<UUID> roleIds) {
         if (roleIds == null || roleIds.isEmpty()) {
             return List.of();
@@ -231,7 +231,7 @@ public class RolePermissionServiceImpl implements RolePermissionService {
 
     @Override
     @Transactional(readOnly = true)
-    @PreAuthorize("hasAnyRole('" + Roles.COMPANY_ADMIN + "', '" + Roles.SUPER_ADMIN + "')")
+    @PreAuthorize("hasAnyRole('" + Roles.COMPANY_ADMIN + "', '" + Roles.SUPER_ADMIN + "') or hasAuthority('ROLE_READ')")
     public java.util.Map<UUID, Integer> countByRoles(Collection<UUID> roleIds) {
         if (roleIds == null || roleIds.isEmpty()) {
             return Map.of();

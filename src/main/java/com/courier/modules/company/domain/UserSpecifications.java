@@ -119,6 +119,17 @@ public final class UserSpecifications {
      * Those belong to a business customer and are managed from the Customer screen, so the
      * Users screen — every tab, its counts and paging — must not list them.
      */
+    /** Users holding at least one of these company roles; an EXISTS subquery, so no duplicate rows. */
+    public static Specification<User> holdingAnyRole(java.util.Collection<String> roleCodes) {
+        return (root, query, cb) -> {
+            jakarta.persistence.criteria.Subquery<java.util.UUID> held = query.subquery(java.util.UUID.class);
+            jakarta.persistence.criteria.Root<UserRole> ur = held.from(UserRole.class);
+            held.select(ur.get("userId")).where(cb.and(ur.get("roleCode").in(roleCodes),
+                    cb.equal(ur.get("userId"), root.get("id")), cb.equal(ur.get("companyId"), root.get("companyId"))));
+            return cb.exists(held);
+        };
+    }
+
     public static Specification<User> staffOnly() {
         return (root, query, cb) -> cb.isNull(root.get("customerId"));
     }

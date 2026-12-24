@@ -150,6 +150,44 @@ class UserServiceImplTest {
                 null, null, "Clerk", "Ops", null, null, null, null, null, null, null, roleIds);
     }
 
+    // --------------------------------------------------------------- own record
+
+    /** Through Spring's real @PreAuthorize proxy: the check compares the id asked for with the caller's own. */
+    @Test
+    @DisplayName("everyone may read their own user record: a clerk's searches start by looking up their own branch")
+    void readsOwnRecordWithoutTheUsersRight() {
+        planted("BOOKING_OPERATOR");
+        User self = existing("clerk@legacy.test");
+        self.setId(CALLER);
+        self.setBranchId(UUID.randomUUID());
+        when(userRepository.findByIdWithinCompany(CALLER, TENANT)).thenReturn(Optional.of(self));
+        org.springframework.aop.framework.ProxyFactory factory = new org.springframework.aop.framework.ProxyFactory(service);
+        factory.addAdvisor(org.springframework.security.authorization.method.AuthorizationManagerBeforeMethodInterceptor.preAuthorize());
+        UserService guarded = (UserService) factory.getProxy();
+
+        assertThat(guarded.getById(CALLER)).isSameAs(self);
+        assertThatThrownBy(() -> guarded.getById(UUID.randomUUID()))
+                .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+    }
+
+    @Test
+    @DisplayName("drivers: a placed caller is pinned to their branch, head-office customer service is not, an unplaced created role sees nobody")
+    void driversAreScoped() {
+        User self = existing("cs@legacy.test");
+        self.setId(CALLER);
+        when(userRepository.findByIdWithinCompany(CALLER, TENANT)).thenReturn(Optional.of(self));
+        when(userRepository.findAll(org.mockito.ArgumentMatchers.<org.springframework.data.jpa.domain.Specification<User>>any(),
+                any(org.springframework.data.domain.Pageable.class))).thenReturn(new org.springframework.data.domain.PageImpl<>(List.of(self)));
+        var page = org.springframework.data.domain.PageRequest.of(0, 20);
+
+        planted("CUSTOMER_SERVICE");
+        assertThat(service.searchDrivers(null, page)).hasSize(1);
+        planted("CRM");
+        assertThat(service.searchDrivers(null, page)).isEmpty();
+        self.setBranchId(UUID.randomUUID());
+        assertThat(service.searchDrivers(null, page)).hasSize(1);
+    }
+
     // ------------------------------------------------------------------- create
 
     @Test

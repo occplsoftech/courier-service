@@ -23,6 +23,7 @@ import com.courier.shared.audit.domain.AuditAction;
 import com.courier.shared.exception.BusinessRuleException;
 import com.courier.shared.exception.DuplicateResourceException;
 import com.courier.shared.exception.ResourceNotFoundException;
+import com.courier.modules.shipment.application.BookingDeskAccess;
 import com.courier.shared.security.AuthenticatedUser;
 import com.courier.shared.security.Roles;
 import com.courier.shared.security.SecurityUtils;
@@ -409,8 +410,12 @@ public class BranchServiceImpl implements BranchService {
 
         // A non-admin sees only the branches they may: the one they are placed at, plus
         // any they manage. Pinned here, never taken from the request.
-        if (!caller.isSuperAdmin() && !caller.hasRole(Roles.COMPANY_ADMIN)) {
-            effective = effective.withBranchIds(visibleBranchIds(caller));
+        // The hub list is the exception: with HUB_READ it is the company's whole hub network.
+        if (!caller.isSuperAdmin() && !caller.hasRole(Roles.COMPANY_ADMIN) && !readsHubs(caller, effective)) {
+            Set<UUID> visible = visibleBranchIds(caller);
+            if (!headOfficeService(caller, visible)) {
+                effective = effective.withBranchIds(visible);
+            }
         }
 
         return repository.findAll(BranchSpecifications.matching(effective), pageable);
@@ -632,9 +637,19 @@ public class BranchServiceImpl implements BranchService {
         if (caller.isSuperAdmin() || caller.hasRole(Roles.COMPANY_ADMIN)) {
             return;
         }
-        if (!visibleBranchIds(caller).contains(branch.getId())) {
+        Set<UUID> visible = visibleBranchIds(caller);
+        if (!visible.contains(branch.getId()) && !headOfficeService(caller, visible)) {
             throw new ResourceNotFoundException(ENTITY, branch.getId());
         }
+    }
+
+    private static boolean readsHubs(AuthenticatedUser caller, BranchCriteria criteria) {
+        return Set.of(BranchType.HUB).equals(criteria.branchTypes()) && caller.permissions().contains("HUB_READ");
+    }
+
+    /** Customer Service with no branch answers for every branch, so with BRANCH_READ it sees them all. */
+    private static boolean headOfficeService(AuthenticatedUser caller, Set<UUID> visible) {
+        return visible.isEmpty() && BookingDeskAccess.companyWideWhenUnplaced(caller) && caller.permissions().contains("BRANCH_READ");
     }
 
     /** The branches a non-admin caller may see: the one they manage, and their placement. */

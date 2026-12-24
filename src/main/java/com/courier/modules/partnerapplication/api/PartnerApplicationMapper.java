@@ -1,5 +1,6 @@
 package com.courier.modules.partnerapplication.api;
 
+import com.courier.modules.company.domain.Branch;
 import com.courier.modules.partnerapplication.api.dto.PartnerApplicationHistoryResponse;
 import com.courier.modules.partnerapplication.api.dto.PartnerApplicationResponse;
 import com.courier.modules.partnerapplication.application.PartnerApplicationService;
@@ -15,14 +16,14 @@ final class PartnerApplicationMapper {
     }
 
     static PartnerApplicationResponse toResponse(PartnerApplication a) {
-        return toResponse(a, null);
+        return toResponse(a, null, null);
     }
 
     static PartnerApplicationResponse toResponse(PartnerApplicationService.Detail d) {
-        return toResponse(d.application(), d.pincodes());
+        return toResponse(d.application(), d.pincodes(), d.branch());
     }
 
-    private static PartnerApplicationResponse toResponse(PartnerApplication a, List<PartnerApplicationPincode> pins) {
+    private static PartnerApplicationResponse toResponse(PartnerApplication a, List<PartnerApplicationPincode> pins, Branch branch) {
         return new PartnerApplicationResponse(a.getId(), a.getReferenceNo(), a.getKind(), a.getStatus(), a.getFranchiseType(),
                 a.getOwnerName(), a.getFirmName(), a.getMobile(), a.getWhatsapp(), a.getEmail(), a.getOfficePincode(),
                 a.getOfficeArea(), a.getOfficeCity(), a.getOfficeDistrict(), a.getOfficeState(), a.getOfficeTaluka(),
@@ -30,10 +31,14 @@ final class PartnerApplicationMapper {
                 a.getBusinessExperience(), a.getLogisticsExperience(), a.getMonthlyTurnover(), a.getAnnualIncome(),
                 a.getGstNumber(), a.getUdyamNumber(), a.getHasOffice(), a.getOfficeAreaSqft(), a.getHasVehicles(),
                 a.getTwoWheelers(), a.getThreeWheelers(), a.getFourWheelers(), a.getStaffCount(), a.getReason(),
-                a.getMobileVerifiedAt(), a.getCreatedAt(), a.getUpdatedAt(),
+                a.getMobileVerifiedAt(), a.getCreatedAt(), a.getUpdatedAt(), a.getOwnership(), a.getLocationTier(), a.getBranchId(),
+                branch == null ? null : branch.getBranchCode(), branch == null ? null : branch.getBranchName(),
                 pins == null ? null : pins.stream().map(p -> new PartnerApplicationResponse.Pincode(p.getPincode(),
                         p.getArea(), p.getTaluka(), p.getDistrict(), p.getState(), p.getZone(), p.services(),
-                        p.getFirstCutoffTime(), p.getSecondCutoffTime())).toList());
+                        p.getFirstCutoffTime(), p.getSecondCutoffTime())).toList(),
+                a.getAreaType(), a.getAreaType() == null ? null : a.getAreaType().suggestedTier(), a.getIndustryServed(),
+                a.getNearestAirport(), a.getAirportDistanceKm(), a.getExistingTieUps(), a.getShipmentsPerDay(),
+                a.getKeyShippers(), a.getMapLink(), a.getLeadSource());
     }
 
     static PartnerApplicationHistoryResponse toResponse(PartnerApplicationHistory h, String changedByName) {

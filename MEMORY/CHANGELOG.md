@@ -13,6 +13,30 @@ All notable changes to this project. Format based on
 - `GET /shipments/{id}/delivery-run` also returns `deliveryPerson`: the name of the delivery user, co-loader or vendor on the
   DRS. Before, only the user id came back, so a role that may not list users, or a co-loader / vendor run, showed no name.
 - No migration. Test: `ShipmentHandlersIT.namesWhoHasTheDeliveryRun` (needs MySQL).
+## 2026-12-24 — Franchise module, part 2: onboarding steps and new form answers
+
+- A franchise application now has onboarding steps with checklists: screening, interview, commercial terms, KYC and site check,
+  agreement, training, rate card, go-live. Each opens when what it needs is done. See `modules/partner-applications.md`.
+- **Accounts can approve only after the commercial terms (margin and deposit) are finished.** Approvals already begun carry on.
+- The website form's API takes nine more optional answers (area type, airport, tie-ups, volume, map link and so on), shown on the
+  application and in the export. Cut-off times are now kept for every service, not only Premium / Document.
+- Migration: V295. The present website form still works; the new one goes live after this.
+
+## 2026-12-24 — Franchise module, part 1: an approved partner application becomes a branch
+
+- Staff set who owns the franchise (Self / Other), its location tier (1 airport, 2 metro, 3 industrial belt) and one of three
+  types: Super, Booking, Delivery. Both new fields are filters on the list and columns in the export.
+- Approvals go in order: Accounts, IT & Tech, Operation. Nobody can decide a step before the one ahead of it.
+- A company admin then assigns PIN codes or whole areas with services and two cut-off times each, and one save creates the
+  branch, its login and its PIN codes. PIN codes held by another branch are shown. See `modules/partner-applications.md`.
+- **A PIN code taken off one branch can now be given to another.** The unique key on `branch_pincode_mapping` counted removed
+  rows, so the second branch was refused.
+- Migration: V292. The website form's API is unchanged.
+## 2026-12-24 — Reports: destination state in bulk tracking, booking date on a DRS
+
+- `POST /api/v1/shipments/track/bulk` rows carry `deliveryDistrict` and `deliveryState`, as the shipment list already does.
+- DRS detail rows carry `bookingDate`.
+- No migration.
 
 ## 2026-12-23 — Customer portal: a document is booked without dimensions
 
@@ -57,6 +81,29 @@ All notable changes to this project. Format based on
   named on the DRS itself still wins. Back to staff: lines already written stay.
 - DRS / Manifest Activities search also finds deliveries by DRS number.
 - V289 `partner_delivery_users`. Tests: `CostSourcesTest`, `PartnerUserServiceTest`.
+
+## 2026-12-24 — One cash bill for several shipments
+
+- `POST /api/v1/cash-bills/preview` and `POST /api/v1/cash-bills` (booking staff): one `CB/<FY>/<nnnn>` bill for up to 50 cash
+  bookings of a customer. Refused as a whole, naming the shipment, when one cannot be billed or is on a bill already.
+- `gst` / `gstPercent` as on a single bill; GST is added, and the total rounded, once for the whole bill. When one booking was
+  charged GST the whole bill has it at that rate. A bill with GST covers one destination state; without GST, any.
+- V294 `cash_bill_shipments`: the shipments of each bill as billed (amount without GST); earlier bills get their one line.
+  `GET …/cash-bill` finds the bill from any of its shipments, and cancelling it frees all of them.
+- V294 must go live after V291 (Premium across India), V292 (franchise) and V293 (customer GST %): Flyway refuses an older
+  migration that arrives later.
+
+## 2026-12-24 — Cash bill: GST or not, and CGST + SGST or IGST
+
+- Owner: choose on the cash bill whether GST is needed. A booking charged without GST gets it added on top at the company's rate (the credit customers'
+  rate when that is 0; or the one typed, `gstPercent`),
+  the total rounded by the company's round-off rule. Only the bill changes: the booking, its payment and petty cash keep what was collected.
+- GST charged at booking cannot be left off the bill.
+- CGST + SGST or IGST now follows the destination's state (was: the GSTIN's, else the pickup's). The
+  destination is the place of supply on the bill. `GET …/cash-bill` takes `gst` and `gstPercent` and returns the amounts for them.
+- The cash bill and the customer invoice print the company name from Company Settings (was: the super admin's company profile,
+  which still gives the legal name when the settings only repeat its short name).
+- No migration. Bills already issued keep their figures.
 
 ## 2026-12-22 — GST bill for cash bookings
 

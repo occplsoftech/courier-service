@@ -385,7 +385,7 @@ pincode is served by **exactly one** branch per company (real-world routing woul
 ambiguous otherwise) — scoped via `AskUserQuestion` before writing anything, since this is
 a real, hard-to-reverse-later business rule, not an obvious default.
 
-New table `branch_pincode_mapping` (`V53`), `UNIQUE (company_id, pincode_id)` **alone**
+New table `branch_pincode_mapping` (`V53`; live rows only since V292), `UNIQUE (company_id, pincode_id)` **alone**
 (not the `(branch_id, pincode_id)` pair) is what enforces the one-branch rule. Deliberately
 **company-owned for real** — unlike `master_pincode_areas` (V52, see `MEMORY/AI_CONTEXT.md`
 0.32.2), this table binds the caller's own real `CompanyContext`, never

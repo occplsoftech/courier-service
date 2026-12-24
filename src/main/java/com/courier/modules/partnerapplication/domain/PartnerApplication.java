@@ -14,11 +14,14 @@ import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.annotations.SQLRestriction;
 import org.hibernate.type.SqlTypes;
 
+import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.util.UUID;
 
 /**
  * One "Join with us" application from the public website. Written once by the applicant (after verifying their
- * mobile); afterwards only {@link #status} changes, from the admin app, each change recorded in
+ * mobile); afterwards the admin app changes only its {@link #status}, classification and {@link #branchId}, each recorded in
  * {@link PartnerApplicationHistory}. Holds no identity documents: those come later through KYC.
  */
 @Entity
@@ -48,6 +51,23 @@ public class PartnerApplication extends CompanyOwnedEntity {
     @JdbcTypeCode(SqlTypes.VARCHAR)
     @Column(name = "franchise_type", length = 20)
     private FranchiseType franchiseType;
+
+    /** Who owns the franchise; an application from the website is an outside owner's until staff say otherwise. */
+    @Enumerated(EnumType.STRING)
+    @JdbcTypeCode(SqlTypes.VARCHAR)
+    @Column(name = "ownership", nullable = false, length = 10)
+    private FranchiseOwnership ownership = FranchiseOwnership.OTHER;
+
+    /** Set by staff; null until then. */
+    @Enumerated(EnumType.STRING)
+    @JdbcTypeCode(SqlTypes.VARCHAR)
+    @Column(name = "location_tier", length = 10)
+    private LocationTier locationTier;
+
+    /** The branch created from this application once approved; null until then. */
+    @JdbcTypeCode(SqlTypes.BINARY)
+    @Column(name = "branch_id", columnDefinition = "BINARY(16)")
+    private UUID branchId;
 
     @Column(name = "owner_name", nullable = false, length = 150)
     private String ownerName;
@@ -140,4 +160,52 @@ public class PartnerApplication extends CompanyOwnedEntity {
 
     @Column(name = "source_ip", length = 45)
     private String sourceIp;
+
+    // Asked on the website form since V295; null on older applications.
+
+    @Enumerated(EnumType.STRING)
+    @JdbcTypeCode(SqlTypes.VARCHAR)
+    @Column(name = "area_type", length = 20)
+    private AreaType areaType;
+
+    @Column(name = "industry_served", length = 150)
+    private String industryServed;
+
+    @Column(name = "nearest_airport", length = 100)
+    private String nearestAirport;
+
+    @Column(name = "airport_distance_km")
+    private Integer airportDistanceKm;
+
+    /** Coloaders, transporters and delivery partners they already work with. */
+    @Column(name = "existing_tie_ups", length = 500)
+    private String existingTieUps;
+
+    @Column(name = "shipments_per_day")
+    private Integer shipmentsPerDay;
+
+    @Column(name = "key_shippers", length = 500)
+    private String keyShippers;
+
+    /** A Google Maps link to the office; checked on submission, so it is safe to show as a link. */
+    @Column(name = "map_link", length = 500)
+    private String mapLink;
+
+    /** How they heard of us. */
+    @Column(name = "lead_source", length = 40)
+    private String leadSource;
+
+    // The terms agreed with an outside owner, set in the onboarding steps.
+
+    @Column(name = "margin_percent", precision = 5, scale = 2)
+    private BigDecimal marginPercent;
+
+    @Column(name = "deposit_amount", precision = 12, scale = 2)
+    private BigDecimal depositAmount;
+
+    @Column(name = "agreement_signed_on")
+    private LocalDate agreementSignedOn;
+
+    @Column(name = "agreement_valid_till")
+    private LocalDate agreementValidTill;
 }
