@@ -1,6 +1,8 @@
 package com.courier.modules.partnerapplication.api.dto;
 
+import com.courier.modules.partnerapplication.domain.FranchiseOwnership;
 import com.courier.modules.partnerapplication.domain.FranchiseType;
+import com.courier.modules.partnerapplication.domain.LocationTier;
 import com.courier.modules.partnerapplication.domain.PartnerApplicationKind;
 import com.courier.modules.partnerapplication.domain.PartnerApplicationStatus;
 import com.courier.modules.partnerapplication.domain.PartnerService;
@@ -48,6 +50,12 @@ public record PartnerApplicationResponse(
         Instant mobileVerifiedAt,
         Instant createdAt,
         Instant updatedAt,
+        FranchiseOwnership ownership,
+        LocationTier locationTier,
+        /** The branch made from this application; its code and name only on the single-application read. */
+        UUID branchId,
+        String branchCode,
+        String branchName,
         List<Pincode> pincodes
 ) {
     public record Pincode(String pincode, String area, String taluka, String district, String state, String zone,

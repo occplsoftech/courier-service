@@ -1,6 +1,7 @@
 # Partner Applications ("Join with us")
 
-Package: `com.courier.modules.partnerapplication`. Migrations: V223; V225 (code optional); V227 (revised form).
+Package: `com.courier.modules.partnerapplication`. Migrations: V223; V225 (code optional); V227 (revised form); V292
+(from application to branch).
 
 ## What it is
 The public website's "Join with us" form. A visitor verifies their mobile with a one-time code and applies to become
@@ -82,7 +83,29 @@ Module `PARTNER_APPLICATION`. COMPANY_ADMIN has both permissions (V223 grants th
 - WhatsApp status updates need approved Meta templates (phase 3).
 - `PARTNER_APPLICATIONS_LOG_CODES=true` logs OTP codes. Use it in dev only.
 
-## Later phases
-- **Phase 2:** rider and business client forms; flags for pincodes that overlap existing branches; assigning an owner.
-- **Phase 3:** shortlisting creates the Hub, CP or PDP with an owner login and a KYC link; WhatsApp status updates;
-  reports.
+## From application to branch (franchise module, part 1, V292)
+Design: `docs/superpowers/specs/2026-12-24-franchise-part1-design.md`.
+
+- **Franchise details**, set by staff with `PATCH /{id}/details` `{ownership, locationTier, franchiseType}` until the
+  branch exists: owned by SELF (the company) or OTHER; TIER_1 airport, TIER_2 metro, TIER_3 industrial belt; type SUPER,
+  BOOKING or DELIVERY. FRANCHISE and BOOKING_COUNTER stay on old applications and the website form only. The list and the
+  export filter on, and show, ownership and tier.
+- **Approvals in order**: Accounts (`ADMIN_LEGAL`), IT & Tech (`TECH`), Operation. A step waits for the one before it, for a
+  company admin too. Decisions made before the order existed still count. The third approval makes it APPROVED.
+- **Creating the branch** (COMPANY_ADMIN, APPROVED, tier and one of the three types set, once per application):
+  - `GET /{id}/branch-setup`: what the form starts with, and which branch holds each requested PIN code.
+  - `GET /{id}/branch-setup/places?q=`: PIN codes by number, area, taluka or district (at most 200).
+  - `POST /{id}/branch`: branch, login, PIN codes and cut-offs in one transaction. The password is returned once and must be
+    changed at first sign-in. A second simultaneous call gets 409 and leaves nothing behind.
+- Every service at a PIN code needs two cut-offs, the second later. Kept in `franchise_service_areas`.
+
+| Type | Branch | `branch_pincode_mapping` (one delivery branch per PIN code) |
+|---|---|---|
+| SUPER | HUB | Free PIN codes are mapped; held ones stay with their branch |
+| BOOKING | CP, no delivery | Never mapped, so lookups by PIN code do not pick it |
+| DELIVERY | PICKUP_DELIVERY_PARTNER, no booking | All mapped. One held by another branch stops the save, unless its own hub holds it: it moves |
+
+## Later parts
+- **Part 2:** onboarding steps (screening, interview, terms, KYC, agreement, training, go-live) and the website form.
+- **Part 3:** the franchise login manages its own PIN codes, services and cut-offs.
+- **Part 4:** monthly demand report. Rider and business client forms are also still to do.

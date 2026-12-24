@@ -4,5 +4,9 @@ public enum PartnerApplicationHistoryAction {
     SUBMITTED,
     STATUS_CHANGED,
     NOTE,
-    APPROVAL
+    APPROVAL,
+    /** Ownership, location tier or franchise type changed by staff. */
+    DETAILS_CHANGED,
+    /** The branch and its login were created from the approved application. */
+    BRANCH_CREATED
 }

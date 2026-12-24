@@ -15,10 +15,11 @@ import org.hibernate.annotations.SQLRestriction;
 import org.hibernate.type.SqlTypes;
 
 import java.time.Instant;
+import java.util.UUID;
 
 /**
  * One "Join with us" application from the public website. Written once by the applicant (after verifying their
- * mobile); afterwards only {@link #status} changes, from the admin app, each change recorded in
+ * mobile); afterwards the admin app changes only its {@link #status}, classification and {@link #branchId}, each recorded in
  * {@link PartnerApplicationHistory}. Holds no identity documents: those come later through KYC.
  */
 @Entity
@@ -48,6 +49,23 @@ public class PartnerApplication extends CompanyOwnedEntity {
     @JdbcTypeCode(SqlTypes.VARCHAR)
     @Column(name = "franchise_type", length = 20)
     private FranchiseType franchiseType;
+
+    /** Who owns the franchise; an application from the website is an outside owner's until staff say otherwise. */
+    @Enumerated(EnumType.STRING)
+    @JdbcTypeCode(SqlTypes.VARCHAR)
+    @Column(name = "ownership", nullable = false, length = 10)
+    private FranchiseOwnership ownership = FranchiseOwnership.OTHER;
+
+    /** Set by staff; null until then. */
+    @Enumerated(EnumType.STRING)
+    @JdbcTypeCode(SqlTypes.VARCHAR)
+    @Column(name = "location_tier", length = 10)
+    private LocationTier locationTier;
+
+    /** The branch created from this application once approved; null until then. */
+    @JdbcTypeCode(SqlTypes.BINARY)
+    @Column(name = "branch_id", columnDefinition = "BINARY(16)")
+    private UUID branchId;
 
     @Column(name = "owner_name", nullable = false, length = 150)
     private String ownerName;
