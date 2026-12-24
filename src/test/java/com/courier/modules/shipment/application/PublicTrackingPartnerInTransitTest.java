@@ -104,7 +104,7 @@ class PublicTrackingPartnerInTransitTest {
     }
 
     private static PartnerTracking journey(String location, boolean withCourier) {
-        return new PartnerTracking("500", "In Transit", "2026-12-03T06:00:00Z", location, null, withCourier,
+        return new PartnerTracking("In Transit", "2026-12-03T06:00:00Z", location, null, withCourier,
                 List.of(new PartnerTracking.Scan("2026-12-03T06:00:00Z", location, "Arrived")));
     }
 

@@ -73,9 +73,10 @@ class ShipwayPartnerTrackingAdapterTest {
     }
 
     @Test
-    void theCourierIsNeverNamed() throws Exception {
-        row.setTrackingUrl("https://trackon.in/500");
+    void theCourierAndItsNumberAreNeverGiven() throws Exception {
+        row.setAwb("500123456789");
+        row.setTrackingUrl("https://trackon.in/500123456789");
         String json = new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(find(ShipmentStatus.OUT_FOR_DELIVERY).orElseThrow());
-        assertThat(json).doesNotContainIgnoringCase("trackon").contains("NASHIK HUB");
+        assertThat(json).doesNotContainIgnoringCase("trackon").doesNotContain("500123456789").contains("NASHIK HUB");
     }
 }
