@@ -49,7 +49,10 @@ public class PublicPartnerApplicationController {
                         r.twoWheelers(), r.threeWheelers(), r.fourWheelers(), r.staffCount()),
                 r.pincodes().stream().map(p -> new PublicPartnerApplicationService.PincodeEntry(p.pincode(), p.services(),
                         p.firstCutoff(), p.secondCutoff())).toList(),
-                r.reason(), r.consent(), r.website()), clientIp(http));
+                r.reason(), r.consent(), r.website(),
+                new PublicPartnerApplicationService.Market(r.areaType(), r.industryServed(), r.nearestAirport(),
+                        r.airportDistanceKm(), r.existingTieUps(), r.shipmentsPerDay(), r.keyShippers(), r.mapLink(),
+                        r.leadSource())), clientIp(http));
         return ApiResponse.success(new PublicApplicationResponse(result.referenceNo(), result.alreadyApplied()));
     }
 

@@ -20,6 +20,7 @@ import com.courier.modules.partnerapplication.domain.PartnerApplicationPincode;
 import com.courier.modules.partnerapplication.domain.PartnerApplicationPincodeRepository;
 import com.courier.modules.partnerapplication.domain.PartnerApplicationRepository;
 import com.courier.modules.partnerapplication.domain.PartnerApplicationStatus;
+import com.courier.modules.partnerapplication.domain.PartnerApplicationStepRepository;
 import com.courier.shared.company.CompanyContext;
 import com.courier.shared.exception.BusinessRuleException;
 import com.courier.shared.exception.ResourceNotFoundException;
@@ -82,7 +83,8 @@ public class PartnerApplicationService {
             "PIN Code", "Address", "Business Experience", "Logistics Experience", "Monthly Turnover", "Annual Income",
             "GST Number", "Udyam Number", "Has Office", "Office Area (sq ft)", "Has Vehicles", "Two Wheelers",
             "Three Wheelers", "Four Wheelers", "Staff Count", "Reason for Applying", "Mobile Verified (IST)",
-            "Last Updated (IST)", "Owned By", "Location Tier"};
+            "Last Updated (IST)", "Owned By", "Location Tier", "Area Type", "Industry Served", "Nearest Airport",
+            "Airport Distance (km)", "Existing Tie-ups", "Shipments per Day", "Key Shippers", "Map Link", "Heard of Us From"};
 
     private final PartnerApplicationRepository applications;
     private final PartnerApplicationPincodeRepository pincodes;
@@ -91,6 +93,7 @@ public class PartnerApplicationService {
     private final PartnerApplicationApprovalRepository approvals;
     private final DepartmentRepository departments;
     private final BranchRepository branches;
+    private final PartnerApplicationStepRepository onboarding;
 
     /** While in one of these, the three departments can approve or reject. */
     private static final Set<PartnerApplicationStatus> DECIDABLE = EnumSet.of(PartnerApplicationStatus.NEW,
@@ -182,10 +185,19 @@ public class PartnerApplicationService {
                 text(x, i++, stamp(a.getMobileVerifiedAt()));
                 text(x, i++, stamp(a.getUpdatedAt()));
                 text(x, i++, a.getOwnership() == null ? null : a.getOwnership().label());
-                text(x, i, a.getLocationTier() == null ? null : a.getLocationTier().label());
+                text(x, i++, a.getLocationTier() == null ? null : a.getLocationTier().label());
+                text(x, i++, a.getAreaType() == null ? null : a.getAreaType().label());
+                text(x, i++, a.getIndustryServed());
+                text(x, i++, a.getNearestAirport());
+                number(x, i++, a.getAirportDistanceKm());
+                text(x, i++, a.getExistingTieUps());
+                number(x, i++, a.getShipmentsPerDay());
+                text(x, i++, a.getKeyShippers());
+                text(x, i++, a.getMapLink());
+                text(x, i, a.getLeadSource());
             }
             int[] widths = {16, 18, 24, 26, 14, 14, 28, 22, 16, 18, 18, 18, 14, 18, 20, 10, 40, 18, 14, 16, 16, 18, 18, 10,
-                    12, 12, 12, 12, 12, 10, 50, 18, 18, 10, 24};
+                    12, 12, 12, 12, 12, 10, 50, 18, 18, 10, 24, 16, 24, 24, 14, 36, 12, 36, 36, 18};
             for (int i = 0; i < EXPORT_HEADERS.length; i++) {
                 sheet.setColumnWidth(i, widths[i] * 256);
             }
@@ -358,7 +370,8 @@ public class PartnerApplicationService {
         if (step == null || decision == null) {
             throw new BusinessRuleException("Choose a step and approve or reject.");
         }
-        PartnerApplication a = load(id);
+        PartnerApplication a = applications.findForUpdate(id, requireCompany())
+                .orElseThrow(() -> new ResourceNotFoundException(ENTITY, id));
         if (!DECIDABLE.contains(a.getStatus())) {
             throw new BusinessRuleException(switch (a.getStatus()) {
                 case APPROVED -> "This application is already approved.";
@@ -372,6 +385,9 @@ public class PartnerApplicationService {
         List<PartnerApplicationApproval> made = approvals.findByApplication(a.getId(), a.getCompanyId());
         if (made.stream().anyMatch(p -> p.getStep() == step)) {
             throw new BusinessRuleException(step.label() + " has already decided this application.");
+        }
+        if (termsPending(a, made)) {
+            throw new BusinessRuleException("Finish the Commercial terms step before the departments approve.");
         }
         ApprovalStep next = nextStep(made);
         if (step != next) {
@@ -413,6 +429,10 @@ public class PartnerApplicationService {
         return steps(a);
     }
 
+    private boolean termsPending(PartnerApplication a, Collection<PartnerApplicationApproval> made) {
+        return FranchiseOnboardingService.termsPending(a, onboarding.findByApplication(a.getId(), a.getCompanyId()), !made.isEmpty());
+    }
+
     /** The first step nobody has decided yet; null when all have. */
     private static ApprovalStep nextStep(Collection<PartnerApplicationApproval> made) {
         Set<ApprovalStep> done = made.stream().map(PartnerApplicationApproval::getStep)
@@ -430,7 +450,7 @@ public class PartnerApplicationService {
             names.put(u.getId(), u.effectiveDisplayName());
         }
         Set<ApprovalStep> mine = DECIDABLE.contains(a.getStatus()) ? callerSteps() : EnumSet.noneOf(ApprovalStep.class);
-        ApprovalStep next = nextStep(byStep.values());
+        ApprovalStep next = termsPending(a, byStep.values()) ? null : nextStep(byStep.values());
         List<StepView> out = new ArrayList<>();
         for (ApprovalStep s : ApprovalStep.values()) {
             PartnerApplicationApproval p = byStep.get(s);
@@ -536,7 +556,7 @@ public class PartnerApplicationService {
         };
     }
 
-    private static UUID requireCompany() {
+    static UUID requireCompany() {
         return CompanyContext.getCompanyId().orElseThrow(() -> new BusinessRuleException(
                 "No company is bound to this request. Partner applications belong to a company."));
     }

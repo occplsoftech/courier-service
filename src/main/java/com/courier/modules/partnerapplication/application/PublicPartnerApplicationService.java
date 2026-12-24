@@ -3,6 +3,7 @@ package com.courier.modules.partnerapplication.application;
 import com.courier.modules.company.domain.Company;
 import com.courier.modules.company.domain.CompanyRepository;
 import com.courier.modules.master.application.PincodeGeography;
+import com.courier.modules.partnerapplication.domain.AreaType;
 import com.courier.modules.partnerapplication.domain.FranchiseType;
 import com.courier.modules.partnerapplication.domain.PartnerApplication;
 import com.courier.modules.partnerapplication.domain.PartnerApplicationHistory;
@@ -37,6 +38,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.regex.Pattern;
 
 /**
  * The public side of "Join with us": send a one-time code to the applicant's mobile, then take the application once
@@ -57,6 +59,9 @@ public class PublicPartnerApplicationService {
     private static final int MAX_SENDS_PER_HOUR = 5;
     private static final int MAX_ATTEMPTS = 5;
     private static final int MAX_PINCODES = 50;
+    /** Google Maps only: staff open this link, so it must not lead anywhere else. */
+    private static final Pattern MAP_LINK = Pattern.compile("^https://(?:maps\\.app\\.goo\\.gl/|goo\\.gl/maps/|maps\\.google\\.(?:com|co\\.in)/"
+            + "|(?:www\\.)?google\\.(?:com|co\\.in)/maps[/?])[^\\s\"'<>]{0,440}$");
     private static final SecureRandom RANDOM = new SecureRandom();
     private static final String UNAVAILABLE = "Online applications are not available right now. Please call 93711 21219.";
 
@@ -78,9 +83,8 @@ public class PublicPartnerApplicationService {
     private boolean logCodes;
 
     /**
-     * A serviceable PIN code. {@code firstCutoff} / {@code secondCutoff}: the day's delivery cut-offs when
-     * {@link PartnerService#DOCUMENT} (Premium / Document) is offered there, ignored otherwise. The first is required, the
-     * second optional.
+     * A serviceable PIN code. {@code firstCutoff} / {@code secondCutoff}: the day's two cut-offs there, for every service.
+     * The first is required with {@link PartnerService#DOCUMENT} (Premium / Document); otherwise both are optional.
      */
     public record PincodeEntry(String pincode, Set<PartnerService> services, LocalTime firstCutoff, LocalTime secondCutoff) {
         public PincodeEntry(String pincode, Set<PartnerService> services) {
@@ -97,7 +101,13 @@ public class PublicPartnerApplicationService {
                                 String whatsapp, String email, String officePincode, String officeAddress,
                                 String businessExperience, Boolean logisticsExperience, String monthlyTurnover,
                                 String annualIncome, String gstNumber, String udyamNumber, Capacity capacity,
-                                List<PincodeEntry> pincodes, String reason, boolean consent, String honeypot) {
+                                List<PincodeEntry> pincodes, String reason, boolean consent, String honeypot, Market market) {
+    }
+
+    /** The area and the business there. Every answer is optional: an older copy of the form does not ask. */
+    public record Market(AreaType areaType, String industryServed, String nearestAirport, Integer airportDistanceKm,
+                         String existingTieUps, Integer shipmentsPerDay, String keyShippers, String mapLink, String leadSource) {
+        static final Market NONE = new Market(null, null, null, null, null, null, null, null, null);
     }
 
     public record Submitted(String referenceNo, boolean alreadyApplied) {
@@ -199,6 +209,16 @@ public class PublicPartnerApplicationService {
             a.setFourWheelers(vehicles ? zeroIfNull(cap.fourWheelers()) : null);
             a.setStaffCount(cap.staffCount());
             a.setReason(text(c.reason(), 2000));
+            Market k = c.market() == null ? Market.NONE : c.market();
+            a.setAreaType(k.areaType());
+            a.setIndustryServed(text(k.industryServed(), 150));
+            a.setNearestAirport(text(k.nearestAirport(), 100));
+            a.setAirportDistanceKm(k.airportDistanceKm());
+            a.setExistingTieUps(text(k.existingTieUps(), 500));
+            a.setShipmentsPerDay(k.shipmentsPerDay());
+            a.setKeyShippers(text(k.keyShippers(), 500));
+            a.setMapLink(text(k.mapLink(), 500));
+            a.setLeadSource(text(k.leadSource(), 40));
             a.setMobileVerifiedAt(verifiedAt);
             a.setConsentAt(Instant.now());
             a.setSourceIp(clientIp);
@@ -217,10 +237,8 @@ public class PublicPartnerApplicationService {
                     p.setZone(g.regionalZoneName());
                 });
                 p.services(e.services());
-                if (e.services().contains(PartnerService.DOCUMENT)) {
-                    p.setFirstCutoffTime(e.firstCutoff());
-                    p.setSecondCutoffTime(e.secondCutoff());
-                }
+                p.setFirstCutoffTime(e.firstCutoff());
+                p.setSecondCutoffTime(e.secondCutoff());
                 pincodes.save(p);
             }
 
@@ -304,6 +322,16 @@ public class PublicPartnerApplicationService {
         if (c.reason() == null || c.reason().isBlank()) {
             throw new BusinessRuleException("Tell us why you have chosen OCCPL Logistics and this franchise type.");
         }
+        Market k = c.market() == null ? Market.NONE : c.market();
+        if (k.airportDistanceKm() != null && (k.airportDistanceKm() < 0 || k.airportDistanceKm() > 2_000)) {
+            throw new BusinessRuleException("Enter the distance to the airport from 0 to 2000 km.");
+        }
+        if (k.shipmentsPerDay() != null && (k.shipmentsPerDay() < 0 || k.shipmentsPerDay() > 1_000_000)) {
+            throw new BusinessRuleException("Enter the expected shipments per day (0 if you do not know).");
+        }
+        if (k.mapLink() != null && !k.mapLink().isBlank() && !MAP_LINK.matcher(k.mapLink().trim()).matches()) {
+            throw new BusinessRuleException("Paste a Google Maps link, or leave the map location empty.");
+        }
         List<PincodeEntry> list = c.pincodes() == null ? List.of() : c.pincodes();
         if (list.isEmpty()) {
             throw new BusinessRuleException("Add at least one serviceable PIN code.");
@@ -322,15 +350,12 @@ public class PublicPartnerApplicationService {
             if (e.services() == null || e.services().isEmpty()) {
                 throw new BusinessRuleException("Choose at least one service for PIN code " + e.pincode().trim() + ".");
             }
-            if (e.services().contains(PartnerService.DOCUMENT)) {
-                if (e.firstCutoff() == null) {
-                    throw new BusinessRuleException("Enter the first Premium delivery cut-off time for PIN code "
-                            + e.pincode().trim() + ".");
-                }
-                if (e.secondCutoff() != null && !e.secondCutoff().isAfter(e.firstCutoff())) {
-                    throw new BusinessRuleException("For PIN code " + e.pincode().trim()
-                            + ", the second cut-off must be later than the first.");
-                }
+            if (e.firstCutoff() == null && (e.secondCutoff() != null || e.services().contains(PartnerService.DOCUMENT))) {
+                throw new BusinessRuleException("Enter the first cut-off time for PIN code " + e.pincode().trim() + ".");
+            }
+            if (e.secondCutoff() != null && !e.secondCutoff().isAfter(e.firstCutoff())) {
+                throw new BusinessRuleException("For PIN code " + e.pincode().trim()
+                        + ", the second cut-off must be later than the first.");
             }
         }
     }

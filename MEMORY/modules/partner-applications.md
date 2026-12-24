@@ -1,7 +1,7 @@
 # Partner Applications ("Join with us")
 
 Package: `com.courier.modules.partnerapplication`. Migrations: V223; V225 (code optional); V227 (revised form); V292
-(from application to branch).
+(from application to branch); V295 (onboarding steps, new form answers).
 
 ## What it is
 The public website's "Join with us" form. A visitor verifies their mobile with a one-time code and applies to become
@@ -48,8 +48,9 @@ and only from shortlisted applicants.
   - `hasVehicles`, and when it is yes, at least one of `twoWheelers` / `threeWheelers` / `fourWheelers`.
   - `staffCount`, and `reason` (up to 2000 characters).
 - **Optional:** `annualIncome`, a range like the monthly turnover.
-- **Premium / Document (DOCUMENT) at a PIN code** needs `firstCutoff` ("HH:mm"); `secondCutoff` is optional and, when
-  given, must be later than the first. They are stored per PIN code and dropped for other services.
+- **Cut-offs at a PIN code**: `firstCutoff` ("HH:mm") is needed with Premium / Document (DOCUMENT); `secondCutoff`, when given,
+  must be later than the first. Since V295 they are kept whatever the service (before, only for DOCUMENT). The website asks for
+  both, always.
 - **Aadhaar and other uploads stay at KYC**, for shortlisted applicants only.
 - **Contact number** on the form and in this module's messages: 93711 21219.
 
@@ -105,7 +106,25 @@ Design: `docs/superpowers/specs/2026-12-24-franchise-part1-design.md`.
 | BOOKING | CP, no delivery | Never mapped, so lookups by PIN code do not pick it |
 | DELIVERY | PICKUP_DELIVERY_PARTNER, no booking | All mapped. One held by another branch stops the save, unless its own hub holds it: it moves |
 
+## Onboarding steps (franchise module, part 2, V295)
+Design: `docs/superpowers/specs/2026-12-24-franchise-part2-design.md`. `FranchiseOnboardingService`, steps and checklists in
+`OnboardingStep`, progress in `partner_application_steps` (a row only once something is saved).
+
+- `GET /{id}/onboarding`; `PUT /{id}/onboarding/{step}` (`complete: true` also finishes it, and names what is missing);
+  `POST /{id}/onboarding/{step}/reopen` `{reason}`.
+- Screening, interview and commercial terms (margin %, deposit) run one after another. Finishing screening moves NEW to
+  CONTACTED; finishing the interview moves to SHORTLISTED.
+- **Accounts cannot approve before the commercial terms are finished.** Approvals already under way carry on. Terms cannot
+  be reopened once a department decided; rejecting and reopening the application clears the decisions.
+- After approval: agreement. After the branch: KYC and site check (needs the branch's KYC to be COMPLETE), training, rate
+  card. Go-live needs every step. It is a record: the branch can book before it, for the pilot shipments.
+- SELF-owned franchises have no screening, interview, terms or agreement.
+- Saving a step and deciding an approval lock the application row, so terms cannot change under a decision.
+
+**Form answers since V295**, all optional on the API: `areaType` (AIRPORT, METRO, INDUSTRIAL; the detail read adds
+`suggestedTier`), `industryServed`, `nearestAirport`, `airportDistanceKm`, `existingTieUps`, `shipmentsPerDay`, `keyShippers`,
+`mapLink` (Google Maps links only, because staff open it), `leadSource`. The website form offers only the three types.
+
 ## Later parts
-- **Part 2:** onboarding steps (screening, interview, terms, KYC, agreement, training, go-live) and the website form.
 - **Part 3:** the franchise login manages its own PIN codes, services and cut-offs.
 - **Part 4:** monthly demand report. Rider and business client forms are also still to do.

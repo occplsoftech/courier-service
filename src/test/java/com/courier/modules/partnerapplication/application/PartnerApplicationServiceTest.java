@@ -7,6 +7,7 @@ import com.courier.modules.company.domain.DepartmentRepository;
 import com.courier.modules.company.domain.User;
 import com.courier.modules.partnerapplication.domain.ApprovalDecision;
 import com.courier.modules.partnerapplication.domain.ApprovalStep;
+import com.courier.modules.partnerapplication.domain.AreaType;
 import com.courier.modules.partnerapplication.domain.FranchiseOwnership;
 import com.courier.modules.partnerapplication.domain.FranchiseType;
 import com.courier.modules.partnerapplication.domain.LocationTier;
@@ -18,7 +19,10 @@ import com.courier.modules.partnerapplication.domain.PartnerApplicationHistoryAc
 import com.courier.modules.partnerapplication.domain.PartnerApplicationHistoryRepository;
 import com.courier.modules.partnerapplication.domain.PartnerApplicationPincodeRepository;
 import com.courier.modules.partnerapplication.domain.PartnerApplicationRepository;
+import com.courier.modules.partnerapplication.domain.OnboardingStep;
 import com.courier.modules.partnerapplication.domain.PartnerApplicationStatus;
+import com.courier.modules.partnerapplication.domain.PartnerApplicationStep;
+import com.courier.modules.partnerapplication.domain.PartnerApplicationStepRepository;
 import com.courier.shared.company.CompanyContext;
 import com.courier.shared.exception.BusinessRuleException;
 import com.courier.shared.exception.ResourceNotFoundException;
@@ -65,10 +69,11 @@ class PartnerApplicationServiceTest {
     private final CompanyUserRepository users = mock(CompanyUserRepository.class);
     private final PartnerApplicationApprovalRepository approvals = mock(PartnerApplicationApprovalRepository.class);
     private final DepartmentRepository departments = mock(DepartmentRepository.class);
+    private final PartnerApplicationStepRepository onboarding = mock(PartnerApplicationStepRepository.class);
     private final List<PartnerApplicationApproval> saved = new ArrayList<>();
     private final PartnerApplicationService service = new PartnerApplicationService(applications,
             mock(PartnerApplicationPincodeRepository.class), history, users, approvals, departments,
-            mock(BranchRepository.class));
+            mock(BranchRepository.class), onboarding);
     private final PartnerApplication app = new PartnerApplication();
 
     @BeforeEach
@@ -77,6 +82,11 @@ class PartnerApplicationServiceTest {
         app.setCompanyId(COMPANY);
         app.setStatus(PartnerApplicationStatus.NEW);
         when(applications.findByIdWithinCompany(ID, COMPANY)).thenReturn(Optional.of(app));
+        when(applications.findForUpdate(ID, COMPANY)).thenReturn(Optional.of(app));
+        PartnerApplicationStep terms = new PartnerApplicationStep();
+        terms.setStep(OnboardingStep.COMMERCIAL_TERMS);
+        terms.setCompletedAt(Instant.now());
+        when(onboarding.findByApplication(any(), any())).thenReturn(List.of(terms));
         when(applications.save(any())).thenAnswer(i -> i.getArgument(0));
         when(history.save(any())).thenAnswer(i -> i.getArgument(0));
         when(approvals.save(any())).thenAnswer(i -> {
@@ -142,6 +152,23 @@ class PartnerApplicationServiceTest {
         assertThat(app.getStatus()).isEqualTo(PartnerApplicationStatus.APPROVED);
         assertThat(steps).extracting(PartnerApplicationService.StepView::decision).containsOnly(ApprovalDecision.APPROVED);
         assertThat(steps).noneMatch(PartnerApplicationService.StepView::canDecide);
+    }
+
+    @Test
+    @DisplayName("nobody approves before the commercial terms are finished, except for our own franchise or once approvals began")
+    void termsFirst() {
+        when(onboarding.findByApplication(any(), any())).thenReturn(List.of());
+        signIn(null);
+        assertThat(service.approvals(ID)).noneMatch(PartnerApplicationService.StepView::canDecide);
+        assertThatThrownBy(() -> service.decide(ID, ApprovalStep.ADMIN_LEGAL, ApprovalDecision.APPROVED, null))
+                .hasMessageContaining("Commercial terms");
+        assertThat(saved).isEmpty();
+
+        app.setOwnership(FranchiseOwnership.SELF);
+        service.decide(ID, ApprovalStep.ADMIN_LEGAL, ApprovalDecision.APPROVED, null);
+        app.setOwnership(FranchiseOwnership.OTHER);
+        service.decide(ID, ApprovalStep.TECH, ApprovalDecision.APPROVED, null);
+        assertThat(saved).hasSize(2);
     }
 
     @Test
@@ -322,6 +349,9 @@ class PartnerApplicationServiceTest {
         a.setLogisticsExperience(true);
         a.setStaffCount(4);
         a.setLocationTier(LocationTier.TIER_3);
+        a.setAreaType(AreaType.INDUSTRIAL);
+        a.setShipmentsPerDay(120);
+        a.setLeadSource("Friend");
         PartnerApplication b = new PartnerApplication();
         b.setReferenceNo("PA-000002");
         b.setOwnerName("Ravi");
@@ -355,6 +385,9 @@ class PartnerApplicationServiceTest {
             assertThat(row.getCell(29).getNumericCellValue()).isEqualTo(4.0);
             assertThat(row.getCell(33).getStringCellValue()).isEqualTo("Other");
             assertThat(row.getCell(34).getStringCellValue()).isEqualTo("Tier 3 - Industrial belt");
+            assertThat(row.getCell(35).getStringCellValue()).isEqualTo("Industrial belt");
+            assertThat(row.getCell(40).getNumericCellValue()).isEqualTo(120.0);
+            assertThat(row.getCell(43).getStringCellValue()).isEqualTo("Friend");
             assertThat(sheet.getRow(2).getCell(0).getStringCellValue()).isEqualTo("PA-000002");
         }
         ArgumentCaptor<Pageable> page = ArgumentCaptor.forClass(Pageable.class);

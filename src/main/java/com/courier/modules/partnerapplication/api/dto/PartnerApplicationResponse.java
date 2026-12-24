@@ -1,5 +1,6 @@
 package com.courier.modules.partnerapplication.api.dto;
 
+import com.courier.modules.partnerapplication.domain.AreaType;
 import com.courier.modules.partnerapplication.domain.FranchiseOwnership;
 import com.courier.modules.partnerapplication.domain.FranchiseType;
 import com.courier.modules.partnerapplication.domain.LocationTier;
@@ -56,7 +57,18 @@ public record PartnerApplicationResponse(
         UUID branchId,
         String branchCode,
         String branchName,
-        List<Pincode> pincodes
+        List<Pincode> pincodes,
+        AreaType areaType,
+        /** What the applicant's area type points to; staff choose the tier itself. */
+        LocationTier suggestedTier,
+        String industryServed,
+        String nearestAirport,
+        Integer airportDistanceKm,
+        String existingTieUps,
+        Integer shipmentsPerDay,
+        String keyShippers,
+        String mapLink,
+        String leadSource
 ) {
     public record Pincode(String pincode, String area, String taluka, String district, String state, String zone,
                           Set<PartnerService> services, LocalTime firstCutoff, LocalTime secondCutoff) {
