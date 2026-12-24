@@ -57,6 +57,7 @@ class CashBillServiceTest {
     private final PaymentMode mode = mock(PaymentMode.class);
     private final Query state = mock(Query.class);
     private final Query rate = mock(Query.class);
+    private final Query customerRate = mock(Query.class);
     private final Query rounding = mock(Query.class);
     private CashBillService service;
     private Shipment shipment;
@@ -68,7 +69,7 @@ class CashBillServiceTest {
                 new ObjectMapper());
         EntityManager em = mock(EntityManager.class);
         when(em.createNativeQuery(argThat(q -> q != null && q.contains("master_states")))).thenReturn(state);
-        when(em.createNativeQuery(argThat(q -> q != null && q.contains("gst_percentage")))).thenReturn(rate);
+        when(em.createNativeQuery(argThat(q -> q != null && q.contains("SELECT gst_percentage")))).thenReturn(rate);
         when(state.setParameter(anyString(), any())).thenReturn(state);
         when(rate.setParameter(anyString(), any())).thenReturn(rate);
         when(state.getResultList()).thenReturn(List.of("Maharashtra"));
@@ -85,6 +86,8 @@ class CashBillServiceTest {
         when(modes.findById(MODE)).thenReturn(Optional.of(mode));
         issuer("27ABCDE1234F1Z5");
         when(em.createNativeQuery(argThat(q -> q != null && q.contains("round_off_rule")))).thenReturn(rounding);
+        when(em.createNativeQuery(argThat(q -> q != null && q.contains("customer_gst_percentage")))).thenReturn(customerRate);
+        when(customerRate.setParameter(anyString(), any())).thenReturn(customerRate);
         when(rounding.setParameter(anyString(), any())).thenReturn(rounding);
         when(rounding.getResultList()).thenReturn(List.of("NEAREST_ONE"));
         when(bills.lastNo(any(), any())).thenReturn(7);
@@ -128,8 +131,8 @@ class CashBillServiceTest {
         assertThatThrownBy(() -> issue("27ABC")).isInstanceOf(BusinessRuleException.class).hasMessageContaining("GSTIN");
     }
 
-    private CashBill issue(String gstin, Boolean gst, CashBillService.GstType type) {
-        return service.issue(shipment.getId(), new CashBillService.IssueCommand(null, null, gstin, gst, type)).bill();
+    private CashBill issue(String gstin, Boolean gst) {
+        return service.issue(shipment.getId(), new CashBillService.IssueCommand(null, null, gstin, gst, null)).bill();
     }
 
     @Test
@@ -150,7 +153,7 @@ class CashBillServiceTest {
         assertThat(with.total()).isEqualByComparingTo("99");
         assertThat(with.bookedTotal()).isEqualByComparingTo("84");
 
-        CashBill b = issue(null, true, null);
+        CashBill b = issue(null, true);
         assertThat(b.getIgstAmount()).isEqualByComparingTo("15.12");
         assertThat(b.getSupplyState()).isEqualTo("GUJARAT");
         when(bills.findLive(any(), any())).thenReturn(Optional.of(b));
@@ -160,29 +163,42 @@ class CashBillServiceTest {
     }
 
     @Test
-    @DisplayName("the other GST type can be chosen; the place of supply goes with it")
-    void gstTypeChosen() {
-        assertThatThrownBy(() -> issue(null, null, CashBillService.GstType.IGST)).isInstanceOf(BusinessRuleException.class)
-                .hasMessageContaining("another state");
-        CashBill igst = issue("24ABCDE1234F1Z5", null, CashBillService.GstType.IGST);
-        assertThat(igst.getIgstAmount()).isEqualByComparingTo("18");
-        assertThat(igst.getSupplyState()).isEqualTo("GUJARAT");
-        when(state.getResultList()).thenReturn(List.of("Gujarat"));
-        CashBill halves = issue(null, null, CashBillService.GstType.CGST_SGST);
-        assertThat(halves.getCgstAmount()).isEqualByComparingTo("9");
-        assertThat(halves.getSupplyState()).isEqualTo("MAHARASHTRA");
-        assertThat(halves.getTotalAmount()).isEqualByComparingTo("118");
+    @DisplayName("another rate can be typed for GST that is added, not for GST charged at booking; it stays with the bill")
+    void gstPercentTyped() {
+        BigDecimal five = new BigDecimal("5");
+        assertThat(service.state(shipment.getId(), true, five).notAllowed()).contains("at 18%");
+        assertThat(service.state(shipment.getId(), true, new BigDecimal("18.0")).notAllowed()).isNull();
+
+        charge.setGstAmount(BigDecimal.ZERO);
+        charge.setNetAmount(new BigDecimal("100"));
+        CashBillService.State s = service.state(shipment.getId(), true, five);
+        assertThat(s.gstPercent()).isEqualByComparingTo("5");
+        assertThat(s.total()).isEqualByComparingTo("105");
+        CashBill b = service.issue(shipment.getId(), new CashBillService.IssueCommand(null, null, null, true, five)).bill();
+        assertThat(b.getGstPercent()).isEqualByComparingTo("5");
+        assertThat(b.getCgstAmount()).isEqualByComparingTo("2.5");
+        when(bills.findLive(any(), any())).thenReturn(Optional.of(b));
+        assertThat(service.state(shipment.getId(), null, null).current().changed()).isNull();
+        for (String wrong : List.of("0", "-5", "40.01", "5.125")) {
+            assertThatThrownBy(() -> service.state(shipment.getId(), true, new BigDecimal(wrong)))
+                    .isInstanceOf(BusinessRuleException.class).hasMessageContaining("at most 40");
+        }
     }
 
     @Test
     @DisplayName("GST charged at booking cannot be left out; GST cannot be added without a company rate")
     void gstChoiceRefused() {
-        assertThatThrownBy(() -> issue(null, false, null)).isInstanceOf(BusinessRuleException.class).hasMessageContaining("must show it");
+        assertThatThrownBy(() -> issue(null, false)).isInstanceOf(BusinessRuleException.class).hasMessageContaining("must show it");
         charge.setGstAmount(BigDecimal.ZERO);
         charge.setNetAmount(new BigDecimal("100"));
         assertThat(service.state(shipment.getId(), false, null).notAllowed()).isNull();
+        // The company books without GST (0 %): the credit customers' rate is offered.
         when(rate.getResultList()).thenReturn(List.of(BigDecimal.ZERO));
-        assertThatThrownBy(() -> issue(null, true, null)).isInstanceOf(BusinessRuleException.class).hasMessageContaining("no GST rate");
+        when(customerRate.getResultList()).thenReturn(List.of(new BigDecimal("18")));
+        assertThat(service.state(shipment.getId(), null, null).gstPercent()).isEqualByComparingTo("18");
+        assertThat(service.state(shipment.getId(), true, null).total()).isEqualByComparingTo("118");
+        when(customerRate.getResultList()).thenReturn(List.of(BigDecimal.ZERO));
+        assertThatThrownBy(() -> issue(null, true)).isInstanceOf(BusinessRuleException.class).hasMessageContaining("no GST rate");
     }
 
     @Test

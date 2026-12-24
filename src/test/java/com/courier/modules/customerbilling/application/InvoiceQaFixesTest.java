@@ -68,7 +68,7 @@ class InvoiceQaFixesTest {
             sqlSeen.add(sql);
             Query q = mock(Query.class);
             when(q.setParameter(anyString(), any())).thenReturn(q);
-            when(q.getResultList()).thenAnswer(x -> sql.contains("mobile, email, website FROM companies") ? companyRow
+            when(q.getResultList()).thenAnswer(x -> sql.contains("c.website FROM companies") ? companyRow
                     : sql.contains("s.id IN (:ids)") ? currentRows
                     : sql.startsWith("SELECT mobile, customer_type") ? List.<Object[]>of(new Object[]{"9", "BUSINESS", "ACTIVE", "WEEKLY"})
                     : List.of());

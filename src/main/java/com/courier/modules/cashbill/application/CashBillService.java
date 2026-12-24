@@ -39,10 +39,8 @@ import java.time.ZoneId;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Objects;
 import java.util.UUID;
 import java.util.regex.Pattern;
-import java.util.stream.Stream;
 
 /**
  * The GST bill of a cash booking: payment mode Paid, no business customer (those are billed by
@@ -51,8 +49,9 @@ import java.util.stream.Stream;
  * admin cancels the bill so a new one can be issued.
  *
  * <p>GST (owner, 2026-12-24): booking staff say whether the bill needs GST. One charged at booking always stays on the bill;
- * on a booking charged none it is added on top at the company's rate, on the bill only. CGST + SGST when the destination is in
- * the company's state, else IGST, unless they choose the other.
+ * on a booking charged none it is added on top at the company's rate, or the one typed, on
+ * the bill only. CGST + SGST when the destination is in
+ * the company's state, else IGST; the destination is the place of supply.
  */
 @Service
 @RequiredArgsConstructor
@@ -64,6 +63,7 @@ public class CashBillService {
     /** The two ways GST is shown: halves within the company's state, or one amount to another state. */
     public enum GstType { CGST_SGST, IGST }
 
+    private static final BigDecimal MAX_GST_PERCENT = new BigDecimal("40");
     private static final Pattern GSTIN = Pattern.compile("[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]");
 
     private final CashBillRepository bills;
@@ -99,29 +99,30 @@ public class CashBillService {
                         BigDecimal igst, BigDecimal roundOff, BigDecimal bookedTotal) {
     }
 
-    /** {@code gst}: whether the bill needs GST, null = as charged at booking. {@code gstType} null = by the destination. */
-    public record IssueCommand(String customerName, String customerAddress, String customerGstin, Boolean gst, GstType gstType) {
+    /** {@code gst}: whether the bill needs GST, null = as charged at booking. {@code gstPercent}: the rate of GST that is added, null = the company's. */
+    public record IssueCommand(String customerName, String customerAddress, String customerGstin, Boolean gst, BigDecimal gstPercent) {
     }
 
     @Transactional(readOnly = true)
     @PreAuthorize(WRITERS)
-    public State state(UUID shipmentId, Boolean gst, GstType gstType) {
+    public State state(UUID shipmentId, Boolean gst, BigDecimal gstPercent) {
         UUID company = requireCompany();
         Shipment s = shipments.getById(shipmentId);
         CashBill live = bills.findLive(company, shipmentId).orElse(null);
         CustomerBillingService.Issuer issuer = customerBilling.issuer();
         ShipmentCharge charge = charges.findByShipmentIdWithinCompany(shipmentId, company).orElse(null);
         BigDecimal rate = companyGstPercent(company);
-        Supply supply = supply(s, issuer, gstType);
+        Supply supply = supply(s, issuer);
         CashBillTax.Figures booked = charge == null ? null : figures(company, s, charge, rate, supply);
-        CashBillTax.Figures now = withChoice(booked, gst, rate, supply);
-        String refusal = refusal(company, s, booked, now, gst, issuer);
+        BigDecimal added = rate(gstPercent, company);
+        CashBillTax.Figures now = withChoice(booked, gst, added, supply);
+        String refusal = refusal(company, s, booked, now, gst, gstPercent, issuer);
         View current = live == null ? null
                 : new View(live, read(live.getChargeLines()), issuer, changed(company, s, live, booked, issuer, supply));
         boolean charged = booked != null && booked.gst().signum() > 0;
         return new State(current, refusal, s.getSenderName(), s.getSenderAddress(), s.getSenderContact(),
                 now == null ? null : now.taxable(), now == null ? null : now.gst(), now == null ? null : now.total(),
-                charged, supply.type(), charged ? booked.gstPercent() : rate, supply.destination(),
+                charged, supply.type(), charged ? booked.gstPercent() : added, supply.state(),
                 now == null ? null : now.nonTaxable(), now == null ? null : now.cgst(), now == null ? null : now.sgst(),
                 now == null ? null : now.igst(), now == null ? null : now.roundOff(), booked == null ? null : booked.total());
     }
@@ -140,14 +141,13 @@ public class CashBillService {
         String gstin = gstin(command.customerGstin());
         ShipmentCharge charge = charges.findByShipmentIdWithinCompany(shipmentId, company).orElse(null);
         BigDecimal rate = companyGstPercent(company);
-        Supply supply = supply(s, issuer, command.gstType());
+        Supply supply = supply(s, issuer);
         CashBillTax.Figures booked = charge == null ? null : figures(company, s, charge, rate, supply);
-        CashBillTax.Figures f = withChoice(booked, command.gst(), rate, supply);
-        String refusal = refusal(company, s, booked, f, command.gst(), issuer);
+        CashBillTax.Figures f = withChoice(booked, command.gst(), rate(command.gstPercent(), company), supply);
+        String refusal = refusal(company, s, booked, f, command.gst(), command.gstPercent(), issuer);
         if (refusal != null) {
             throw new BusinessRuleException(refusal);
         }
-        Place place = place(s, issuer, supply, gstin, f.gst().signum() > 0);
         String name = text(command.customerName(), s.getSenderName(), 150, "customer name");
         if (name == null) {
             throw new BusinessRuleException("Enter the customer's name for the bill.");
@@ -162,7 +162,7 @@ public class CashBillService {
                 .billNumber(number(fy, no)).seriesFy(fy).seriesNo(no).billDate(today).status(CashBill.Status.ISSUED)
                 .customerName(name).customerAddress(text(command.customerAddress(), s.getSenderAddress(), 500, "address"))
                 .customerMobile(s.getSenderContact()).customerGstin(gstin)
-                .supplyStateCode(place.code()).supplyState(place.name())
+                .supplyStateCode(supply.code()).supplyState(supply.state())
                 .chargeLines(write(f.lines())).taxableAmount(f.taxable()).nonTaxableAmount(f.nonTaxable())
                 .gstPercent(f.gstPercent()).cgstAmount(f.cgst()).sgstAmount(f.sgst()).igstAmount(f.igst())
                 .roundOff(f.roundOff()).totalAmount(f.total()).build());
@@ -196,7 +196,7 @@ public class CashBillService {
 
     /** Why this booking gets no cash bill; null when it does. */
     private String refusal(UUID company, Shipment s, CashBillTax.Figures booked, CashBillTax.Figures f, Boolean gst,
-                           CustomerBillingService.Issuer issuer) {
+                           BigDecimal gstPercent, CustomerBillingService.Issuer issuer) {
         if (s.getStatus() == ShipmentStatus.CANCELLED) {
             return "This shipment is cancelled.";
         }
@@ -222,8 +222,12 @@ public class CashBillService {
         if (Boolean.FALSE.equals(gst) && booked.gst().signum() > 0) {
             return "GST was charged on this booking, so the bill must show it.";
         }
+        if (gstPercent != null && booked.gst().signum() > 0 && booked.gstPercent().compareTo(gstPercent) != 0) {
+            return "GST was charged on this booking at " + booked.gstPercent().stripTrailingZeros().toPlainString()
+                    + "%, so the bill must show that rate.";
+        }
         if (Boolean.TRUE.equals(gst) && f.gst().signum() == 0) {
-            return "The company has no GST rate. Set the GST percentage in the company settings first.";
+            return "The company has no GST rate. Enter the GST %, or set it in the company settings.";
         }
         if (f.gst().signum() > 0 && (issuer.gstNumber() == null || issuer.gstNumber().isBlank())) {
             return "A bill with GST needs the company's GSTIN, and there is no GSTIN yet. Add it in the company profile first.";
@@ -236,7 +240,7 @@ public class CashBillService {
         // GST that was added on the bill is added again at the bill's own rate, so only a change of the booking shows.
         boolean added = booked != null && booked.gst().signum() == 0 && bill.getGstPercent().signum() > 0;
         CashBillTax.Figures now = added ? CashBillTax.withGst(booked, bill.getGstPercent(), roundOffRule(), supply.intraState()) : booked;
-        String refusal = refusal(company, s, booked, now, null, issuer);
+        String refusal = refusal(company, s, booked, now, null, null, issuer);
         if (refusal != null) {
             return refusal;
         }
@@ -249,6 +253,19 @@ public class CashBillService {
         BigDecimal extra = expenses.findByShipment(company, s.getId()).stream()
                 .map(ShipmentExpense::getAmount).reduce(BigDecimal.ZERO, BigDecimal::add);
         return CashBillTax.of(charge, extra, rate, supply.intraState());
+    }
+
+    /** The rate of GST added on a bill: the one typed, else the booking rate, else (that is 0 when bookings carry none) the
+     *  rate credit customers' invoices use. */
+    private BigDecimal rate(BigDecimal typed, UUID company) {
+        if (typed == null) {
+            BigDecimal booking = companyGstPercent(company);
+            return booking.signum() > 0 ? booking : percent(company, "customer_gst_percentage");
+        }
+        if (typed.signum() <= 0 || typed.compareTo(MAX_GST_PERCENT) > 0 || typed.stripTrailingZeros().scale() > 2) {
+            throw new BusinessRuleException("The GST % is above 0 and at most 40, with up to 2 decimals.");
+        }
+        return typed;
     }
 
     /** The booking's figures, with GST added when it is asked for and none was charged. */
@@ -268,45 +285,21 @@ public class CashBillService {
         }
     }
 
-    /** {@code destinationCode}: the delivery pincode's state, else the company's own; {@code destination}: its name. */
-    private record Supply(String destinationCode, String destination, GstType type) {
+    /** The place of supply: the delivery pincode's state, else the company's own. */
+    private record Supply(String code, String state, GstType type) {
         boolean intraState() {
             return type == GstType.CGST_SGST;
         }
     }
 
-    private Supply supply(Shipment s, CustomerBillingService.Issuer issuer, GstType chosen) {
+    private Supply supply(Shipment s, CustomerBillingService.Issuer issuer) {
         String company = issuer.stateCode();
         String code = InvoiceTax.stateCode(null, pincodeState(s.getDeliveryPincode()));
         if (code == null) {
             code = company;
         }
-        GstType type = chosen != null ? chosen
-                : code == null || company == null || code.equals(company) ? GstType.CGST_SGST : GstType.IGST;
+        GstType type = code == null || company == null || code.equals(company) ? GstType.CGST_SGST : GstType.IGST;
         return new Supply(code, code == null ? issuer.state() : InvoiceTax.stateName(code), type);
-    }
-
-    private record Place(String code, String name) {
-    }
-
-    /**
-     * The place of supply printed on the bill: the destination, or, when the other GST type was chosen, a state that goes with
-     * it. CGST + SGST is the company's own state; IGST the customer's (from the GSTIN) or the pickup's, whichever is another state.
-     */
-    private Place place(Shipment s, CustomerBillingService.Issuer issuer, Supply supply, String gstin, boolean hasGst) {
-        String company = issuer.stateCode();
-        if (!hasGst || company == null || supply.intraState() == company.equals(supply.destinationCode())) {
-            return new Place(supply.destinationCode(), supply.destination());
-        }
-        if (supply.intraState()) {
-            return new Place(company, InvoiceTax.stateName(company));
-        }
-        String other = Stream.of(gstin == null ? "" : gstin.substring(0, 2),
-                        Objects.toString(InvoiceTax.stateCode(null, pincodeState(s.getPickupPincode())), ""))
-                .filter(c -> !c.isEmpty() && !c.equals(company)).findFirst()
-                .orElseThrow(() -> new BusinessRuleException("IGST is for another state, and this shipment and customer are in "
-                        + InvoiceTax.stateName(company) + ". Choose CGST + SGST, or enter the customer's GSTIN of another state."));
-        return new Place(other, InvoiceTax.stateName(other));
     }
 
     private String pincodeState(String pincode) {
@@ -318,7 +311,11 @@ public class CashBillService {
     }
 
     private BigDecimal companyGstPercent(UUID company) {
-        Object row = setting(company, "gst_percentage");
+        return percent(company, "gst_percentage");
+    }
+
+    private BigDecimal percent(UUID company, String column) {
+        Object row = setting(company, column);
         return row == null ? BigDecimal.ZERO : new BigDecimal(row.toString());
     }
 

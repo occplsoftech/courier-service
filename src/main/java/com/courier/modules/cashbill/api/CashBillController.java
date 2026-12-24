@@ -31,7 +31,7 @@ public class CashBillController {
     private final CashBillService service;
 
     public record IssueRequest(String customerName, String customerAddress, String customerGstin, Boolean gst,
-                               CashBillService.GstType gstType) {
+                               BigDecimal gstPercent) {
     }
 
     public record CancelRequest(String reason) {
@@ -74,10 +74,11 @@ public class CashBillController {
     @Operation(summary = "A shipment's cash bill, or what one would show",
             description = "Company admin, branch manager or booking operator. `bill` is null until one is issued; `notAllowed` says why "
                     + "none can be. `bill.changed` is set when the booking changed after the bill was issued. The amounts are for the "
-                    + "asked `gst` (left out: as charged at booking) and `gstType` (left out: by the destination's state).")
+                    + "asked `gst` (left out: as charged at booking) and "
+                    + "`gstPercent` (left out: the company's rate).")
     public ApiResponse<StateResponse> get(@PathVariable UUID shipmentId, @RequestParam(required = false) Boolean gst,
-                                          @RequestParam(required = false) CashBillService.GstType gstType) {
-        CashBillService.State s = service.state(shipmentId, gst, gstType);
+                                          @RequestParam(required = false) BigDecimal gstPercent) {
+        CashBillService.State s = service.state(shipmentId, gst, gstPercent);
         return ApiResponse.success(new StateResponse(s.current() == null ? null : BillResponse.of(s.current()), s.notAllowed(),
                 s.customerName(), s.customerAddress(), s.customerMobile(), s.taxable(), s.gst(), s.total(),
                 s.gstCharged(), s.gstType(), s.gstPercent(), s.destinationState(), s.nonTaxable(), s.cgst(), s.sgst(), s.igst(),
@@ -94,7 +95,7 @@ public class CashBillController {
         return ApiResponse.success(BillResponse.of(service.issue(shipmentId, r == null
                 ? new CashBillService.IssueCommand(null, null, null, null, null)
                 : new CashBillService.IssueCommand(r.customerName(), r.customerAddress(), r.customerGstin(),
-                        r.gst(), r.gstType()))), "Bill issued");
+                        r.gst(), r.gstPercent()))), "Bill issued");
     }
 
     @PostMapping("/cancel")

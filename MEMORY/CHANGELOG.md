@@ -35,11 +35,14 @@ All notable changes to this project. Format based on
 
 ## 2026-12-24 — Cash bill: GST or not, and CGST + SGST or IGST
 
-- Owner: choose on the cash bill whether GST is needed. A booking charged without GST gets it added on top at the company's rate,
+- Owner: choose on the cash bill whether GST is needed. A booking charged without GST gets it added on top at the company's rate (the credit customers'
+  rate when that is 0; or the one typed, `gstPercent`),
   the total rounded by the company's round-off rule. Only the bill changes: the booking, its payment and petty cash keep what was collected.
 - GST charged at booking cannot be left off the bill.
-- CGST + SGST or IGST now follows the destination's state (was: the GSTIN's, else the pickup's). The other type can be chosen;
-  the place of supply on the bill follows the type. `GET …/cash-bill` takes `gst` and `gstType` and returns the amounts for them.
+- CGST + SGST or IGST now follows the destination's state (was: the GSTIN's, else the pickup's). The
+  destination is the place of supply on the bill. `GET …/cash-bill` takes `gst` and `gstPercent` and returns the amounts for them.
+- The cash bill and the customer invoice print the company name from Company Settings (was: the super admin's company profile,
+  which still gives the legal name when the settings only repeat its short name).
 - No migration. Bills already issued keep their figures.
 
 ## 2026-12-22 — GST bill for cash bookings
