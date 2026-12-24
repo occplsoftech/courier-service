@@ -109,7 +109,9 @@ class PincodeDemandQueries {
         for (String pin : pincodes) {
             rows(em.createNativeQuery("""
                     SELECT b.id, b.branch_name, p2.code, ci2.id = ci.id, EXISTS (SELECT 1 FROM partner_applications pa
-                               WHERE pa.company_id = :company AND pa.branch_id = b.id AND pa.deleted = 0)
+                               WHERE pa.company_id = :company AND pa.branch_id = b.id AND pa.deleted = 0),
+                           hub.branch_name, EXISTS (SELECT 1 FROM co_loader_lanes l WHERE l.company_id = :company
+                               AND l.to_hub_id = hub.id AND l.status = 'LIVE' AND l.deleted = 0)
                     FROM master_pincodes p
                     JOIN master_areas a ON a.id = p.area_id
                     JOIN master_cities ci ON ci.id = a.city_id
@@ -118,12 +120,14 @@ class PincodeDemandQueries {
                     JOIN master_pincodes p2 ON p2.area_id = a2.id AND p2.deleted = 0 AND p2.id <> p.id
                     JOIN branch_pincode_mapping m ON m.company_id = :company AND m.pincode_id = p2.id AND m.deleted = 0
                     JOIN branches b ON b.id = m.branch_id AND b.status = 'ACTIVE' AND b.deleted = 0
+                    LEFT JOIN branches hub ON hub.id = IF(b.branch_type = 'HUB', b.id, b.assigned_hub_id) AND hub.deleted = 0
                     WHERE p.company_id = :platform AND p.code = :pin AND p.deleted = 0
                     ORDER BY ci2.id = ci.id DESC, ABS(CAST(p2.code AS SIGNED) - CAST(p.code AS SIGNED)), p2.code LIMIT 1""")
                     .setParameter("company", TimeOrderedUuid.toBytes(companyId))
                     .setParameter("platform", TimeOrderedUuid.toBytes(GlobalMasters.PLATFORM_COMPANY_ID))
                     .setParameter("pin", pin)).forEach(r -> out.put(pin, new Nearby(TimeOrderedUuid.fromBytes((byte[]) r[0]),
-                            (String) r[1], (String) r[2], on(r[3]), on(r[4]))));
+                            (String) r[1], (String) r[2], on(r[3]), on(r[4]),
+                            (String) r[5], on(r[6]))));
         }
         return out;
     }
