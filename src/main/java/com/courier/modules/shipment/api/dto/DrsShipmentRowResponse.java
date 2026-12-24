@@ -25,6 +25,7 @@ public record DrsShipmentRowResponse(
         /** The co-loader's own number ("With Forwarder No."), null when none. */
         String forwarderNumber,
         /** The co-loader's courier's latest status from Shipway, null when not tracked. */
-        com.courier.modules.shipment.domain.PartnerStatus partnerStatus
+        com.courier.modules.shipment.domain.PartnerStatus partnerStatus,
+        java.time.LocalDate bookingDate
 ) {
 }

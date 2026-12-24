@@ -509,11 +509,13 @@ class ShipmentServiceImplTest {
         Shipment onRun = existingShipment(ShipmentStatus.OUT_FOR_DELIVERY);
         onRun.setId(s1);
         onRun.setForwarderNumber("FW-778");
+        onRun.setBookingDate(java.time.LocalDate.of(2026, 12, 10));
         when(shipmentRepository.findAllByCompanyIdAndIdIn(org.mockito.ArgumentMatchers.eq(COMPANY), any())).thenReturn(List.of(onRun));
         var detail = service.getDrsDetail(boy, null, DELIVERY_BRANCH, java.time.LocalDate.now(java.time.ZoneOffset.UTC), "DRS000006");
         verify(shipmentRepository).findAllByCompanyIdAndIdIn(COMPANY, List.of(s1));
         // "With Forwarder No." runs: the co-loader's number goes with each row (printed on the DRS).
         assertThat(detail.shipments()).extracting(ShipmentService.DrsShipmentRow::forwarderNumber).containsExactly("FW-778");
+        assertThat(detail.shipments()).extracting(ShipmentService.DrsShipmentRow::bookingDate).containsExactly(java.time.LocalDate.of(2026, 12, 10));
     }
 
     private com.courier.modules.shipment.domain.DeliveryAssignment drsRow(UUID user, UUID branch, String no) {

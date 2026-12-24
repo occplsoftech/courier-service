@@ -63,8 +63,8 @@ public record ShipmentSummaryResponse(
         @io.swagger.v3.oas.annotations.media.Schema(description = "Box sizes in cm, for the Shipment Booking report; only on the shipment list, "
                 + "null when no size was entered") java.util.List<BoxSize> boxes,
         @io.swagger.v3.oas.annotations.media.Schema(description = "Delivery district (location masters: the delivery area, else the "
-                + "delivery pincode); only on the shipment list") String deliveryDistrict,
-        @io.swagger.v3.oas.annotations.media.Schema(description = "Delivery state (pincode master sheet); only on the shipment list")
+                + "delivery pincode); only on the shipment list and bulk tracking") String deliveryDistrict,
+        @io.swagger.v3.oas.annotations.media.Schema(description = "Delivery state (pincode master sheet); only on the shipment list and bulk tracking")
         String deliveryState
 ) {
 

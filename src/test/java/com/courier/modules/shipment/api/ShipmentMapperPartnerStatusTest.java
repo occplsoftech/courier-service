@@ -78,10 +78,12 @@ class ShipmentMapperPartnerStatusTest {
         PartnerStatus ps = new PartnerStatus("Bluedart", "DEL", "Delivered", null, Instant.now(), "DELIVERED", null);
         when(port.forShipments(List.of(id))).thenReturn(Map.of(id, ps));
         ShipmentService.DrsShipmentRow row = new ShipmentService.DrsShipmentRow(id, "OC1", "OC1", "R", "A", "C", null, null,
-                ShipmentStatus.OUT_FOR_DELIVERY, null, null, null, null, null, null, null, null, "BD1");
+                ShipmentStatus.OUT_FOR_DELIVERY, null, null, null, null, null, null, null, null, "BD1",
+                LocalDate.of(2026, 12, 10));
         ShipmentService.DrsDetail d = new ShipmentService.DrsDetail(null, UUID.randomUUID(), LocalDate.now(), "DRS000123",
                 List.of(row), null, false);
 
         assertThat(mapper.toResponse(d).shipments().get(0).partnerStatus()).isEqualTo(ps);
+        assertThat(mapper.toResponse(d).shipments().get(0).bookingDate()).isEqualTo(LocalDate.of(2026, 12, 10));
     }
 }

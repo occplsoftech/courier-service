@@ -8,6 +8,12 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-24 — Reports: destination state in bulk tracking, booking date on a DRS
+
+- `POST /api/v1/shipments/track/bulk` rows carry `deliveryDistrict` and `deliveryState`, as the shipment list already does.
+- DRS detail rows carry `bookingDate`.
+- No migration.
+
 ## 2026-12-23 — Customer portal: a document is booked without dimensions
 
 - `POST /customer-portal/rates/compare` accepts a package with `shipmentType: DOCUMENT` and no length, breadth or height. It is

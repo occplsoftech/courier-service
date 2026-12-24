@@ -966,7 +966,7 @@ public interface ShipmentService {
                           String fromCity, String toCity, BigDecimal codAmount, String deliveryPincode,
                           Integer numberOfPackages, BigDecimal actualWeight,
                           /** The co-loader's own number ("With Forwarder No."), null when none. */
-                          String forwarderNumber) {
+                          String forwarderNumber, java.time.LocalDate bookingDate) {
     }
 
     record DrsDetail(UUID deliveryUserId, UUID deliveryBranchId, java.time.LocalDate runDate,
