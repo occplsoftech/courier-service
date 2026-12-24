@@ -9,6 +9,7 @@ import com.courier.modules.customerbilling.domain.CustomerInvoiceRepository;
 import com.courier.modules.customerbilling.domain.CustomerInvoiceSettings;
 import com.courier.modules.customerbilling.domain.CustomerInvoiceSettingsRepository;
 import com.courier.modules.customerbilling.domain.InvoiceSource;
+import com.courier.modules.pricing.domain.RoundingRule;
 import com.courier.shared.audit.application.AuditService;
 import com.courier.shared.audit.domain.AuditAction;
 import com.courier.shared.company.CompanyContext;
@@ -100,19 +101,28 @@ public class CustomerInvoiceGenerator {
             return prepaid ? amount.subtract(expense) : BigDecimal.ZERO;
         }
 
-        /** The freight charge before GST: the booking's net amount less its GST (expenses excluded). */
+        /**
+         * The charges before GST: the booking's net amount less its GST and its own rounding (expenses excluded); the
+         * invoice rounds its grand total itself. A PAID booking keeps its rounding: that amount was paid at the counter.
+         */
         public BigDecimal taxable() {
-            return amount.subtract(expense).subtract(gst).max(BigDecimal.ZERO);
+            BigDecimal rounding = prepaid || breakup == null ? BigDecimal.ZERO : RoundingRule.roundingOnly(breakup.roundOff());
+            return amount.subtract(expense).subtract(gst).subtract(rounding).max(BigDecimal.ZERO);
         }
     }
 
     /**
      * The booking's charges as stored on {@code shipment_charges}: freight, the rate card's docket / mathadi / packing
      * (null before V280 or without a rate card), fuel surcharge, FOV (insurance) and ODA. Fuel and FOV include a customer
-     * zone card's own fuel and FOV (V285), which the booking carries inside its Other Charges.
+     * zone card's own fuel and FOV (V285), which the booking carries inside its Other Charges. {@code roundOff} is what
+     * rounding added to the net amount.
      */
     public record Breakup(BigDecimal freight, BigDecimal docket, BigDecimal mathadi, BigDecimal packing,
-                          BigDecimal fuel, BigDecimal fov, BigDecimal oda) {
+                          BigDecimal fuel, BigDecimal fov, BigDecimal oda, BigDecimal roundOff) {
+        public Breakup(BigDecimal freight, BigDecimal docket, BigDecimal mathadi, BigDecimal packing,
+                       BigDecimal fuel, BigDecimal fov, BigDecimal oda) {
+            this(freight, docket, mathadi, packing, fuel, fov, oda, BigDecimal.ZERO);
+        }
     }
 
     /** What decides the invoice's GST: the rate, and the company's and the customer's (place of supply) states. */
@@ -200,7 +210,7 @@ public class CustomerInvoiceGenerator {
                     + "   JOIN master_cities ci ON ci.id = a.city_id JOIN master_districts d ON d.id = ci.district_id "
                     + "   WHERE p.code = s.delivery_pincode AND p.deleted = 0 ORDER BY p.created_at LIMIT 1)), "
                     + "CONCAT_WS('-', CASE WHEN UPPER(pt.code) = 'LAPTOP' THEN 'LAPTOP' END, UPPER(COALESCE(st.name, st.code))), "
-                    + "sc.freight, sc.docket_charge, sc.mathadi_charge, sc.packing_charge, sc.fuel_charge + COALESCE(sc.card_fuel_charge, 0), sc.insurance_charge + COALESCE(sc.card_fov_charge, 0), sc.oda_charge "
+                    + "sc.freight, sc.docket_charge, sc.mathadi_charge, sc.packing_charge, sc.fuel_charge + COALESCE(sc.card_fuel_charge, 0), sc.insurance_charge + COALESCE(sc.card_fov_charge, 0), sc.oda_charge, sc.round_off "
                     + "FROM shipments s LEFT JOIN shipment_charges sc ON sc.shipment_id = s.id AND sc.deleted = 0 "
                     + "LEFT JOIN master_payment_modes pm ON pm.id = s.payment_mode_id "
                     + "LEFT JOIN master_service_types st ON st.id = s.service_type_id "
@@ -220,7 +230,7 @@ public class CustomerInvoiceGenerator {
                     r[5] == null ? 0 : ((Number) r[5]).intValue(), dec(r[6], 3), r[7] == null ? null : r[7].toString(),
                     "PAID".equals(r[8]), dec(r[9], 2), dec(r[10], 2).add(expense), expense, note, city, mode,
                     r.length > 15 && r[15] != null ? new Breakup(dec(r[15], 2), decOrNull(r[16]), decOrNull(r[17]),
-                            decOrNull(r[18]), dec(r[19], 2), dec(r[20], 2), dec(r[21], 2)) : null));
+                            decOrNull(r[18]), dec(r[19], 2), dec(r[20], 2), dec(r[21], 2), r.length > 22 ? decOrNull(r[22]) : null) : null));
         }
         return out;
     }
@@ -331,7 +341,7 @@ public class CustomerInvoiceGenerator {
 
     /**
      * The line's charge columns. They always add up to the taxable value: Other is what the named charges leave over
-     * (COD, To-Pay, door delivery, Charges Master lines, typed other charges, discount and round-off — and an older
+     * (COD, To-Pay, door delivery, Charges Master lines, typed other charges, discount — and an older
      * booking's docket / mathadi / packing, kept only in its handling or other charges).
      */
     private static void breakup(CustomerInvoiceLine line, Unbilled u) {

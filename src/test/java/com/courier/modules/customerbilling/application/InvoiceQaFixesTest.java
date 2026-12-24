@@ -275,6 +275,40 @@ class InvoiceQaFixesTest {
         assertThat(none.getTaxableAmount()).isEqualByComparingTo("500.00");
     }
 
+    /** A booking row whose net amount was rounded: freight 770 + Other 150, GST 18%, the net rounded by {@code roundOff}. */
+    private static Object[] roundedRow(UUID id, String mode, String roundOff) {
+        Object[] row = java.util.Arrays.copyOf(bookingRow(id, "S1", "C", "920.00", "165.60"), 23);
+        row[8] = mode;
+        row[10] = new BigDecimal("1085.60").add(new BigDecimal(roundOff));
+        row[15] = new BigDecimal("770.00");
+        row[22] = new BigDecimal(roundOff);
+        return row;
+    }
+
+    private CustomerInvoiceLine lineOf(Object[] row) {
+        currentRows = List.<Object[]>of(row);
+        return CustomerInvoiceGenerator.fill(CustomerInvoiceLine.builder().build(),
+                generator.current(List.of(UUID.randomUUID())).get(0));
+    }
+
+    @Test
+    @DisplayName("a booking's rupee rounding is not billed as a charge: typed Other 150 stays 150.00, up or down")
+    void bookingRoundOffIsNotTaxable() {
+        for (String roundOff : List.of("0.40", "-0.60", "0.00", "4.40")) {
+            CustomerInvoiceLine l = lineOf(roundedRow(UUID.randomUUID(), "TO_PAY", roundOff));
+            assertThat(l.getOtherCharge()).as(roundOff).isEqualByComparingTo("150.00");
+            assertThat(l.getTaxableAmount()).as(roundOff).isEqualByComparingTo("920.00");
+        }
+        assertThat(sqlSeen).anyMatch(q -> q.contains("sc.round_off"));
+    }
+
+    @Test
+    @DisplayName("a remainder too big to be rounding (portal booking) and a counter-paid booking's rounding stay billed")
+    void realRemainderAndPaidRoundingStay() {
+        assertThat(lineOf(roundedRow(UUID.randomUUID(), "TO_PAY", "40.00")).getTaxableAmount()).isEqualByComparingTo("960.00");
+        assertThat(lineOf(roundedRow(UUID.randomUUID(), "PAID", "0.40")).getTaxableAmount()).isEqualByComparingTo("920.40");
+    }
+
     @Test
     @DisplayName("IS011: the invoice query reads the charge columns from shipment_charges")
     void selectReadsBreakup() {

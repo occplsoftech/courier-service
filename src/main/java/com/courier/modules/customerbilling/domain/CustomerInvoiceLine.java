@@ -84,7 +84,7 @@ public class CustomerInvoiceLine extends CompanyOwnedEntity {
     @Column(name = "expense_note", length = 500)
     private String expenseNote;
 
-    /** Freight charge before GST (the booking's net amount less its GST); the invoice's taxable value. Null before V272. */
+    /** Freight charge before GST (the booking's net amount less its GST and rounding); the invoice's taxable value. Null before V272. */
     @Column(name = "taxable_amount", precision = 14, scale = 2)
     private BigDecimal taxableAmount;
 

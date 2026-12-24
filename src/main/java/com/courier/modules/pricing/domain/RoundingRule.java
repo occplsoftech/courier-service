@@ -40,7 +40,18 @@ public enum RoundingRule {
         }
     };
 
+    /** The most any rule moves an amount (nearest 10). */
+    private static final BigDecimal MAX_ROUNDING = new BigDecimal("5.00");
+
     public abstract BigDecimal apply(BigDecimal amount);
+
+    /**
+     * The rounding in a booking's stored round-off, to leave out of its charges. A bigger remainder is not rounding: a
+     * portal booking keeps there what its total has over its named charges, which is a real charge. Then it is zero.
+     */
+    public static BigDecimal roundingOnly(BigDecimal roundOff) {
+        return roundOff == null || roundOff.abs().compareTo(MAX_ROUNDING) > 0 ? BigDecimal.ZERO : roundOff;
+    }
 
     private static BigDecimal nearestMultiple(BigDecimal amount, BigDecimal multiple) {
         BigDecimal units = amount.divide(multiple, 0, RoundingMode.HALF_UP);

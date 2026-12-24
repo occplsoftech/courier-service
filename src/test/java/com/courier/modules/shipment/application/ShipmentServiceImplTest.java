@@ -3231,6 +3231,29 @@ class ShipmentServiceImplTest {
     }
 
     @Test
+    @DisplayName("proforma edit: a typed Other is kept to the paisa when the booking's net amount was rounded")
+    void invoiceEditLeavesRoundingOutOfOther() {
+        signedIn(Roles.OPERATOR);
+        Shipment s = existingShipment(ShipmentStatus.DELIVERED);
+        when(shipmentRepository.findByIdWithinCompany(s.getId(), COMPANY)).thenReturn(Optional.of(s));
+        var c = invoicedCharge(s);
+        c.setRoundOff(new BigDecimal("-0.10"));
+        c.setNetAmount(new BigDecimal("525.00"));
+        when(companySettingsService.get()).thenReturn(com.courier.modules.company.domain.CompanySettings.builder()
+                .toPayCharge(BigDecimal.ZERO).gstPercentage(new BigDecimal("18")).roundOffRule("NEAREST_ONE")
+                .netAmountMaxDecreasePercent(new BigDecimal("10")).netAmountMaxIncreasePercent(new BigDecimal("50")).build());
+
+        service.editFromInvoice(s.getId(), "PF/12", chargesEdit(new ShipmentService.InvoiceCharges(null, null, null, null,
+                null, null, null, new BigDecimal("150")), "handling"));
+
+        // Other 25 -> 150 (+125): taxable 570, GST 102.60, 672.60 rounded to 673.
+        assertThat(c.getOtherCharges()).isEqualByComparingTo("170");   // 150 + the zone card's fuel of 20
+        assertThat(c.getGstAmount()).isEqualByComparingTo("102.60");
+        assertThat(c.getNetAmount()).isEqualByComparingTo("673");
+        assertThat(c.getRoundOff()).isEqualByComparingTo("0.40");
+    }
+
+    @Test
     @DisplayName("proforma edit: changed charge columns go on the booking, GST worked out again, kept as a typed amount with the reason")
     void invoiceEditPutsChargesOnTheBooking() {
         signedIn(Roles.OPERATOR);

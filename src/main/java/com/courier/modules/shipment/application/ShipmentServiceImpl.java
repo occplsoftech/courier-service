@@ -1426,7 +1426,7 @@ public class ShipmentServiceImpl implements ShipmentService {
         BigDecimal fuel = nz(c.getFuelCharge()).add(nz(c.getCardFuelCharge()));
         BigDecimal fov = nz(c.getInsuranceCharge()).add(nz(c.getCardFovCharge()));
         BigDecimal oda = nz(c.getOdaCharge());
-        BigDecimal other = nz(c.getNetAmount()).subtract(nz(c.getGstAmount()))
+        BigDecimal other = nz(c.getNetAmount()).subtract(nz(c.getGstAmount())).subtract(RoundingRule.roundingOnly(c.getRoundOff()))
                 .subtract(freight).subtract(docket).subtract(mathadi).subtract(packing).subtract(fuel).subtract(fov).subtract(oda);
         BigDecimal dFreight = change(in.freight(), freight);
         BigDecimal dDocket = change(in.docket(), docket);
