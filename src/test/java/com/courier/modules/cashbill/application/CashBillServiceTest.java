@@ -3,6 +3,8 @@ package com.courier.modules.cashbill.application;
 import com.courier.modules.pricing.application.PricingProperties;
 import com.courier.modules.cashbill.domain.CashBill;
 import com.courier.modules.cashbill.domain.CashBillRepository;
+import com.courier.modules.cashbill.domain.CashBillShipment;
+import com.courier.modules.cashbill.domain.CashBillShipmentRepository;
 import com.courier.modules.customerbilling.application.CustomerBillingService;
 import com.courier.modules.master.domain.PaymentMode;
 import com.courier.modules.master.domain.PaymentModeRepository;
@@ -14,6 +16,7 @@ import com.courier.modules.shipment.domain.ShipmentChargeRepository;
 import com.courier.modules.shipment.domain.ShipmentExpenseRepository;
 import com.courier.modules.shipment.domain.ShipmentPayment;
 import com.courier.modules.shipment.domain.ShipmentPaymentRepository;
+import com.courier.modules.shipment.domain.ShipmentRepository;
 import com.courier.modules.shipment.domain.ShipmentStatus;
 import com.courier.shared.audit.application.AuditService;
 import com.courier.shared.company.CompanyContext;
@@ -28,17 +31,21 @@ import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.math.BigDecimal;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -48,6 +55,8 @@ class CashBillServiceTest {
     private static final UUID MODE = UUID.randomUUID();
 
     private final CashBillRepository bills = mock(CashBillRepository.class);
+    private final CashBillShipmentRepository billShipments = mock(CashBillShipmentRepository.class);
+    private final ShipmentRepository shipmentRepository = mock(ShipmentRepository.class);
     private final ShipmentService shipments = mock(ShipmentService.class);
     private final ShipmentChargeRepository charges = mock(ShipmentChargeRepository.class);
     private final ShipmentExpenseRepository expenses = mock(ShipmentExpenseRepository.class);
@@ -60,12 +69,13 @@ class CashBillServiceTest {
     private final Query customerRate = mock(Query.class);
     private final Query rounding = mock(Query.class);
     private CashBillService service;
+    private List<CashBillShipment> lines = List.of();
     private Shipment shipment;
     private ShipmentCharge charge;
 
     @BeforeEach
     void setUp() {
-        service = new CashBillService(bills, shipments, charges, expenses, payments, modes, billing, new PricingProperties(), mock(AuditService.class),
+        service = new CashBillService(bills, billShipments, shipments, shipmentRepository, charges, expenses, payments, modes, billing, new PricingProperties(), mock(AuditService.class),
                 new ObjectMapper());
         EntityManager em = mock(EntityManager.class);
         when(em.createNativeQuery(argThat(q -> q != null && q.contains("master_states")))).thenReturn(state);
@@ -92,6 +102,12 @@ class CashBillServiceTest {
         when(rounding.getResultList()).thenReturn(List.of("NEAREST_ONE"));
         when(bills.lastNo(any(), any())).thenReturn(7);
         when(bills.saveAndFlush(any())).thenAnswer(i -> i.getArgument(0));
+        when(billShipments.saveAllAndFlush(any())).thenAnswer(i -> {
+            lines = new ArrayList<>(i.<List<CashBillShipment>>getArgument(0));
+            return lines;
+        });
+        when(billShipments.findByBill(any(), any())).thenAnswer(i -> lines);
+        when(shipmentRepository.findByIdWithinCompany(any(), any())).thenReturn(Optional.of(shipment));
         CompanyContext.setCompanyId(COMPANY);
     }
 
@@ -266,5 +282,117 @@ class CashBillServiceTest {
         assertThatThrownBy(() -> service.cancel(shipment.getId(), " ")).isInstanceOf(BusinessRuleException.class);
         service.cancel(shipment.getId(), "wrong GSTIN");
         assertThat(b.getStatus()).isEqualTo(CashBill.Status.CANCELLED);
+        assertThat(lines).singleElement().extracting(CashBillShipment::getLive).isNull();
+    }
+
+    private Shipment another(String number, String sender, String pincode, String freight, String gst, String net) {
+        Shipment s = Shipment.builder().shipmentNumber(number).senderName(sender).senderContact("9800000001").deliveryPincode(pincode)
+                .receiverName("R").paymentModeId(MODE).status(ShipmentStatus.BOOKED).build();
+        s.setId(UUID.randomUUID());
+        when(shipments.getById(s.getId())).thenReturn(s);
+        when(shipmentRepository.findByIdWithinCompany(eq(s.getId()), any())).thenReturn(Optional.of(s));
+        when(charges.findByShipmentIdWithinCompany(eq(s.getId()), any())).thenReturn(Optional.of(ShipmentCharge.builder()
+                .freight(new BigDecimal(freight)).gstAmount(new BigDecimal(gst)).netAmount(new BigDecimal(net)).build()));
+        return s;
+    }
+
+    private static List<UUID> ids(Shipment... all) {
+        return Stream.of(all).map(Shipment::getId).toList();
+    }
+
+    private CashBillService.View combined(Boolean gst, Shipment... all) {
+        return service.issueCombined(ids(all), new CashBillService.IssueCommand(null, null, null, gst, null));
+    }
+
+    @Test
+    @DisplayName("several shipments: one number, the sums, one line each; a change in any of them is reported; cancelling frees all")
+    void combinedBill() {
+        Shipment a = another("A1", "Asha", "411030", "100", "18", "118");
+        Shipment b = another("A2", " asha ", "411030", "50.05", "9.01", "59.06");
+
+        CashBillService.Preview p = service.preview(List.of(a.getId(), b.getId(), a.getId()), null, null);
+        assertThat(p.state().notAllowed()).isNull();
+        assertThat(p.state().gstCharged()).isTrue();
+        assertThat(p.differentCustomers()).isFalse();
+        assertThat(p.shipments()).extracting(CashBillService.PreviewShipment::shipmentNumber).containsExactly("A1", "A2");
+        assertThat(p.state().total()).isEqualByComparingTo("177.06");
+        verify(bills, never()).advanceSeries(any(), any());
+
+        CashBillService.View v = combined(null, a, b);
+        verify(bills, times(1)).advanceSeries(any(), any());
+        assertThat(v.bill().getTaxableAmount()).isEqualByComparingTo("150.05");
+        // 27.01 halved: 13.50 each, the odd paisa in the round-off.
+        assertThat(v.bill().getCgstAmount()).isEqualByComparingTo("13.50");
+        assertThat(v.bill().getRoundOff()).isEqualByComparingTo("0.01");
+        assertThat(v.bill().getTotalAmount()).isEqualByComparingTo("177.06");
+        assertThat(v.lines()).singleElement().satisfies(l -> assertThat(l.amount()).isEqualByComparingTo("150.05"));
+        assertThat(v.shipments()).extracting(CashBillShipment::getAmount).containsExactly(new BigDecimal("100.00"), new BigDecimal("50.05"));
+
+        when(bills.findLive(any(), any())).thenReturn(Optional.of(v.bill()));
+        assertThat(service.state(b.getId(), null, null).current().changed()).isNull();
+        a.setStatus(ShipmentStatus.CANCELLED);
+        assertThat(service.state(b.getId(), null, null).current().changed()).startsWith("A1: ").contains("cancelled");
+
+        service.cancel(b.getId(), "wrong name");
+        assertThat(lines).hasSize(2).allSatisfy(l -> assertThat(l.getLive()).isNull());
+    }
+
+    @Test
+    @DisplayName("several shipments charged no GST: it is added, and the total rounded, once for the whole bill")
+    void combinedGstAdded() {
+        Shipment a = another("A1", "Asha", "411030", "84", "0", "84");
+        Shipment b = another("A2", "Asha", "411030", "84", "0", "84");
+        assertThat(service.preview(ids(a, b), null, null).state().total()).isEqualByComparingTo("168");
+        CashBillService.View v = combined(true, a, b);
+        // 168 + 30.24 = 198.24, not twice 99.12 rounded.
+        assertThat(v.bill().getCgstAmount()).isEqualByComparingTo("15.12");
+        assertThat(v.bill().getTotalAmount()).isEqualByComparingTo("198");
+        when(bills.findLive(any(), any())).thenReturn(Optional.of(v.bill()));
+        assertThat(service.state(a.getId(), null, null).current().changed()).isNull();
+        when(bills.findLive(any(), any())).thenReturn(Optional.empty());
+
+        // One was charged GST: the bill has GST for both, at that rate.
+        CashBillService.State mixed = service.preview(ids(a, another("A3", "Asha", "411030", "100", "5", "105")), null, null).state();
+        assertThat(mixed.gstCharged()).isTrue();
+        assertThat(mixed.gstPercent()).isEqualByComparingTo("5");
+        assertThat(mixed.gst()).isEqualByComparingTo("9.20");
+        assertThat(mixed.bookedTotal()).isEqualByComparingTo("189");
+        assertThat(mixed.total()).isEqualByComparingTo("193");
+    }
+
+    @Test
+    @DisplayName("several shipments: refused as a whole, naming the shipment, and no number used")
+    void combinedRefusals() {
+        Shipment a = another("A1", "Asha", "411030", "100", "18", "118");
+        Shipment b = another("A2", "Ravi", "411030", "100", "18", "118");
+        assertThat(service.preview(ids(a, b), null, null).differentCustomers()).isTrue();
+
+        when(bills.findLive(any(), eq(b.getId()))).thenReturn(Optional.of(CashBill.builder().billNumber("CB/2026-27/0001").build()));
+        combinedRefused("A2: Already on bill CB/2026-27/0001", null, a, b);
+        combinedRefused("must show it", false, a, another("A3", "Asha", "411030", "84", "0", "84"));
+        combinedRefused("different rates (18%, 5%)", null, a, another("A4", "Asha", "411030", "100", "5", "105"));
+        assertThatThrownBy(() -> service.preview(List.of(), null, null))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("Choose");
+        assertThatThrownBy(() -> service.preview(Stream.generate(UUID::randomUUID).limit(51).toList(), null, null))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("at most 50");
+    }
+
+    @Test
+    @DisplayName("shipments to different states: one bill without GST, not with it")
+    void combinedStates() {
+        Shipment pune = another("A1", "Asha", "411030", "84", "0", "84");
+        Shipment surat = another("A2", "Asha", "395003", "84", "0", "84");
+        when(state.getResultList()).thenReturn(List.of("Maharashtra"), List.of("Gujarat"));
+        combinedRefused("MAHARASHTRA, GUJARAT", true, pune, surat);
+        when(state.getResultList()).thenReturn(List.of("Maharashtra"), List.of("Gujarat"));
+        CashBill b = combined(null, pune, surat).bill();
+        assertThat(b.getTotalAmount()).isEqualByComparingTo("168");
+        assertThat(b.getSupplyState()).isEqualTo("Several states");
+        assertThat(b.getSupplyStateCode()).isNull();
+    }
+
+    private void combinedRefused(String why, Boolean gst, Shipment... all) {
+        assertThatThrownBy(() -> combined(gst, all)).isInstanceOf(BusinessRuleException.class).hasMessageContaining(why);
+        verify(bills, never()).advanceSeries(any(), any());
     }
 }

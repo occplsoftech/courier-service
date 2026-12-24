@@ -10,9 +10,11 @@ import java.util.UUID;
 
 public interface CashBillRepository extends JpaRepository<CashBill, UUID> {
 
-    /** The shipment's live (not cancelled) bill. */
-    @Query("select b from CashBill b where b.companyId = :companyId and b.shipmentId = :shipmentId "
-            + "and b.status = com.courier.modules.cashbill.domain.CashBill.Status.ISSUED")
+    /** The live (not cancelled) bill the shipment is on, alone or with others. */
+    @Query("select b from CashBill b where b.companyId = :companyId "
+            + "and b.status = com.courier.modules.cashbill.domain.CashBill.Status.ISSUED "
+            + "and b.id in (select l.billId from CashBillShipment l where l.companyId = :companyId "
+            + "and l.shipmentId = :shipmentId and l.live = true)")
     Optional<CashBill> findLive(@Param("companyId") UUID companyId, @Param("shipmentId") UUID shipmentId);
 
     /** Takes the next number and locks the series row until the transaction ends; read it with {@link #lastNo}. */
