@@ -1,5 +1,6 @@
 package com.courier.modules.cashbill.application;
 
+import com.courier.modules.pricing.domain.RoundingRule;
 import com.courier.modules.shipment.domain.ShipmentCharge;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -70,6 +71,22 @@ class CashBillTaxTest {
         assertThat(f.gstPercent()).isZero();
         assertThat(f.taxable()).isEqualByComparingTo("84");
         addsUp(f);
+    }
+
+    @Test
+    @DisplayName("GST added on the bill: on top of the taxable value only, total to the whole rupee as at booking")
+    void gstAdded() {
+        var none = CashBillTax.of(ShipmentCharge.builder().freight(d("84")).appointmentDeliveryCharge(d("50")).netAmount(d("134")).build(),
+                BigDecimal.ZERO, PCT, true);
+        var intra = CashBillTax.withGst(none, PCT, RoundingRule.NEAREST_ONE, true);
+        assertThat(intra.cgst()).isEqualByComparingTo("7.56").isEqualByComparingTo(intra.sgst());
+        assertThat(intra.total()).isEqualByComparingTo("149");
+        assertThat(intra.roundOff()).isEqualByComparingTo("-0.12");
+        addsUp(intra);
+        var inter = CashBillTax.withGst(none, PCT, RoundingRule.NEAREST_ONE, false);
+        assertThat(inter.igst()).isEqualByComparingTo("15.12");
+        assertThat(inter.total()).isEqualByComparingTo("149");
+        addsUp(inter);
     }
 
     @Test

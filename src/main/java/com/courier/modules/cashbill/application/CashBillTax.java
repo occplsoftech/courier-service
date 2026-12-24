@@ -1,5 +1,6 @@
 package com.courier.modules.cashbill.application;
 
+import com.courier.modules.pricing.domain.RoundingRule;
 import com.courier.modules.shipment.domain.ShipmentCharge;
 
 import java.math.BigDecimal;
@@ -8,8 +9,9 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Splits what a cash booking was charged into a GST bill. Nothing is priced again: the bill's total is always exactly
- * what the customer was charged (net amount + later additional charges), and its GST the GST charged at booking.
+ * Splits what a cash booking was charged into a GST bill. Nothing is priced again: the bill's total is exactly what the
+ * customer was charged (net amount + later additional charges), and its GST the GST charged at booking. The one exception
+ * is {@link #withGst}, for a booking charged without GST whose customer needs a GST bill.
  *
  * <ul>
  *   <li>Appointment delivery and additional charges carry no GST (as at booking): shown as non-taxable.</li>
@@ -44,7 +46,18 @@ final class CashBillTax {
         BigDecimal nonTaxable = exempt.add(money(expenses));
         BigDecimal total = money(c.getNetAmount()).add(money(expenses));
         BigDecimal taxable = money(money(c.getNetAmount()).subtract(nz(c.getRoundOff())).subtract(gst).subtract(exempt)).max(ZERO);
+        return split(lines(c, taxable), taxable, nonTaxable, percent(taxable, gst, companyGstPercent), gst, total, intraState);
+    }
 
+    /** GST added on the bill to a booking that was charged none: on top of the taxable value, rounded as bookings are. */
+    static Figures withGst(Figures f, BigDecimal percent, RoundingRule rounding, boolean intraState) {
+        BigDecimal gst = money(f.taxable().multiply(percent).divide(HUNDRED, 4, RoundingMode.HALF_UP));
+        BigDecimal total = money(rounding.apply(f.taxable().add(f.nonTaxable()).add(gst)));
+        return split(f.lines(), f.taxable(), f.nonTaxable(), money(percent), gst, total, intraState);
+    }
+
+    private static Figures split(List<Line> lines, BigDecimal taxable, BigDecimal nonTaxable, BigDecimal percent, BigDecimal gst,
+                                 BigDecimal total, boolean intraState) {
         BigDecimal cgst = ZERO, sgst = ZERO, igst = ZERO;
         if (intraState) {
             cgst = gst.divide(new BigDecimal("2"), 2, RoundingMode.DOWN);
@@ -53,8 +66,7 @@ final class CashBillTax {
             igst = gst;
         }
         BigDecimal roundOff = total.subtract(taxable).subtract(nonTaxable).subtract(cgst).subtract(sgst).subtract(igst);
-        return new Figures(lines(c, taxable), taxable, nonTaxable, percent(taxable, gst, companyGstPercent), cgst, sgst, igst,
-                roundOff, total);
+        return new Figures(lines, taxable, nonTaxable, percent, cgst, sgst, igst, roundOff, total);
     }
 
     /** The named charges, then Other for what they leave over (so the lines always add up to the taxable value). */

@@ -33,6 +33,15 @@ All notable changes to this project. Format based on
 - DRS / Manifest Activities search also finds deliveries by DRS number.
 - V289 `partner_delivery_users`. Tests: `CostSourcesTest`, `PartnerUserServiceTest`.
 
+## 2026-12-24 — Cash bill: GST or not, and CGST + SGST or IGST
+
+- Owner: choose on the cash bill whether GST is needed. A booking charged without GST gets it added on top at the company's rate,
+  the total rounded by the company's round-off rule. Only the bill changes: the booking, its payment and petty cash keep what was collected.
+- GST charged at booking cannot be left off the bill.
+- CGST + SGST or IGST now follows the destination's state (was: the GSTIN's, else the pickup's). The other type can be chosen;
+  the place of supply on the bill follows the type. `GET …/cash-bill` takes `gst` and `gstType` and returns the amounts for them.
+- No migration. Bills already issued keep their figures.
+
 ## 2026-12-22 — GST bill for cash bookings
 
 - New module `cashbill`: `GET/POST /api/v1/shipments/{id}/cash-bill` and `POST …/cash-bill/cancel` (company admin, with a
