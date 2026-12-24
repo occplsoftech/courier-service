@@ -16,6 +16,13 @@ All notable changes to this project. Format based on
   admin. See `modules/partner-applications.md`.
 - No migration. Test: `FranchiseAreaServiceTest`.
 
+## 2026-12-24 — Every staff user can track a shipment
+
+- Opening a shipment by number or id no longer needs `SHIPMENT_READ` or an Operations menu tick: any company staff user may.
+  Customers stay on the portal. The shipment list still needs the right.
+- Unchanged: a delivery person sees only their own deliveries, and a company-made role only shipments that touch its branch.
+- No migration.
+
 ## 2026-12-24 — GST % per customer for invoices
 
 - A customer can have its own GST % (0 to 100) for its invoices. Blank keeps the company's Credit customer GST %. Only a
