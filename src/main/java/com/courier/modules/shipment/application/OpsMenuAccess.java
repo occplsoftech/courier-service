@@ -21,10 +21,6 @@ public final class OpsMenuAccess {
             + " 'OPS_THC_READ', 'OPS_IN_SCAN_READ', 'OPS_PENDING_DELIVERY_READ', 'OPS_DRS_READ', 'OPS_DELIVERY_READ',"
             + " 'OPS_UNDELIVERED_READ', 'OPS_RETURNS_READ', 'OPS_POD_REVIEW_READ'))";
 
-    /** One shipment by id or tracking number (Shipment Search opens {@code /shipments/{id}}). */
-    public static final String SHIPMENT_ONE = CREATED_ONLY + "hasAnyAuthority('OPS_SHIPMENT_SEARCH_READ', 'OPS_TRACK_READ', 'OPS_WEIGH_BOXES_READ',"
-            + " 'OPS_POD_COMPANY_UPLOAD_READ', 'OPS_DELIVERY_READ', 'OPS_POD_REVIEW_READ'))";
-
     /** Book a shipment (and pay for it) from the Booking or Business Booking menu. */
     public static final String BOOK = CREATED_ONLY + "hasAnyAuthority('OPS_BOOKING_CREATE', 'OPS_BUSINESS_BOOKING_CREATE'))";
 

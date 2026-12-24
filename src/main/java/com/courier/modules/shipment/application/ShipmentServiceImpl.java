@@ -161,6 +161,10 @@ public class ShipmentServiceImpl implements ShipmentService {
     private static final String WRITERS = "hasAnyRole('" + Roles.COMPANY_ADMIN + "', '"
             + Roles.BRANCH_MANAGER + "', '" + Roles.OPERATOR + "')";
     private static final String READERS = "isAuthenticated()";
+    /** Looking a shipment up needs no right (owner, 2026-12-24): any company staff user tracks. A customer keeps to the
+     *  portal and a platform operator still needs the right. What each may see stays limited inside the methods. */
+    private static final String TRACKERS = "hasAuthority('SHIPMENT_READ') or (isAuthenticated() and !hasAnyRole('"
+            + Roles.CUSTOMER + "', '" + Roles.SUPER_ADMIN + "', '" + Roles.PLATFORM_ADMIN + "'))";
     /** {@link #WRITERS} plus the delivery person, for exactly the road actions the app makes: POD upload, deliver and
      *  a failed attempt. A delivery person is further held to their own shipments ({@link #requireOwnDelivery}). */
     private static final String DELIVERY_WRITERS = "hasAnyRole('" + Roles.COMPANY_ADMIN + "', '"
@@ -2531,11 +2535,7 @@ public class ShipmentServiceImpl implements ShipmentService {
 
     @Override
     @Transactional(readOnly = true)
-    // Narrower than READERS: the three nav leaves the Menu + Permission Management
-    // example names (Shipment Booking's own reads, Shipment List, Shipment Tracking) —
-    // retrofit onto the permission catalogue. Every other READERS method here is
-    // untouched.
-    @PreAuthorize("hasAuthority('SHIPMENT_READ')" + OpsMenuAccess.SHIPMENT_ONE + OpsMenuAccess.BOOK)
+    @PreAuthorize(TRACKERS)
     public Shipment getById(UUID id) {
         UUID companyId = requireCompany();
         requireOwnDeliveryIfDeliveryPerson(id, companyId);
@@ -2546,7 +2546,7 @@ public class ShipmentServiceImpl implements ShipmentService {
 
     @Override
     @Transactional(readOnly = true)
-    @PreAuthorize("hasAuthority('SHIPMENT_READ')" + OpsMenuAccess.SHIPMENT_ONE)
+    @PreAuthorize(TRACKERS)
     public Shipment getByTrackingNumber(String trackingNumber) {
         UUID companyId = requireCompany();
         Shipment shipment = findByTrackingOrPackageId(companyId, trackingNumber)
