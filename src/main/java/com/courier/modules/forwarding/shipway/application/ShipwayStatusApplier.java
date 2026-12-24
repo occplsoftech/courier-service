@@ -4,6 +4,7 @@ import com.courier.modules.forwarding.shipway.domain.ShipwayOutcome;
 import com.courier.modules.forwarding.shipway.domain.ShipwayTracking;
 import com.courier.modules.forwarding.shipway.domain.ShipwayTrackingRepository;
 import com.courier.modules.forwarding.shipway.infrastructure.ShipwayClient.Track;
+import com.courier.modules.forwarding.shipway.infrastructure.ShipwayTimes;
 import com.courier.modules.shipment.application.ShipmentService;
 import com.courier.modules.shipment.application.ShipmentService.DeliverCommand;
 import com.courier.modules.shipment.domain.DeliveryAssignment;
@@ -19,11 +20,6 @@ import org.springframework.stereotype.Component;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
-import java.time.LocalDateTime;
-import java.time.OffsetDateTime;
-import java.time.ZoneId;
-import java.time.format.DateTimeFormatter;
-import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
@@ -40,15 +36,11 @@ import java.util.UUID;
 public class ShipwayStatusApplier {
 
     static final Duration RECHECK = Duration.ofHours(1);
-    private static final ZoneId INDIA = ZoneId.of("Asia/Kolkata");
     private static final Set<String> RETURNED = Set.of("RTO", "RTD");
     private static final Set<String> FLAG = Set.of("CAN", "LOST");
-    private static final List<DateTimeFormatter> TIME_FORMATS = List.of(
-            DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"),
-            DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"),
-            DateTimeFormatter.ofPattern("dd-MM-yyyy HH:mm:ss"),
-            DateTimeFormatter.ofPattern("dd-MM-yyyy HH:mm"),
-            DateTimeFormatter.ISO_LOCAL_DATE_TIME);
+    private static final com.fasterxml.jackson.databind.ObjectMapper JSON = new com.fasterxml.jackson.databind.ObjectMapper();
+
+    private static final String OTHER_PARCEL = "Shipway reports AWB ";
 
     private final ShipmentService shipmentService;
     private final ShipwayTrackingRepository repository;
@@ -77,10 +69,12 @@ public class ShipwayStatusApplier {
         if (track.awb() != null && !track.awb().isBlank() && t.getAwb() != null
                 && !noSpaces(track.awb()).equalsIgnoreCase(noSpaces(t.getAwb()))) {
             // Shipway is tracking another AWB under this order id: never act on someone else's parcel.
-            t.setPushError(cut("Shipway reports AWB " + track.awb().trim() + ", not " + t.getAwb() + "; not applied.", 255));
+            t.setPushError(cut(OTHER_PARCEL + track.awb().trim() + ", not " + t.getAwb() + "; not applied.", 255));
             repository.save(t);
             return;
         }
+
+        journey(t, track);
 
         Shipment shipment = shipmentService.getById(t.getShipmentId());
         DeliveryAssignment assignment = shipmentService.getDeliveryAssignment(t.getShipmentId());
@@ -118,6 +112,11 @@ public class ShipwayStatusApplier {
         repository.save(t);
     }
 
+    /** Whether Shipway's last answer was about another AWB, so its status is not this shipment's. */
+    static boolean otherParcel(ShipwayTracking t) {
+        return t.getPushError() != null && t.getPushError().startsWith(OTHER_PARCEL);
+    }
+
     /** Shipway drops the spaces a forwarder number was typed with (MNM  1737738 555 is MNM1737738555). */
     private static String noSpaces(String awb) {
         return awb.replaceAll("\\s+", "");
@@ -125,23 +124,24 @@ public class ShipwayStatusApplier {
 
     /** The partner's delivery date when Shipway's time can be read and it is before today; otherwise null (today). */
     static LocalDate deliveredOn(String time) {
-        if (time == null || time.isBlank()) {
-            return null;
+        java.time.LocalDateTime at = ShipwayTimes.parse(time);
+        return at == null ? null : at.toLocalDate();
+    }
+
+    /** The courier's scans as stored; an answer without any keeps the ones already known. */
+    private static void journey(ShipwayTracking t, Track track) {
+        t.setExpectedOn(cut(track.expectedOn(), 40));
+        // A link cut short would lead nowhere.
+        t.setTrackingUrl(track.trackingUrl() != null && track.trackingUrl().length() <= 500 ? track.trackingUrl() : null);
+        if (track.scans().isEmpty() && track.location() == null) {
+            return;
         }
-        String v = time.trim();
+        t.setLocation(cut(track.location(), 160));
         try {
-            return OffsetDateTime.parse(v).atZoneSameInstant(INDIA).toLocalDate();
-        } catch (RuntimeException ignored) {
-            // try the plain formats
+            t.setScans(JSON.writeValueAsString(track.scans()));
+        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+            log.warn("Shipway scans of shipment {} could not be saved", t.getShipmentId());
         }
-        for (DateTimeFormatter f : TIME_FORMATS) {
-            try {
-                return LocalDateTime.parse(v, f).toLocalDate();
-            } catch (RuntimeException ignored) {
-                // next format
-            }
-        }
-        return null;
     }
 
     private static String cut(String v, int max) {

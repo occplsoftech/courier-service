@@ -4,6 +4,7 @@ import com.courier.modules.shipment.api.dto.PublicTrackEventResponse;
 import com.courier.modules.shipment.api.dto.PublicTrackResponse;
 import com.courier.modules.shipment.domain.DeliveryAssignment;
 import com.courier.modules.shipment.domain.DeliveryAssignmentRepository;
+import com.courier.modules.shipment.domain.PartnerTracking;
 import com.courier.modules.shipment.domain.Shipment;
 import com.courier.modules.shipment.domain.ShipmentRepository;
 import com.courier.modules.shipment.domain.ShipmentStatus;
@@ -100,5 +101,36 @@ class PublicTrackingPartnerInTransitTest {
         PublicTrackResponse r = service().track("706696");
         assertThat(r.status()).isEqualTo(ShipmentStatus.OUT_FOR_DELIVERY);
         assertThat(r.timeline()).extracting(PublicTrackEventResponse::status).contains(ShipmentStatus.OUT_FOR_DELIVERY);
+    }
+
+    private static PartnerTracking journey(String location, boolean withCourier) {
+        return new PartnerTracking("Trackon", "500", "In Transit", "2026-12-03T06:00:00Z", location, null, null, withCourier,
+                List.of(new PartnerTracking.Scan("2026-12-03T06:00:00Z", location, "Arrived")));
+    }
+
+    private PublicTrackResponse trackWith(Shipment s, PartnerTracking journey) {
+        PublicTrackingServiceImpl service = service();
+        service.setPartnerTracking((company, shipment, status) ->
+                company.equals(s.getCompanyId()) && shipment.equals(s.getId()) ? Optional.ofNullable(journey) : Optional.empty());
+        return service.track("706696");
+    }
+
+    @Test
+    @DisplayName("a delivery user standing for a courier: in transit, at the place the courier last scanned it")
+    void courierJourneyGivesTheCurrentLocation() {
+        PublicTrackResponse r = trackWith(outForDelivery(UUID.randomUUID(), null, null), journey("NASHIK HUB", true));
+        assertThat(r.status()).isEqualTo(ShipmentStatus.DISPATCHED);
+        assertThat(r.currentLocation()).isEqualTo("NASHIK HUB");
+        assertThat(r.partner().scans()).hasSize(1);
+        assertThat(r.carrier()).as("the page still loads sender, receiver and photos").isNull();
+    }
+
+    @Test
+    @DisplayName("the courier no longer has it: its scans show, its place is not the current location")
+    void finishedJourneyIsNotTheCurrentLocation() {
+        PublicTrackResponse r = trackWith(outForDelivery(UUID.randomUUID(), null, null), journey("NASHIK HUB", false));
+        assertThat(r.status()).isEqualTo(ShipmentStatus.OUT_FOR_DELIVERY);
+        assertThat(r.currentLocation()).isNull();
+        assertThat(r.partner()).isNotNull();
     }
 }

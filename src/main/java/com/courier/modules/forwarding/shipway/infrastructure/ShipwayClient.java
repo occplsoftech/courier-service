@@ -38,10 +38,21 @@ public class ShipwayClient {
     public record PushResult(String orderId, boolean ok, String message) {
     }
 
-    public record Track(String code, String text, String carrier, String time, String awb) {
+    /** {@code scans} newest first; {@code location}: the newest scan that names a place. */
+    public record Track(String code, String text, String carrier, String time, String awb, String location, String expectedOn,
+                        String trackingUrl, List<Scan> scans) {
+
+        public Track(String code, String text, String carrier, String time, String awb) {
+            this(code, text, carrier, time, awb, null, null, null, List.of());
+        }
+    }
+
+    /** One scan by the courier; {@code time} as the courier wrote it. */
+    public record Scan(String time, String location, String status) {
     }
 
     private static final int MAX_PUSH = 100;
+    private static final int MAX_SCANS = 60;
     private static final ObjectMapper JSON = new ObjectMapper();
 
     private final RestClient http;
@@ -150,8 +161,29 @@ public class ShipwayClient {
         if (r.isMissingNode() || !r.isObject()) {
             throw new ShipwayException("Shipway sent no tracking details for " + orderId + ".", false);
         }
+        List<Scan> scans = scans(r.path("scan"));
+        JsonNode extra = r.path("extra_fields");
+        String location = scans.stream().map(Scan::location).filter(java.util.Objects::nonNull).findFirst()
+                .orElseGet(() -> text(extra, "lastCenterName"));
         return new Track(text(r, "current_status_code"), text(r, "current_status"), text(r, "carrier"), text(r, "time"),
-                text(r, "awbno"));
+                text(r, "awbno"), location, text(extra, "expected_delivery_date"), text(r, "tracking_url"), scans);
+    }
+
+    /** Newest first when every time can be read; otherwise in the order Shipway sent them. */
+    private static List<Scan> scans(JsonNode list) {
+        List<Scan> out = new ArrayList<>();
+        if (list.isArray()) {
+            for (JsonNode n : list) {
+                Scan s = new Scan(text(n, "time"), text(n, "location"), text(n, "status_detail", "status"));
+                if (s.status() != null || s.location() != null) {
+                    out.add(s);
+                }
+            }
+        }
+        if (out.stream().allMatch(s -> ShipwayTimes.parse(s.time()) != null)) {
+            out.sort(java.util.Comparator.comparing((Scan s) -> ShipwayTimes.parse(s.time())).reversed());
+        }
+        return out.size() > MAX_SCANS ? List.copyOf(out.subList(0, MAX_SCANS)) : out;
     }
 
     private JsonNode post(String path, Map<String, Object> body) {

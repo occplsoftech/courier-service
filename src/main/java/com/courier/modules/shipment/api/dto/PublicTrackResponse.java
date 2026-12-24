@@ -36,13 +36,15 @@ public record PublicTrackResponse(
         @io.swagger.v3.oas.annotations.media.Schema(description = "That company's logo (an image data URL or link), or null")
         String companyLogo,
         @io.swagger.v3.oas.annotations.media.Schema(description = "The branch the shipment is at now (name, city), or null when not known or for an outside courier's booking")
-        String currentLocation
+        String currentLocation,
+        @io.swagger.v3.oas.annotations.media.Schema(description = "An OCCPL shipment handed to an outside courier: that courier's status, place and scans; else null")
+        com.courier.modules.shipment.domain.PartnerTracking partner
 ) {
     /** An OCCPL shipment: no outside courier. */
     public PublicTrackResponse(String trackingNumber, String shipmentNumber, ShipmentStatus status, LocalDate bookingDate,
                                LocalDate expectedDeliveryDate, String fromCity, String toCity, List<PublicTrackEventResponse> timeline) {
         this(trackingNumber, shipmentNumber, status, bookingDate, expectedDeliveryDate, fromCity, toCity, timeline, null, null, null,
-                null, null, null);
+                null, null, null, null);
     }
 
     /** Without the company brand (added by {@link #withCompany}). */
@@ -50,13 +52,13 @@ public record PublicTrackResponse(
                                LocalDate expectedDeliveryDate, String fromCity, String toCity, List<PublicTrackEventResponse> timeline,
                                String carrier, String latestStatus, String latestLocation) {
         this(trackingNumber, shipmentNumber, status, bookingDate, expectedDeliveryDate, fromCity, toCity, timeline, carrier,
-                latestStatus, latestLocation, null, null, null);
+                latestStatus, latestLocation, null, null, null, null);
     }
 
     /** The same answer with the owning company's brand. */
     public PublicTrackResponse withCompany(String name, String logo) {
         return new PublicTrackResponse(trackingNumber, shipmentNumber, status, bookingDate, expectedDeliveryDate, fromCity, toCity,
-                timeline, carrier, latestStatus, latestLocation, name, logo, currentLocation);
+                timeline, carrier, latestStatus, latestLocation, name, logo, currentLocation, partner);
     }
 
     /**
@@ -71,7 +73,7 @@ public record PublicTrackResponse(
                         ? new PublicTrackEventResponse(ShipmentStatus.DISPATCHED, e.changedAt()) : e)
                 .toList();
         return new PublicTrackResponse(trackingNumber, shipmentNumber, shown, bookingDate, expectedDeliveryDate, fromCity, toCity,
-                events, carrier, latestStatus, latestLocation, companyName, companyLogo, currentLocation);
+                events, carrier, latestStatus, latestLocation, companyName, companyLogo, currentLocation, partner);
     }
 
     /** {@link #inTransitWithPartner()} when {@code withPartner}, else this answer unchanged. */
@@ -82,6 +84,13 @@ public record PublicTrackResponse(
     /** The same answer with the branch the shipment is at now. */
     public PublicTrackResponse withCurrentLocation(String location) {
         return new PublicTrackResponse(trackingNumber, shipmentNumber, status, bookingDate, expectedDeliveryDate, fromCity, toCity,
-                timeline, carrier, latestStatus, latestLocation, companyName, companyLogo, location);
+                timeline, carrier, latestStatus, latestLocation, companyName, companyLogo, location, partner);
+    }
+
+    /** The same answer with the outside courier's journey; while the courier has the parcel, it is where the courier says. */
+    public PublicTrackResponse withPartner(com.courier.modules.shipment.domain.PartnerTracking journey) {
+        String place = journey.withCourier() && journey.location() != null ? journey.location() : currentLocation;
+        return new PublicTrackResponse(trackingNumber, shipmentNumber, status, bookingDate, expectedDeliveryDate, fromCity, toCity,
+                timeline, carrier, latestStatus, latestLocation, companyName, companyLogo, place, journey);
     }
 }

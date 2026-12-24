@@ -76,6 +76,22 @@ public class ShipwayTracking extends CompanyOwnedEntity {
     @Column(name = "status_at", length = 40)
     private String statusAt;
 
+    /** Where the courier last scanned it. */
+    @Column(name = "location", length = 160)
+    private String location;
+
+    /** The delivery date the courier expects, as Shipway sent it. */
+    @Column(name = "expected_on", length = 40)
+    private String expectedOn;
+
+    /** The courier's own tracking page for it. */
+    @Column(name = "tracking_url", length = 500)
+    private String trackingUrl;
+
+    /** The courier's scans, newest first: a JSON list of {@code ShipwayClient.Scan}. */
+    @Column(name = "scans", columnDefinition = "MEDIUMTEXT")
+    private String scans;
+
     @Column(name = "checked_at")
     private Instant checkedAt;
 
