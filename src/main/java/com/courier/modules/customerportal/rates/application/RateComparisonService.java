@@ -410,6 +410,8 @@ public class RateComparisonService {
         BigDecimal codAmount = null;
         if (mode == RateRequest.PaymentMode.COD && p.codAmount() != null) {
             codAmount = positive(p.codAmount(), "Amount to collect", MAX_VALUE, 2);
+            // The booking refuses the same amount, so refuse it before the customer picks a rate and pays.
+            com.courier.modules.shipment.domain.CollectionAmount.requireReasonable(codAmount, c.delivery().phone(), c.pickup().phone());
         }
         return new RateRequest(acting.companyId(), acting.customerId(), from, to, weight, l, b, h,
                 p.packageCount(), value, mode, codAmount, document);

@@ -1969,6 +1969,44 @@ class ShipmentServiceImplTest {
     }
 
     @Test
+    @DisplayName("a collection amount above the limit is refused by booking and by its preview, before anything is saved")
+    void refusesAnUnreasonableCollectionAmount() {
+        PaymentMode tbb = creditMode();
+        when(paymentModeService.getById(PAYMENT_MODE)).thenReturn(tbb);
+        CreateShipmentCommand slip = withCod(command(), "702880455", UUID.randomUUID());
+
+        assertThatThrownBy(() -> service.create(slip))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("amount to collect");
+        assertThatThrownBy(() -> service.preview(slip))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("amount to collect");
+        verify(shipmentRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("an edit refuses a new collection amount above the limit, but leaves a saved one alone")
+    void editChecksOnlyAChangedCollectionAmount() {
+        Shipment s = existingShipment(ShipmentStatus.BOOKED);
+        editable(s, false);
+        PaymentMode cod = paymentMode(false);
+        cod.setCashOnDelivery(true);
+        when(paymentModeService.getById(PAYMENT_MODE)).thenReturn(cod);
+
+        assertThatThrownBy(() -> service.update(s.getId(), withForm(collecting("300000"))))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("amount to collect");
+
+        s.setCodAmount(new BigDecimal("300000"));
+        service.update(s.getId(), withForm(collecting("300000.00")));
+        assertThat(s.getCodAmount()).isEqualByComparingTo("300000");
+        service.update(s.getId(), withForm(collecting("3000")));
+        assertThat(s.getCodAmount()).isEqualByComparingTo("3000");
+    }
+
+    private static com.courier.modules.shipment.application.command.ShipmentEditForm collecting(String amount) {
+        return new com.courier.modules.shipment.application.command.ShipmentEditForm(null, null, null, new BigDecimal(amount), null,
+                false, null, null, null, null, null, null, null, null, null);
+    }
+
+    @Test
     @DisplayName("a paid booking ignores an amount to collect")
     void paidBookingCarriesNoCollectionAmount() {
         PaymentMode paid = paymentMode(true);
