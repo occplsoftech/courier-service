@@ -3,6 +3,7 @@ package com.courier.modules.partnerapplication.application;
 import com.courier.modules.company.domain.Company;
 import com.courier.modules.company.domain.CompanyRepository;
 import com.courier.modules.master.application.PincodeGeography;
+import com.courier.modules.partnerapplication.domain.AreaType;
 import com.courier.modules.partnerapplication.domain.FranchiseType;
 import com.courier.modules.partnerapplication.domain.PartnerApplication;
 import com.courier.modules.partnerapplication.domain.PartnerApplicationHistory;
@@ -98,7 +99,53 @@ class PublicPartnerApplicationServiceTest {
             List<PublicPartnerApplicationService.PincodeEntry> pins, String reason, String honeypot) {
         return new PublicPartnerApplicationService.SubmitCommand("+91 98765 43210", code, FranchiseType.BOOKING, " Ramesh  Patil ",
                 "Patil Couriers", null, "ramesh@example.com", "411005", "Shop 4, FC Road", "1–3 years", true, "₹1 lakh – ₹3 lakh",
-                "₹10 lakh – ₹25 lakh", "27abcde1234f1z5", null, cap, pins, reason, true, honeypot);
+                "₹10 lakh – ₹25 lakh", "27abcde1234f1z5", null, cap, pins, reason, true, honeypot, null);
+    }
+
+    private static PublicPartnerApplicationService.SubmitCommand with(PublicPartnerApplicationService.Market market) {
+        var c = command(null);
+        return new PublicPartnerApplicationService.SubmitCommand(c.mobile(), c.code(), c.franchiseType(), c.ownerName(),
+                c.firmName(), c.whatsapp(), c.email(), c.officePincode(), c.officeAddress(), c.businessExperience(),
+                c.logisticsExperience(), c.monthlyTurnover(), c.annualIncome(), c.gstNumber(), c.udyamNumber(), c.capacity(),
+                c.pincodes(), c.reason(), true, null, market);
+    }
+
+    @Test
+    @DisplayName("the area and business answers are saved, and may all be missing")
+    void market() {
+        service.submit(with(new PublicPartnerApplicationService.Market(AreaType.INDUSTRIAL, " Auto  parts ", "Pune (PNQ)", 32,
+                "VRL, local tempo", 150, "Bajaj vendors", "https://maps.app.goo.gl/AbC123", "Google search")), "10.1.0.1");
+        ArgumentCaptor<PartnerApplication> app = ArgumentCaptor.forClass(PartnerApplication.class);
+        verify(applications).save(app.capture());
+        PartnerApplication a = app.getValue();
+        assertThat(a.getAreaType()).isEqualTo(AreaType.INDUSTRIAL);
+        assertThat(a.getIndustryServed()).isEqualTo("Auto parts");
+        assertThat(a.getNearestAirport()).isEqualTo("Pune (PNQ)");
+        assertThat(a.getAirportDistanceKm()).isEqualTo(32);
+        assertThat(a.getExistingTieUps()).isEqualTo("VRL, local tempo");
+        assertThat(a.getShipmentsPerDay()).isEqualTo(150);
+        assertThat(a.getKeyShippers()).isEqualTo("Bajaj vendors");
+        assertThat(a.getMapLink()).isEqualTo("https://maps.app.goo.gl/AbC123");
+        assertThat(a.getLeadSource()).isEqualTo("Google search");
+        service.submit(with(null), "10.1.0.2");
+    }
+
+    @Test
+    @DisplayName("the map location must be a Google Maps link")
+    void mapLink() {
+        int ip = 0;
+        for (String bad : List.of("javascript:alert(1)", "http://maps.google.com/?q=1,2", "https://google.com.evil.example/maps/x",
+                "https://evil.example/https://maps.google.com/", "https://www.google.com/url?q=https://evil.example")) {
+            String from = "10.2.0." + ++ip;
+            assertThatThrownBy(() -> service.submit(with(new PublicPartnerApplicationService.Market(null, null, null, null, null,
+                    null, null, bad, null)), from)).as(bad).hasMessageContaining("Google Maps link");
+        }
+        verify(applications, never()).save(any());
+        for (String ok : List.of("https://www.google.com/maps?q=18.52,73.85", "https://maps.google.com/?q=18.52,73.85",
+                "https://goo.gl/maps/abc", "https://www.google.co.in/maps/place/Pune")) {
+            service.submit(with(new PublicPartnerApplicationService.Market(null, null, null, null, null, null, null, ok, null)),
+                    "10.2.0." + ++ip);
+        }
     }
 
     @Test
@@ -165,7 +212,8 @@ class PublicPartnerApplicationServiceTest {
         assertThat(pin.getAllValues().get(0).getSecondCutoffTime()).isEqualTo(LocalTime.of(15, 0));
         assertThat(pin.getAllValues().get(0).getZone()).isEqualTo("West");
         // Cut-offs belong to Premium / Document only: dropped where it is not offered.
-        assertThat(pin.getAllValues().get(1).getFirstCutoffTime()).isNull();
+        assertThat(pin.getAllValues().get(1).getFirstCutoffTime()).isEqualTo(LocalTime.of(9, 0));
+        assertThat(pin.getAllValues().get(1).getSecondCutoffTime()).isEqualTo(LocalTime.of(12, 0));
         verify(history).save(any(PartnerApplicationHistory.class));
         verify(notifier).submitted(COMPANY, a);
     }
@@ -242,7 +290,7 @@ class PublicPartnerApplicationServiceTest {
     void premiumNeedsCutoffs() {
         var none = command(null, CAPACITY, List.of(new PublicPartnerApplicationService.PincodeEntry("411005",
                 Set.of(PartnerService.DOCUMENT))), "Reason", null);
-        assertThatThrownBy(() -> service.submit(none, "1.2.3.4")).hasMessageContaining("first Premium delivery cut-off");
+        assertThatThrownBy(() -> service.submit(none, "1.2.3.4")).hasMessageContaining("first cut-off");
         var backwards = command(null, CAPACITY, List.of(new PublicPartnerApplicationService.PincodeEntry("411005",
                 Set.of(PartnerService.DOCUMENT), LocalTime.of(15, 0), LocalTime.of(11, 0))), "Reason", null);
         assertThatThrownBy(() -> service.submit(backwards, "1.2.3.4")).hasMessageContaining("later than the first");

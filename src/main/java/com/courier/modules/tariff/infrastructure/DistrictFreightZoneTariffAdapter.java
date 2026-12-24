@@ -37,4 +37,9 @@ public class DistrictFreightZoneTariffAdapter implements ZoneTariffPort {
                                 .reduce(BigDecimal.ZERO, BigDecimal::add),
                         q.card().isCustomerCard()));
     }
+
+    @Override
+    public boolean hasCustomerCard(String originPincode, LocalDate bookingDate, UUID businessCustomerId) {
+        return quotes.hasCustomerCard(originPincode, bookingDate, businessCustomerId);
+    }
 }

@@ -1,12 +1,16 @@
 package com.courier.modules.partnerapplication.application;
 
+import com.courier.modules.company.domain.BranchRepository;
 import com.courier.modules.company.domain.CompanyUserRepository;
 import com.courier.modules.company.domain.Department;
 import com.courier.modules.company.domain.DepartmentRepository;
 import com.courier.modules.company.domain.User;
 import com.courier.modules.partnerapplication.domain.ApprovalDecision;
 import com.courier.modules.partnerapplication.domain.ApprovalStep;
+import com.courier.modules.partnerapplication.domain.AreaType;
+import com.courier.modules.partnerapplication.domain.FranchiseOwnership;
 import com.courier.modules.partnerapplication.domain.FranchiseType;
+import com.courier.modules.partnerapplication.domain.LocationTier;
 import com.courier.modules.partnerapplication.domain.PartnerApplicationApproval;
 import com.courier.modules.partnerapplication.domain.PartnerApplicationApprovalRepository;
 import com.courier.modules.partnerapplication.domain.PartnerApplication;
@@ -15,7 +19,10 @@ import com.courier.modules.partnerapplication.domain.PartnerApplicationHistoryAc
 import com.courier.modules.partnerapplication.domain.PartnerApplicationHistoryRepository;
 import com.courier.modules.partnerapplication.domain.PartnerApplicationPincodeRepository;
 import com.courier.modules.partnerapplication.domain.PartnerApplicationRepository;
+import com.courier.modules.partnerapplication.domain.OnboardingStep;
 import com.courier.modules.partnerapplication.domain.PartnerApplicationStatus;
+import com.courier.modules.partnerapplication.domain.PartnerApplicationStep;
+import com.courier.modules.partnerapplication.domain.PartnerApplicationStepRepository;
 import com.courier.shared.company.CompanyContext;
 import com.courier.shared.exception.BusinessRuleException;
 import com.courier.shared.exception.ResourceNotFoundException;
@@ -62,9 +69,11 @@ class PartnerApplicationServiceTest {
     private final CompanyUserRepository users = mock(CompanyUserRepository.class);
     private final PartnerApplicationApprovalRepository approvals = mock(PartnerApplicationApprovalRepository.class);
     private final DepartmentRepository departments = mock(DepartmentRepository.class);
+    private final PartnerApplicationStepRepository onboarding = mock(PartnerApplicationStepRepository.class);
     private final List<PartnerApplicationApproval> saved = new ArrayList<>();
     private final PartnerApplicationService service = new PartnerApplicationService(applications,
-            mock(PartnerApplicationPincodeRepository.class), history, users, approvals, departments);
+            mock(PartnerApplicationPincodeRepository.class), history, users, approvals, departments,
+            mock(BranchRepository.class), onboarding);
     private final PartnerApplication app = new PartnerApplication();
 
     @BeforeEach
@@ -73,6 +82,11 @@ class PartnerApplicationServiceTest {
         app.setCompanyId(COMPANY);
         app.setStatus(PartnerApplicationStatus.NEW);
         when(applications.findByIdWithinCompany(ID, COMPANY)).thenReturn(Optional.of(app));
+        when(applications.findForUpdate(ID, COMPANY)).thenReturn(Optional.of(app));
+        PartnerApplicationStep terms = new PartnerApplicationStep();
+        terms.setStep(OnboardingStep.COMMERCIAL_TERMS);
+        terms.setCompletedAt(Instant.now());
+        when(onboarding.findByApplication(any(), any())).thenReturn(List.of(terms));
         when(applications.save(any())).thenAnswer(i -> i.getArgument(0));
         when(history.save(any())).thenAnswer(i -> i.getArgument(0));
         when(approvals.save(any())).thenAnswer(i -> {
@@ -123,16 +137,17 @@ class PartnerApplicationServiceTest {
     }
 
     @Test
-    @DisplayName("the application is approved only after all three departments approve")
+    @DisplayName("Accounts, then IT & Tech, then Operation approve; only then is the application approved")
     void threeApprovals() {
-        signIn("Operations");
-        service.decide(ID, ApprovalStep.OPERATION, ApprovalDecision.APPROVED, null);
+        assertThat(ApprovalStep.values()).containsExactly(ApprovalStep.ADMIN_LEGAL, ApprovalStep.TECH, ApprovalStep.OPERATION);
+        signIn("Accounts");
+        service.decide(ID, ApprovalStep.ADMIN_LEGAL, ApprovalDecision.APPROVED, null);
         assertThat(app.getStatus()).isEqualTo(PartnerApplicationStatus.NEW);
         signIn("IT");
         service.decide(ID, ApprovalStep.TECH, ApprovalDecision.APPROVED, "Systems ready");
         assertThat(app.getStatus()).isEqualTo(PartnerApplicationStatus.NEW);
-        signIn("Accounts");
-        var steps = service.decide(ID, ApprovalStep.ADMIN_LEGAL, ApprovalDecision.APPROVED, null);
+        signIn("Operations");
+        var steps = service.decide(ID, ApprovalStep.OPERATION, ApprovalDecision.APPROVED, null);
 
         assertThat(app.getStatus()).isEqualTo(PartnerApplicationStatus.APPROVED);
         assertThat(steps).extracting(PartnerApplicationService.StepView::decision).containsOnly(ApprovalDecision.APPROVED);
@@ -140,29 +155,73 @@ class PartnerApplicationServiceTest {
     }
 
     @Test
+    @DisplayName("nobody approves before the commercial terms are finished, except for our own franchise or once approvals began")
+    void termsFirst() {
+        when(onboarding.findByApplication(any(), any())).thenReturn(List.of());
+        signIn(null);
+        assertThat(service.approvals(ID)).noneMatch(PartnerApplicationService.StepView::canDecide);
+        assertThatThrownBy(() -> service.decide(ID, ApprovalStep.ADMIN_LEGAL, ApprovalDecision.APPROVED, null))
+                .hasMessageContaining("Commercial terms");
+        assertThat(saved).isEmpty();
+
+        app.setOwnership(FranchiseOwnership.SELF);
+        service.decide(ID, ApprovalStep.ADMIN_LEGAL, ApprovalDecision.APPROVED, null);
+        app.setOwnership(FranchiseOwnership.OTHER);
+        service.decide(ID, ApprovalStep.TECH, ApprovalDecision.APPROVED, null);
+        assertThat(saved).hasSize(2);
+    }
+
+    @Test
+    @DisplayName("a step waits for the one before it")
+    void inOrder() {
+        signIn("Operations");
+        assertThat(service.approvals(ID)).noneMatch(PartnerApplicationService.StepView::canDecide);
+        assertThatThrownBy(() -> service.decide(ID, ApprovalStep.OPERATION, ApprovalDecision.APPROVED, null))
+                .hasMessage("Accounts must decide before Operation.");
+        assertThatThrownBy(() -> service.decide(ID, ApprovalStep.OPERATION, ApprovalDecision.REJECTED, "No"))
+                .hasMessage("Accounts must decide before Operation.");
+        assertThat(saved).isEmpty();
+    }
+
+    @Test
+    @DisplayName("an application Operation approved under the old order still needs only the other two")
+    void decidedBeforeTheOrder() {
+        PartnerApplicationApproval old = new PartnerApplicationApproval();
+        old.setStep(ApprovalStep.OPERATION);
+        old.setDecision(ApprovalDecision.APPROVED);
+        saved.add(old);
+        signIn(null);
+        service.decide(ID, ApprovalStep.ADMIN_LEGAL, ApprovalDecision.APPROVED, null);
+        service.decide(ID, ApprovalStep.TECH, ApprovalDecision.APPROVED, null);
+        assertThat(app.getStatus()).isEqualTo(PartnerApplicationStatus.APPROVED);
+    }
+
+    @Test
     @DisplayName("a user can only decide their own department's step, once")
     void ownStepOnly() {
-        signIn("Operations");
+        signIn("Accounts");
         assertThatThrownBy(() -> service.decide(ID, ApprovalStep.TECH, ApprovalDecision.APPROVED, null))
-                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("Tech / IT");
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("IT & Tech");
         var steps = service.approvals(ID);
         assertThat(steps).filteredOn(PartnerApplicationService.StepView::canDecide)
-                .extracting(PartnerApplicationService.StepView::step).containsExactly(ApprovalStep.OPERATION);
-        service.decide(ID, ApprovalStep.OPERATION, ApprovalDecision.APPROVED, null);
-        assertThatThrownBy(() -> service.decide(ID, ApprovalStep.OPERATION, ApprovalDecision.APPROVED, null))
+                .extracting(PartnerApplicationService.StepView::step).containsExactly(ApprovalStep.ADMIN_LEGAL);
+        service.decide(ID, ApprovalStep.ADMIN_LEGAL, ApprovalDecision.APPROVED, null);
+        assertThatThrownBy(() -> service.decide(ID, ApprovalStep.ADMIN_LEGAL, ApprovalDecision.APPROVED, null))
                 .hasMessageContaining("already decided");
         signIn("Sales");
-        assertThatThrownBy(() -> service.decide(ID, ApprovalStep.ADMIN_LEGAL, ApprovalDecision.APPROVED, null))
+        assertThatThrownBy(() -> service.decide(ID, ApprovalStep.TECH, ApprovalDecision.APPROVED, null))
                 .isInstanceOf(BusinessRuleException.class);
     }
 
     @Test
-    @DisplayName("a company admin can decide any step")
-    void adminDecidesAny() {
+    @DisplayName("a company admin can decide whichever step is next")
+    void adminDecidesNext() {
         signIn(null);
-        assertThat(service.approvals(ID)).allMatch(PartnerApplicationService.StepView::canDecide);
-        service.decide(ID, ApprovalStep.TECH, ApprovalDecision.APPROVED, null);
-        assertThat(saved).extracting(PartnerApplicationApproval::getStep).containsExactly(ApprovalStep.TECH);
+        assertThat(service.approvals(ID)).filteredOn(PartnerApplicationService.StepView::canDecide)
+                .extracting(PartnerApplicationService.StepView::step).containsExactly(ApprovalStep.ADMIN_LEGAL);
+        service.decide(ID, ApprovalStep.ADMIN_LEGAL, ApprovalDecision.APPROVED, null);
+        assertThat(service.approvals(ID)).filteredOn(PartnerApplicationService.StepView::canDecide)
+                .extracting(PartnerApplicationService.StepView::step).containsExactly(ApprovalStep.TECH);
     }
 
     @Test
@@ -173,9 +232,41 @@ class PartnerApplicationServiceTest {
                 .hasMessageContaining("reason");
         service.decide(ID, ApprovalStep.ADMIN_LEGAL, ApprovalDecision.REJECTED, "GST not valid");
         assertThat(app.getStatus()).isEqualTo(PartnerApplicationStatus.REJECTED);
-        signIn("Operations");
-        assertThatThrownBy(() -> service.decide(ID, ApprovalStep.OPERATION, ApprovalDecision.APPROVED, null))
+        signIn("IT");
+        assertThatThrownBy(() -> service.decide(ID, ApprovalStep.TECH, ApprovalDecision.APPROVED, null))
                 .hasMessageContaining("Reopen");
+    }
+
+    @Test
+    @DisplayName("staff set who owns it, the tier and one of the three types; the change is on the timeline")
+    void changesDetails() {
+        app.setFranchiseType(FranchiseType.FRANCHISE);
+        assertThat(app.getOwnership()).isEqualTo(FranchiseOwnership.OTHER);
+        // An older application may keep its type while the rest is filled in.
+        service.changeDetails(ID, FranchiseOwnership.OTHER, LocationTier.TIER_1, FranchiseType.FRANCHISE);
+        service.changeDetails(ID, FranchiseOwnership.SELF, LocationTier.TIER_1, FranchiseType.DELIVERY);
+
+        assertThat(app.getOwnership()).isEqualTo(FranchiseOwnership.SELF);
+        assertThat(app.getLocationTier()).isEqualTo(LocationTier.TIER_1);
+        assertThat(app.getFranchiseType()).isEqualTo(FranchiseType.DELIVERY);
+        ArgumentCaptor<PartnerApplicationHistory> h = ArgumentCaptor.forClass(PartnerApplicationHistory.class);
+        verify(history, org.mockito.Mockito.times(2)).save(h.capture());
+        assertThat(h.getAllValues().get(0).getNote()).isEqualTo("Tier 1 - Airport");
+        assertThat(h.getValue().getAction()).isEqualTo(PartnerApplicationHistoryAction.DETAILS_CHANGED);
+        assertThat(h.getValue().getNote()).isEqualTo("Owned by Self, Delivery franchise (PDP)");
+    }
+
+    @Test
+    @DisplayName("details: an old type cannot be chosen, nothing is saved when nothing changed, and a branch fixes them")
+    void detailsRefused() {
+        app.setFranchiseType(FranchiseType.SUPER);
+        assertThatThrownBy(() -> service.changeDetails(ID, FranchiseOwnership.OTHER, null, FranchiseType.BOOKING_COUNTER))
+                .hasMessageContaining("Super, Booking or Delivery");
+        service.changeDetails(ID, FranchiseOwnership.OTHER, null, FranchiseType.SUPER);
+        verify(applications, never()).save(any());
+        app.setBranchId(UUID.randomUUID());
+        assertThatThrownBy(() -> service.changeDetails(ID, FranchiseOwnership.SELF, null, FranchiseType.SUPER))
+                .hasMessageContaining("already created");
     }
 
     @Test
@@ -257,6 +348,10 @@ class PartnerApplicationServiceTest {
         a.setOfficePincode("411001");
         a.setLogisticsExperience(true);
         a.setStaffCount(4);
+        a.setLocationTier(LocationTier.TIER_3);
+        a.setAreaType(AreaType.INDUSTRIAL);
+        a.setShipmentsPerDay(120);
+        a.setLeadSource("Friend");
         PartnerApplication b = new PartnerApplication();
         b.setReferenceNo("PA-000002");
         b.setOwnerName("Ravi");
@@ -288,6 +383,11 @@ class PartnerApplicationServiceTest {
             assertThat(row.getCell(15).getStringCellValue()).isEqualTo("411001");
             assertThat(row.getCell(18).getStringCellValue()).isEqualTo("Yes");
             assertThat(row.getCell(29).getNumericCellValue()).isEqualTo(4.0);
+            assertThat(row.getCell(33).getStringCellValue()).isEqualTo("Other");
+            assertThat(row.getCell(34).getStringCellValue()).isEqualTo("Tier 3 - Industrial belt");
+            assertThat(row.getCell(35).getStringCellValue()).isEqualTo("Industrial belt");
+            assertThat(row.getCell(40).getNumericCellValue()).isEqualTo(120.0);
+            assertThat(row.getCell(43).getStringCellValue()).isEqualTo("Friend");
             assertThat(sheet.getRow(2).getCell(0).getStringCellValue()).isEqualTo("PA-000002");
         }
         ArgumentCaptor<Pageable> page = ArgumentCaptor.forClass(Pageable.class);

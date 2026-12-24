@@ -1,5 +1,6 @@
 package com.courier.modules.customer.application;
 
+import com.courier.modules.shipment.application.BookingDeskAccess;
 import static com.courier.shared.security.SecurityUtils.denyDeliveryPerson;
 import com.courier.modules.customer.application.command.CreateCustomerCommand;
 import com.courier.modules.customer.application.command.UpdateCustomerCommand;
@@ -63,8 +64,9 @@ public class CustomerServiceImpl implements CustomerService {
 
     @Override
     @Transactional
-    @PreAuthorize(WRITERS)
+    @PreAuthorize(WRITERS + BookingDeskAccess.OR_DESK_CUSTOMER_CREATE)
     public Customer create(CreateCustomerCommand command) {
+        requireDeskKeepsToIndividuals(command.customerType());
         UUID companyId = requireCompany();
 
         String code = Customer.normaliseCode(command.customerCode());
@@ -121,7 +123,7 @@ public class CustomerServiceImpl implements CustomerService {
 
     @Override
     @Transactional
-    @PreAuthorize(WRITERS + OpsMenuAccess.BOOK)
+    @PreAuthorize(WRITERS + OpsMenuAccess.BOOK + BookingDeskAccess.OR_MAY_BOOK)
     public Customer findOrCreateForBooking(String fullName, String mobile) {
         String trimmedMobile = trimOrNull(mobile);
         // No number, or the "no number" placeholder (e.g. a credit client's): no customer is found or created from it.
@@ -169,10 +171,12 @@ public class CustomerServiceImpl implements CustomerService {
 
     @Override
     @Transactional
-    @PreAuthorize(WRITERS)
+    @PreAuthorize(WRITERS + BookingDeskAccess.OR_DESK_CUSTOMER_UPDATE)
     public Customer update(UUID id, UpdateCustomerCommand command) {
         UUID companyId = requireCompany();
         Customer customer = loadOrThrow(id, companyId);
+        requireDeskKeepsToIndividuals(customer.getCustomerType());
+        requireDeskKeepsToIndividuals(command.customerType());
         requireCurrentVersion(customer, command.expectedVersion());
 
         String mobile = trimOrNull(command.mobile());
@@ -308,6 +312,14 @@ public class CustomerServiceImpl implements CustomerService {
         return true;
     }
 
+    /** A business account carries billing terms and its email is the customer's portal login: not the counter desk's or Customer Service's. */
+    static void requireDeskKeepsToIndividuals(CustomerType type) {
+        if (type == CustomerType.BUSINESS && BookingDeskAccess.deskOnly(SecurityUtils.requireCurrentUser())) {
+            throw new com.courier.shared.exception.ForbiddenException(
+                    "Only a Branch Manager or the Company Admin can add or change a business customer.");
+        }
+    }
+
     /** A created-role caller (no built-in role) with no branch sees no customer at all, never every customer. */
     private static boolean unplacedCreatedRole(java.util.Optional<UUID> branch) {
         return branch.isEmpty() && SecurityUtils.getCurrentUser().map(CreatedRoles::onlyCreatedRoles).orElse(false);
@@ -365,10 +377,11 @@ public class CustomerServiceImpl implements CustomerService {
 
     @Override
     @Transactional
-    @PreAuthorize(LIFECYCLE)
+    @PreAuthorize(LIFECYCLE + BookingDeskAccess.OR_SERVICE_CUSTOMER_DELETE)
     public Customer activate(UUID id) {
         UUID companyId = requireCompany();
         Customer customer = loadOrThrow(id, companyId);
+        requireDeskKeepsToIndividuals(customer.getCustomerType());
         if (customer.isActive()) {
             return customer;
         }
@@ -381,10 +394,11 @@ public class CustomerServiceImpl implements CustomerService {
 
     @Override
     @Transactional
-    @PreAuthorize(LIFECYCLE)
+    @PreAuthorize(LIFECYCLE + BookingDeskAccess.OR_SERVICE_CUSTOMER_DELETE)
     public Customer deactivate(UUID id) {
         UUID companyId = requireCompany();
         Customer customer = loadOrThrow(id, companyId);
+        requireDeskKeepsToIndividuals(customer.getCustomerType());
         if (!customer.isActive()) {
             return customer;
         }

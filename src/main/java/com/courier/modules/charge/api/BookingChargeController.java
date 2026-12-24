@@ -1,6 +1,8 @@
 package com.courier.modules.charge.api;
 
 import com.courier.modules.charge.application.BookingChargeService;
+import com.courier.modules.charge.application.BookingChargeService.ChargeRow;
+import com.courier.modules.charge.application.BookingChargeService.ChargeRowInput;
 import com.courier.modules.charge.application.BookingChargeService.CustomerRate;
 import com.courier.modules.charge.application.BookingChargeService.Line;
 import com.courier.modules.charge.application.BookingChargeService.Quote;
@@ -53,6 +55,22 @@ public class BookingChargeController {
             + "PERCENT_OF_FREIGHT (PERCENT_OF_COD for COD only); `minAmount` optional.")
     public ApiResponse<Rate> saveCompany(@PathVariable BookingChargeCode code, @RequestBody RateInput input) {
         return ApiResponse.success(service.saveCompanyRate(code, input), "Charge saved");
+    }
+
+    @GetMapping("/customers")
+    @Operation(summary = "Every business customer's own charges", description = "COMPANY_ADMIN. One row per active business "
+            + "customer for All Modes (`serviceTypeId` null) and one per service type they have something of their own for. "
+            + "A null setting or a missing charge is not set there: what applies without it applies.")
+    public ApiResponse<List<ChargeRow>> customerRows() {
+        return ApiResponse.success(service.customerChargeRows());
+    }
+
+    @PutMapping("/customers/{customerId}/row")
+    @Operation(summary = "Save one customer's row", description = "COMPANY_ADMIN. All or nothing. `settings` omitted = "
+            + "unchanged, else it replaces this scope's settings. `charges`: only the changed ones by code; null removes one.")
+    public ApiResponse<ChargeRow> saveCustomerRow(@PathVariable UUID customerId, @RequestParam(required = false) UUID serviceTypeId,
+                                                  @RequestBody ChargeRowInput input) {
+        return ApiResponse.success(service.saveCustomerChargeRow(customerId, serviceTypeId, input), "Customer charges saved");
     }
 
     @GetMapping("/customers/{customerId}")

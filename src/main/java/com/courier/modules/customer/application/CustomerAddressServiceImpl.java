@@ -1,5 +1,6 @@
 package com.courier.modules.customer.application;
 
+import com.courier.modules.shipment.application.BookingDeskAccess;
 import com.courier.modules.customer.application.command.CreateCustomerAddressCommand;
 import com.courier.modules.customer.application.command.UpdateCustomerAddressCommand;
 import com.courier.modules.customer.domain.AddressUsage;
@@ -65,10 +66,11 @@ public class CustomerAddressServiceImpl implements CustomerAddressService {
 
     @Override
     @Transactional
-    @PreAuthorize(WRITERS)
+    @PreAuthorize(WRITERS + BookingDeskAccess.OR_DESK_ADDRESS_CREATE)
     public CustomerAddress create(UUID customerId, CreateCustomerAddressCommand command) {
         UUID companyId = requireCompany();
         Customer customer = requireCustomer(customerId, companyId);
+        CustomerServiceImpl.requireDeskKeepsToIndividuals(customer.getCustomerType());
         requireGeographyValid(command.countryId(), command.stateId(), command.districtId(),
                 command.cityId(), command.areaId(), command.pincodeId());
 
@@ -135,10 +137,11 @@ public class CustomerAddressServiceImpl implements CustomerAddressService {
 
     @Override
     @Transactional
-    @PreAuthorize(WRITERS)
+    @PreAuthorize(WRITERS + BookingDeskAccess.OR_DESK_ADDRESS_UPDATE)
     public CustomerAddress update(UUID customerId, UUID addressId, UpdateCustomerAddressCommand command) {
         UUID companyId = requireCompany();
         Customer customer = requireCustomer(customerId, companyId);
+        CustomerServiceImpl.requireDeskKeepsToIndividuals(customer.getCustomerType());
         CustomerAddress address = loadOrThrow(addressId, customer.getId(), companyId);
         requireCurrentVersion(address, command.expectedVersion());
         requireGeographyValid(command.countryId(), command.stateId(), command.districtId(),

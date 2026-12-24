@@ -598,6 +598,42 @@ class CustomerServiceImplTest {
         assertThatThrownBy(() -> service.getById(id)).isInstanceOf(com.courier.shared.exception.ForbiddenException.class);
     }
 
+    @Test
+    @DisplayName("a booking operator registers and corrects individuals, never a business account (its email is a portal login)")
+    void bookingDeskKeepsToIndividuals() {
+        signedIn("BOOKING_OPERATOR");
+        assertThat(service.create(command(null, CustomerType.INDIVIDUAL, "9876543210", null)).getMobile()).isEqualTo("9876543210");
+        assertThatThrownBy(() -> service.create(command(null, CustomerType.BUSINESS, "9876543211", null)))
+                .isInstanceOf(com.courier.shared.exception.ForbiddenException.class);
+
+        Customer person = existing("CUST1", "9876500000");
+        person.setVersion(2L);
+        when(repository.findByIdWithinCompany(person.getId(), COMPANY)).thenReturn(Optional.of(person));
+        // updateWithCode asks for BUSINESS: turning an individual into a business account is refused too.
+        assertThatThrownBy(() -> service.update(person.getId(), updateWithCode(null)))
+                .isInstanceOf(com.courier.shared.exception.ForbiddenException.class);
+
+        UUID id = UUID.randomUUID();
+        when(repository.findByIdWithinCompany(id, COMPANY)).thenReturn(Optional.of(business(id)));
+        assertThatThrownBy(() -> service.update(id, updateWithCode(null)))
+                .isInstanceOf(com.courier.shared.exception.ForbiddenException.class);
+        verify(repository, org.mockito.Mockito.times(1)).save(any());
+    }
+
+    @Test
+    @DisplayName("customer service withdraws an individual (their Delete), never a business account")
+    void customerServiceDeactivatesIndividualsOnly() {
+        signedIn("CUSTOMER_SERVICE");
+        Customer person = existing("CUST1", "9876500000");
+        when(repository.findByIdWithinCompany(person.getId(), COMPANY)).thenReturn(Optional.of(person));
+        assertThat(service.deactivate(person.getId()).isActive()).isFalse();
+
+        UUID id = UUID.randomUUID();
+        when(repository.findByIdWithinCompany(id, COMPANY)).thenReturn(Optional.of(business(id)));
+        assertThatThrownBy(() -> service.deactivate(id)).isInstanceOf(com.courier.shared.exception.ForbiddenException.class);
+        assertThatThrownBy(() -> service.activate(id)).isInstanceOf(com.courier.shared.exception.ForbiddenException.class);
+    }
+
     private void signedIn(String role) {
         AuthenticatedUser principal = new AuthenticatedUser(
                 CALLER, COMPANY, "admin@legacy.test", Set.of(role), "jti");

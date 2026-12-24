@@ -36,6 +36,7 @@ public interface PickupRequestRepository extends JpaRepository<PickupRequest, UU
               and (:pdpBranchId is null or p.pdpBranchId = :pdpBranchId)
               and (:bookingBranchId is null or p.bookingBranchId = :bookingBranchId)
               and (:search is null or lower(p.pickupNo) like lower(concat('%', :search, '%'))
+                   or lower(p.shipmentNo) like lower(concat('%', :search, '%'))
                    or lower(p.contactName) like lower(concat('%', :search, '%'))
                    or p.contactMobile like concat('%', :search, '%')
                    or p.pincode like concat('%', :search, '%'))

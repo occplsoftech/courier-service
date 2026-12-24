@@ -1,5 +1,6 @@
 package com.courier.modules.ewaybill.application;
 
+import com.courier.modules.shipment.application.BookingDeskAccess;
 import com.courier.modules.company.application.CompanySettingsService;
 import com.courier.modules.ewaybill.application.command.CreateEwayBillCommand;
 import com.courier.modules.ewaybill.application.command.EwayBillDataCommand;
@@ -110,7 +111,7 @@ public class EwayBillServiceImpl implements EwayBillService {
 
     @Override
     @Transactional
-    @PreAuthorize(WRITERS + OpsMenuAccess.BOOK)
+    @PreAuthorize(WRITERS + OpsMenuAccess.BOOK + BookingDeskAccess.OR_MAY_BOOK + BookingDeskAccess.OR_DESK_EDIT)
     public EwayBill generatePartAForShipment(UUID shipmentId, EwayBillDataCommand data, ShipmentEwayBillContext ctx) {
         if (data == null) {
             return null;
@@ -260,7 +261,7 @@ public class EwayBillServiceImpl implements EwayBillService {
 
     @Override
     @Transactional
-    @PreAuthorize(WRITERS + OpsMenuAccess.BOOK)
+    @PreAuthorize(WRITERS + OpsMenuAccess.BOOK + BookingDeskAccess.OR_MAY_BOOK + BookingDeskAccess.OR_DESK_EDIT)
     public EwayBill upsertForShipment(UUID shipmentId, EwayBillDataCommand data) {
         if (data == null) {
             return null;
@@ -477,11 +478,12 @@ public class EwayBillServiceImpl implements EwayBillService {
 
     @Override
     @Transactional
-    @PreAuthorize(WRITERS + OpsMenuAccess.BOOK + OpsMenuAccess.SEARCH_UPDATE)
+    @PreAuthorize(WRITERS + OpsMenuAccess.BOOK + OpsMenuAccess.SEARCH_UPDATE + BookingDeskAccess.OR_DESK_UPLOAD)
     public String upload(UUID id, UploadCommand command) {
         UUID companyId = requireCompany();
         EwayBill bill = loadOrThrow(id, companyId);
         branchGuard.requireOwnBranchIfCreatedRole(bill.getShipmentId());
+        branchGuard.requireOwnBranchIfBookingDesk(bill.getShipmentId());
         if (bill.getStatus() == EwayBillStatus.CANCELLED) {
             throw new BusinessRuleException("E-Way Bill %s is cancelled and cannot take a new document."
                     .formatted(id));

@@ -641,4 +641,21 @@ public interface ShipmentRepository extends JpaRepository<Shipment, UUID>,
             LEFT JOIN branches vb ON vb.id = da.vendor_branch_id
             WHERE s.id IN (:ids)""", nativeQuery = true)
     List<Object[]> findHandlers(@Param("ids") java.util.Collection<byte[]> ids);
+
+    /**
+     * Who has the shipment's delivery run, by name: the delivery user, co-loader or vendor its DRS names, else the old
+     * software's delivery person. Null when none is named; no row without a run.
+     */
+    @Query(value = """
+            SELECT COALESCE(
+                     NULLIF(CONCAT_WS(' / ',
+                       COALESCE(NULLIF(TRIM(du.display_name), ''), NULLIF(TRIM(CONCAT_WS(' ', du.first_name, du.last_name)), ''), du.username),
+                       cl.name, vb.branch_name), ''),
+                     CASE WHEN da.delivery_remarks LIKE 'Old delivery person: %' THEN SUBSTRING(da.delivery_remarks, 22) END)
+            FROM delivery_assignment da
+            LEFT JOIN users du ON du.id = da.delivery_user_id
+            LEFT JOIN co_loaders cl ON cl.id = da.co_loader_id
+            LEFT JOIN branches vb ON vb.id = da.vendor_branch_id
+            WHERE da.shipment_id = :shipmentId AND da.company_id = :companyId AND da.deleted = FALSE""", nativeQuery = true)
+    List<String> findDeliveryPerson(@Param("shipmentId") byte[] shipmentId, @Param("companyId") byte[] companyId);
 }

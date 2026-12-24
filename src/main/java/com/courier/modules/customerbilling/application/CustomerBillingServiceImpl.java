@@ -608,13 +608,17 @@ public class CustomerBillingServiceImpl implements CustomerBillingService {
         return issuer(requireCompany());
     }
 
-    /** The company as the tax invoice prints it: profile (name, address, GSTIN, PAN, state) plus the invoice settings. */
+    /**
+     * The company as its bills print it: profile (address, GSTIN, PAN, state) plus the invoice settings. The name is the one in
+     * Company Settings, which the company admin keeps; while that is still the profile's short name, the profile's legal name.
+     */
     @SuppressWarnings("unchecked")
     private Issuer issuer(UUID company) {
-        List<Object[]> rows = em.createNativeQuery("SELECT COALESCE(NULLIF(TRIM(legal_name), ''), company_name), "
-                        + "CONCAT_WS(', ', NULLIF(TRIM(address_line1), ''), NULLIF(TRIM(address_line2), ''), NULLIF(TRIM(city), ''), "
-                        + "  CONCAT_WS(' - ', NULLIF(TRIM(state), ''), NULLIF(TRIM(postal_code), ''))), "
-                        + "gst_number, pan_number, state, mobile, email, website FROM companies WHERE company_id = :c")
+        List<Object[]> rows = em.createNativeQuery("SELECT COALESCE(NULLIF(NULLIF(TRIM(cs.company_name), ''), c.company_name), NULLIF(TRIM(c.legal_name), ''), c.company_name), "
+                        + "CONCAT_WS(', ', NULLIF(TRIM(c.address_line1), ''), NULLIF(TRIM(c.address_line2), ''), NULLIF(TRIM(c.city), ''), "
+                        + "  CONCAT_WS(' - ', NULLIF(TRIM(c.state), ''), NULLIF(TRIM(c.postal_code), ''))), "
+                        + "c.gst_number, c.pan_number, c.state, c.mobile, c.email, c.website FROM companies c "
+                        + "LEFT JOIN company_settings_config cs ON cs.company_id = c.company_id WHERE c.company_id = :c")
                 .setParameter("c", TimeOrderedUuid.toBytes(company)).getResultList();
         Object[] r = rows.isEmpty() ? new Object[8] : rows.get(0);
         CustomerInvoiceSettings s = settingsRepository.findForCompany(company).orElseGet(CustomerInvoiceSettings::new);

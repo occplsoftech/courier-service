@@ -138,13 +138,21 @@ class OpsMenuAccessTest {
                         List.of("OPS_BOOKING_READ", "OPS_SHIPMENT_SEARCH_UPDATE")),
                 new Case(BusCrossingServiceImpl.class, "clearForShipment", ORIG_BUS_CROSSING_WRITE, BOOK_CODES,
                         List.of("OPS_BOOKING_READ", "OPS_SHIPMENT_SEARCH_UPDATE")),
-                new Case(CustomerServiceImpl.class, "findOrCreateForBooking", ORIG_WRITERS, BOOK_CODES,
+                new Case(CustomerServiceImpl.class, "findOrCreateForBooking",
+                        // The counter desk, let in since (BookingDeskAccess).
+                        ORIG_WRITERS + BookingDeskAccess.OR_MAY_BOOK, BOOK_CODES,
                         List.of("OPS_BOOKING_READ", "OPS_SHIPMENT_SEARCH_UPDATE")),
-                new Case(CrossingServiceImpl.class, "createLegs", ORIG_CROSSING_WRITERS, BOOK_CODES,
+                new Case(CrossingServiceImpl.class, "createLegs",
+                        // The counter desk, let in since (BookingDeskAccess).
+                        ORIG_CROSSING_WRITERS + BookingDeskAccess.OR_MAY_BOOK, BOOK_CODES,
                         List.of("OPS_BOOKING_READ", "OPS_SHIPMENT_SEARCH_UPDATE")),
-                new Case(EwayBillServiceImpl.class, "generatePartAForShipment", ORIG_WRITERS, BOOK_CODES,
+                new Case(EwayBillServiceImpl.class, "generatePartAForShipment",
+                        // The counter desk, let in since (BookingDeskAccess).
+                        ORIG_WRITERS + BookingDeskAccess.OR_MAY_BOOK + BookingDeskAccess.OR_DESK_EDIT, BOOK_CODES,
                         List.of("OPS_BOOKING_READ", "OPS_SHIPMENT_SEARCH_UPDATE")),
-                new Case(EwayBillServiceImpl.class, "upsertForShipment", ORIG_WRITERS, BOOK_CODES,
+                new Case(EwayBillServiceImpl.class, "upsertForShipment",
+                        // The counter desk, let in since (BookingDeskAccess).
+                        ORIG_WRITERS + BookingDeskAccess.OR_MAY_BOOK + BookingDeskAccess.OR_DESK_EDIT, BOOK_CODES,
                         List.of("OPS_BOOKING_READ", "OPS_SHIPMENT_SEARCH_UPDATE")),
                 new Case(ShipmentServiceImpl.class, "uploadPodFile", ORIG_DELIVERY_WRITERS, POD_FILE_CODES,
                         List.of("OPS_DELIVERY_READ", "OPS_POD_REVIEW_APPROVE", "OPS_POD_COMPANY_UPLOAD_READ")),
@@ -158,12 +166,18 @@ class OpsMenuAccessTest {
                         List.of("OPS_POD_COMPANY_UPLOAD_READ", "OPS_POD_BULK_UPLOAD_UPLOAD", "OPS_POD_REVIEW_APPROVE")),
                 new Case(ShipmentServiceImpl.class, "cancel", ORIG_WRITERS, List.of("OPS_SHIPMENT_SEARCH_CANCEL"),
                         List.of("OPS_SHIPMENT_SEARCH_READ", "OPS_SHIPMENT_SEARCH_UPDATE")),
-                new Case(ShipmentServiceImpl.class, "changeBookingDate", ORIG_WRITERS,
+                new Case(ShipmentServiceImpl.class, "changeBookingDate",
+                        // The counter desk, let in since (BookingDeskAccess).
+                        ORIG_WRITERS + BookingDeskAccess.OR_DESK_EDIT,
                         List.of("OPS_SHIPMENT_SEARCH_UPDATE"),
                         List.of("OPS_SHIPMENT_SEARCH_READ", "OPS_SHIPMENT_SEARCH_CANCEL")),
-                new Case(ShipmentServiceImpl.class, "uploadShipmentImage", ORIG_WRITERS, BOOK_OR_UPDATE_CODES,
+                new Case(ShipmentServiceImpl.class, "uploadShipmentImage",
+                        // The counter desk, let in since (BookingDeskAccess).
+                        ORIG_WRITERS + BookingDeskAccess.OR_DESK_UPLOAD, BOOK_OR_UPDATE_CODES,
                         List.of("OPS_SHIPMENT_SEARCH_READ", "OPS_BOOKING_READ")),
-                new Case(EwayBillServiceImpl.class, "upload", ORIG_WRITERS, BOOK_OR_UPDATE_CODES,
+                new Case(EwayBillServiceImpl.class, "upload",
+                        // The counter desk, let in since (BookingDeskAccess).
+                        ORIG_WRITERS + BookingDeskAccess.OR_DESK_UPLOAD, BOOK_OR_UPDATE_CODES,
                         List.of("OPS_SHIPMENT_SEARCH_READ", "OPS_BOOKING_READ")),
                 new Case(ShipmentBoxService.class, "findByLabel", ORIG_SHIPMENT_READ, List.of("OPS_WEIGH_BOXES_READ"),
                         List.of("OPS_THC_READ", "OPS_SHIPMENT_SEARCH_READ")),

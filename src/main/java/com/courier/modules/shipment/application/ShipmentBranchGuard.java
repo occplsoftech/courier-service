@@ -33,6 +33,23 @@ public class ShipmentBranchGuard {
         if (caller == null || !CreatedRoles.onlyCreatedRoles(caller)) {
             return;
         }
+        requireOwnBranch(caller, shipmentId);
+    }
+
+    /** The same, for a caller let in as the counter desk ({@link BookingDeskAccess}); anyone else passes with no lookup. */
+    @Transactional(readOnly = true)
+    public void requireOwnBranchIfBookingDesk(UUID shipmentId) {
+        AuthenticatedUser caller = SecurityUtils.getCurrentUser().orElse(null);
+        if (caller != null && BookingDeskAccess.deskOnly(caller)) {
+            if (BookingDeskAccess.companyWideWhenUnplaced(caller)
+                    && userLookup.branchOf(caller.userId(), CompanyContext.requireCompanyId()).isEmpty()) {
+                return;
+            }
+            requireOwnBranch(caller, shipmentId);
+        }
+    }
+
+    private void requireOwnBranch(AuthenticatedUser caller, UUID shipmentId) {
         UUID companyId = CompanyContext.requireCompanyId();
         UUID own = userLookup.branchOf(caller.userId(), companyId).orElse(null);
         boolean ownBranch = own != null && shipmentId != null && shipments.findByIdWithinCompany(shipmentId, companyId)

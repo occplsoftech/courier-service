@@ -1,7 +1,9 @@
 package com.courier.modules.partnerapplication.domain;
 
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -15,6 +17,11 @@ public interface PartnerApplicationRepository extends JpaRepository<PartnerAppli
 
     @Query("select a from PartnerApplication a where a.id = :id and a.companyId = :companyId")
     Optional<PartnerApplication> findByIdWithinCompany(@Param("id") UUID id, @Param("companyId") UUID companyId);
+
+    /** The same, locked until the transaction ends: terms and approvals must not change at the same moment. */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select a from PartnerApplication a where a.id = :id and a.companyId = :companyId")
+    Optional<PartnerApplication> findForUpdate(@Param("id") UUID id, @Param("companyId") UUID companyId);
 
     /** This mobile's applications, newest first: a second submission is pointed back at an open one. */
     @Query("select a from PartnerApplication a where a.companyId = :companyId and a.mobile = :mobile order by a.createdAt desc")

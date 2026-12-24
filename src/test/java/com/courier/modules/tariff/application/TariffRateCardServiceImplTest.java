@@ -679,7 +679,49 @@ class TariffRateCardServiceImplTest {
         // Not on business rates: no card from the pickup's Region, so no rate.
         businessRates(false);
         assertThatThrownBy(() -> quotes.quote(pickup)).isInstanceOf(BusinessRuleException.class)
-                .hasMessageContaining("No active rate card for from zone REST_OF_INDIA");
+                .hasMessageContaining("No active rate card for from zone REST_OF_INDIA or CENTRAL");
+        assertThat(quotes.hasCustomerCard("462001", LocalDate.of(2025, 6, 1), CUSTOMER)).isFalse();
+        businessRates(true);
+        assertThat(quotes.hasCustomerCard("462001", LocalDate.of(2025, 6, 1), CUSTOMER)).isTrue();
+        assertThat(quotes.hasCustomerCard("462001", LocalDate.of(2025, 6, 1), null)).isFalse();
+    }
+
+    @Test
+    @DisplayName("cash card: the pickup's Region card first; none → the card for its Zone (Andheri on the WEST card; owner, 2026-12-24)")
+    void cashCardFromPickupRegionThenZone() {
+        TariffZone maharashtra = zone("MAHARASHTRA", ZoneUsage.BOTH);
+        TariffZone west = zone("WEST", ZoneUsage.BOTH);
+        cashCard("MUMBAI_WEST_CASH", west, "50");
+        when(zoneService.resolve(eq("400069"), eq(ZoneUsage.FROM))).thenReturn(Optional.of(resolution(maharashtra, MAHARASHTRA)));
+        when(zoneService.resolve(eq("462001"), eq(ZoneUsage.TO))).thenReturn(Optional.of(resolution(central, MP)));
+        when(pincodeService.location("400069")).thenReturn(Optional.of(new PincodeLocation(UUID.randomUUID(), null, null, null,
+                true, true, false, null, null, null, null, "WEST")));
+        when(pincodeService.location("462001")).thenReturn(Optional.of(new PincodeLocation(UUID.randomUUID(), null, null, null,
+                true, true, false)));
+        when(zones.findActiveByCode(COMPANY, "WEST")).thenReturn(List.of(west));
+        TariffQuoteService.QuoteInput andheri = new TariffQuoteService.QuoteInput("400069", "462001", surface.getId(), nondoc.getId(),
+                new BigDecimal("1"), null, null, null, null, null, false, LocalDate.of(2025, 6, 1));
+
+        TariffQuoteService.Quote q = quotes.quote(andheri);
+        assertThat(q.card().getCode()).isEqualTo("MUMBAI_WEST_CASH");
+        assertThat(q.from().zone().getCode()).isEqualTo("WEST");
+        assertThat(q.price().freight().amount()).isEqualByComparingTo("50");
+        assertThat(quotes.quoteAll(andheri).quotes()).hasSize(1);
+        assertThat(quotes.quoteIfApplies(andheri)).isPresent();
+
+        // A card from the Region wins over the Zone's.
+        cashCard("MAHARASHTRA_CASH", maharashtra, "70");
+        TariffQuoteService.Quote region = quotes.quote(andheri);
+        assertThat(region.card().getCode()).isEqualTo("MAHARASHTRA_CASH");
+        assertThat(region.from().zone().getCode()).isEqualTo("MAHARASHTRA");
+        assertThat(region.price().freight().amount()).isEqualByComparingTo("70");
+    }
+
+    private void cashCard(String code, TariffZone from, String fixed) {
+        TariffRateCard card = service.create(cardInput(code, from, LocalDate.of(2025, 4, 1), null)).card();
+        service.saveLane(card.getId(), new LaneInput(central.getId(), surface.getId(), nondoc.getId(), List.of(
+                new SlabInput(new BigDecimal("0.001"), new BigDecimal("5"), SlabRateType.FIXED, new BigDecimal(fixed), null))));
+        service.activate(card.getId());
     }
 
     @Test

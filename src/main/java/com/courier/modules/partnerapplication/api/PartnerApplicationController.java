@@ -1,13 +1,21 @@
 package com.courier.modules.partnerapplication.api;
 
+import com.courier.modules.partnerapplication.api.dto.BranchSetupDtos;
+import com.courier.modules.partnerapplication.api.dto.ChangeDetailsRequest;
 import com.courier.modules.partnerapplication.api.dto.AddNoteRequest;
 import com.courier.modules.partnerapplication.api.dto.ApprovalStepResponse;
 import com.courier.modules.partnerapplication.api.dto.DecideApprovalRequest;
 import com.courier.modules.partnerapplication.api.dto.ChangeStatusRequest;
 import com.courier.modules.partnerapplication.api.dto.PartnerApplicationHistoryResponse;
 import com.courier.modules.partnerapplication.api.dto.PartnerApplicationResponse;
+import com.courier.modules.partnerapplication.api.dto.OnboardingDtos;
+import com.courier.modules.partnerapplication.application.FranchiseBranchService;
+import com.courier.modules.partnerapplication.application.FranchiseOnboardingService;
 import com.courier.modules.partnerapplication.application.PartnerApplicationService;
+import com.courier.modules.partnerapplication.domain.FranchiseOwnership;
 import com.courier.modules.partnerapplication.domain.FranchiseType;
+import com.courier.modules.partnerapplication.domain.LocationTier;
+import com.courier.modules.partnerapplication.domain.OnboardingStep;
 import com.courier.modules.partnerapplication.domain.PartnerApplicationStatus;
 import com.courier.shared.api.ApiResponse;
 import com.courier.shared.api.PageResponse;
@@ -27,6 +35,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -47,6 +56,8 @@ import java.util.UUID;
 public class PartnerApplicationController {
 
     private final PartnerApplicationService service;
+    private final FranchiseBranchService branchSetup;
+    private final FranchiseOnboardingService onboarding;
 
     @GetMapping
     @Operation(summary = "Search applications", description = "Newest first by default. q matches reference, name, "
@@ -54,11 +65,14 @@ public class PartnerApplicationController {
     public ApiResponse<PageResponse<PartnerApplicationResponse>> list(
             @RequestParam(required = false) PartnerApplicationStatus status,
             @RequestParam(required = false) FranchiseType franchiseType,
+            @RequestParam(required = false) FranchiseOwnership ownership,
+            @RequestParam(required = false) LocationTier locationTier,
             @RequestParam(required = false) String q,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) Instant from,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) Instant to,
             @PageableDefault(size = 20, sort = "createdAt", direction = Sort.Direction.DESC) Pageable pageable) {
-        var page = service.search(new PartnerApplicationService.Criteria(status, franchiseType, q, from, to), pageable);
+        var page = service.search(new PartnerApplicationService.Criteria(status, franchiseType, q, from, to,
+                ownership, locationTier), pageable);
         return ApiResponse.success(PageResponse.from(page, PartnerApplicationMapper::toResponse));
     }
 
@@ -67,10 +81,13 @@ public class PartnerApplicationController {
     public ResponseEntity<byte[]> export(
             @RequestParam(required = false) PartnerApplicationStatus status,
             @RequestParam(required = false) FranchiseType franchiseType,
+            @RequestParam(required = false) FranchiseOwnership ownership,
+            @RequestParam(required = false) LocationTier locationTier,
             @RequestParam(required = false) String q,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) Instant from,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) Instant to) {
-        byte[] file = service.export(new PartnerApplicationService.Criteria(status, franchiseType, q, from, to));
+        byte[] file = service.export(new PartnerApplicationService.Criteria(status, franchiseType, q, from, to,
+                ownership, locationTier));
         return ResponseEntity.ok()
                 .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"partner-applications-" + LocalDate.now() + ".xlsx\"")
                 .contentType(MediaType.parseMediaType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
@@ -104,6 +121,35 @@ public class PartnerApplicationController {
                 "Status updated");
     }
 
+    @PatchMapping("/{id}/details")
+    @Operation(summary = "Set who owns the franchise, its location tier and its type",
+            description = "The type can be changed only to SUPER, BOOKING or DELIVERY. Fixed once the branch is created.")
+    public ApiResponse<PartnerApplicationResponse> changeDetails(@PathVariable UUID id, @Valid @RequestBody ChangeDetailsRequest r) {
+        return ApiResponse.success(PartnerApplicationMapper.toResponse(
+                service.changeDetails(id, r.ownership(), r.locationTier(), r.franchiseType())), "Details saved");
+    }
+
+    @GetMapping("/{id}/branch-setup")
+    @Operation(summary = "What the Create branch form starts with", description = "COMPANY_ADMIN only. The requested PIN "
+            + "codes, each with the branch that holds it today.")
+    public ApiResponse<BranchSetupDtos.SetupResponse> branchSetup(@PathVariable UUID id) {
+        return ApiResponse.success(branchSetup.setup(id));
+    }
+
+    @GetMapping("/{id}/branch-setup/places")
+    @Operation(summary = "Find PIN codes by PIN code, area, taluka or district", description = "COMPANY_ADMIN only.")
+    public ApiResponse<BranchSetupDtos.PlaceSearchResponse> places(@PathVariable UUID id, @RequestParam String q) {
+        return ApiResponse.success(branchSetup.searchPlaces(id, q));
+    }
+
+    @PostMapping("/{id}/branch")
+    @Operation(summary = "Create the branch, its login and its PIN codes from an approved application",
+            description = "COMPANY_ADMIN only, once per application. The login password is returned this once.")
+    public ApiResponse<BranchSetupDtos.FranchiseBranchResponse> createBranch(
+            @PathVariable UUID id, @Valid @RequestBody BranchSetupDtos.CreateFranchiseBranchRequest r) {
+        return ApiResponse.success(branchSetup.create(id, r), "Branch created");
+    }
+
     @PostMapping("/{id}/notes")
     @Operation(summary = "Add a note to the timeline")
     public ApiResponse<PartnerApplicationHistoryResponse> addNote(@PathVariable UUID id, @Valid @RequestBody AddNoteRequest r) {
@@ -111,20 +157,43 @@ public class PartnerApplicationController {
     }
 
     @GetMapping("/{id}/approvals")
-    @Operation(summary = "The three department approvals", description = "Operation, Tech / IT and Admin, Accounts & "
-            + "Legal, in that order, with who decided each and whether the caller can decide it now.")
+    @Operation(summary = "The three department approvals", description = "Accounts, IT & Tech and Operation, in that "
+            + "order, with who decided each and whether the caller can decide it now.")
     public ApiResponse<List<ApprovalStepResponse>> approvals(@PathVariable UUID id) {
         return ApiResponse.success(service.approvals(id).stream().map(PartnerApplicationController::toResponse).toList());
     }
 
     @PostMapping("/{id}/approvals")
-    @Operation(summary = "Approve or reject a step", description = "A user decides their own department's step; a "
-            + "company admin any step. All three approving makes the application APPROVED; one rejecting (with remarks) "
+    @Operation(summary = "Approve or reject a step", description = "Steps are decided in order. A user decides their "
+            + "own department's step; a company admin any step. All three approving makes the application APPROVED; one rejecting (with remarks) "
             + "makes it REJECTED.")
     public ApiResponse<List<ApprovalStepResponse>> decide(@PathVariable UUID id, @Valid @RequestBody DecideApprovalRequest r) {
         var steps = service.decide(id, r.step(), r.decision(), r.remarks());
         return ApiResponse.success(steps.stream().map(PartnerApplicationController::toResponse).toList(),
                 r.decision() == com.courier.modules.partnerapplication.domain.ApprovalDecision.APPROVED ? "Approved" : "Rejected");
+    }
+
+    @GetMapping("/{id}/onboarding")
+    @Operation(summary = "The onboarding steps, from the screening call to go-live", description = "Each with its checklist, "
+            + "whether it can be worked on now, and what it waits for. Our own franchise (SELF) has fewer steps.")
+    public ApiResponse<OnboardingDtos.OnboardingResponse> onboarding(@PathVariable UUID id) {
+        return ApiResponse.success(onboarding.get(id));
+    }
+
+    @PutMapping("/{id}/onboarding/{step}")
+    @Operation(summary = "Save an onboarding step", description = "complete=true also finishes it, which needs its whole "
+            + "checklist. Margin and deposit count for COMMERCIAL_TERMS, the agreement dates for AGREEMENT.")
+    public ApiResponse<OnboardingDtos.OnboardingResponse> saveStep(@PathVariable UUID id, @PathVariable OnboardingStep step,
+                                                                   @Valid @RequestBody OnboardingDtos.SaveStepRequest r) {
+        return ApiResponse.success(onboarding.save(id, step, r), r.complete() ? step.label() + " finished" : "Saved");
+    }
+
+    @PostMapping("/{id}/onboarding/{step}/reopen")
+    @Operation(summary = "Open a finished onboarding step again", description = "Refused while a finished step, or a "
+            + "department's decision, builds on it.")
+    public ApiResponse<OnboardingDtos.OnboardingResponse> reopenStep(@PathVariable UUID id, @PathVariable OnboardingStep step,
+                                                                     @Valid @RequestBody OnboardingDtos.ReopenStepRequest r) {
+        return ApiResponse.success(onboarding.reopen(id, step, r.reason()), step.label() + " reopened");
     }
 
     private static ApprovalStepResponse toResponse(PartnerApplicationService.StepView v) {

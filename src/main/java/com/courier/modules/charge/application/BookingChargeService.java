@@ -5,6 +5,7 @@ import com.courier.modules.charge.domain.BookingChargeCode;
 
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -76,6 +77,27 @@ public interface BookingChargeService {
     Rate saveCustomerRate(UUID customerId, UUID serviceTypeId, BookingChargeCode code, RateInput input);
 
     void resetCustomerRate(UUID customerId, UUID serviceTypeId, BookingChargeCode code);
+
+    /**
+     * One line of the Customer Charges table: what a customer has of their own for one scope ({@code serviceTypeId} null =
+     * All Modes). {@code settings} fields are null and {@code charges} has no entry where nothing is set here.
+     */
+    record ChargeRow(UUID customerId, String customerCode, String customerName, UUID serviceTypeId, Settings settings,
+                     List<Rate> charges) {
+    }
+
+    /**
+     * Changes to one line. {@code settings} null = leave them; all fields null = remove them. {@code charges}: only the ones
+     * that change; a null value removes the customer's own charge.
+     */
+    record ChargeRowInput(Settings settings, Map<BookingChargeCode, RateInput> charges) {
+    }
+
+    /** Every active business customer's All Modes line, and a line for each service type they have something of their own for. */
+    List<ChargeRow> customerChargeRows();
+
+    /** Saves one line, all or nothing; returns it as saved. */
+    ChargeRow saveCustomerChargeRow(UUID customerId, UUID serviceTypeId, ChargeRowInput input);
 
     /** This scope's own settings row (fields null when not set here). */
     Settings customerSettings(UUID customerId, UUID serviceTypeId);

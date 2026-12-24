@@ -9,6 +9,7 @@ import com.courier.modules.charge.domain.CustomerBookingSettingRepository;
 import com.courier.modules.charge.domain.ShipmentBookingCharge;
 import com.courier.modules.charge.domain.ShipmentBookingChargeRepository;
 import com.courier.modules.customer.application.CustomerPortalLookup;
+import com.courier.modules.customer.domain.Customer;
 import com.courier.shared.audit.application.AuditService;
 import com.courier.shared.audit.domain.AuditAction;
 import com.courier.shared.company.CompanyContext;
@@ -29,12 +30,14 @@ import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 @Service
 public class BookingChargeServiceImpl implements BookingChargeService {
@@ -223,6 +226,69 @@ public class BookingChargeServiceImpl implements BookingChargeService {
             auditService.record(AuditAction.BOOKING_CHARGE_SETTINGS_RESET, ENTITY, r.getId(),
                     Map.of("customerId", customerId.toString(), "serviceTypeId", serviceTypeId == null ? "ALL" : serviceTypeId.toString()));
         });
+    }
+
+    // ---- all customers in one table ------------------------------------------------------------------------------------
+
+    @Override
+    @Transactional(readOnly = true)
+    @PreAuthorize(ADMIN)
+    public List<ChargeRow> customerChargeRows() {
+        UUID companyId = requireCompany();
+        Map<UUID, List<BookingChargeRate>> ratesOf = rates.findAllCustomerRates(companyId).stream()
+                .collect(Collectors.groupingBy(BookingChargeRate::getCustomerId));
+        Map<UUID, List<CustomerBookingSetting>> settingsOf = settings.findAllOfCompany(companyId).stream()
+                .collect(Collectors.groupingBy(CustomerBookingSetting::getCustomerId));
+        List<ChargeRow> out = new ArrayList<>();
+        for (Customer c : customers.activeBusinessCustomers(companyId)) {
+            List<BookingChargeRate> own = ratesOf.getOrDefault(c.getId(), List.of());
+            List<CustomerBookingSetting> ownSettings = settingsOf.getOrDefault(c.getId(), List.of());
+            Set<UUID> scopes = new LinkedHashSet<>();
+            scopes.add(null);   // All Modes first, even with nothing set
+            ownSettings.forEach(s -> scopes.add(s.getServiceTypeId()));
+            own.forEach(r -> scopes.add(r.getServiceTypeId()));
+            scopes.forEach(scope -> out.add(chargeRow(c, scope, own, ownSettings)));
+        }
+        return out;
+    }
+
+    private ChargeRow chargeRow(Customer c, UUID serviceTypeId, List<BookingChargeRate> own, List<CustomerBookingSetting> ownSettings) {
+        Settings s = ownSettings.stream().filter(x -> Objects.equals(x.getServiceTypeId(), serviceTypeId)).findFirst()
+                .map(this::toSettings).orElse(Settings.NONE);
+        return new ChargeRow(c.getId(), c.getCustomerCode(), c.displayName(), serviceTypeId, s,
+                List.copyOf(scope(own, serviceTypeId).values()));
+    }
+
+    @Override
+    @Transactional
+    @PreAuthorize(ADMIN)
+    public ChargeRow saveCustomerChargeRow(UUID customerId, UUID serviceTypeId, ChargeRowInput input) {
+        UUID companyId = requireCompany();
+        requireCustomer(companyId, customerId);
+        if (input == null || (input.settings() == null && (input.charges() == null || input.charges().isEmpty()))) {
+            throw new BusinessRuleException("Nothing to save.");
+        }
+        if (input.settings() != null) {
+            Settings s = check(input.settings());
+            if (Settings.NONE.equals(new Settings(s.fuelPercent(), null, s.fovPercent(), s.fovValueLimit(), s.fovPercentAbove(),
+                    s.fovMin(), s.cftSurface(), s.cftAir(), s.codSlabs()))) {
+                resetCustomerSettings(customerId, serviceTypeId);
+            } else {
+                saveCustomerSettings(customerId, serviceTypeId, s);
+            }
+        }
+        if (input.charges() != null) {
+            input.charges().forEach((code, rate) -> {
+                if (rate == null) {
+                    resetCustomerRate(customerId, serviceTypeId, code);
+                } else {
+                    saveCustomerRate(customerId, serviceTypeId, code, rate);
+                }
+            });
+        }
+        Customer c = customers.findActiveBusinessCustomer(companyId, customerId).orElseThrow();
+        return chargeRow(c, serviceTypeId, rates.findCustomerRates(companyId, customerId),
+                settings.findForCustomer(companyId, customerId));
     }
 
     @Override

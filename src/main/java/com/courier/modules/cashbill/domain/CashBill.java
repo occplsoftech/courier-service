@@ -20,7 +20,10 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.UUID;
 
-/** The GST bill of a cash (Paid) booking without a business customer, with the figures it was issued with (V288). */
+/**
+ * The GST bill of one or more cash (Paid) bookings without a business customer, with the figures it was issued with (V288).
+ * Its shipments are {@link CashBillShipment} (V294); {@link #shipmentId} and {@link #shipmentNumber} are the first one's.
+ */
 @Entity
 @Getter
 @Setter
