@@ -11,6 +11,8 @@ import java.util.UUID;
 public record ShipmentDrsResponse(
         String drsNumber, UUID deliveryBranchId, UUID deliveryUserId, UUID vehicleId,
         BigDecimal fuelCost, BigDecimal deliveryCharge, String status,
-        Instant assignedAt, Instant deliveredAt, String receiverName, String deliveryRemarks
+        Instant assignedAt, Instant deliveredAt, String receiverName, String deliveryRemarks,
+        @Schema(description = "Who has the run, by name: the delivery user, co-loader or vendor; null when none is named")
+        String deliveryPerson
 ) {
 }

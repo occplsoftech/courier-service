@@ -8,6 +8,12 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-24 — The shipment page is told who has the parcel
+
+- `GET /shipments/{id}/delivery-run` also returns `deliveryPerson`: the name of the delivery user, co-loader or vendor on the
+  DRS. Before, only the user id came back, so a role that may not list users, or a co-loader / vendor run, showed no name.
+- No migration. Test: `ShipmentHandlersIT.namesWhoHasTheDeliveryRun` (needs MySQL).
+
 ## 2026-12-23 — Customer portal: a document is booked without dimensions
 
 - `POST /customer-portal/rates/compare` accepts a package with `shipmentType: DOCUMENT` and no length, breadth or height. It is
