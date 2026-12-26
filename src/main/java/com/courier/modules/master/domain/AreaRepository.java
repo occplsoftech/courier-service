@@ -17,4 +17,7 @@ public interface AreaRepository extends MasterDataRepository<Area> {
 
     /** Used by the postal-lookup auto-resolver, scoped to the parent city. */
     Optional<Area> findByCompanyIdAndCityIdAndNameIgnoreCase(UUID companyId, UUID cityId, String name);
+
+    /** The same area after a rename: matched on the name the postal directory still uses. */
+    Optional<Area> findFirstByCompanyIdAndCityIdAndPostalNameIgnoreCaseOrderByCreatedAtAsc(UUID companyId, UUID cityId, String postalName);
 }
