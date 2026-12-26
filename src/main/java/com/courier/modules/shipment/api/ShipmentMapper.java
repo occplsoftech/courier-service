@@ -215,7 +215,7 @@ public class ShipmentMapper {
                 podOverride(pod), installation(s), international(s),
                 pod != null && s.getForwarderNumber() != null && !s.getForwarderNumber().isBlank()
                         ? partnerStatuses(List.of(s.getId())).get(s.getId()) : null,
-                s.isDefaultRate());
+                s.isDefaultRate(), s.isRatePending());
     }
 
     static ShipmentResponse.InternationalInfo international(Shipment s) {

@@ -153,6 +153,12 @@ public class CompanySettings extends CompanyOwnedEntity {
     @Builder.Default
     private boolean podPhotoRequired = false;
 
+    /** A credit (To Be Billed) booking may be saved although no rate is set up for it (V302). It is marked "rate pending"
+     *  and stays off customer invoices until it is priced. Off by default: the booking is then refused. */
+    @Column(name = "allow_booking_without_rate", nullable = false)
+    @Builder.Default
+    private boolean allowBookingWithoutRate = false;
+
     @Column(name = "auto_assign_tracking_number", nullable = false)
     @Builder.Default
     private boolean autoAssignTrackingNumber = true;

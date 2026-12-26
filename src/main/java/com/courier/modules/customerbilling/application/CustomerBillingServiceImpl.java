@@ -126,7 +126,8 @@ public class CustomerBillingServiceImpl implements CustomerBillingService {
         }
         // Unbilled bookings before the chosen start date would be left out of this invoice: say how many.
         int before = from == null ? 0 : generator.unbilled(customerId, null, from.minusDays(1)).size();
-        return new UnbilledSummary(customerId, items.size(), qty, weight, amount, prepaid, before);
+        return new UnbilledSummary(customerId, items.size(), qty, weight, amount, prepaid, before,
+                generator.ratePending(customerId, from, asOf == null ? today() : asOf));
     }
 
     @Override

@@ -89,6 +89,7 @@ import com.courier.shared.audit.domain.AuditAction;
 import com.courier.shared.company.CompanyContext;
 import com.courier.shared.domain.TimeOrderedUuid;
 import com.courier.shared.exception.BusinessRuleException;
+import com.courier.shared.exception.RateNotFoundException;
 import com.courier.shared.exception.ErrorCode;
 import com.courier.shared.exception.ResourceNotFoundException;
 import com.courier.shared.security.AuthenticatedUser;
@@ -369,6 +370,7 @@ public class ShipmentServiceImpl implements ShipmentService {
                 .deliveryType(deliveryType)
                 .bookedVia(command.bookedVia())
                 .defaultRate(freightCalc.defaultRate())
+                .ratePending(freightCalc.ratePending())
                 .build();
         shipment.setUcode(command.ucode() == null || command.ucode().isBlank() ? null : command.ucode().trim());
         shipment.setReturnPickup(command.returnPickup());
@@ -398,7 +400,8 @@ public class ShipmentServiceImpl implements ShipmentService {
             applyFinalAmount(savedCharge, finalAmount, command.finalAmountReason(), bookingBranch);
             chargeRepository.save(savedCharge);
         }
-        String booked = command.returnPickup() ? "Reverse shipment booked (return pickup to the business customer)" : "Shipment booked";
+        String booked = (command.returnPickup() ? "Reverse shipment booked (return pickup to the business customer)" : "Shipment booked")
+                + (freightCalc.ratePending() ? "; rate pending: " + freightCalc.ratePendingReason() : "");
         appendHistory(saved, companyId, null, ShipmentStatus.BOOKED, finalAmount == null ? booked
                 : booked + "; final amount changed from %s to %s: %s".formatted(systemNetAmount.stripTrailingZeros().toPlainString(),
                 finalAmount.stripTrailingZeros().toPlainString(), command.finalAmountReason().trim()));
@@ -413,6 +416,9 @@ public class ShipmentServiceImpl implements ShipmentService {
                 "trackingNumber", saved.getTrackingNumber(), "netAmount", netAmount.toPlainString()));
         if (command.returnPickup()) {
             auditValues.put("returnPickup", true);
+        }
+        if (freightCalc.ratePending()) {
+            auditValues.put("ratePending", freightCalc.ratePendingReason());
         }
         if (finalAmount != null) {
             auditValues.put("systemNetAmount", systemNetAmount.toPlainString());
@@ -556,6 +562,7 @@ public class ShipmentServiceImpl implements ShipmentService {
 
         PaymentMode paymentMode = paymentModeService.getById(command.paymentModeId());
         ServiceType serviceType = serviceTypeService.getById(command.serviceTypeId());
+        requireMayStayUnpriced(freightCalc, paymentMode, command.bookedVia(), command.ratePerKgOverride(), command.finalAmount());
 
         // Charges Master (V192): the charges the clerk ticked (COD from the master), the rest riding as Other Charges.
         BigDecimal codAmount = codAmountFor(paymentMode, command.businessCustomerId(), command.codAmount());
@@ -1299,12 +1306,27 @@ public class ShipmentServiceImpl implements ShipmentService {
         FreightCalculationResult freightCalc = null;
         PricingResult priced = null;
         Extras extras = null;
+        boolean ratePending = false;
         if (!priceKept) {
             freightCalc = freightCalculationService.calculate(
                     branchId, command.deliveryPincode(), command.destinationAreaId(),
                     weight.chargeableWeight(), customerId, command.declaredValue(),
                     new FreightCalculationService.TariffInput(command.serviceTypeId(), command.packageTypeId(),
                             totalQuantity(items), bookingDate, command.pickupPincode()));
+            if (freightCalc.ratePending()) {
+                // No rate: a Rate/KG an admin already set on it stays its price; otherwise only a booking that is itself
+                // still waiting for its rate may be saved. A priced booking never loses its price.
+                ratePending = storedCharge == null || command.ratePerKgOverride() == null
+                        || !sameAmount(command.ratePerKgOverride(), storedCharge.getRatePerKgOverride());
+                if (ratePending && !shipment.isRatePending()) {
+                    throw new RateNotFoundException(freightCalc.ratePendingReason());
+                }
+                if (ratePending) {
+                    requireMayStayUnpriced(freightCalc, updatedMode, shipment.getBookedVia(), command.ratePerKgOverride(),
+                            form == null || storedCharge != null && sameAmount(form.finalAmount(), storedCharge.getNetAmount())
+                                    ? null : form.finalAmount());
+                }
+            }
             if (!chargesPinned) {
                 // A rate already agreed on this shipment may stay although the rate card has gone up since.
                 if (storedCharge == null || !sameAmount(command.ratePerKgOverride(), storedCharge.getRatePerKgOverride())) {
@@ -1380,6 +1402,7 @@ public class ShipmentServiceImpl implements ShipmentService {
         if (!priceKept) {
             // Priced again: marked by what priced it now. A kept price keeps its mark.
             shipment.setDefaultRate(freightCalc.defaultRate());
+            shipment.setRatePending(ratePending);
         }
         if (form != null) {
             shipment.setUcode(blankToNull(form.ucode()));
@@ -2143,6 +2166,9 @@ public class ShipmentServiceImpl implements ShipmentService {
                 shipment.getChargeableWeight(), customerId, shipment.getDeclaredValue(),
                 new FreightCalculationService.TariffInput(serviceTypeId, shipment.getPackageTypeId(),
                         totalQuantity(items), shipment.getBookingDate(), shipment.getPickupPincode()));
+        if (freightCalc.ratePending()) {
+            return skip.apply("No rate set up yet: " + freightCalc.ratePendingReason());
+        }
         // An agreed Rate/KG stays, unless the rate card is now higher: a booking may not go below the card.
         BigDecimal ratePerKg = stored.getRatePerKgOverride();
         if (ratePerKg != null && freightCalc.ratePerKg() != null && ratePerKg.compareTo(freightCalc.ratePerKg()) < 0) {
@@ -2201,7 +2227,8 @@ public class ShipmentServiceImpl implements ShipmentService {
         if (previousNet != null && newNet.compareTo(previousNet) < 0) {
             notes.add("Lower than before.");
         }
-        String outcome = sameAmount(previousNet, newNet) ? ChargeRecalculation.UNCHANGED : ChargeRecalculation.CHANGES;
+        // A booking waiting for its rate is written even at the same total: it is priced now, and may be invoiced.
+        String outcome = !shipment.isRatePending() && sameAmount(previousNet, newNet) ? ChargeRecalculation.UNCHANGED : ChargeRecalculation.CHANGES;
         List<ChargePart> parts = chargeParts(stored, previousLines, fresh, extras.lines());
         ChargeRecalculation result = new ChargeRecalculation(id, number, shipment.getBookingDate(), shipment.getStatus().name(),
                 previousNet, newNet, outcome, null, List.copyOf(notes), parts);
@@ -2215,6 +2242,7 @@ public class ShipmentServiceImpl implements ShipmentService {
         boolean insuranceBefore = shipment.isInsuranceApplicable();
         shipment.setInsuranceApplicable(insuranceApplicable);
         shipment.setDefaultRate(freightCalc.defaultRate());
+        shipment.setRatePending(false);
         shipment.setUpdatedAt(Instant.now());
         Shipment saved = shipmentRepository.save(shipment);
         ShipmentCharge written = replaceCharges(saved, companyId, priced, extras.otherCharges(), null, bookingBranch, freightCalc,
@@ -2476,8 +2504,12 @@ public class ShipmentServiceImpl implements ShipmentService {
                 shipment.getChargeableWeight(), shipment.getBusinessCustomerId(), shipment.getDeclaredValue(),
                 new FreightCalculationService.TariffInput(shipment.getServiceTypeId(), shipment.getPackageTypeId(),
                         totalQuantity(items), shipment.getBookingDate(), shipment.getPickupPincode()));
+        if (freightCalc.ratePending() && ratePerKgOverride == null) {
+            throw new RateNotFoundException(freightCalc.ratePendingReason());
+        }
         if (markShipment) {
             shipment.setDefaultRate(freightCalc.defaultRate());
+            shipment.setRatePending(false);   // priced: from the rate card, or at the Rate/KG typed
         }
         PricingResult priced = priceIt(shipment.getBookingBranchId(), null,
                 shipment.getPickupPincode(), shipment.getDeliveryPincode(), shipment.getServiceTypeId(),
@@ -6353,6 +6385,26 @@ public class ShipmentServiceImpl implements ShipmentService {
 
     private static String plainMoney(BigDecimal v) {
         return v.setScale(MONEY_SCALE, java.math.RoundingMode.HALF_UP).stripTrailingZeros().toPlainString();
+    }
+
+    /**
+     * A booking with no rate may be saved only when it can be priced later (V302): billed to the customer's account, not a
+     * portal or partner booking (those keep the price they were booked at), and with no amount typed in place of the rate.
+     */
+    private static void requireMayStayUnpriced(FreightCalculationResult freightCalc, PaymentMode mode,
+                                               com.courier.modules.shipment.domain.BookedVia bookedVia,
+                                               BigDecimal ratePerKgOverride, BigDecimal finalAmount) {
+        if (!freightCalc.ratePending()) {
+            return;
+        }
+        if (!mode.isRequiresCreditAccount() || mode.isCollectAtBooking() || bookedVia != null && bookedVia.keepsPrice()) {
+            throw new RateNotFoundException(freightCalc.ratePendingReason()
+                    + " Only a credit booking (billed to the customer later) can be made without a rate.");
+        }
+        if (ratePerKgOverride != null || finalAmount != null) {
+            throw new RateNotFoundException(freightCalc.ratePendingReason()
+                    + " Book it without an amount: it is priced once the rate is set up.");
+        }
     }
 
     private void requireRateNotDecreased(BigDecimal ratePerKgOverride, FreightCalculationResult freightCalc) {
