@@ -30,5 +30,8 @@ public enum NotificationType {
     CASH_HANDOVER_SUBMITTED,
     CASH_HANDOVER_APPROVED,
     CASH_HANDOVER_REJECTED,
-    CASH_HANDOVER_VOIDED
+    CASH_HANDOVER_VOIDED,
+
+    // --- a PIN code people ask for is planned for, or switched on at, the recipient's branch (V297).
+    PINCODE_PLAN
 }

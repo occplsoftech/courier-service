@@ -105,6 +105,7 @@ public class PartnerApiService {
     private final PaymentModeRepository paymentModes;
     private final NetworkCoveragePort coverage;
     private final PincodeService pincodeService;
+    private final com.courier.modules.master.application.PincodeDemandLog demand;
     private final TariffZoneService zoneService;
     private final TariffZoneRepository zones;
     private final TariffRateCardRepository cards;
@@ -202,6 +203,7 @@ public class PartnerApiService {
                     place.get("city"), place.get("district"), zone, List.of());
         }
         if (!location.serviceable()) {
+            demand.missed(pincode, null, null, caller.customerId(), null);
             return new Serviceability(pincode, false, "Not serviceable.", place.get("city"), place.get("district"), zone, List.of());
         }
         List<ServiceOption> options = new ArrayList<>();
