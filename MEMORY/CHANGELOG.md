@@ -14,7 +14,7 @@ All notable changes to this project. Format based on
   `POST /api/v1/public/partner-applications/rider` and `/business-client`. Reference numbers start with RD- and BC-.
 - Partner Applications lists each kind on its own (`kind`), counts what is new per kind and adds their answers to the Excel file.
 - They are approved by a status change; the three departments, onboarding and branch creation stay for franchises only.
-- Migration: V300. See `modules/partner-applications.md`.
+- Migration: V303. See `modules/partner-applications.md`.
 
 ## 2026-12-26 — Customer portal: no limit on the rows of a bulk booking sheet
 
