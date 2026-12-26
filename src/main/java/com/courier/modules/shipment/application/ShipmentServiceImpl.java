@@ -195,7 +195,7 @@ public class ShipmentServiceImpl implements ShipmentService {
     private final ShipmentRepository shipmentRepository;
     private final ShipmentItemRepository itemRepository;
 
-    /** Prices of partner carriers for PIN codes we do not serve (V301); optional so hand-built instances (tests) still work. */
+    /** Prices of partner carriers for PIN codes we do not serve (V304); optional so hand-built instances (tests) still work. */
     private com.courier.modules.shipment.domain.PartnerCarrierPort partnerCarriers;
     private com.courier.modules.master.application.PincodeDemandLog pincodeDemand;
 

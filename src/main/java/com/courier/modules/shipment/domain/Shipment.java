@@ -497,7 +497,7 @@ public class Shipment extends CompanyOwnedEntity {
     @Column(name = "booked_via", length = 20, updatable = false)
     private BookedVia bookedVia;
 
-    // ---- booked for a partner carrier, to a PIN code we do not serve (V301)
+    // ---- booked for a partner carrier, to a PIN code we do not serve (V304)
 
     @org.hibernate.annotations.JdbcTypeCode(org.hibernate.type.SqlTypes.BINARY)
     @Column(name = "carrier_quote_id", columnDefinition = "BINARY(16)", updatable = false)

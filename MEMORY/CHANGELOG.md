@@ -16,7 +16,7 @@ All notable changes to this project. Format based on
   number and tracking. The hub hands the parcel over later with Forward to courier, where the booked carrier goes first.
 - Such a booking keeps its price, PIN code and parcels; another price needs a cancel and a new booking. Every one still counts as
   demand for the PIN code. No To Pay and no return pickups.
-- Migration: V301. See `modules/forwarding.md`.
+- Migration: V304. See `modules/forwarding.md`.
 
 ## 2026-12-24 — Delivery partner and business client applications
 

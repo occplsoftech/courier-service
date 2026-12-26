@@ -126,7 +126,7 @@ public record CreateShipmentCommand(
         BigDecimal fovCharge,
         /** The fuel surcharge the clerk typed in place of the customer's fuel %. Null: the system's. */
         BigDecimal fuelCharge,
-        /** Booked for a partner carrier at this quote (V301), to a PIN code we do not serve. Null: our own network. */
+        /** Booked for a partner carrier at this quote (V304), to a PIN code we do not serve. Null: our own network. */
         UUID carrierQuoteId
 ) {
     /** The same booking, marked with how it was made. */

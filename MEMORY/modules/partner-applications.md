@@ -172,4 +172,4 @@ franchise's BRANCH_MANAGER or HUB_MANAGER (own branch) and COMPANY_ADMIN (any fr
 - Design: `docs/superpowers/specs/2026-12-24-co-loader-lanes-design.md`.
 
 ## PIN codes no branch serves
-- They can be booked for a partner carrier (V301): see `forwarding.md`.
+- They can be booked for a partner carrier (V304): see `forwarding.md`.

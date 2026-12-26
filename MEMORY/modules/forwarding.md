@@ -43,7 +43,7 @@ Bulk forwarding from a list; syncing a forwarded shipment's `DELIVERED` back ont
 
 Delhivery and Shiprocket collect from an address registered in their panel under a name. Each branch/hub stores that name in `courier_pickup_location` (company admin sets it); forwarding uses it and refuses Delhivery/Shiprocket for a hub without one, instead of silently collecting from the company default. Shipyaari takes the hub address we send.
 
-## Booking for a partner carrier (V301)
+## Booking for a partner carrier (V304)
 
 For a delivery PIN code our own network does not serve, `forwarding/carrierquote` offers the connected couriers at booking.
 

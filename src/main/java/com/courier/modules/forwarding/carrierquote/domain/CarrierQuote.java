@@ -16,7 +16,7 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.UUID;
 
-/** One courier service priced for a booking to a PIN code we do not serve (V301), and exactly what was priced. */
+/** One courier service priced for a booking to a PIN code we do not serve (V304), and exactly what was priced. */
 @Entity
 @Getter
 @Setter

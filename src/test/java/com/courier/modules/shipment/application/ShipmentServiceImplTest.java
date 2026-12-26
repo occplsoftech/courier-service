@@ -4988,7 +4988,7 @@ class ShipmentServiceImplTest {
                 () -> service.create(msrtcCommand(java.util.UUID.randomUUID(), true)));
     }
 
-    // ---------------------------------------------------------------- partner carrier (V301)
+    // ---------------------------------------------------------------- partner carrier (V304)
 
     private static final java.util.UUID CARRIER_QUOTE = java.util.UUID.randomUUID();
 

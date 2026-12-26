@@ -1,5 +1,5 @@
 -- =============================================================================
--- V301 - Partner carrier for a delivery PIN code our network does not serve
+-- V304 - Partner carrier for a delivery PIN code our network does not serve
 --
 -- carrier_quotes: one connected courier's price shown on the booking screen for an unserved PIN code. The booking names the
 -- quote it took, so the customer is charged what the clerk was shown; courier_cost is what the courier charges us.
@@ -43,7 +43,7 @@ CREATE TABLE carrier_quotes (
   COMMENT = 'Courier prices shown at booking for a PIN code we do not serve';
 
 ALTER TABLE shipments
-    ADD COLUMN carrier_quote_id     BINARY(16)   NULL COMMENT 'V301: booked for a partner carrier at this quote',
+    ADD COLUMN carrier_quote_id     BINARY(16)   NULL COMMENT 'V304: booked for a partner carrier at this quote',
     ADD COLUMN carrier_provider     VARCHAR(40)  NULL,
     ADD COLUMN carrier_service_code VARCHAR(80)  NULL,
     ADD COLUMN carrier_service_name VARCHAR(150) NULL;
