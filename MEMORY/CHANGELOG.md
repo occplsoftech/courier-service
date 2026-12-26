@@ -23,6 +23,11 @@ All notable changes to this project. Format based on
   Customers stay on the portal. The shipment list still needs the right.
 - Unchanged: a delivery person sees only their own deliveries, and a company-made role only shipments that touch its branch.
 - No migration.
+## 2026-12-24 — Fix: Petty Cash opening balance missed cash collected on credit bookings
+
+- Cash collected at delivery on a credit booking with a collection amount counted on its own day but was left out of the
+  opening balance of any later period, so the user seemed to owe less. The opening total now counts it; the freight of a
+  credit booking is still billed, never cash. No migration. Tests: `ShipmentUserActivityDirectoryTest`, `DeliveryCashIT` (MySQL).
 
 ## 2026-12-24 — GST % per customer for invoices
 
