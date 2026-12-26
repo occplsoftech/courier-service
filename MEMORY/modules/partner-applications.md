@@ -145,5 +145,13 @@ franchise's BRANCH_MANAGER or HUB_MANAGER (own branch) and COMPANY_ADMIN (any fr
 - The PIN code master is shared, so switching one on applies to every company.
 - Design: `docs/superpowers/specs/2026-12-24-franchise-part4-design.md`.
 
+## Co-loader lanes (module `coloaderlane`, V299)
+- TRIAL, LIVE or PAUSED. Live needs an active primary and backup and five trips received since `trial_from`.
+- Trips are read live from manifests by `LaneTripQueries`. A received parcel's history row names no manifest: match on the first row
+  after it was dispatched.
+- The lane's rate is the agreed term only. Trips are priced from the approved rate card.
+- Rates and claims are left out of the answer for anyone but a COMPANY_ADMIN.
+- Design: `docs/superpowers/specs/2026-12-24-co-loader-lanes-design.md`.
+
 ## Still to do
-- Rider and business client forms, co-loader routes, and handing over to another carrier where no branch serves.
+- Rider and business client forms, and handing over to another carrier where no branch serves.

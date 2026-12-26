@@ -83,8 +83,12 @@ public class PincodeDemandService {
     public record Request(LocalDate askedOn, String source, String customer, String user, String branch, String products) {
     }
 
-    /** The closest branch that delivers now, and the PIN code it delivers there. */
-    public record Nearby(UUID branchId, String branchName, String pincode, boolean sameTaluka, boolean franchise) {
+    /**
+     * The closest branch that delivers now, and the PIN code it delivers there. {@code hub}: the hub that serves it, null when
+     * it has none; {@code laneLive}: a co-loader lane into that hub is live.
+     */
+    public record Nearby(UUID branchId, String branchName, String pincode, boolean sameTaluka, boolean franchise, String hub,
+                         boolean laneLive) {
     }
 
     /** {@code missing}: the areas and services asked for that are still off, when the PIN code itself is on. */
@@ -179,7 +183,7 @@ public class PincodeDemandService {
     public byte[] export(YearMonth month, Show show, String search) {
         List<DemandRow> rows = build(month, show, search, 0, Integer.MAX_VALUE).rows().getContent();
         String[] head = {"Rank", "PIN code", "Area", "Taluka", "District", "State", "Requests", "Month before", "Customers", "Counter",
-                "Customer portal", "Website", "API", "Last asked", "Now", "Nearest branch", "Delivers at", "Decision", "Branch", "From"};
+                "Customer portal", "Website", "API", "Last asked", "Now", "Nearest branch", "Delivers at", "Hub", "Co-loader lane", "Decision", "Branch", "From"};
         try (Workbook wb = new XSSFWorkbook(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
             Sheet sheet = wb.createSheet("Demand " + month);
             Font font = wb.createFont();
@@ -196,6 +200,8 @@ public class PincodeDemandService {
                 Object[] cells = {r.rank(), r.pincode(), r.area(), r.taluka(), r.district(), r.state(), r.requests(), r.lastMonth(),
                         r.customers(), r.staff(), r.portal(), r.website(), r.api(), r.lastAsked(), words(r),
                         r.nearby() == null ? null : r.nearby().branchName(), r.nearby() == null ? null : r.nearby().pincode(),
+                        r.nearby() == null ? null : r.nearby().hub(),
+                        r.nearby() == null || r.nearby().hub() == null ? null : r.nearby().laneLive() ? "Live" : "None live",
                         r.plan() == null ? null : words(r.plan().status()), r.plan() == null ? null : r.plan().branchName(),
                         r.plan() == null ? null : r.plan().startsOn()};
                 Row x = sheet.createRow(sheet.getLastRowNum() + 1);

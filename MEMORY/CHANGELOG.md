@@ -16,6 +16,14 @@ All notable changes to this project. Format based on
 - A bulk row's price can be booked for 4 hours (`CUSTOMER_PORTAL_BULK_QUOTE_VALIDITY`) instead of 30 minutes, so a long sheet does
   not expire half way. Single bookings keep 30 minutes.
 - No migration. Deploy before e-commerce-business `feat/bulk-upload-no-limit`.
+## 2026-12-24 — Co-loader lanes
+
+- `/api/v1/co-loader-lanes`: hub-to-hub lanes with a primary and a backup co-loader, rate, transit days, departure and liability.
+  A lane goes live after five trial trips are received, and a new primary co-loader starts the trial again.
+- Scorecard per co-loader from real manifests: left on time, arrived on time, short, damaged, claims.
+- The franchise go-live step shows the lanes into its hub, and the PIN code demand report shows the hub and whether a lane is live.
+- Migration: V299, which also indexes `shipment_status_history` by manifest. See `modules/partner-applications.md`.
+
 ## 2026-12-24 — Franchise module, part 4: monthly demand for PIN codes we do not serve
 
 - Every time someone asks for a delivery PIN code, area or service that is off, it is logged with the day, who asked and where
