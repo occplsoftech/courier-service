@@ -340,6 +340,12 @@ public interface ShipmentService {
      *  {@link #getDeliveryAssignment}, so a role that may not list users still sees who has the parcel. */
     String getDeliveryPerson(UUID shipmentId);
 
+    /** Who the shipment's DRS names, each by its own kind; all null when it has none. */
+    DeliveryHolders getDeliveryHolders(UUID shipmentId);
+
+    record DeliveryHolders(String deliveryUser, String coLoader, String vendor) {
+    }
+
     Page<Shipment> search(ShipmentCriteria criteria, Pageable pageable);
 
     /** Unpaged aggregates for the same search — the Booking/Delivery Report summary row. */

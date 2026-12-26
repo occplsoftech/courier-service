@@ -658,4 +658,17 @@ public interface ShipmentRepository extends JpaRepository<Shipment, UUID>,
             LEFT JOIN branches vb ON vb.id = da.vendor_branch_id
             WHERE da.shipment_id = :shipmentId AND da.company_id = :companyId AND da.deleted = FALSE""", nativeQuery = true)
     List<String> findDeliveryPerson(@Param("shipmentId") byte[] shipmentId, @Param("companyId") byte[] companyId);
+
+    /** The same run's names apart: [delivery user (or the old software's delivery person), co-loader, vendor]; each may be null. */
+    @Query(value = """
+            SELECT COALESCE(NULLIF(TRIM(du.display_name), ''), NULLIF(TRIM(CONCAT_WS(' ', du.first_name, du.last_name)), ''), du.username,
+                     CASE WHEN da.co_loader_id IS NULL AND da.vendor_branch_id IS NULL
+                           AND da.delivery_remarks LIKE 'Old delivery person: %' THEN SUBSTRING(da.delivery_remarks, 22) END),
+                   cl.name, vb.branch_name
+            FROM delivery_assignment da
+            LEFT JOIN users du ON du.id = da.delivery_user_id
+            LEFT JOIN co_loaders cl ON cl.id = da.co_loader_id
+            LEFT JOIN branches vb ON vb.id = da.vendor_branch_id
+            WHERE da.shipment_id = :shipmentId AND da.company_id = :companyId AND da.deleted = FALSE""", nativeQuery = true)
+    List<Object[]> findDeliveryHolders(@Param("shipmentId") byte[] shipmentId, @Param("companyId") byte[] companyId);
 }

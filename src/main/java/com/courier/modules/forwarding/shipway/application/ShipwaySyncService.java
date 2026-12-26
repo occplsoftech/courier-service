@@ -336,6 +336,10 @@ public class ShipwaySyncService {
         t.setStatusCode(null);
         t.setStatusText(null);
         t.setStatusAt(null);
+        t.setLocation(null);
+        t.setExpectedOn(null);
+        t.setTrackingUrl(null);
+        t.setScans(null);
         t.setCheckedAt(null);
         t.setNextCheckAt(null);
         t.setPushError(null);
