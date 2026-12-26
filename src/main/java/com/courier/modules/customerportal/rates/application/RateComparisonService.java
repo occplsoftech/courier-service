@@ -158,7 +158,7 @@ public class RateComparisonService {
 
         List<ProviderResult> results = askProviders(request, allowed, true);
         Instant now = Instant.now();
-        Instant expires = now.plus(properties.getQuoteValidity());
+        Instant expires = now.plus(bulk ? properties.getBulkQuoteValidity() : properties.getQuoteValidity());
 
         RateQuote quote = RateQuote.builder()
                 .customerId(acting.customerId())
