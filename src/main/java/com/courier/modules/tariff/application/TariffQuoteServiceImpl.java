@@ -23,6 +23,7 @@ import com.courier.modules.tariff.domain.TariffStatus;
 import com.courier.modules.tariff.domain.ZoneUsage;
 import com.courier.shared.company.CompanyContext;
 import com.courier.shared.exception.BusinessRuleException;
+import com.courier.shared.exception.RateNotFoundException;
 import com.courier.shared.exception.ResourceNotFoundException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -322,7 +323,7 @@ public class TariffQuoteServiceImpl implements TariffQuoteService {
 
     private Destination destination(QuoteInput in) {
         TariffZoneService.Resolution to = zoneService.resolve(in.destinationPincode(), ZoneUsage.TO)
-                .orElseThrow(() -> new BusinessRuleException("No to zone covers delivery pincode " + in.destinationPincode().trim()
+                .orElseThrow(() -> new RateNotFoundException("No to zone covers delivery pincode " + in.destinationPincode().trim()
                         + ". Add it (or its city, district or state) to a to zone."));
         PincodeLocation location = pincodeService.location(in.destinationPincode().trim()).orElseThrow();
         if (!location.serviceable()) {
@@ -368,7 +369,7 @@ public class TariffQuoteServiceImpl implements TariffQuoteService {
                 || !slabs.existsByCardAndToZone(origin.companyId(), shown.getId(), destination.to().zone().getId()));
         String zones = zoneTried ? destination.to().zone().getCode() + " or " + destination.fallback().zone().getCode()
                 : destination.to().zone().getCode();
-        throw new BusinessRuleException("Rate card %s has no %s %s rate to zone %s."
+        throw new RateNotFoundException("Rate card %s has no %s %s rate to zone %s."
                 .formatted(shown.getCode(), serviceType.getCode(), packageType.getCode(), zones));
     }
 

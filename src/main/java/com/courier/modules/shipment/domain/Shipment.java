@@ -357,6 +357,12 @@ public class Shipment extends CompanyOwnedEntity {
     @Column(name = "default_rate", nullable = false)
     private boolean defaultRate = false;
 
+    /** A credit booking saved without a rate (V302): no freight yet, and left off customer invoices until it is priced
+     *  (charges recalculated, a Rate/KG typed by an admin, or an edit once the rate exists). */
+    @Builder.Default
+    @Column(name = "rate_pending", nullable = false)
+    private boolean ratePending = false;
+
     /** The co-loader's own number for this AWB, given at outscan ("With Forwarder No.", V181). */
     @Column(name = "forwarder_number", length = 60)
     private String forwarderNumber;

@@ -52,4 +52,15 @@ class CompanySettingsMapperTest {
         var shipment = mapper.toResponse(CompanySettings.builder().podPhotoRequired(true).build()).shipment();
         assertThat(json.readTree(json.writeValueAsString(shipment)).get("podPhotoRequired").booleanValue()).isTrue();
     }
+
+    @Test
+    @DisplayName("allowBookingWithoutRate: request to command (omitted = null, leave unchanged) and back, off by default")
+    void allowBookingWithoutRateBothWays() throws Exception {
+        assertThat(mapper.toCommand(json.readValue("{\"allowBookingWithoutRate\": true}", CompanySettingsRequest.class))
+                .allowBookingWithoutRate()).isTrue();
+        assertThat(mapper.toCommand(json.readValue("{}", CompanySettingsRequest.class)).allowBookingWithoutRate()).isNull();
+        assertThat(mapper.toResponse(CompanySettings.builder().build()).shipment().allowBookingWithoutRate()).isFalse();
+        assertThat(mapper.toResponse(CompanySettings.builder().allowBookingWithoutRate(true).build()).shipment()
+                .allowBookingWithoutRate()).isTrue();
+    }
 }

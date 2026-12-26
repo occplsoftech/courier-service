@@ -8,6 +8,17 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-26 — Credit bookings without a rate ("Rate pending")
+
+- Company Settings → Shipment has "Allow credit booking without a rate" (`allowBookingWithoutRate`, off by default). When on,
+  a business customer's credit booking with no rate for the service and destination is saved with no freight and
+  `ratePending = true`. Cash, To Pay, COD, portal and partner bookings still need a rate.
+- `POST /district-level-freight/calculate` then answers `ratePending` with `ratePendingReason` instead of 422. A service that
+  does not deliver to the pincode is still refused.
+- Such a booking is left off customer invoices (`/customer-invoices/unbilled` counts them in `ratePending`) until it is priced:
+  Recalculate charges, an admin's Rate/KG, or an edit once the rate exists.
+- V302 adds `company_settings_config.allow_booking_without_rate` and `shipments.rate_pending`.
+
 ## 2026-12-24 — Every staff user can track a shipment
 
 - Opening a shipment by number or id no longer needs `SHIPMENT_READ` or an Operations menu tick: any company staff user may.

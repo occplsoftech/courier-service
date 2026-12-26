@@ -172,7 +172,7 @@ public class CustomerBillingController {
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate asOf) {
         var u = service.unbilled(customerId, from, asOf);
-        return ApiResponse.success(new UnbilledResponse(u.customerId(), u.shipments(), u.quantity(), u.weight(), u.amount(), u.prepaid(), u.olderUnbilled()));
+        return ApiResponse.success(new UnbilledResponse(u.customerId(), u.shipments(), u.quantity(), u.weight(), u.amount(), u.prepaid(), u.olderUnbilled(), u.ratePending()));
     }
 
     @PostMapping("/generate")

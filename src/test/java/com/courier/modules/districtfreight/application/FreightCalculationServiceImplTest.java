@@ -543,6 +543,68 @@ class FreightCalculationServiceImplTest {
                 .isEqualByComparingTo("115.00");
     }
 
+    // ------------------------------------------------------------- booking without a rate (V302)
+
+    private void bookingWithoutRate(boolean allowed) {
+        var settings = org.mockito.Mockito.mock(com.courier.modules.company.application.CompanySettingsService.class);
+        when(settings.get()).thenReturn(com.courier.modules.company.domain.CompanySettings.builder()
+                .allowBookingWithoutRate(allowed).build());
+        service.setCompanySettings(settings);
+    }
+
+    @Test
+    @DisplayName("no rate: rate pending for a business customer when the company allows it; refused when off, and always for cash")
+    void noRateIsPendingOnlyWhenAllowed() {
+        when(coverageLookup.findByPincode(DESTINATION_PINCODE)).thenReturn(Optional.of(SERVICEABLE_NON_ODA));
+        when(repository.findByCompanyIdAndBranchIdAndDistrictId(COMPANY, BRANCH, DISTRICT)).thenReturn(Optional.empty());
+        BigDecimal kg = new BigDecimal("5");
+
+        bookingWithoutRate(false);
+        assertThatThrownBy(() -> service.calculate(BRANCH, DESTINATION_PINCODE, null, kg, CUSTOMER, null))
+                .isInstanceOf(com.courier.shared.exception.RateNotFoundException.class);
+
+        bookingWithoutRate(true);
+        FreightCalculationResult r = service.calculate(BRANCH, DESTINATION_PINCODE, null, kg, CUSTOMER, null);
+        assertThat(r.ratePending()).isTrue();
+        assertThat(r.ratePendingReason()).contains("No District Level Freight configuration");
+        assertThat(r.totalFreight()).isEqualByComparingTo("0");
+        assertThat(r.destinationCityName()).isEqualTo("Pune");
+        assertThatThrownBy(() -> service.calculate(BRANCH, DESTINATION_PINCODE, null, kg))
+                .isInstanceOf(BusinessRuleException.class);
+    }
+
+    @Test
+    @DisplayName("no rate: a service that does not deliver to the pincode is still refused, never rate pending")
+    void undeliverableIsNeverPending() {
+        bookingWithoutRate(true);
+        NetworkCoveragePort coverage = org.mockito.Mockito.mock(NetworkCoveragePort.class);
+        service.setNetworkCoverage(coverage);
+        when(coverageLookup.findByPincode(DESTINATION_PINCODE)).thenReturn(Optional.of(SERVICEABLE_NON_ODA));
+        when(coverage.coverage(any(), any(), any())).thenReturn(Optional.of(
+                new NetworkCoveragePort.NetworkCoverageRef("Air", false, null, null)));
+
+        assertThatThrownBy(() -> service.calculate(BRANCH, DESTINATION_PINCODE, null, new BigDecimal("5"), CUSTOMER, null,
+                new FreightCalculationService.TariffInput(SERVICE, PACKAGE, 1, null)))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("does not deliver");
+    }
+
+    @Test
+    @DisplayName("no rate: the customer's zone without a rate is rate pending; a customer with a rate is priced as before")
+    void customerZoneWithoutARate() {
+        bookingWithoutRate(true);
+        when(coverageLookup.findByPincode(DESTINATION_PINCODE)).thenReturn(Optional.of(SERVICEABLE_NON_ODA));
+        when(zoneTariff.price(any(), any(), any(), any(), any(), any(), any(), any(), any()))
+                .thenThrow(new com.courier.shared.exception.RateNotFoundException("Rate card A has no rate."));
+        when(branchLookup.findPostalCode(BRANCH, COMPANY)).thenReturn(Optional.of("411030"));
+        var in = new FreightCalculationService.TariffInput(SERVICE, PACKAGE, 1, null);
+        assertThat(service.calculate(BRANCH, DESTINATION_PINCODE, null, new BigDecimal("5"), CUSTOMER, null, in)
+                .ratePendingReason()).isEqualTo("Rate card A has no rate.");
+
+        org.mockito.Mockito.reset(zoneTariff);
+        when(repository.findByCompanyIdAndBranchIdAndDistrictId(COMPANY, BRANCH, DISTRICT)).thenReturn(Optional.of(row()));
+        assertThat(service.calculate(BRANCH, DESTINATION_PINCODE, null, new BigDecimal("5"), CUSTOMER, null).ratePending()).isFalse();
+    }
+
     // ------------------------------------------------------------- default rate (V276)
 
     @Test

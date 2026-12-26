@@ -12,6 +12,7 @@ import com.courier.modules.districtfreight.domain.PincodeCoverageLookupPort;
 import com.courier.modules.districtfreight.domain.ZoneTariffPort;
 import com.courier.shared.company.CompanyContext;
 import com.courier.shared.exception.BusinessRuleException;
+import com.courier.shared.exception.RateNotFoundException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
@@ -66,6 +67,14 @@ public class FreightCalculationServiceImpl implements FreightCalculationService 
         this.networkCoverage = networkCoverage;
     }
 
+    /** "Allow credit booking without a rate" (V302); optional for hand-built instances (tests), which never allow it. */
+    private com.courier.modules.company.application.CompanySettingsService companySettings;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setCompanySettings(com.courier.modules.company.application.CompanySettingsService companySettings) {
+        this.companySettings = companySettings;
+    }
+
     @Override
     @Transactional(readOnly = true)
     @PreAuthorize(READ)
@@ -118,6 +127,38 @@ public class FreightCalculationServiceImpl implements FreightCalculationService 
                     "District %s is inactive and cannot be used as a destination.".formatted(coverage.districtCode()));
         }
 
+        // The service delivers there. Without a rate, a business customer's booking may still go ahead when the company
+        // allows it (V302): the answer is then "rate pending" with zero amounts instead of a refusal.
+        String noRate;
+        try {
+            FreightCalculationResult priced = price(companyId, branch, coverage, chargeableWeight, businessCustomerId,
+                    declaredValue, tariff, pincodeOda, tatHours);
+            if (businessCustomerId == null || priced.totalFreight().signum() > 0 || !bookingWithoutRateAllowed()) {
+                return priced;
+            }
+            noRate = "The rate for this destination and weight is zero.";
+        } catch (RateNotFoundException e) {
+            if (businessCustomerId == null || !bookingWithoutRateAllowed()) {
+                throw e;
+            }
+            noRate = e.getMessage();
+        }
+        BigDecimal zero = money(null);
+        return new FreightCalculationResult(null, branch.branchId(), branch.branchCode(), branch.branchName(),
+                coverage.districtId(), coverage.districtCode(), coverage.districtName(), coverage.pincodeId(),
+                coverage.pincodeCode(), coverage.cityName(), chargeableWeight, "Rate pending", zero, zero, false, zero, zero,
+                null, zero, tatHours, false, null, noRate);
+    }
+
+    private boolean bookingWithoutRateAllowed() {
+        return companySettings != null && companySettings.get().isAllowBookingWithoutRate();
+    }
+
+    /** The price from the first source that has one; {@link RateNotFoundException} when none does. */
+    private FreightCalculationResult price(UUID companyId, BranchLookupPort.BranchRef branch,
+                                           PincodeCoverageLookupPort.CoverageRef coverage, BigDecimal chargeableWeight,
+                                           UUID businessCustomerId, BigDecimal declaredValue, TariffInput tariff,
+                                           boolean pincodeOda, Integer tatHours) {
         // A Business Customer is priced from the sender's pincode first, then the booking branch's (their card may not
         // cover the sender's region, e.g. a PUNE card and a Purandhar sender booked at a Pune branch).
         List<String> customerOrigins = businessCustomerId == null ? List.of() : customerOrigins(tariff, branch, companyId);
@@ -167,13 +208,13 @@ public class FreightCalculationServiceImpl implements FreightCalculationService 
         DistrictLevelFreight freight = repository
                 .findByCompanyIdAndBranchIdAndDistrictId(companyId, branch.branchId(), coverage.districtId())
                 .filter(row -> row.getStatus() == DistrictFreightStatus.ACTIVE)
-                .orElseThrow(() -> new BusinessRuleException(
+                .orElseThrow(() -> new RateNotFoundException(
                         "No District Level Freight configuration exists for %s -> %s. "
                                 .formatted(branch.branchCode(), coverage.districtName())
                                 + "Set one up under District Level Freight before booking this lane."));
 
         DistrictLevelFreight.SlabMatch slab = freight.matchWeightSlab(chargeableWeight)
-                .orElseThrow(() -> new BusinessRuleException(
+                .orElseThrow(() -> new RateNotFoundException(
                         "Weight %s KG is outside the configured 1-2000 KG range for %s -> %s."
                                 .formatted(chargeableWeight.toPlainString(), branch.branchCode(),
                                         coverage.districtName())));

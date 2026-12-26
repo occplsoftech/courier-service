@@ -5552,6 +5552,102 @@ class ShipmentServiceImplTest {
                 .isEqualTo(ShipmentService.ChargeRecalculation.SKIPPED);
         verify(chargeRepository, never()).save(any());
     }
+
+    // ------------------------------------------------ a credit booking without a rate (V302)
+
+    private static final String NO_RATE = "Rate card X has no AIR DOC rate to zone NORTH.";
+
+    private static FreightCalculationResult noRate() {
+        BigDecimal zero = BigDecimal.ZERO;
+        return new FreightCalculationResult(null, BOOKING_BRANCH, "PUNE", "Pune Hub", UUID.randomUUID(), "PUN", "Pune",
+                UUID.randomUUID(), DELIVERY_PINCODE, "Pune", new BigDecimal("5.000"), "Rate pending", zero, zero, false, zero,
+                zero, null, zero, null, false, null, NO_RATE);
+    }
+
+    private void priceIs(FreightCalculationResult r) {
+        when(freightCalculationService.calculate(any(), any(), any(), any(), any(), any(), any())).thenReturn(r);
+    }
+
+    @Test
+    @DisplayName("without a rate: a credit booking is saved as rate pending with no freight; cash, or a typed Rate/KG, is refused")
+    void creditBookingWithoutARate() {
+        priceIs(noRate());
+        assertThatThrownBy(() -> service.create(withCustomer(command(), UUID.randomUUID())))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining(NO_RATE).hasMessageContaining("Only a credit booking");
+        PaymentMode tbb = new PaymentMode();
+        tbb.setCode("TBB");
+        tbb.setName("TBB");
+        tbb.setRequiresCreditAccount(true);
+        when(paymentModeService.getById(PAYMENT_MODE)).thenReturn(tbb);
+        assertThatThrownBy(() -> service.create(withCustomer(commandWithRatePerKgOverride(BigDecimal.TEN), UUID.randomUUID())))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("without an amount");
+        verify(shipmentRepository, never()).save(any());
+
+        assertThat(service.create(withCustomer(command(), UUID.randomUUID())).isRatePending()).isTrue();
+        org.mockito.ArgumentCaptor<com.courier.modules.shipment.domain.ShipmentCharge> charge =
+                org.mockito.ArgumentCaptor.forClass(com.courier.modules.shipment.domain.ShipmentCharge.class);
+        verify(chargeRepository).save(charge.capture());
+        assertThat(charge.getValue().getFreight()).isEqualByComparingTo("0");
+
+        priceIs(freightCalculationResult(new BigDecimal("100.00"), BigDecimal.ZERO));
+        assertThat(service.create(withCustomer(command(), UUID.randomUUID())).isRatePending()).isFalse();
+    }
+
+    @Test
+    @DisplayName("without a rate: an edit keeps a waiting booking waiting and prices it once the rate exists; a priced one is refused")
+    void editWithoutARate() {
+        Shipment s = creditBooking(UUID.randomUUID(), com.courier.modules.shipment.domain.ShipmentCharge.builder()
+                .netAmount(BigDecimal.ZERO).build());
+        s.setStatus(ShipmentStatus.BOOKED);
+        priceIs(noRate());
+        assertThatThrownBy(() -> service.update(s.getId(), updateCommand(0L)))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining(NO_RATE);
+
+        s.setRatePending(true);
+        assertThat(service.update(s.getId(), updateCommand(s.getVersion())).isRatePending()).isTrue();
+
+        priceIs(freightCalculationResult(new BigDecimal("100.00"), BigDecimal.ZERO));
+        assertThat(service.update(s.getId(), updateCommand(s.getVersion())).isRatePending()).isFalse();
+    }
+
+    @Test
+    @DisplayName("without a rate: recalculate skips it until the rate exists, then prices it even at the same total")
+    void recalculatePricesAWaitingBooking() {
+        Shipment s = creditBooking(UUID.randomUUID(), com.courier.modules.shipment.domain.ShipmentCharge.builder()
+                .netAmount(BigDecimal.ZERO).otherCharges(BigDecimal.ZERO).build());
+        s.setRatePending(true);
+        priceIs(noRate());
+        var waiting = service.recalculateCreditCharges(s.getId(), true, "Rate set up");
+        assertThat(waiting.outcome()).isEqualTo(ShipmentService.ChargeRecalculation.SKIPPED);
+        assertThat(waiting.message()).contains("No rate set up yet").contains(NO_RATE);
+        assertThat(s.isRatePending()).isTrue();
+
+        priceIs(freightCalculationResult(new BigDecimal("100.00"), BigDecimal.ZERO));
+        BigDecimal net = service.recalculateCreditCharges(s.getId(), false, null).newNet();
+        assertThat(s.isRatePending()).as("a preview changes nothing").isTrue();
+        when(chargeRepository.findByShipmentIdWithinCompany(s.getId(), COMPANY)).thenReturn(Optional.of(
+                com.courier.modules.shipment.domain.ShipmentCharge.builder().netAmount(net).otherCharges(BigDecimal.ZERO).build()));
+        assertThat(service.recalculateCreditCharges(s.getId(), true, "Rate set up").outcome())
+                .isEqualTo(ShipmentService.ChargeRecalculation.CHANGED);
+        assertThat(s.isRatePending()).isFalse();
+    }
+
+    @Test
+    @DisplayName("without a rate: an admin's Rate/KG prices the booking")
+    void ratePerKgPricesAWaitingBooking() {
+        var stored = com.courier.modules.shipment.domain.ShipmentCharge.builder().netAmount(BigDecimal.ZERO)
+                .otherCharges(BigDecimal.ZERO).odaCharge(BigDecimal.ZERO).toPayCharge(BigDecimal.ZERO).build();
+        Shipment s = creditBooking(UUID.randomUUID(), stored);
+        s.setStatus(ShipmentStatus.BOOKED);
+        s.setRatePending(true);
+        priceIs(noRate());
+
+        service.updateRatePerKg(s.getId(), s.getVersion(), new BigDecimal("40"));
+
+        assertThat(stored.getFreight()).isEqualByComparingTo("200");
+        assertThat(s.isRatePending()).isFalse();
+    }
+
     // ------------------------------------------------------------- Cash or Online at deliver
 
     private static final String NOT_RECEIVED = "Payment not received yet. Wait for the customer's payment or take cash.";
