@@ -559,6 +559,7 @@ public class ShipmentServiceImpl implements ShipmentService {
 
         // Charges Master (V192): the charges the clerk ticked (COD from the master), the rest riding as Other Charges.
         BigDecimal codAmount = codAmountFor(paymentMode, command.businessCustomerId(), command.codAmount());
+        com.courier.modules.shipment.domain.CollectionAmount.requireReasonable(codAmount, command.receiverContact(), command.senderContact());
         BigDecimal appointmentDeliveryCharge = command.appointmentDeliveryCharge() == null
                 ? BigDecimal.ZERO : command.appointmentDeliveryCharge();
         boolean credit = customerBooking(command.businessCustomerId());
@@ -1073,6 +1074,10 @@ public class ShipmentServiceImpl implements ShipmentService {
         BigDecimal codAmount = codAmountFor(updatedMode, customerId, form == null ? shipment.getCodAmount() : form.codAmount());
         requireUnlocked(locks, ShipmentEditRules.COD_AMOUNT, "COD amount",
                 form != null && !sameAmount(codAmount, codAmountFor(previousMode, shipment.getBusinessCustomerId(), shipment.getCodAmount())));
+        // Only a changed amount, so that an old slip does not block correcting the rest of the shipment.
+        if (!sameAmount(codAmount, shipment.getCodAmount())) {
+            com.courier.modules.shipment.domain.CollectionAmount.requireReasonable(codAmount, command.receiverContact(), command.senderContact());
+        }
         if (form != null && !priceKept && updatedMode.isCashOnDelivery() && codAmount == null) {
             throw new BusinessRuleException("Enter the COD collection amount: what the rider collects from the consignee.");
         }
