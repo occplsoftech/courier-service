@@ -10,5 +10,7 @@ public enum PartnerApplicationHistoryAction {
     /** The branch and its login were created from the approved application. */
     BRANCH_CREATED,
     /** An onboarding step was finished or reopened. */
-    ONBOARDING
+    ONBOARDING,
+    /** The franchise or the office changed its PIN codes, services or cut-off times. */
+    AREAS_CHANGED
 }

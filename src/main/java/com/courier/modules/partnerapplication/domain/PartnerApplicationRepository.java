@@ -23,6 +23,10 @@ public interface PartnerApplicationRepository extends JpaRepository<PartnerAppli
     @Query("select a from PartnerApplication a where a.id = :id and a.companyId = :companyId")
     Optional<PartnerApplication> findForUpdate(@Param("id") UUID id, @Param("companyId") UUID companyId);
 
+    /** The application a franchise branch was made from; empty for any other branch. */
+    @Query("select a from PartnerApplication a where a.companyId = :companyId and a.branchId = :branchId")
+    Optional<PartnerApplication> findByBranch(@Param("branchId") UUID branchId, @Param("companyId") UUID companyId);
+
     /** This mobile's applications, newest first: a second submission is pointed back at an open one. */
     @Query("select a from PartnerApplication a where a.companyId = :companyId and a.mobile = :mobile order by a.createdAt desc")
     List<PartnerApplication> findByMobile(@Param("companyId") UUID companyId, @Param("mobile") String mobile);

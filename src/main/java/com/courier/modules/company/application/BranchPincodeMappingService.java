@@ -50,6 +50,8 @@ public class BranchPincodeMappingService {
     private static final String ENTITY = "BranchPincodeMapping";
     private static final String WRITE = "hasRole('" + Roles.COMPANY_ADMIN + "')";
     private static final String READ = "isAuthenticated()";
+    private static final String BRANCH_HEAD = "hasAnyRole('" + Roles.COMPANY_ADMIN + "', '" + Roles.BRANCH_MANAGER + "', '"
+            + Roles.HUB_MANAGER + "')";
 
     private final BranchRepository branches;
     private final BranchPincodeMappingRepository mappings;
@@ -73,6 +75,21 @@ public class BranchPincodeMappingService {
     @Transactional
     @PreAuthorize(WRITE)
     public AddBranchPincodesResponse addPincodes(UUID branchId, List<UUID> pincodeIds) {
+        return map(branchId, pincodeIds);
+    }
+
+    /**
+     * The same for a branch the caller runs: a franchise adds PIN codes to its own branch. One held by another branch
+     * comes back as a conflict and stays there. No endpoint calls this directly; the franchise rules come first.
+     */
+    @Transactional
+    @PreAuthorize(BRANCH_HEAD)
+    public AddBranchPincodesResponse addToOwnBranch(UUID branchId, List<UUID> pincodeIds) {
+        branchService.getById(branchId); // refuses a branch the caller may not see
+        return map(branchId, pincodeIds);
+    }
+
+    private AddBranchPincodesResponse map(UUID branchId, List<UUID> pincodeIds) {
         UUID companyId = requireCompany();
         Branch branch = loadBranch(branchId, companyId);
 

@@ -16,6 +16,13 @@ All notable changes to this project. Format based on
 - A bulk row's price can be booked for 4 hours (`CUSTOMER_PORTAL_BULK_QUOTE_VALIDITY`) instead of 30 minutes, so a long sheet does
   not expire half way. Single bookings keep 30 minutes.
 - No migration. Deploy before e-commerce-business `feat/bulk-upload-no-limit`.
+## 2026-12-24 — Franchise module, part 3: the franchise keeps its own PIN codes
+
+- A franchise's manager can add PIN codes to their own branch, choose the services at each and set both cut-off times
+  (`/api/v1/franchise-areas`). It counts at once and is written on the application's timeline.
+- A PIN code another branch delivers cannot be taken. Removing one, or moving one over from the franchise's hub, is for a company
+  admin. See `modules/partner-applications.md`.
+- No migration. Test: `FranchiseAreaServiceTest`.
 
 ## 2026-12-24 — Every staff user can track a shipment
 
