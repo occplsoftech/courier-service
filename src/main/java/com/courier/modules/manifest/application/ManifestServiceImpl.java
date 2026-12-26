@@ -166,6 +166,7 @@ public class ManifestServiceImpl implements ManifestService {
                 .destinationCity(command.destinationCity())
                 .remarks(command.remarks())
                 .build();
+        applyCdNumber(manifest, command.forwardingNumber());
         Manifest saved = manifestRepository.save(manifest);
 
         for (UUID shipmentId : command.shipmentIds()) {
@@ -409,7 +410,7 @@ public class ManifestServiceImpl implements ManifestService {
         manifest.setSealNumber(h.sealNumber() == null || h.sealNumber().isBlank() ? null : h.sealNumber().trim());
         manifest.setTransportMode(h.transportMode());
         manifest.setCoLoaderId(coLoaderId);
-        manifest.setForwardingNumber(forwardingNumber == null || forwardingNumber.isBlank() ? null : forwardingNumber.trim());
+        applyCdNumber(manifest, forwardingNumber);
         manifest.setBagsCount(bagsCount);
         applyForwarderNumbers(readyShipments, forwarderNumbers);
 
@@ -662,6 +663,14 @@ public class ManifestServiceImpl implements ManifestService {
     @PreAuthorize("hasAuthority('MANIFEST_CREATE')")
     public Manifest updateDraft(UUID manifestId, UUID coLoaderId, UUID vendorBranchId, UUID vehicleId, UUID driverUserId,
                                 Integer bagsCount) {
+        return updateDraft(manifestId, coLoaderId, vendorBranchId, vehicleId, driverUserId, bagsCount, null);
+    }
+
+    @Override
+    @Transactional
+    @PreAuthorize("hasAuthority('MANIFEST_CREATE')")
+    public Manifest updateDraft(UUID manifestId, UUID coLoaderId, UUID vendorBranchId, UUID vehicleId, UUID driverUserId,
+                                Integer bagsCount, String forwardingNumber) {
         UUID companyId = requireCompany();
         Manifest manifest = loadDraft(manifestId, companyId);
         if (coLoaderId != null) {
@@ -688,7 +697,20 @@ public class ManifestServiceImpl implements ManifestService {
         manifest.setVehicleId(vehicleId);
         manifest.setDriverUserId(driverUserId);
         manifest.setBagsCount(bagsCount);
+        applyCdNumber(manifest, forwardingNumber);
         return manifestRepository.save(manifest);
+    }
+
+    /** The CD number typed on the manifest. Null (a client that does not send it) keeps the saved one; blank clears it. */
+    private static void applyCdNumber(Manifest manifest, String number) {
+        if (number == null) {
+            return;
+        }
+        String v = number.trim();
+        if (v.length() > 60) {
+            throw new BusinessRuleException("The CD number is longer than 60 characters.");
+        }
+        manifest.setForwardingNumber(v.isEmpty() ? null : v);
     }
 
     @Override

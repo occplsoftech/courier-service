@@ -50,6 +50,11 @@ All notable changes to this project. Format based on
 - Such a booking is left off customer invoices (`/customer-invoices/unbilled` counts them in `ratePending`) until it is priced:
   Recalculate charges, an admin's Rate/KG, or an edit once the rate exists.
 - V302 adds `company_settings_config.allow_booking_without_rate` and `shipments.rate_pending`.
+## 2026-12-26 — CD number on a manifest
+
+- `POST /manifests` and `PATCH /manifests/{id}` take `forwardingNumber`: the CD number, the co-loader's docket for the whole manifest. On PATCH,
+  omitted keeps the saved one and blank clears it. Dispatch now also keeps it when the request leaves it out.
+- No migration: it is the existing `manifests.forwarding_number`.
 
 ## 2026-12-24 — Every staff user can track a shipment
 
