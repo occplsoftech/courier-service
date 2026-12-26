@@ -208,16 +208,16 @@ class ShipmentUserActivityDirectoryTest {
     }
 
     @Test
-    @DisplayName("older delivery cash: the To-Pay sum for To-Pay, the COD sum for COD, nothing for paid or billed shipments")
+    @DisplayName("older delivery cash: To-Pay sum for To-Pay, COD sum for COD, only the collection amounts for credit, nothing for paid")
     void deliveryCashTotals() {
         when(runs.sumDeliveryCash(eq(COMPANY), eq(BRANCH), any(), any(), eq(DeliveryAssignmentStatus.DELIVERED), any(), any()))
                 .thenReturn(List.of(
-                        new Object[]{USER, toPay.getId(), new BigDecimal("250"), new BigDecimal("1")},
-                        new Object[]{USER, cod.getId(), new BigDecimal("2"), new BigDecimal("1500")},
-                        new Object[]{USER, paid.getId(), new BigDecimal("40"), new BigDecimal("40")},
-                        new Object[]{USER, credit.getId(), new BigDecimal("60"), new BigDecimal("60")}));
+                        new Object[]{USER, toPay.getId(), new BigDecimal("250"), new BigDecimal("1"), new BigDecimal("3")},
+                        new Object[]{USER, cod.getId(), new BigDecimal("2"), new BigDecimal("1500"), new BigDecimal("4")},
+                        new Object[]{USER, paid.getId(), new BigDecimal("40"), new BigDecimal("40"), new BigDecimal("40")},
+                        new Object[]{USER, credit.getId(), new BigDecimal("60"), new BigDecimal("860"), new BigDecimal("800")}));
         assertThat(directory.deliveryCash(COMPANY, BRANCH, Instant.EPOCH, Instant.now()))
-                .isEqualTo(Map.of(USER, new BigDecimal("1750")));
+                .isEqualTo(Map.of(USER, new BigDecimal("2550")));
     }
 
     private static com.courier.modules.shipment.domain.DeliveryCollection collection(Shipment s,

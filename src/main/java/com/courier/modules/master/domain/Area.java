@@ -48,6 +48,19 @@ public class Area extends MasterDataEntity {
     @Column(name = "city_id", columnDefinition = "BINARY(16)", nullable = false)
     private UUID cityId;
 
+    /** The postal directory's name for it, kept once it is renamed so the directory still finds it. Null = never renamed. */
+    @Column(name = "postal_name", length = 150)
+    private String postalName;
+
+    /** Changes the shown name, keeping the first one for the postal directory. */
+    public void rename(String name) {
+        String next = name == null ? null : name.trim();
+        if (postalName == null && getName() != null && !getName().equalsIgnoreCase(next)) {
+            this.postalName = getName();
+        }
+        setName(next);
+    }
+
     @Override
     protected void applySpecificInvariants() {
         if (cityId == null) {

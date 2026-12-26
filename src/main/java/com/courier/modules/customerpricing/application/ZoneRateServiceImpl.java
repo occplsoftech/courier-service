@@ -12,6 +12,7 @@ import com.courier.shared.audit.application.AuditService;
 import com.courier.shared.audit.domain.AuditAction;
 import com.courier.shared.company.CompanyContext;
 import com.courier.shared.exception.BusinessRuleException;
+import com.courier.shared.exception.RateNotFoundException;
 import com.courier.shared.exception.ResourceNotFoundException;
 import com.courier.shared.security.Roles;
 import com.courier.shared.security.SecurityUtils;
@@ -195,7 +196,8 @@ public class ZoneRateServiceImpl implements ZoneRateService {
     }
 
     @Override
-    @Transactional(readOnly = true)
+    // A missing rate is an answer to a booking that may go ahead without one: the caller's transaction must survive it.
+    @Transactional(readOnly = true, noRollbackFor = RateNotFoundException.class)
     @PreAuthorize(READ)
     public Quote calculate(QuoteCommand q) {
         UUID companyId = requireCompany();
@@ -207,7 +209,7 @@ public class ZoneRateServiceImpl implements ZoneRateService {
                 .filter(r -> r.isActive() && r.coversDate(date))
                 .or(() -> q.serviceTypeId() == null ? Optional.empty()
                         : rates.findByZoneAndServiceType(companyId, zone.getId(), null).filter(r -> r.isActive() && r.coversDate(date)))
-                .orElseThrow(() -> new BusinessRuleException(
+                .orElseThrow(() -> new RateNotFoundException(
                         "Zone '%s' has no active rate effective on %s.".formatted(zone.getZoneName(), date)));
         return price(companyId, zone, rate, q, true);
     }
@@ -266,7 +268,7 @@ public class ZoneRateServiceImpl implements ZoneRateService {
                 .orElse(null);
         if (slab == null) {
             if (strict) {
-                throw new BusinessRuleException("No weight slab of zone '%s' covers %s kg.".formatted(zone.getZoneName(),
+                throw new RateNotFoundException("No weight slab of zone '%s' covers %s kg.".formatted(zone.getZoneName(),
                         chargeable.stripTrailingZeros().toPlainString()));
             }
             return null;

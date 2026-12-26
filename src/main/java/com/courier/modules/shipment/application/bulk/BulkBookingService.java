@@ -312,6 +312,7 @@ public class BulkBookingService {
         if (!payment.isCashOnDelivery() && !payment.isRequiresCreditAccount() && codAmount != null) {
             throw new BusinessRuleException("COD Amount is only for a COD or a credit (To Be Billed) payment mode.");
         }
+        com.courier.modules.shipment.domain.CollectionAmount.requireReasonable(codAmount, receiverMobile, senderMobile);
         String description = or(f.get(DESCRIPTION), document ? "Document" : "Parcel");
         List<ShipmentItemCommand> items = List.of(new ShipmentItemCommand(description, pieces, weight, length, width, height,
                 declared, null, null));

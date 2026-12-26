@@ -431,6 +431,56 @@ class PortalBulkBookingServiceTest {
         org.mockito.Mockito.verify(comparison, org.mockito.Mockito.never()).compareForBulk(any());
     }
 
+    /** The template filled with this many good rows; the last one repeats row 2's Shipment No. */
+    private static byte[] longSheet(PortalBulkBookingService service, int rows) throws Exception {
+        try (var wb = new org.apache.poi.xssf.usermodel.XSSFWorkbook(new ByteArrayInputStream(service.template()));
+             var out = new java.io.ByteArrayOutputStream()) {
+            var sheet = wb.getSheetAt(0);
+            var sample = sheet.getRow(1);
+            for (int i = 1; i <= rows; i++) {
+                var r = i == 1 ? sample : sheet.createRow(i);
+                for (int c = 0; c < sample.getLastCellNum() && i > 1; c++) {
+                    r.createCell(c).setCellValue(sample.getCell(c).getStringCellValue());
+                }
+                r.getCell(11).setCellValue(i == rows ? "SN-1" : "SN-" + i);
+            }
+            wb.write(out);
+            return out.toByteArray();
+        }
+    }
+
+    @Test
+    void aSheetOfAnyLengthIsReadWithoutPricingIt() throws Exception {
+        RateComparisonService comparison = mock(RateComparisonService.class);
+        PortalBulkBookingService service = svc(comparison, mock(PortalBookingService.class));
+
+        var rows = service.readSheet(new ByteArrayInputStream(longSheet(service, 2500)));
+
+        assertThat(rows).hasSize(2500);
+        assertThat(rows.get(0).row()).isEqualTo(2);
+        assertThat(rows.get(0).fields()).containsEntry("Delivery Name", "Ravi Kumar").containsEntry("Shipment No", "SN-1");
+        assertThat(rows.subList(0, 2499)).allMatch(r -> r.error() == null);
+        assertThat(rows.get(2499).error()).isEqualTo("Shipment No SN-1 is used on an earlier row of this sheet.");
+        org.mockito.Mockito.verifyNoInteractions(comparison);
+    }
+
+    @Test
+    void pricingAWholeSheetInOneRequestStaysLimited() throws Exception {
+        PortalBulkBookingService service = svc(mock(RateComparisonService.class), mock(PortalBookingService.class));
+        byte[] sheet = longSheet(service, 101);
+        assertThatThrownBy(() -> service.preview(new ByteArrayInputStream(sheet))).hasMessageContaining("more than 100");
+    }
+
+    @Test
+    void resultsOfALongSheetCanBeDownloaded() throws Exception {
+        PortalBulkBookingService service = svc(mock(RateComparisonService.class), mock(PortalBookingService.class));
+        var lines = java.util.stream.IntStream.range(2, 2502)
+                .mapToObj(i -> new PortalBulkBookingService.ResultLine(i, "R" + i, true, "A" + i, "B" + i, "Booked")).toList();
+        try (var wb = new org.apache.poi.xssf.usermodel.XSSFWorkbook(new ByteArrayInputStream(service.resultsSheet(lines)))) {
+            assertThat(wb.getSheetAt(0).getLastRowNum()).isEqualTo(2500);
+        }
+    }
+
     @Test
     void junkFileIsRefusedWithAMessage() {
         PortalBulkBookingService service = svc(mock(RateComparisonService.class), mock(PortalBookingService.class));

@@ -26,7 +26,7 @@ public class ManifestMapper {
         return new CreateManifestCommand(r.bookingBranchId(), r.deliveryBranchId(),
                 r.deliveryMode() == null ? DeliveryMode.BRANCH_DELIVERY : r.deliveryMode(),
                 r.destinationCity(), r.shipmentIds(), r.remarks(), Boolean.TRUE.equals(r.hubTransfer()),
-                r.flowType() == null ? FlowType.STANDARD : r.flowType());
+                r.flowType() == null ? FlowType.STANDARD : r.flowType(), r.forwardingNumber());
     }
 
     public ManifestCriteria toCriteria(ManifestSearchRequest r) {

@@ -1,0 +1,130 @@
+package com.courier.modules.customerbilling.application;
+
+import com.courier.CourierApplication;
+import com.courier.modules.customerpricing.application.ZoneRateService;
+import com.courier.shared.company.CompanyContext;
+import com.courier.shared.exception.RateNotFoundException;
+import com.courier.shared.security.AuthenticatedUser;
+import com.courier.shared.security.Roles;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.stream.Collectors;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+/**
+ * Bookings without a rate (V302) against a real MySQL: left off the customer's invoice and counted apart.
+ * Runs only when a datasource is given ({@code -Dspring.datasource.url=...}); rolled back afterwards.
+ */
+@SpringBootTest(classes = CourierApplication.class)
+@Transactional
+@EnabledIfSystemProperty(named = "spring.datasource.url", matches = ".+")
+class RatePendingIT {
+
+    @Autowired private CustomerInvoiceGenerator generator;
+    @Autowired private ZoneRateService zoneRates;
+    @Autowired private JdbcTemplate jdbc;
+    @Autowired private org.springframework.transaction.PlatformTransactionManager transactions;
+
+    private final UUID company = UUID.randomUUID();
+    private final UUID customer = UUID.randomUUID();
+
+    @AfterEach
+    void tearDown() {
+        CompanyContext.clear();
+        SecurityContextHolder.clearContext();
+    }
+
+    private void seedCustomer() {
+        CompanyContext.setCompanyId(company);
+        AuthenticatedUser admin = new AuthenticatedUser(UUID.randomUUID(), company, "a@x.test", Set.of(Roles.COMPANY_ADMIN), "jti");
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken(admin, null, admin.authorities()));
+        jdbc.execute("SET FOREIGN_KEY_CHECKS = 0");
+        insert("customers", Map.of("id", bytes(customer), "company_id", bytes(company), "customer_code", "C-1",
+                "customer_type", "BUSINESS", "status", "ACTIVE", "use_business_rates", true));
+    }
+
+    @Test
+    void aBookingWithoutARateIsNotInvoicedUntilItIsPriced() {
+        seedCustomer();
+        shipment("S-PRICED", false);
+        shipment("S-WAITING", true);
+        LocalDate today = LocalDate.now().plusDays(1);
+
+        assertThat(generator.unbilled(customer, today)).extracting(CustomerInvoiceGenerator.Unbilled::shipmentNumber)
+                .containsExactly("S-PRICED");
+        assertThat(generator.ratePending(customer, null, today)).isEqualTo(1);
+        assertThat(generator.ratePending(customer, today.plusDays(1), today.plusDays(2))).isZero();
+
+        jdbc.update("update shipments set rate_pending = false where shipment_number = 'S-WAITING'");
+        assertThat(generator.unbilled(customer, today)).hasSize(2);
+        assertThat(generator.ratePending(customer, null, today)).isZero();
+    }
+
+    /** The booking goes on after a zone answers "no rate": the refusal must not doom the booking's own transaction. */
+    @Test
+    void aMissingZoneRateDoesNotRollBackTheBooking() {
+        seedCustomer();
+        UUID zone = UUID.randomUUID();
+        UUID district = UUID.randomUUID();
+        insert("master_districts", Map.of("id", bytes(district), "company_id", bytes(com.courier.modules.master.domain.GlobalMasters.PLATFORM_COMPANY_ID), "status", "ACTIVE"));
+        insert("customer_pricing_zones", Map.of("id", bytes(zone), "company_id", bytes(company), "customer_id", bytes(customer),
+                "zone_name", "Z", "status", "ACTIVE"));
+        insert("customer_zone_locations", Map.of("company_id", bytes(company), "customer_id", bytes(customer),
+                "zone_id", bytes(zone), "district_id", bytes(district)));
+
+        assertThat(doomed()).as("before the refusal").isFalse();
+        assertThatThrownBy(() -> zoneRates.calculate(new ZoneRateService.QuoteCommand(customer, district, null, BigDecimal.ONE,
+                null, false, null, null, 1))).isInstanceOf(RateNotFoundException.class);
+
+        assertThat(doomed()).as("after the refusal").isFalse();
+    }
+
+    private boolean doomed() {
+        return transactions.getTransaction(null).isRollbackOnly();
+    }
+
+    private void shipment(String number, boolean waiting) {
+        insert("shipments", Map.of("company_id", bytes(company), "business_customer_id", bytes(customer),
+                "shipment_number", number, "tracking_number", number, "status", "BOOKED", "rate_pending", waiting,
+                "actual_weight", 1, "chargeable_weight", 1, "number_of_packages", 1));
+    }
+
+    /** The given columns, and any value for the others that must have one. */
+    private void insert(String table, Map<String, Object> values) {
+        Map<String, Object> v = new LinkedHashMap<>();
+        for (Map<String, Object> c : jdbc.queryForList("select column_name as c, data_type as t from information_schema.columns "
+                + "where table_schema = database() and table_name = ? and is_nullable = 'NO' and column_default is null "
+                + "and extra not like '%GENERATED%'", table)) {
+            v.put((String) c.get("c"), switch (String.valueOf(c.get("t"))) {
+                case "binary" -> bytes(UUID.randomUUID());
+                case "datetime", "timestamp", "date" -> java.sql.Timestamp.from(java.time.Instant.now());
+                case "varchar", "char", "text", "enum" -> "X";
+                default -> 0;
+            });
+        }
+        v.putAll(values);
+        jdbc.update("insert into " + table + " (" + String.join(",", v.keySet()) + ") values ("
+                + v.keySet().stream().map(k -> "?").collect(Collectors.joining(",")) + ")", v.values().toArray());
+    }
+
+    private static byte[] bytes(UUID u) {
+        return java.nio.ByteBuffer.allocate(16).putLong(u.getMostSignificantBits()).putLong(u.getLeastSignificantBits()).array();
+    }
+}

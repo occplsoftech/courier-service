@@ -18,6 +18,7 @@ import java.util.UUID;
  * is a HUB (a stop en route, not the final delivery branch): shipments get only their
  * next stop set, and the hub assigns the real delivery branch from its own Load Sheet.
  * {@code flowType} {@link FlowType#MSRTC} marks a branch-to-branch MSRTC manifest.
+ * {@code forwardingNumber} is the CD number: the co-loader's docket for the whole manifest, null when not known yet.
  */
 public record CreateManifestCommand(
         UUID bookingBranchId,
@@ -27,8 +28,16 @@ public record CreateManifestCommand(
         List<UUID> shipmentIds,
         String remarks,
         boolean hubTransfer,
-        FlowType flowType
+        FlowType flowType,
+        String forwardingNumber
 ) {
+    public CreateManifestCommand(UUID bookingBranchId, UUID deliveryBranchId, DeliveryMode deliveryMode,
+                                 String destinationCity, List<UUID> shipmentIds, String remarks,
+                                 boolean hubTransfer, FlowType flowType) {
+        this(bookingBranchId, deliveryBranchId, deliveryMode, destinationCity, shipmentIds, remarks, hubTransfer,
+                flowType, null);
+    }
+
     public CreateManifestCommand(UUID bookingBranchId, UUID deliveryBranchId, DeliveryMode deliveryMode,
                                  String destinationCity, List<UUID> shipmentIds, String remarks) {
         this(bookingBranchId, deliveryBranchId, deliveryMode, destinationCity, shipmentIds, remarks, false,

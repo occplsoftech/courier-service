@@ -16,6 +16,9 @@ public class CustomerPortalProperties {
     /** How long a comparison may be booked without asking the providers again. */
     private Duration quoteValidity = Duration.ofMinutes(30);
 
+    /** The same for a bulk-sheet row: a long sheet takes a while to check and then to book, and its first prices must last until the end. */
+    private Duration bulkQuoteValidity = Duration.ofHours(4);
+
     /** Longest wait for one provider; a slower one is shown as unavailable. */
     private Duration providerTimeout = Duration.ofSeconds(10);
 

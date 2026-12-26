@@ -466,4 +466,15 @@ class RateComparisonServiceTest {
         assertThatThrownBy(() -> RateComparisonService.toRequest(ACTING, of.apply(null)))
                 .isInstanceOf(BusinessRuleException.class).hasMessageContaining("Length");
     }
+
+    @Test
+    @DisplayName("a COD amount the booking would refuse is refused before a rate is picked")
+    void refusesAnUnreasonableCodAmount() {
+        var party = new RateComparisonService.PartyInput("Asha", "9876543210", "12 MG Road", "411001", "Pune", "MH");
+        var parcel = new RateComparisonService.PackageInput(new BigDecimal("1"), new BigDecimal("10"), new BigDecimal("10"),
+                new BigDecimal("10"), "CM", 1, "Books", new BigDecimal("500"), "COD", new BigDecimal("987654"), null, null, null);
+
+        assertThatThrownBy(() -> RateComparisonService.toRequest(ACTING,
+                new RateComparisonService.CompareCommand(party, party, parcel))).hasMessageContaining("mobile number");
+    }
 }

@@ -48,6 +48,11 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class PortalBulkBookingService {
 
+    /**
+     * How many rows one request may price ({@link #preview}) or book ({@link #book}): each row can wait for outside couriers, and the
+     * portal's proxy gives up on a request after two minutes. It is not a limit on the sheet: the portal reads the whole sheet with
+     * {@link #readSheet}, then checks and books it a few rows at a time.
+     */
     public static final int MAX_ROWS = 100;
 
     private static final String[] HEADERS = {
@@ -187,7 +192,7 @@ public class PortalBulkBookingService {
             }
             Sheet help = wb.createSheet("Instructions");
             String[] lines = {
-                    "Pickup name, phone and address are your own contact person, mobile and default pickup address from your profile; you do not enter them. The default pickup address must have Address Line 1 and a 6-digit pincode (which gives the city and state). One row per shipment, starting on row 2 of the Shipments sheet (replace the sample row). Up to " + MAX_ROWS + " rows.",
+                    "Pickup name, phone and address are your own contact person, mobile and default pickup address from your profile; you do not enter them. The default pickup address must have Address Line 1 and a 6-digit pincode (which gives the city and state). One row per shipment, starting on row 2 of the Shipments sheet (replace the sample row). There is no limit on the number of rows.",
                     "Pincodes are 6 digits. Phone numbers are 10 digits. Weight is in kg, for the whole shipment.",
                     "Package Description: what is in the parcel (e.g. Ball, Documents). Blank means General goods.",
                     "Payment mode: PREPAID, COD or TOPAY (left blank means PREPAID); a credit account may also write CREDIT or TBB (billed on your invoice). For COD, put the amount to collect from the receiver in COD Amount (blank means the shipment value).",
@@ -212,9 +217,6 @@ public class PortalBulkBookingService {
     public byte[] resultsSheet(List<ResultLine> lines) {
         if (lines == null || lines.isEmpty()) {
             throw new BusinessRuleException("There are no results to download.");
-        }
-        if (lines.size() > MAX_ROWS) {
-            throw new BusinessRuleException("At most " + MAX_ROWS + " rows.");
         }
         try (Workbook wb = new XSSFWorkbook(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
             Sheet sheet = wb.createSheet("Bulk booking results");
@@ -258,29 +260,51 @@ public class PortalBulkBookingService {
         return !t.isEmpty() && "=+-@".indexOf(t.charAt(0)) >= 0 ? " " + t : t;
     }
 
-    public Preview preview(InputStream file) {
-        List<Map<String, String>> sheetRows = read(file);
+    /** One row as read from the sheet, not priced yet; {@code error} is set when the sheet itself rules it out. */
+    public record SheetRow(int row, Map<String, String> fields, String error) {
+    }
+
+    /**
+     * Every row of the sheet, however many, without pricing any. The portal then checks each with {@link #checkRow}. A sheet that cannot
+     * be booked at all (wrong headings, no rows, no complete default pickup address) is refused here.
+     */
+    public List<SheetRow> readSheet(InputStream file) {
+        List<SheetRow> rows = sheetRows(file, Integer.MAX_VALUE);
+        contact();
+        return rows;
+    }
+
+    private List<SheetRow> sheetRows(InputStream file, int limit) {
+        List<Map<String, String>> sheetRows = read(file, limit);
         if (sheetRows.isEmpty()) {
             throw new BusinessRuleException("The sheet has no shipments. Fill one row per shipment under the headings.");
         }
+        List<SheetRow> rows = new ArrayList<>();
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        for (Map<String, String> raw : sheetRows) {
+            Map<String, String> v = new LinkedHashMap<>();
+            for (String h : COLUMNS) {
+                v.put(h, raw.get(h) == null ? "" : raw.get(h));
+            }
+            String no = blank(raw.get(SHIPMENT_NO)) ? null : raw.get(SHIPMENT_NO).trim().toUpperCase(Locale.ROOT);
+            // the same number on two rows: the second cannot be booked with it
+            String error = no != null && !seen.add(no)
+                    ? "Shipment No " + raw.get(SHIPMENT_NO).trim() + " is used on an earlier row of this sheet." : null;
+            rows.add(new SheetRow(Integer.parseInt(raw.get("#")), v, error));
+        }
+        return rows;
+    }
+
+    /** Reads and prices a small sheet in one request (at most {@link #MAX_ROWS} rows). */
+    public Preview preview(InputStream file) {
+        List<SheetRow> sheet = sheetRows(file, MAX_ROWS);
         Contact contact = contact();
         List<PreviewRow> rows = new ArrayList<>();
-        java.util.Set<String> seen = new java.util.HashSet<>();
-        for (int i = 0; i < sheetRows.size(); i++) {
-            Map<String, String> raw = sheetRows.get(i);
-            int rowNo = Integer.parseInt(raw.get("#"));
-            String no = blank(raw.get(SHIPMENT_NO)) ? null : raw.get(SHIPMENT_NO).trim().toUpperCase(Locale.ROOT);
-            if (no != null && !seen.add(no)) {
-                // the same number on two rows: the second cannot be booked with it
-                Map<String, String> v = new LinkedHashMap<>();
-                for (String h : COLUMNS) {
-                    v.put(h, raw.get(h) == null ? "" : raw.get(h));
-                }
-                rows.add(failed(rowNo, v.get("Delivery Name"), v.get("Delivery Pincode"), null, v.get("Payment Mode (PREPAID/COD/TOPAY)"),
-                        "Shipment No " + raw.get(SHIPMENT_NO).trim() + " is used on an earlier row of this sheet.", v));
-                continue;
-            }
-            rows.add(previewRow(rowNo, raw, contact));
+        for (SheetRow s : sheet) {
+            Map<String, String> v = s.fields();
+            rows.add(s.error() == null ? previewRow(s.row(), v, contact)
+                    : failed(s.row(), v.get("Delivery Name"), v.get("Delivery Pincode"), null, v.get("Payment Mode (PREPAID/COD/TOPAY)"),
+                            s.error(), v));
         }
         long ok = rows.stream().filter(PreviewRow::ok).count();
         BigDecimal total = rows.stream().filter(PreviewRow::ok).map(PreviewRow::total).reduce(BigDecimal.ZERO, BigDecimal::add);
@@ -495,7 +519,7 @@ public class PortalBulkBookingService {
     // ------------------------------------------------------------------ sheet
 
     /** The data rows keyed by heading (plus "#" = the row number in the sheet); fully blank rows are skipped. */
-    private List<Map<String, String>> read(InputStream file) {
+    private List<Map<String, String>> read(InputStream file, int limit) {
         DataFormatter fmt = new DataFormatter();
         try (Workbook wb = new XSSFWorkbook(file)) {
             Sheet sheet = wb.getSheetAt(0);
@@ -534,8 +558,8 @@ public class PortalBulkBookingService {
                 for (String h : COLUMNS) {
                     m.putIfAbsent(h, "");
                 }
-                if (rows.size() >= MAX_ROWS) {
-                    throw new BusinessRuleException("The sheet has more than " + MAX_ROWS + " shipments. Split it into smaller files.");
+                if (rows.size() >= limit) {
+                    throw new BusinessRuleException("The sheet has more than " + limit + " shipments. Split it into smaller files.");
                 }
                 m.put("#", String.valueOf(i + 1));
                 rows.add(m);

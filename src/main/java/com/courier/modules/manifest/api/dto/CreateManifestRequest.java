@@ -32,6 +32,9 @@ public record CreateManifestRequest(
         Boolean hubTransfer,
         @Schema(description = "Omit (or STANDARD) for a Load Sheet. MSRTC makes a branch-to-branch "
                 + "MSRTC manifest: deliveryBranchId is required and only MSRTC shipments may be added")
-        FlowType flowType
+        FlowType flowType,
+        @Size(max = 60)
+        @Schema(description = "CD number: the co-loader's docket for the whole manifest. Optional; can be set later on the draft or at dispatch")
+        String forwardingNumber
 ) {
 }

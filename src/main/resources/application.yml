@@ -141,6 +141,7 @@ app:
   # MEMORY/modules/customer-portal.md. External couriers stay "not connected" until enabled with credentials.
   customer-portal:
     quote-validity: ${CUSTOMER_PORTAL_QUOTE_VALIDITY:30m}
+    bulk-quote-validity: ${CUSTOMER_PORTAL_BULK_QUOTE_VALIDITY:4h}
     provider-timeout: ${CUSTOMER_PORTAL_PROVIDER_TIMEOUT:10s}
     volumetric-divisor: ${CUSTOMER_PORTAL_VOLUMETRIC_DIVISOR:5000}
     default-markup-percent: ${CUSTOMER_PORTAL_DEFAULT_MARKUP_PERCENT:10}

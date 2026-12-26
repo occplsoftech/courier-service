@@ -162,8 +162,9 @@ public interface CustomerBillingService {
         }
     }
 
-    /** {@code olderUnbilled} = unbilled bookings before the chosen start date (left out of this invoice). */
+    /** {@code olderUnbilled} = unbilled bookings before the chosen start date (left out of this invoice). {@code ratePending} =
+     *  bookings of the period with no rate yet, also left out until they are priced (V302). */
     record UnbilledSummary(UUID customerId, int shipments, int quantity, BigDecimal weight, BigDecimal amount, BigDecimal prepaid,
-                           int olderUnbilled) {
+                           int olderUnbilled, int ratePending) {
     }
 }

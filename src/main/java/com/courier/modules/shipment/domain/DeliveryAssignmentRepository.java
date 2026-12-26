@@ -91,12 +91,14 @@ public interface DeliveryAssignmentRepository extends JpaRepository<DeliveryAssi
 
     /**
      * What was to be collected on a branch's runs delivered in {@code [from, to)}, without those paid online. Rows
-     * {@code [deliveryUserId, paymentModeId, sum if To-Pay, sum if COD]}: the caller picks the sum by the mode's kind, as in
-     * {@code DeliveryCollectionService.amountToCollect} (To-Pay: the freight; COD: the COD amount, else the freight).
+     * {@code [deliveryUserId, paymentModeId, sum if To-Pay, sum if COD, sum if credit]}: the caller picks the sum by the
+     * mode's kind, as in {@code DeliveryCollectionService.amountToCollect} (To-Pay: the freight; COD: the COD amount, else
+     * the freight; credit: only a collection amount, its freight is billed).
      */
     @Query("select d.deliveryUserId, s.paymentModeId, "
             + "sum(case when c.netAmount > 0 then c.netAmount else 0 end), "
-            + "sum(case when s.codAmount > 0 then s.codAmount when c.netAmount > 0 then c.netAmount else 0 end) "
+            + "sum(case when s.codAmount > 0 then s.codAmount when c.netAmount > 0 then c.netAmount else 0 end), "
+            + "sum(case when s.codAmount > 0 then s.codAmount else 0 end) "
             + "from DeliveryAssignment d join Shipment s on s.id = d.shipmentId and s.companyId = d.companyId "
             + "left join ShipmentCharge c on c.shipmentId = d.shipmentId "
             + "where d.companyId = :companyId and d.deliveryBranchId = :branchId and d.status = :delivered "
