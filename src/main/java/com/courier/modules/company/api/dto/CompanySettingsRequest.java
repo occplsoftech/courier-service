@@ -169,6 +169,10 @@ public record CompanySettingsRequest(
 
         @Schema(description = "Shipment: a delivery person must upload the POD photo from the app before marking a "
                 + "shipment Delivered (off: the photo is optional; omit to keep the stored value)")
-        Boolean podPhotoRequired
+        Boolean podPhotoRequired,
+
+        @Schema(description = "Shipment: a credit booking may be saved without a rate, marked rate pending "
+                + "(off: it is refused; omit to keep the stored value)")
+        Boolean allowBookingWithoutRate
 ) {
 }

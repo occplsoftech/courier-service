@@ -166,13 +166,15 @@ public class PincodeController {
     }
 
     @PatchMapping("/{id}/areas/{areaLinkId}")
-    @Operation(summary = "Set ODA and/or serviceability for one Area of this pincode",
+    @Operation(summary = "Set ODA, serviceability and/or the name of one Area of this pincode",
             description = "Same write audience as create. A fresh 250.00 fills in "
-                    + "server-side the moment `odaApplicable` turns true with no amount given. `serviceable=false` stops bookings to this area.")
+                    + "server-side the moment `odaApplicable` turns true with no amount given. `serviceable=false` stops bookings to this area. "
+                    + "`areaName` renames the area itself, for every pincode and company using it.")
     public ApiResponse<PincodeAreaResponse> updateArea(@PathVariable UUID id, @PathVariable UUID areaLinkId,
                                                         @Valid @RequestBody UpdatePincodeAreaRequest request) {
         return ApiResponse.success(toAreaResponse(
-                pincodeAreaService.update(id, areaLinkId, request.odaApplicable(), request.odaAmount(), request.serviceable())));
+                pincodeAreaService.update(id, areaLinkId, request.odaApplicable(), request.odaAmount(), request.serviceable(),
+                        request.areaName())));
     }
 
     private PincodeAreaResponse toAreaResponse(PincodeAreaService.Row row) {

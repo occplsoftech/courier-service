@@ -82,4 +82,26 @@ class ShipwayReportIT {
     private static byte[] bytes(UUID id) {
         return ByteBuffer.allocate(16).putLong(id.getMostSignificantBits()).putLong(id.getLeastSignificantBits()).array();
     }
+
+    @Test
+    void theCourierJourneyIsStoredAndReadBack() {
+        ShipwayTracking t = new ShipwayTracking();
+        UUID company = UUID.randomUUID();
+        t.setCompanyId(company);
+        t.setShipmentId(UUID.randomUUID());
+        t.setAwb("500");
+        t.setCarrierId(3);
+        t.setOrderId("OC1");
+        t.setLocation("NASHIK HUB");
+        t.setExpectedOn("2026-12-26");
+        t.setTrackingUrl("https://trackon.in/500");
+        t.setScans("[{\"time\":\"2026-12-23 21:10:00\",\"location\":\"नाशिक\",\"status\":\"Arrived\"}]");
+        repository.saveAndFlush(t);
+
+        var row = jdbc.queryForMap("select location, expected_on, tracking_url, scans from shipway_tracking where order_id = 'OC1' and awb = '500'");
+        assertThat(row.get("location")).isEqualTo("NASHIK HUB");
+        assertThat(row.get("expected_on")).isEqualTo("2026-12-26");
+        assertThat(row.get("tracking_url")).isEqualTo("https://trackon.in/500");
+        assertThat((String) row.get("scans")).contains("नाशिक");
+    }
 }

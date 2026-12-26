@@ -150,7 +150,8 @@ public class CustomerInvoiceGenerator {
 
     /**
      * Every booking of the customer booked from {@code from} (inclusive; null = no start) to {@code upTo} (inclusive),
-     * not cancelled and not on a live invoice. Days are India days (00:00–24:00 IST).
+     * not cancelled, not on a live invoice and priced (a "rate pending" booking waits until it has its price, V302).
+     * Days are India days (00:00–24:00 IST).
      */
     @Transactional(readOnly = true)
     public List<Unbilled> unbilled(UUID customerId, LocalDate from, LocalDate upTo) {
@@ -160,7 +161,7 @@ public class CustomerInvoiceGenerator {
         }
         customerInfo(customerId); // the customer must exist in this company
         var query = em.createNativeQuery(SELECT
-                        + "WHERE s.company_id = :c AND s.deleted = 0 AND s.status <> 'CANCELLED' AND s.legacy_order_id IS NULL "
+                        + "WHERE s.company_id = :c AND s.deleted = 0 AND s.status <> 'CANCELLED' AND s.legacy_order_id IS NULL AND s.rate_pending = FALSE "
                         + "AND s.business_customer_id = :cid AND s.created_at < :before "
                         + (from == null ? "" : "AND s.created_at >= :after ")
                         + "AND NOT EXISTS (SELECT 1 FROM customer_invoice_lines l WHERE l.shipment_id = s.id AND l.deleted = 0) "
@@ -172,6 +173,21 @@ public class CustomerInvoiceGenerator {
             query.setParameter("after", Timestamp.from(from.atStartOfDay(BILLING_ZONE).toInstant()));
         }
         return read(query.getResultList());
+    }
+
+    /** How many of the customer's bookings in that period (null {@code from} = no start) still wait for a rate. */
+    @Transactional(readOnly = true)
+    public int ratePending(UUID customerId, LocalDate from, LocalDate upTo) {
+        var query = em.createNativeQuery("SELECT COUNT(*) FROM shipments s WHERE s.company_id = :c AND s.deleted = 0 "
+                        + "AND s.status <> 'CANCELLED' AND s.rate_pending = TRUE AND s.business_customer_id = :cid "
+                        + "AND s.created_at < :before " + (from == null ? "" : "AND s.created_at >= :after"))
+                .setParameter("c", TimeOrderedUuid.toBytes(requireCompany()))
+                .setParameter("cid", TimeOrderedUuid.toBytes(customerId))
+                .setParameter("before", Timestamp.from(upTo.plusDays(1).atStartOfDay(BILLING_ZONE).toInstant()));
+        if (from != null) {
+            query.setParameter("after", Timestamp.from(from.atStartOfDay(BILLING_ZONE).toInstant()));
+        }
+        return ((Number) query.getSingleResult()).intValue();
     }
 
     /** The current figures of these shipments (not cancelled), whatever invoice they are on: a proforma's refresh. */

@@ -26,6 +26,13 @@ class AreaWriteAccessTest {
     }
 
     @Test
+    void companyAdminMayCorrectTheNameAndNobodyBelow() {
+        assertThat(allows("rename", Roles.COMPANY_ADMIN)).isTrue();
+        assertThat(allows("rename", Roles.SUPER_ADMIN)).isTrue();
+        assertThat(allows("rename", Roles.BRANCH_MANAGER)).isFalse();
+    }
+
+    @Test
     void editingAndDeletingStayWithTheSuperAdmin() {
         assertThat(allows("update", Roles.COMPANY_ADMIN)).isFalse();
         assertThat(allows("delete", Roles.COMPANY_ADMIN)).isFalse();

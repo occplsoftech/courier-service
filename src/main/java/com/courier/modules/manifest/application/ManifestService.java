@@ -115,6 +115,10 @@ public interface ManifestService {
     /** As above, with the vendor (a Pickup-Delivery Partner branch; null for none). */
     Manifest updateDraft(UUID manifestId, UUID coLoaderId, UUID vendorBranchId, UUID vehicleId, UUID driverUserId, Integer bagsCount);
 
+    /** As above, with the CD number (the co-loader's docket for the whole manifest): null keeps the saved one, blank clears it. */
+    Manifest updateDraft(UUID manifestId, UUID coLoaderId, UUID vendorBranchId, UUID vehicleId, UUID driverUserId, Integer bagsCount,
+                         String forwardingNumber);
+
     /** Draft only: the co-loader's number for each AWB on it (blank clears it). */
     void setForwarderNumbers(UUID manifestId, java.util.Map<UUID, String> forwarderNumbers);
 

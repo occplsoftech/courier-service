@@ -37,7 +37,8 @@ public class AreaServiceImpl extends AbstractMasterDataService<Area> implements 
 
     /**
      * Creating an area is also open to a company admin, like creating a pincode: adding a pincode whose
-     * locality is not in the master yet needs its area first. Editing and deleting stay with the super admin.
+     * locality is not in the master yet needs its area first. So is correcting its name ({@link #rename}); every other
+     * edit and deleting stay with the super admin.
      */
     private static final String CREATE =
             "hasAnyRole('" + Roles.SUPER_ADMIN + "', '" + Roles.COMPANY_ADMIN + "')";
@@ -86,10 +87,28 @@ public class AreaServiceImpl extends AbstractMasterDataService<Area> implements 
             boolean reparented = !Objects.equals(area.getCityId(), command.cityId());
             requireCity(command.cityId(), companyId, reparented);
 
+            area.rename(command.name());
             applyCommonFields(area, null, command.name(), command.description(),
                     command.displayOrder());
             area.setCityId(command.cityId());
         });
+    }
+
+    /** Open to a company admin too, like creating one: only the name, from the pincode's page. */
+    @Override
+    @Transactional
+    @PreAuthorize(CREATE)
+    public Area rename(UUID id, String name) {
+        // Checked before the change: the check is a query, which would first write the new name and hit the unique key.
+        withOwner(() -> {
+            UUID companyId = requireCompany();
+            Map<String, Object> scope = new LinkedHashMap<>();
+            scope.put("city_id", loadOrThrow(id, companyId).getCityId());
+            scope.put("name", name.trim());
+            requireAvailable(companyId, id, scope, "name", name.trim());
+            return null;
+        });
+        return updateEntity(id, null, area -> area.rename(name));
     }
 
     @Override

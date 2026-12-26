@@ -1969,6 +1969,44 @@ class ShipmentServiceImplTest {
     }
 
     @Test
+    @DisplayName("a collection amount above the limit is refused by booking and by its preview, before anything is saved")
+    void refusesAnUnreasonableCollectionAmount() {
+        PaymentMode tbb = creditMode();
+        when(paymentModeService.getById(PAYMENT_MODE)).thenReturn(tbb);
+        CreateShipmentCommand slip = withCod(command(), "702880455", UUID.randomUUID());
+
+        assertThatThrownBy(() -> service.create(slip))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("amount to collect");
+        assertThatThrownBy(() -> service.preview(slip))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("amount to collect");
+        verify(shipmentRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("an edit refuses a new collection amount above the limit, but leaves a saved one alone")
+    void editChecksOnlyAChangedCollectionAmount() {
+        Shipment s = existingShipment(ShipmentStatus.BOOKED);
+        editable(s, false);
+        PaymentMode cod = paymentMode(false);
+        cod.setCashOnDelivery(true);
+        when(paymentModeService.getById(PAYMENT_MODE)).thenReturn(cod);
+
+        assertThatThrownBy(() -> service.update(s.getId(), withForm(collecting("300000"))))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("amount to collect");
+
+        s.setCodAmount(new BigDecimal("300000"));
+        service.update(s.getId(), withForm(collecting("300000.00")));
+        assertThat(s.getCodAmount()).isEqualByComparingTo("300000");
+        service.update(s.getId(), withForm(collecting("3000")));
+        assertThat(s.getCodAmount()).isEqualByComparingTo("3000");
+    }
+
+    private static com.courier.modules.shipment.application.command.ShipmentEditForm collecting(String amount) {
+        return new com.courier.modules.shipment.application.command.ShipmentEditForm(null, null, null, new BigDecimal(amount), null,
+                false, null, null, null, null, null, null, null, null, null);
+    }
+
+    @Test
     @DisplayName("a paid booking ignores an amount to collect")
     void paidBookingCarriesNoCollectionAmount() {
         PaymentMode paid = paymentMode(true);
@@ -3785,6 +3823,107 @@ class ShipmentServiceImplTest {
                 .isInstanceOf(BusinessRuleException.class).hasMessageContaining("INV-12");
         signedIn(Roles.COMPANY_ADMIN);
         service.update(s.getId(), withForm(editForm(null, null, null, null, null, null)));
+    }
+
+    @Test
+    @DisplayName("international edit: saves details and charges on the stored rows, switches the payment mode with the bill type, needs the version")
+    void updateInternational() {
+        Shipment s = international();
+        var stored = intlCharge("1000");
+        when(chargeRepository.findByShipmentIdWithinCompany(s.getId(), COMPANY)).thenReturn(Optional.of(stored));
+        PaymentMode credit = creditMode();
+        credit.setCompanyId(COMPANY);
+        when(paymentModeRepository.findAll()).thenReturn(List.of(credit));
+        var log = mock(ShipmentChangeLog.class);
+        service.setChangeLog(log);
+        Shipment next = internationalDetails("CREDIT", "CREDIT");
+
+        assertThatThrownBy(() -> service.updateInternational(s.getId(), 99L, next, intlCharge("1500"), List.of(), true))
+                .isInstanceOf(org.springframework.orm.ObjectOptimisticLockingFailureException.class);
+
+        service.updateInternational(s.getId(), s.getVersion(), next, intlCharge("1500"), List.of(), true);
+
+        assertThat(s.getReceiverName()).isEqualTo("New Receiver");
+        assertThat(s.getShipmentNumber()).isEqualTo("AWB123");
+        assertThat(s.getPaymentModeId()).isEqualTo(credit.getId());
+        assertThat(stored.getNetAmount()).isEqualByComparingTo("1500");
+        verify(itemRepository).deleteAllByShipmentIdAndCompanyId(s.getId(), COMPANY);
+        @SuppressWarnings("unchecked")
+        org.mockito.ArgumentCaptor<java.util.Map<String, String>> after = org.mockito.ArgumentCaptor.forClass(java.util.Map.class);
+        verify(log).record(eq(COMPANY), eq(s.getId()), any(), after.capture(), eq("INTERNATIONAL"));
+        assertThat(after.getValue()).containsEntry("Total amount", "1500").containsEntry("KYC number", "…234F");
+        verify(walletService, never()).debitForBooking(any());
+    }
+
+    @Test
+    @DisplayName("international edit: only while BOOKED; on an invoice only the admin changes the amount; a domestic one is not found")
+    void updateInternationalRefused() {
+        Shipment s = international();
+        when(chargeRepository.findByShipmentIdWithinCompany(s.getId(), COMPANY)).thenReturn(Optional.of(intlCharge("1000")));
+        var lookup = mock(ShipmentEditLookup.class);
+        when(lookup.invoiceNumber(COMPANY, s.getId())).thenReturn("INV-12");
+        service.setEditLookup(lookup);
+        Shipment next = internationalDetails("CASH", "CASH");
+
+        signedIn("BOOKING_OPERATOR");
+        assertThatThrownBy(() -> service.updateInternational(s.getId(), null, next, intlCharge("1500"), List.of(), false))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("INV-12");
+        service.updateInternational(s.getId(), null, next, intlCharge("1000"), List.of(), false);
+        signedIn(Roles.COMPANY_ADMIN);
+        service.updateInternational(s.getId(), null, next, intlCharge("1500"), List.of(), false);
+
+        when(shipmentPaymentService.findForEdit(s.getId(), COMPANY))
+                .thenReturn(Optional.of(new com.courier.modules.shipment.domain.ShipmentPayment()));
+        assertThatThrownBy(() -> service.updateInternational(s.getId(), null, next, intlCharge("1700"), List.of(), false))
+                .hasMessageContaining("Track page");
+
+        s.setStatus(ShipmentStatus.MANIFEST_CREATED);
+        assertThatThrownBy(() -> service.updateInternational(s.getId(), null, next, intlCharge("1500"), List.of(), false))
+                .hasMessageContaining("only be edited while BOOKED");
+        Shipment domestic = existingShipment(ShipmentStatus.BOOKED);
+        when(shipmentRepository.findByIdWithinCompany(domestic.getId(), COMPANY)).thenReturn(Optional.of(domestic));
+        assertThatThrownBy(() -> service.updateInternational(domestic.getId(), null, next, intlCharge("1500"), List.of(), false))
+                .isInstanceOf(com.courier.shared.exception.ResourceNotFoundException.class);
+    }
+
+    private Shipment international() {
+        Shipment s = existingShipment(ShipmentStatus.BOOKED);
+        s.setBookedVia(com.courier.modules.shipment.domain.BookedVia.INTERNATIONAL);
+        s.setShipmentNumber("AWB123");
+        s.setIntlBillType("CASH");
+        s.setIntlPayBy("CASH");
+        when(shipmentRepository.findByIdWithinCompany(s.getId(), COMPANY)).thenReturn(Optional.of(s));
+        when(shipmentPaymentService.findForEdit(any(), any())).thenReturn(Optional.empty());
+        return s;
+    }
+
+    private static Shipment internationalDetails(String bill, String payBy) {
+        Shipment n = Shipment.builder().build();
+        n.setBookingDate(LocalDate.of(2026, 12, 1));
+        n.setIntlBillType(bill);
+        n.setIntlPayBy(payBy);
+        n.setSenderName("Ravi");
+        n.setSenderAddress("12 MG Road");
+        n.setSenderContact("9876543210");
+        n.setPickupPincode("411001");
+        n.setReceiverName("New Receiver");
+        n.setReceiverAddress("1 High St");
+        n.setReceiverContact("+44 20 7946 0000");
+        n.setDeliveryPincode("SW1A 1AA");
+        n.setKycNumber("ABCDE1234F");
+        n.setActualWeight(new BigDecimal("2"));
+        n.setVolumetricWeight(BigDecimal.ZERO);
+        n.setChargeableWeight(new BigDecimal("2"));
+        n.setNumberOfPackages(1);
+        n.setDeclaredValue(new BigDecimal("500"));
+        return n;
+    }
+
+    private static com.courier.modules.shipment.domain.ShipmentCharge intlCharge(String net) {
+        var c = com.courier.modules.shipment.domain.ShipmentCharge.builder().build();
+        c.setFreight(new BigDecimal(net));
+        c.setNetAmount(new BigDecimal(net));
+        return c;
     }
 
     @Test
@@ -5642,6 +5781,102 @@ class ShipmentServiceImplTest {
                 .isEqualTo(ShipmentService.ChargeRecalculation.SKIPPED);
         verify(chargeRepository, never()).save(any());
     }
+
+    // ------------------------------------------------ a credit booking without a rate (V302)
+
+    private static final String NO_RATE = "Rate card X has no AIR DOC rate to zone NORTH.";
+
+    private static FreightCalculationResult noRate() {
+        BigDecimal zero = BigDecimal.ZERO;
+        return new FreightCalculationResult(null, BOOKING_BRANCH, "PUNE", "Pune Hub", UUID.randomUUID(), "PUN", "Pune",
+                UUID.randomUUID(), DELIVERY_PINCODE, "Pune", new BigDecimal("5.000"), "Rate pending", zero, zero, false, zero,
+                zero, null, zero, null, false, null, NO_RATE);
+    }
+
+    private void priceIs(FreightCalculationResult r) {
+        when(freightCalculationService.calculate(any(), any(), any(), any(), any(), any(), any())).thenReturn(r);
+    }
+
+    @Test
+    @DisplayName("without a rate: a credit booking is saved as rate pending with no freight; cash, or a typed Rate/KG, is refused")
+    void creditBookingWithoutARate() {
+        priceIs(noRate());
+        assertThatThrownBy(() -> service.create(withCustomer(command(), UUID.randomUUID())))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining(NO_RATE).hasMessageContaining("Only a credit booking");
+        PaymentMode tbb = new PaymentMode();
+        tbb.setCode("TBB");
+        tbb.setName("TBB");
+        tbb.setRequiresCreditAccount(true);
+        when(paymentModeService.getById(PAYMENT_MODE)).thenReturn(tbb);
+        assertThatThrownBy(() -> service.create(withCustomer(commandWithRatePerKgOverride(BigDecimal.TEN), UUID.randomUUID())))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("without an amount");
+        verify(shipmentRepository, never()).save(any());
+
+        assertThat(service.create(withCustomer(command(), UUID.randomUUID())).isRatePending()).isTrue();
+        org.mockito.ArgumentCaptor<com.courier.modules.shipment.domain.ShipmentCharge> charge =
+                org.mockito.ArgumentCaptor.forClass(com.courier.modules.shipment.domain.ShipmentCharge.class);
+        verify(chargeRepository).save(charge.capture());
+        assertThat(charge.getValue().getFreight()).isEqualByComparingTo("0");
+
+        priceIs(freightCalculationResult(new BigDecimal("100.00"), BigDecimal.ZERO));
+        assertThat(service.create(withCustomer(command(), UUID.randomUUID())).isRatePending()).isFalse();
+    }
+
+    @Test
+    @DisplayName("without a rate: an edit keeps a waiting booking waiting and prices it once the rate exists; a priced one is refused")
+    void editWithoutARate() {
+        Shipment s = creditBooking(UUID.randomUUID(), com.courier.modules.shipment.domain.ShipmentCharge.builder()
+                .netAmount(BigDecimal.ZERO).build());
+        s.setStatus(ShipmentStatus.BOOKED);
+        priceIs(noRate());
+        assertThatThrownBy(() -> service.update(s.getId(), updateCommand(0L)))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining(NO_RATE);
+
+        s.setRatePending(true);
+        assertThat(service.update(s.getId(), updateCommand(s.getVersion())).isRatePending()).isTrue();
+
+        priceIs(freightCalculationResult(new BigDecimal("100.00"), BigDecimal.ZERO));
+        assertThat(service.update(s.getId(), updateCommand(s.getVersion())).isRatePending()).isFalse();
+    }
+
+    @Test
+    @DisplayName("without a rate: recalculate skips it until the rate exists, then prices it even at the same total")
+    void recalculatePricesAWaitingBooking() {
+        Shipment s = creditBooking(UUID.randomUUID(), com.courier.modules.shipment.domain.ShipmentCharge.builder()
+                .netAmount(BigDecimal.ZERO).otherCharges(BigDecimal.ZERO).build());
+        s.setRatePending(true);
+        priceIs(noRate());
+        var waiting = service.recalculateCreditCharges(s.getId(), true, "Rate set up");
+        assertThat(waiting.outcome()).isEqualTo(ShipmentService.ChargeRecalculation.SKIPPED);
+        assertThat(waiting.message()).contains("No rate set up yet").contains(NO_RATE);
+        assertThat(s.isRatePending()).isTrue();
+
+        priceIs(freightCalculationResult(new BigDecimal("100.00"), BigDecimal.ZERO));
+        BigDecimal net = service.recalculateCreditCharges(s.getId(), false, null).newNet();
+        assertThat(s.isRatePending()).as("a preview changes nothing").isTrue();
+        when(chargeRepository.findByShipmentIdWithinCompany(s.getId(), COMPANY)).thenReturn(Optional.of(
+                com.courier.modules.shipment.domain.ShipmentCharge.builder().netAmount(net).otherCharges(BigDecimal.ZERO).build()));
+        assertThat(service.recalculateCreditCharges(s.getId(), true, "Rate set up").outcome())
+                .isEqualTo(ShipmentService.ChargeRecalculation.CHANGED);
+        assertThat(s.isRatePending()).isFalse();
+    }
+
+    @Test
+    @DisplayName("without a rate: an admin's Rate/KG prices the booking")
+    void ratePerKgPricesAWaitingBooking() {
+        var stored = com.courier.modules.shipment.domain.ShipmentCharge.builder().netAmount(BigDecimal.ZERO)
+                .otherCharges(BigDecimal.ZERO).odaCharge(BigDecimal.ZERO).toPayCharge(BigDecimal.ZERO).build();
+        Shipment s = creditBooking(UUID.randomUUID(), stored);
+        s.setStatus(ShipmentStatus.BOOKED);
+        s.setRatePending(true);
+        priceIs(noRate());
+
+        service.updateRatePerKg(s.getId(), s.getVersion(), new BigDecimal("40"));
+
+        assertThat(stored.getFreight()).isEqualByComparingTo("200");
+        assertThat(s.isRatePending()).isFalse();
+    }
+
     // ------------------------------------------------------------- Cash or Online at deliver
 
     private static final String NOT_RECEIVED = "Payment not received yet. Wait for the customer's payment or take cash.";

@@ -2,7 +2,7 @@
 
 Package: `com.courier.modules.partnerapplication`. Migrations: V223; V225 (code optional); V227 (revised form); V292
 (from application to branch); V295 (onboarding steps, new form answers);
-V300 (delivery partner and business client).
+V303 (delivery partner and business client).
 
 ## What it is
 The public website's "Join with us" form. A visitor verifies their mobile with a one-time code and applies to become
@@ -108,7 +108,7 @@ Design: `docs/superpowers/specs/2026-12-24-franchise-part1-design.md`.
 | BOOKING | CP, no delivery | Never mapped, so lookups by PIN code do not pick it |
 | DELIVERY | PICKUP_DELIVERY_PARTNER, no booking | All mapped. One held by another branch stops the save, unless its own hub holds it: it moves |
 
-## Delivery partner and business client (V300)
+## Delivery partner and business client (V303)
 Design: `docs/superpowers/specs/2026-12-24-join-forms-design.md`.
 
 - `POST /api/v1/public/partner-applications/rider`: name, mobile, home PIN code and address, `adult`, `vehicle`, `drivingLicence`

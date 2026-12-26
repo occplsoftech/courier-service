@@ -1,5 +1,5 @@
 -- =============================================================================
--- V300 - Join with us: delivery partner (rider) and business client forms
+-- V303 - Join with us: delivery partner (rider) and business client forms
 --
 -- partner_applications.kind has allowed RIDER and BUSINESS_CLIENT since V223. These are the answers only those two
 -- forms ask; all optional, so franchise applications and older rows are untouched. No licence or identity numbers.

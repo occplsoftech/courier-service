@@ -52,7 +52,9 @@ public record CompanySettingsResponse(
                            BigDecimal toPayCharge,
                            BigDecimal forwardMinProfitPercent,
                            @Schema(description = "A delivery person must upload the POD photo before marking a "
-                                   + "shipment Delivered") boolean podPhotoRequired) {
+                                   + "shipment Delivered") boolean podPhotoRequired,
+                           @Schema(description = "A credit booking may be saved without a rate, marked rate "
+                                   + "pending") boolean allowBookingWithoutRate) {
     }
 
     @Schema(name = "FinanceSettings")

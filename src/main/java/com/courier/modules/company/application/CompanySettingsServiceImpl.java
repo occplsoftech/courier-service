@@ -254,6 +254,7 @@ public class CompanySettingsServiceImpl implements CompanySettingsService {
         set(c.toPayCharge(), s::setToPayCharge);
         set(c.forwardMinProfitPercent(), s::setForwardMinProfitPercent);
         set(c.podPhotoRequired(), s::setPodPhotoRequired);
+        set(c.allowBookingWithoutRate(), s::setAllowBookingWithoutRate);
     }
 
     private void applyFinance(CompanySettings s, CompanySettingsCommand c) {

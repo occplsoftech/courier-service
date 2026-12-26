@@ -89,6 +89,7 @@ import com.courier.shared.audit.domain.AuditAction;
 import com.courier.shared.company.CompanyContext;
 import com.courier.shared.domain.TimeOrderedUuid;
 import com.courier.shared.exception.BusinessRuleException;
+import com.courier.shared.exception.RateNotFoundException;
 import com.courier.shared.exception.ErrorCode;
 import com.courier.shared.exception.ResourceNotFoundException;
 import com.courier.shared.security.AuthenticatedUser;
@@ -385,6 +386,7 @@ public class ShipmentServiceImpl implements ShipmentService {
                 .deliveryType(deliveryType)
                 .bookedVia(command.bookedVia())
                 .defaultRate(freightCalc.defaultRate())
+                .ratePending(freightCalc.ratePending())
                 .build();
         shipment.setUcode(command.ucode() == null || command.ucode().isBlank() ? null : command.ucode().trim());
         shipment.setReturnPickup(command.returnPickup());
@@ -432,6 +434,9 @@ public class ShipmentServiceImpl implements ShipmentService {
         if (carrier != null) {
             booked += " for " + carrier.serviceName() + ": we do not deliver to " + command.deliveryPincode();
         }
+        if (freightCalc.ratePending()) {
+            booked += "; rate pending: " + freightCalc.ratePendingReason();
+        }
         appendHistory(saved, companyId, null, ShipmentStatus.BOOKED, finalAmount == null ? booked
                 : booked + "; final amount changed from %s to %s: %s".formatted(systemNetAmount.stripTrailingZeros().toPlainString(),
                 finalAmount.stripTrailingZeros().toPlainString(), command.finalAmountReason().trim()));
@@ -449,6 +454,9 @@ public class ShipmentServiceImpl implements ShipmentService {
         }
         if (carrier != null) {
             auditValues.put("partnerCarrier", carrier.serviceName());
+        }
+        if (freightCalc.ratePending()) {
+            auditValues.put("ratePending", freightCalc.ratePendingReason());
         }
         if (finalAmount != null) {
             auditValues.put("systemNetAmount", systemNetAmount.toPlainString());
@@ -648,9 +656,11 @@ public class ShipmentServiceImpl implements ShipmentService {
 
         PaymentMode paymentMode = paymentModeService.getById(command.paymentModeId());
         ServiceType serviceType = serviceTypeService.getById(command.serviceTypeId());
+        requireMayStayUnpriced(freightCalc, paymentMode, command.bookedVia(), command.ratePerKgOverride(), command.finalAmount());
 
         // Charges Master (V192): the charges the clerk ticked (COD from the master), the rest riding as Other Charges.
         BigDecimal codAmount = codAmountFor(paymentMode, command.businessCustomerId(), command.codAmount());
+        com.courier.modules.shipment.domain.CollectionAmount.requireReasonable(codAmount, command.receiverContact(), command.senderContact());
         BigDecimal appointmentDeliveryCharge = command.appointmentDeliveryCharge() == null
                 ? BigDecimal.ZERO : command.appointmentDeliveryCharge();
         boolean credit = customerBooking(command.businessCustomerId());
@@ -1013,6 +1023,185 @@ public class ShipmentServiceImpl implements ShipmentService {
     }
 
     @Override
+    @Transactional
+    public Shipment updateInternational(UUID id, Long expectedVersion, Shipment next, ShipmentCharge charge,
+                                        List<ShipmentItem> items, boolean credit) {
+        UUID companyId = requireCompany();
+        Shipment s = loadOrThrow(id, companyId);
+        requireOwnBranchIfCreatedRole(s);
+        if (!s.isInternational()) {
+            throw new ResourceNotFoundException("International shipment", id);
+        }
+        requireCurrentVersion(s, expectedVersion);
+        if (!s.isEditable()) {
+            throw new BusinessRuleException("Shipment %s can only be edited while BOOKED.".formatted(s.getShipmentNumber()));
+        }
+        ShipmentCharge stored = chargeRepository.findByShipmentIdWithinCompany(id, companyId).orElse(null);
+        BigDecimal previousNet = stored == null ? null : stored.getNetAmount();
+        boolean amountChanged = !sameAmount(previousNet, charge.getNetAmount());
+        boolean billChanged = !Objects.equals(s.getIntlBillType(), next.getIntlBillType());
+        boolean customerChanged = !Objects.equals(s.getBusinessCustomerId(), next.getBusinessCustomerId());
+        String invoice = editLookup == null ? null : editLookup.invoiceNumber(companyId, id);
+        if (invoice != null && (amountChanged || billChanged || customerChanged)
+                && !SecurityUtils.requireCurrentUser().hasRole(Roles.COMPANY_ADMIN)) {
+            throw new BusinessRuleException("On invoice %s: only the company admin can change the customer, the bill type or the amount."
+                    .formatted(invoice));
+        }
+        // An international bill has no payment row of its own (its pay-by says how it was paid). One made by a payment mode
+        // change on the Track page holds an amount that this edit would leave behind.
+        if ((amountChanged || billChanged || !Objects.equals(s.getIntlPayBy(), next.getIntlPayBy()))
+                && shipmentPaymentService.findForEdit(id, companyId).isPresent()) {
+            throw new BusinessRuleException("The payment of shipment %s was changed on its Track page, so its amount and payment cannot be changed here."
+                    .formatted(s.getShipmentNumber()));
+        }
+
+        Map<String, String> before = internationalSnapshot(s, stored);
+        List<ShipmentItem> previousItems = itemRepository.findAllByShipmentIdWithinCompany(id, companyId);
+        before.put("Boxes", internationalBoxes(previousItems));
+
+        if (billChanged) {
+            PaymentMode mode = portalPaymentMode(companyId, credit ? "CREDIT" : "PAID");
+            if (!mode.getId().equals(s.getPaymentModeId())) {
+                s.setPaymentModeChangedFromId(s.getPaymentModeId());
+                s.setPaymentModeChangedAt(Instant.now());
+                s.setPaymentModeChangedBy(SecurityUtils.getCurrentUserId().orElse(null));
+                s.setPaymentModeId(mode.getId());
+            }
+        }
+        if (s.getShipmentType() != next.getShipmentType()) {
+            s.setPackageTypeId(bookingPackageType(packageTypeRepository.findAll().stream()
+                    .filter(p -> companyId.equals(p.getCompanyId()) && p.isActive()).toList(),
+                    next.getShipmentType() == ShipmentType.DOCUMENT)
+                    .map(com.courier.modules.master.domain.PackageType::getId).orElse(null));
+        }
+        s.setBookingDate(next.getBookingDate());
+        s.setIntlDirection(next.getIntlDirection());
+        s.setIntlBillType(next.getIntlBillType());
+        s.setShipmentType(next.getShipmentType());
+        s.setIntlCourierId(next.getIntlCourierId());
+        s.setIntlCourierName(next.getIntlCourierName());
+        s.setIntlForwarder(next.getIntlForwarder());
+        s.setForwarderNumber(next.getForwarderNumber());
+        s.setRemarks(next.getRemarks());
+        s.setBusinessCustomerId(next.getBusinessCustomerId());
+        s.setSenderName(next.getSenderName());
+        s.setSenderContact(next.getSenderContact());
+        s.setSenderAddress(next.getSenderAddress());
+        s.setPickupPincode(next.getPickupPincode());
+        s.setSenderState(next.getSenderState());
+        s.setFromCity(next.getFromCity());
+        s.setKycType(next.getKycType());
+        s.setKycNumber(next.getKycNumber());
+        s.setReceiverName(next.getReceiverName());
+        s.setReceiverCompany(next.getReceiverCompany());
+        s.setReceiverAddress(next.getReceiverAddress());
+        s.setReceiverZipcode(next.getReceiverZipcode());
+        s.setDestinationCountryCode(next.getDestinationCountryCode());
+        s.setDestinationCountryName(next.getDestinationCountryName());
+        s.setToCity(next.getToCity());
+        s.setDeliveryPincode(next.getDeliveryPincode());
+        s.setReceiverContact(next.getReceiverContact());
+        s.setReceiverEmail(next.getReceiverEmail());
+        s.setNumberOfPackages(next.getNumberOfPackages());
+        s.setActualWeight(next.getActualWeight());
+        s.setVolumetricWeight(next.getVolumetricWeight());
+        s.setChargeableWeight(next.getChargeableWeight());
+        s.setDeclaredValue(next.getDeclaredValue());
+        s.setIntlPayBy(next.getIntlPayBy());
+        s.setIntlRefNo(next.getIntlRefNo());
+        // Always a new version, also when only its charges or boxes change: a second editor must be told their copy is old.
+        s.setUpdatedAt(Instant.now());
+        s.applyInvariants();
+        Shipment saved = shipmentRepository.save(s);
+
+        itemRepository.deleteAllByShipmentIdAndCompanyId(id, companyId);
+        persistItems(saved, companyId, items);
+
+        ShipmentCharge target = stored == null ? charge : stored;
+        if (stored == null) {
+            charge.setCompanyId(companyId);
+            charge.setShipmentId(id);
+        } else {
+            stored.setFreight(charge.getFreight());
+            stored.setFuelCharge(charge.getFuelCharge());
+            stored.setOtherCharges(charge.getOtherCharges());
+            stored.setGstAmount(charge.getGstAmount());
+            stored.setNetAmount(charge.getNetAmount());
+            stored.setIntlDestinationCharge(charge.getIntlDestinationCharge());
+            stored.setIntlEssCharge(charge.getIntlEssCharge());
+            stored.setIntlTransportCharge(charge.getIntlTransportCharge());
+            stored.setIntlClearanceCharge(charge.getIntlClearanceCharge());
+            stored.setIntlOtherCharge(charge.getIntlOtherCharge());
+            stored.setIntlFuelPercent(charge.getIntlFuelPercent());
+            stored.setIntlCgstAmount(charge.getIntlCgstAmount());
+            stored.setIntlSgstAmount(charge.getIntlSgstAmount());
+            stored.setIntlIgstAmount(charge.getIntlIgstAmount());
+        }
+        chargeRepository.save(target);
+
+        Map<String, String> after = internationalSnapshot(saved, target);
+        after.put("Boxes", internationalBoxes(items));
+        logChanges(companyId, id, before, after, "INTERNATIONAL");
+        Map<String, Object> details = new java.util.LinkedHashMap<>();
+        details.put("shipmentNumber", saved.getShipmentNumber());
+        details.put("changes", editChanges(before, after));
+        details.put("source", "INTERNATIONAL");
+        details.put("netAmount", target.getNetAmount().toPlainString());
+        if (previousNet != null && amountChanged) {
+            details.put("previousNetAmount", previousNet.toPlainString());
+        }
+        auditService.record(AuditAction.SHIPMENT_UPDATED, ENTITY, id, details);
+        log.info("International shipment {} updated in company {} by {}", saved.getShipmentNumber(), companyId, currentActor());
+        return saved;
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public String internationalInvoiceNumber(UUID id) {
+        return editLookup == null ? null : editLookup.invoiceNumber(requireCompany(), id);
+    }
+
+    /** {@link #changeSnapshot} with an international booking's own fields; the KYC number only by its last four characters. */
+    private static Map<String, String> internationalSnapshot(Shipment s, ShipmentCharge c) {
+        Map<String, String> m = changeSnapshot(s, c == null ? null : c.getNetAmount());
+        m.put("Export / import", s.getIntlDirection());
+        m.put("Bill type", s.getIntlBillType());
+        m.put("International courier", s.getIntlCourierName());
+        m.put("Forward number", s.getForwarderNumber());
+        m.put("Sender city", s.getFromCity());
+        m.put("Sender state", s.getSenderState());
+        m.put("KYC type", s.getKycType());
+        String kyc = s.getKycNumber();
+        m.put("KYC number", kyc == null ? null : "…" + kyc.substring(Math.max(0, kyc.length() - 4)));
+        m.put("Receiver company", s.getReceiverCompany());
+        m.put("Receiver city", s.getToCity());
+        m.put("Receiver zip code", s.getReceiverZipcode());
+        m.put("Receiver email", s.getReceiverEmail());
+        m.put("Paid by", s.getIntlPayBy());
+        m.put("Reference number", s.getIntlRefNo());
+        if (c != null) {
+            m.put("Freight", plain(c.getFreight()));
+            m.put("Destination charge", plain(c.getIntlDestinationCharge()));
+            m.put("ESS", plain(c.getIntlEssCharge()));
+            m.put("Transport charge", plain(c.getIntlTransportCharge()));
+            m.put("Clearance charge", plain(c.getIntlClearanceCharge()));
+            m.put("Other charge", plain(c.getIntlOtherCharge()));
+            m.put("Fuel charge", plain(c.getFuelCharge()));
+            m.put("CGST", plain(c.getIntlCgstAmount()));
+            m.put("SGST", plain(c.getIntlSgstAmount()));
+            m.put("IGST", plain(c.getIntlIgstAmount()));
+        }
+        return m;
+    }
+
+    /** The box rows in words, e.g. {@code 2 box 7 kg; 1 box 1 kg 40x30x20}. */
+    private static String internationalBoxes(List<ShipmentItem> items) {
+        return items.stream().map(i -> i.getQuantity() + " box " + plain(i.getWeight()) + " kg"
+                + (i.getLengthCm() == null ? "" : " " + plain(i.getLengthCm()) + "x" + plain(i.getWidthCm()) + "x" + plain(i.getHeightCm())))
+                .collect(java.util.stream.Collectors.joining("; "));
+    }
+
+    @Override
     @Transactional(readOnly = true)
     public java.util.Optional<String> portalBookingSetupProblem(String paymentKind, String serviceCode) {
         UUID companyId = requireCompany();
@@ -1075,7 +1264,7 @@ public class ShipmentServiceImpl implements ShipmentService {
         Shipment shipment = loadOrThrow(id, companyId);
         requireCurrentVersion(shipment, command.expectedVersion());
         if (shipment.isInternational()) {
-            throw new BusinessRuleException("Shipment %s is an international booking: it cannot be edited here. Cancel it in International Shipments and book it again."
+            throw new BusinessRuleException("Shipment %s is an international booking: edit it in OCCPL Operation, International Shipments."
                     .formatted(shipment.getShipmentNumber()));
         }
 
@@ -1168,6 +1357,10 @@ public class ShipmentServiceImpl implements ShipmentService {
         BigDecimal codAmount = codAmountFor(updatedMode, customerId, form == null ? shipment.getCodAmount() : form.codAmount());
         requireUnlocked(locks, ShipmentEditRules.COD_AMOUNT, "COD amount",
                 form != null && !sameAmount(codAmount, codAmountFor(previousMode, shipment.getBusinessCustomerId(), shipment.getCodAmount())));
+        // Only a changed amount, so that an old slip does not block correcting the rest of the shipment.
+        if (!sameAmount(codAmount, shipment.getCodAmount())) {
+            com.courier.modules.shipment.domain.CollectionAmount.requireReasonable(codAmount, command.receiverContact(), command.senderContact());
+        }
         if (form != null && !priceKept && updatedMode.isCashOnDelivery() && codAmount == null) {
             throw new BusinessRuleException("Enter the COD collection amount: what the rider collects from the consignee.");
         }
@@ -1210,12 +1403,27 @@ public class ShipmentServiceImpl implements ShipmentService {
         FreightCalculationResult freightCalc = null;
         PricingResult priced = null;
         Extras extras = null;
+        boolean ratePending = false;
         if (!priceKept) {
             freightCalc = freightCalculationService.calculate(
                     branchId, command.deliveryPincode(), command.destinationAreaId(),
                     weight.chargeableWeight(), customerId, command.declaredValue(),
                     new FreightCalculationService.TariffInput(command.serviceTypeId(), command.packageTypeId(),
                             totalQuantity(items), bookingDate, command.pickupPincode()));
+            if (freightCalc.ratePending()) {
+                // No rate: a Rate/KG an admin already set on it stays its price; otherwise only a booking that is itself
+                // still waiting for its rate may be saved. A priced booking never loses its price.
+                ratePending = storedCharge == null || command.ratePerKgOverride() == null
+                        || !sameAmount(command.ratePerKgOverride(), storedCharge.getRatePerKgOverride());
+                if (ratePending && !shipment.isRatePending()) {
+                    throw new RateNotFoundException(freightCalc.ratePendingReason());
+                }
+                if (ratePending) {
+                    requireMayStayUnpriced(freightCalc, updatedMode, shipment.getBookedVia(), command.ratePerKgOverride(),
+                            form == null || storedCharge != null && sameAmount(form.finalAmount(), storedCharge.getNetAmount())
+                                    ? null : form.finalAmount());
+                }
+            }
             if (!chargesPinned) {
                 // A rate already agreed on this shipment may stay although the rate card has gone up since.
                 if (storedCharge == null || !sameAmount(command.ratePerKgOverride(), storedCharge.getRatePerKgOverride())) {
@@ -1292,6 +1500,7 @@ public class ShipmentServiceImpl implements ShipmentService {
         if (!priceKept) {
             // Priced again: marked by what priced it now. A kept price keeps its mark.
             shipment.setDefaultRate(freightCalc.defaultRate());
+            shipment.setRatePending(ratePending);
         }
         if (form != null) {
             shipment.setUcode(blankToNull(form.ucode()));
@@ -1663,7 +1872,7 @@ public class ShipmentServiceImpl implements ShipmentService {
         Shipment shipment = loadOrThrow(id, companyId);
         requireDeskOwnBranch(shipment);
         if (shipment.isInternational()) {
-            throw new BusinessRuleException("Shipment %s is an international booking: it cannot be edited here. Cancel it in International Shipments and book it again."
+            throw new BusinessRuleException("Shipment %s is an international booking: edit it in OCCPL Operation, International Shipments."
                     .formatted(shipment.getShipmentNumber()));
         }
         boolean admin = SecurityUtils.requireCurrentUser().hasRole(Roles.COMPANY_ADMIN);
@@ -2058,6 +2267,9 @@ public class ShipmentServiceImpl implements ShipmentService {
                 shipment.getChargeableWeight(), customerId, shipment.getDeclaredValue(),
                 new FreightCalculationService.TariffInput(serviceTypeId, shipment.getPackageTypeId(),
                         totalQuantity(items), shipment.getBookingDate(), shipment.getPickupPincode()));
+        if (freightCalc.ratePending()) {
+            return skip.apply("No rate set up yet: " + freightCalc.ratePendingReason());
+        }
         // An agreed Rate/KG stays, unless the rate card is now higher: a booking may not go below the card.
         BigDecimal ratePerKg = stored.getRatePerKgOverride();
         if (ratePerKg != null && freightCalc.ratePerKg() != null && ratePerKg.compareTo(freightCalc.ratePerKg()) < 0) {
@@ -2116,7 +2328,8 @@ public class ShipmentServiceImpl implements ShipmentService {
         if (previousNet != null && newNet.compareTo(previousNet) < 0) {
             notes.add("Lower than before.");
         }
-        String outcome = sameAmount(previousNet, newNet) ? ChargeRecalculation.UNCHANGED : ChargeRecalculation.CHANGES;
+        // A booking waiting for its rate is written even at the same total: it is priced now, and may be invoiced.
+        String outcome = !shipment.isRatePending() && sameAmount(previousNet, newNet) ? ChargeRecalculation.UNCHANGED : ChargeRecalculation.CHANGES;
         List<ChargePart> parts = chargeParts(stored, previousLines, fresh, extras.lines());
         ChargeRecalculation result = new ChargeRecalculation(id, number, shipment.getBookingDate(), shipment.getStatus().name(),
                 previousNet, newNet, outcome, null, List.copyOf(notes), parts);
@@ -2130,6 +2343,7 @@ public class ShipmentServiceImpl implements ShipmentService {
         boolean insuranceBefore = shipment.isInsuranceApplicable();
         shipment.setInsuranceApplicable(insuranceApplicable);
         shipment.setDefaultRate(freightCalc.defaultRate());
+        shipment.setRatePending(false);
         shipment.setUpdatedAt(Instant.now());
         Shipment saved = shipmentRepository.save(shipment);
         ShipmentCharge written = replaceCharges(saved, companyId, priced, extras.otherCharges(), null, bookingBranch, freightCalc,
@@ -2395,8 +2609,12 @@ public class ShipmentServiceImpl implements ShipmentService {
                 shipment.getChargeableWeight(), shipment.getBusinessCustomerId(), shipment.getDeclaredValue(),
                 new FreightCalculationService.TariffInput(shipment.getServiceTypeId(), shipment.getPackageTypeId(),
                         totalQuantity(items), shipment.getBookingDate(), shipment.getPickupPincode()));
+        if (freightCalc.ratePending() && ratePerKgOverride == null) {
+            throw new RateNotFoundException(freightCalc.ratePendingReason());
+        }
         if (markShipment) {
             shipment.setDefaultRate(freightCalc.defaultRate());
+            shipment.setRatePending(false);   // priced: from the rate card, or at the Rate/KG typed
         }
         PricingResult priced = priceIt(shipment.getBookingBranchId(), null,
                 shipment.getPickupPincode(), shipment.getDeliveryPincode(), shipment.getServiceTypeId(),
@@ -2701,6 +2919,19 @@ public class ShipmentServiceImpl implements ShipmentService {
         requireOwnBranchIfCreatedRole(shipmentId, companyId);
         return shipmentRepository.findDeliveryPerson(TimeOrderedUuid.toBytes(shipmentId), TimeOrderedUuid.toBytes(companyId))
                 .stream().filter(Objects::nonNull).findFirst().orElse(null);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    @PreAuthorize(READERS)
+    public DeliveryHolders getDeliveryHolders(UUID shipmentId) {
+        UUID companyId = requireCompany();
+        requireOwnDeliveryIfDeliveryPerson(shipmentId, companyId);
+        requireOwnBranchIfCreatedRole(shipmentId, companyId);
+        return shipmentRepository.findDeliveryHolders(TimeOrderedUuid.toBytes(shipmentId), TimeOrderedUuid.toBytes(companyId))
+                .stream().findFirst()
+                .map(r -> new DeliveryHolders((String) r[0], (String) r[1], (String) r[2]))
+                .orElse(new DeliveryHolders(null, null, null));
     }
 
     @Override
@@ -6259,6 +6490,26 @@ public class ShipmentServiceImpl implements ShipmentService {
 
     private static String plainMoney(BigDecimal v) {
         return v.setScale(MONEY_SCALE, java.math.RoundingMode.HALF_UP).stripTrailingZeros().toPlainString();
+    }
+
+    /**
+     * A booking with no rate may be saved only when it can be priced later (V302): billed to the customer's account, not a
+     * portal or partner booking (those keep the price they were booked at), and with no amount typed in place of the rate.
+     */
+    private static void requireMayStayUnpriced(FreightCalculationResult freightCalc, PaymentMode mode,
+                                               com.courier.modules.shipment.domain.BookedVia bookedVia,
+                                               BigDecimal ratePerKgOverride, BigDecimal finalAmount) {
+        if (!freightCalc.ratePending()) {
+            return;
+        }
+        if (!mode.isRequiresCreditAccount() || mode.isCollectAtBooking() || bookedVia != null && bookedVia.keepsPrice()) {
+            throw new RateNotFoundException(freightCalc.ratePendingReason()
+                    + " Only a credit booking (billed to the customer later) can be made without a rate.");
+        }
+        if (ratePerKgOverride != null || finalAmount != null) {
+            throw new RateNotFoundException(freightCalc.ratePendingReason()
+                    + " Book it without an amount: it is priced once the rate is set up.");
+        }
     }
 
     private void requireRateNotDecreased(BigDecimal ratePerKgOverride, FreightCalculationResult freightCalc) {

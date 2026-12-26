@@ -79,6 +79,12 @@ class ShipmentHandlersIT {
         assertThat(repository.findDeliveryPerson(bytes(nobody), bytes(company))).containsExactly((String) null);
         assertThat(repository.findDeliveryPerson(bytes(shipment(null, "BOOKED", null, null, null)), bytes(company))).isEmpty();
         assertThat(repository.findDeliveryPerson(bytes(out), bytes(UUID.randomUUID()))).as("another company").isEmpty();
+
+        assertThat(repository.findDeliveryHolders(bytes(out), bytes(company))).containsExactly(new Object[]{"Ravi Kale", null, null});
+        assertThat(repository.findDeliveryHolders(bytes(old), bytes(company))).containsExactly(new Object[]{"Suresh", null, null});
+        assertThat(repository.findDeliveryHolders(bytes(coLoader), bytes(company))).containsExactly(new Object[]{null, "DTDC", null});
+        assertThat(repository.findDeliveryHolders(bytes(nobody), bytes(company))).containsExactly(new Object[]{null, null, null});
+        assertThat(repository.findDeliveryHolders(bytes(out), bytes(UUID.randomUUID()))).as("another company").isEmpty();
     }
 
     private String[] who(UUID id) {

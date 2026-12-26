@@ -24,8 +24,16 @@ All notable changes to this project. Format based on
   `POST /api/v1/public/partner-applications/rider` and `/business-client`. Reference numbers start with RD- and BC-.
 - Partner Applications lists each kind on its own (`kind`), counts what is new per kind and adds their answers to the Excel file.
 - They are approved by a status change; the three departments, onboarding and branch creation stay for franchises only.
-- Migration: V300. See `modules/partner-applications.md`.
+- Migration: V303. See `modules/partner-applications.md`.
 
+## 2026-12-26 — Customer portal: no limit on the rows of a bulk booking sheet
+
+- `POST /customer-portal/bulk-bookings/read` returns every row of the sheet without pricing it. The portal then checks each with
+  `/row` and books with `/book` a few at a time. `/preview` and `/book` keep 100 rows per request (the proxy stops a request after
+  two minutes); `/results` has no row limit.
+- A bulk row's price can be booked for 4 hours (`CUSTOMER_PORTAL_BULK_QUOTE_VALIDITY`) instead of 30 minutes, so a long sheet does
+  not expire half way. Single bookings keep 30 minutes.
+- No migration. Deploy before e-commerce-business `feat/bulk-upload-no-limit`.
 ## 2026-12-24 — Co-loader lanes
 
 - `/api/v1/co-loader-lanes`: hub-to-hub lanes with a primary and a backup co-loader, rate, transit days, departure and liability.
@@ -50,6 +58,21 @@ All notable changes to this project. Format based on
 - A PIN code another branch delivers cannot be taken. Removing one, or moving one over from the franchise's hub, is for a company
   admin. See `modules/partner-applications.md`.
 - No migration. Test: `FranchiseAreaServiceTest`.
+## 2026-12-26 — Credit bookings without a rate ("Rate pending")
+
+- Company Settings → Shipment has "Allow credit booking without a rate" (`allowBookingWithoutRate`, off by default). When on,
+  a business customer's credit booking with no rate for the service and destination is saved with no freight and
+  `ratePending = true`. Cash, To Pay, COD, portal and partner bookings still need a rate.
+- `POST /district-level-freight/calculate` then answers `ratePending` with `ratePendingReason` instead of 422. A service that
+  does not deliver to the pincode is still refused.
+- Such a booking is left off customer invoices (`/customer-invoices/unbilled` counts them in `ratePending`) until it is priced:
+  Recalculate charges, an admin's Rate/KG, or an edit once the rate exists.
+- V302 adds `company_settings_config.allow_booking_without_rate` and `shipments.rate_pending`.
+## 2026-12-26 — CD number on a manifest
+
+- `POST /manifests` and `PATCH /manifests/{id}` take `forwardingNumber`: the CD number, the co-loader's docket for the whole manifest. On PATCH,
+  omitted keeps the saved one and blank clears it. Dispatch now also keeps it when the request leaves it out.
+- No migration: it is the existing `manifests.forwarding_number`.
 
 ## 2026-12-24 — Every staff user can track a shipment
 
@@ -57,6 +80,19 @@ All notable changes to this project. Format based on
   Customers stay on the portal. The shipment list still needs the right.
 - Unchanged: a delivery person sees only their own deliveries, and a company-made role only shipments that touch its branch.
 - No migration.
+## 2026-12-24 — Fix: Petty Cash opening balance missed cash collected on credit bookings
+
+- Cash collected at delivery on a credit booking with a collection amount counted on its own day but was left out of the
+  opening balance of any later period, so the user seemed to owe less. The opening total now counts it; the freight of a
+  credit booking is still billed, never cash. No migration. Tests: `ShipmentUserActivityDirectoryTest`, `DeliveryCashIT` (MySQL).
+## 2026-12-24 — Edit an international booking
+
+- `PUT /international/shipments/{id}?version=` corrects a booking while it is BOOKED (company admin; branch manager and booking
+  operator for their own branch). Same body and checks as booking. The airway number and the branch cannot change.
+- The booked courier keeps the fuel % of the booking day; another courier brings its own.
+- On a customer invoice only the company admin may change the customer, the bill type or the amount. The invoice is not changed.
+- Every changed field goes to the shipment's change history. The booking detail also returns `declaredValue`, `version` and
+  `invoiceNumber`. No migration.
 
 ## 2026-12-24 — GST % per customer for invoices
 

@@ -160,8 +160,14 @@ public class ShipmentUserActivityDirectory implements BranchUserActivityPort {
                 DeliveryAssignmentStatus.DELIVERED, com.courier.modules.shipment.domain.DeliveryCollection.Method.ONLINE,
                 com.courier.modules.shipment.domain.DeliveryCollection.Status.PAID)) {
             PaymentKind kind = kindOf(paymentModeService.getById((UUID) row[1]));
-            if (kind == PaymentKind.TO_PAY || kind == PaymentKind.COD) {
-                cash.merge((UUID) row[0], (BigDecimal) row[kind == PaymentKind.COD ? 3 : 2], BigDecimal::add);
+            BigDecimal collected = switch (kind) {
+                case TO_PAY -> (BigDecimal) row[2];
+                case COD -> (BigDecimal) row[3];
+                case CREDIT -> (BigDecimal) row[4]; // only bookings with a collection amount: their freight is billed
+                case PAID -> BigDecimal.ZERO;
+            };
+            if (collected.signum() > 0) {
+                cash.merge((UUID) row[0], collected, BigDecimal::add);
             }
         }
         return cash;

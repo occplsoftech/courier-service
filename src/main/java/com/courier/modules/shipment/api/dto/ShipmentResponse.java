@@ -59,6 +59,7 @@ public record ShipmentResponse(
         @Schema(description = "The co-loader's courier's latest status from Shipway; null when the shipment is not tracked") com.courier.modules.shipment.domain.PartnerStatus partnerStatus,
         @Schema(description = "A Business Customer's booking priced at the default rate: they had no rate of their own for "
                 + "the service, so the company zone tariff or District Level Freight priced it. False for a cash booking") boolean defaultRate,
+        @Schema(description = "A credit booking saved without a rate: no freight yet, and not invoiced until it is priced") boolean ratePending,
         @Schema(description = "The partner carrier it was booked for, because we do not serve its PIN code; null for our own network. "
                 + "It is with that carrier once `forward` says so") PartnerCarrier partnerCarrier
 ) {

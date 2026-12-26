@@ -40,5 +40,5 @@ A motor vehicle needs a driving licence; without one the form says so.
 - Same limits as the franchise form: 5 submissions an hour per address, shared by the three forms, and a honeypot field.
 - `PUBLIC_ENDPOINTS`, CORS and the website's nginx name the two new addresses exactly.
 
-## Data (V300)
+## Data (V303)
 Nullable columns on `partner_applications`. The rider's PIN codes use `partner_application_pincodes` with no services.
