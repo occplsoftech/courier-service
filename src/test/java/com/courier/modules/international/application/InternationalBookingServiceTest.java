@@ -284,6 +284,50 @@ class InternationalBookingServiceTest {
         assertThatThrownBy(() -> service.cancel(s.getId(), "again")).hasMessageContaining("already");
     }
 
+    @Test
+    @DisplayName("edit: number and branch stay; the same courier keeps the booked fuel % even when inactive, another brings its own")
+    void edit() {
+        Shipment s = intlShipment(BRANCH);
+        s.setBookingDate(LocalDate.of(2026, 12, 5));
+        s.setIntlCourierId(dhl.getId());
+        s.setIntlCourierName("DHL");
+        dhl.setActive(false);
+        ShipmentCharge booked = ShipmentCharge.builder().build();
+        booked.setIntlFuelPercent(new BigDecimal("10.00"));
+        when(charges.findByShipmentIdWithinCompany(s.getId(), COMPANY)).thenReturn(Optional.of(booked));
+        when(shipmentService.updateInternational(any(), any(), any(), any(), anyList(), anyBoolean())).thenReturn(s);
+        List<PackageLine> lines = List.of(new PackageLine(1, new BigDecimal("2"), null, null, null, null));
+        BookCommand c = command(s.getShipmentNumber(), BillType.CASH, PayBy.CASH, null, lines, charges("1000", null, null, null, null));
+
+        var b = service.update(s.getId(), 3L, c);
+
+        assertThat(b.charge().getNetAmount()).isEqualByComparingTo("1100.00");
+        var next = org.mockito.ArgumentCaptor.forClass(Shipment.class);
+        verify(shipmentService).updateInternational(eq(s.getId()), eq(3L), next.capture(), eq(b.charge()), anyList(), eq(false));
+        assertThat(next.getValue().getReceiverName()).isEqualTo("John Smith");
+        assertThat(next.getValue().getBookingDate()).isEqualTo(LocalDate.of(2026, 12, 5));
+
+        s.setIntlCourierId(UUID.randomUUID());
+        assertThatThrownBy(() -> service.update(s.getId(), 3L, c)).hasMessageContaining("inactive");
+        dhl.setActive(true);
+        assertThat(service.update(s.getId(), 3L, c).charge().getNetAmount()).isEqualByComparingTo("1185.00");
+    }
+
+    @Test
+    @DisplayName("edit: refused with another number, for another branch's booking and once it has left BOOKED")
+    void editRefused() {
+        Shipment s = intlShipment(BRANCH);
+        List<PackageLine> lines = List.of(new PackageLine(1, new BigDecimal("2"), null, null, null, null));
+        BookCommand c = command(s.getShipmentNumber(), BillType.CASH, PayBy.CASH, null, lines, charges("1000", null, null, null, null));
+        assertThatThrownBy(() -> service.update(s.getId(), null, command("OTHER1", BillType.CASH, PayBy.CASH, null, lines,
+                charges("1000", null, null, null, null)))).hasMessageContaining("airway number cannot be changed");
+        Shipment theirs = intlShipment(OTHER_BRANCH);
+        assertThatThrownBy(() -> service.update(theirs.getId(), null, c)).isInstanceOf(ResourceNotFoundException.class);
+        s.setStatus(ShipmentStatus.MANIFEST_CREATED);
+        assertThatThrownBy(() -> service.update(s.getId(), null, c)).hasMessageContaining("only be edited while BOOKED");
+        verify(shipmentService, never()).updateInternational(any(), any(), any(), any(), anyList(), anyBoolean());
+    }
+
     private Shipment intlShipment(UUID branch) {
         Shipment s = Shipment.builder().shipmentNumber("AWB" + branch.hashCode()).bookingBranchId(branch)
                 .bookedVia(BookedVia.INTERNATIONAL).status(ShipmentStatus.BOOKED).build();

@@ -76,7 +76,8 @@ public class InternationalBookingController {
                                    BigDecimal fuelAmount, BigDecimal subTotal, BigDecimal cgst, BigDecimal sgst,
                                    BigDecimal igst, BigDecimal grandTotal, String payBy, String refNo, String status,
                                    String shipmentStatus, String cancelReason, Instant createdAt, UUID createdBy,
-                                   List<PackageResponse> packages) {
+                                   List<PackageResponse> packages, BigDecimal declaredValue, Long version,
+                                   String invoiceNumber) {
         static ShipmentResponse of(Booked b) {
             Shipment s = b.shipment();
             ShipmentCharge c = b.charge();
@@ -113,7 +114,8 @@ public class InternationalBookingController {
                     c == null ? zero() : nz(c.getIntlIgstAmount()), c == null ? zero() : nz(c.getNetAmount()),
                     s.getIntlPayBy(), s.getIntlRefNo(), cancelled ? "CANCELLED" : "BOOKED", s.getStatus().name(),
                     null, s.getCreatedAt(), s.getCreatedBy(),
-                    b.boxes() == null ? null : b.boxes().stream().map(PackageResponse::of).toList());
+                    b.boxes() == null ? null : b.boxes().stream().map(PackageResponse::of).toList(),
+                    s.getDeclaredValue(), s.getVersion(), b.invoiceNumber());
         }
 
         private static BigDecimal zero() {
@@ -185,6 +187,16 @@ public class InternationalBookingController {
     @Operation(summary = "One international booking with its box rows")
     public ApiResponse<ShipmentResponse> get(@PathVariable UUID id) {
         return ApiResponse.success(ShipmentResponse.of(service.get(id)));
+    }
+
+    @PutMapping("/shipments/{id}")
+    @Operation(summary = "Correct an international booking",
+            description = "Company admin, branch manager or booking operator (own branch), only while it is BOOKED. Send the whole "
+                    + "booking as for a new one. The airway number and the branch cannot change; the same courier keeps the "
+                    + "booked fuel %. `version` is the one the form was opened with: 409 when someone saved it since.")
+    public ApiResponse<ShipmentResponse> update(@PathVariable UUID id, @RequestParam(required = false) Long version,
+                                                @Valid @RequestBody BookCommand request) {
+        return ApiResponse.success(ShipmentResponse.of(service.update(id, version, request)), "Shipment saved");
     }
 
     @PostMapping("/shipments/{id}/cancel")
