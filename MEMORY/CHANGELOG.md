@@ -8,6 +8,12 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-26 — CD number on a manifest
+
+- `POST /manifests` and `PATCH /manifests/{id}` take `forwardingNumber`: the CD number, the co-loader's docket for the whole manifest. On PATCH,
+  omitted keeps the saved one and blank clears it. Dispatch now also keeps it when the request leaves it out.
+- No migration: it is the existing `manifests.forwarding_number`.
+
 ## 2026-12-24 — Every staff user can track a shipment
 
 - Opening a shipment by number or id no longer needs `SHIPMENT_READ` or an Operations menu tick: any company staff user may.
