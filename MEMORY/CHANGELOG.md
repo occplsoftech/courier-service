@@ -8,6 +8,15 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-26 — Customer portal: no limit on the rows of a bulk booking sheet
+
+- `POST /customer-portal/bulk-bookings/read` returns every row of the sheet without pricing it. The portal then checks each with
+  `/row` and books with `/book` a few at a time. `/preview` and `/book` keep 100 rows per request (the proxy stops a request after
+  two minutes); `/results` has no row limit.
+- A bulk row's price can be booked for 4 hours (`CUSTOMER_PORTAL_BULK_QUOTE_VALIDITY`) instead of 30 minutes, so a long sheet does
+  not expire half way. Single bookings keep 30 minutes.
+- No migration. Deploy before e-commerce-business `feat/bulk-upload-no-limit`.
+
 ## 2026-12-24 — Every staff user can track a shipment
 
 - Opening a shipment by number or id no longer needs `SHIPMENT_READ` or an Operations menu tick: any company staff user may.

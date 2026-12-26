@@ -46,9 +46,17 @@ public class CustomerPortalBulkBookingController {
                 .body(service.template());
     }
 
+    @PostMapping(value = "/read", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @Operation(summary = "Read every row of an uploaded sheet (prices and books nothing)",
+            description = "Any number of rows. Check each with `POST /row`, then book them with `POST /book` a few at a time. A row with "
+                    + "`error` set is ruled out by the sheet itself (its Shipment No is on an earlier row).")
+    public ApiResponse<List<PortalBulkBookingService.SheetRow>> read(@RequestParam("file") MultipartFile file) throws IOException {
+        return ApiResponse.success(service.readSheet(file.getInputStream()));
+    }
+
     @PostMapping(value = "/preview", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @Operation(summary = "Check and price every row of an uploaded sheet (books nothing)",
-            description = "Up to 100 rows. Each row is priced at the customer's business rate if there is one, otherwise the cheapest courier the "
+            description = "Up to 100 rows in one request; for a longer sheet use `POST /read` and `POST /row`. Each row is priced at the customer's business rate if there is one, otherwise the cheapest courier the "
                     + "customer may use. Rows with `ok` false carry the reason in `error`.")
     public ApiResponse<Preview> preview(@RequestParam("file") MultipartFile file) throws IOException {
         return ApiResponse.success(service.preview(file.getInputStream()));
@@ -79,7 +87,7 @@ public class CustomerPortalBulkBookingController {
 
     @PostMapping("/book")
     @Operation(summary = "Book the confirmed rows",
-            description = "Send the `quoteId` and `optionId` of each row to book from the preview. Rows book independently; each result says booked or why not.")
+            description = "Send the `quoteId` and `optionId` of each row to book, up to 100 in one request. Sending a row again never books it twice. Rows book independently; each result says booked or why not.")
     public ApiResponse<List<BookResult>> book(@RequestBody BookRequest request) {
         return ApiResponse.success(service.book(request.items()));
     }
