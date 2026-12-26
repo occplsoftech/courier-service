@@ -211,4 +211,33 @@ class ShipwayClientTest {
     private static ShipwayClient.PushOrder order(String id) {
         return new ShipwayClient.PushOrder(id, 3, "BD998877", "Ravi", "Kumar", "pune@occpl.test", "02012345678", "Parcel", "OCCPL");
     }
+
+    @Test
+    void trackReadsTheScansNewestFirstWithTheNewestPlace() {
+        server.expect(requestTo("https://shipway.test/api/getOrderShipmentDetails"))
+                .andRespond(withSuccess("{\"status\":\"Success\",\"response\":{\"current_status\":\"In Transit\",\"current_status_code\":\"INT\","
+                        + "\"carrier\":\"Trackon\",\"time\":\"2026-12-23 21:10:00\",\"awbno\":\"500\",\"tracking_url\":\"https://trackon.in/500\","
+                        + "\"extra_fields\":{\"expected_delivery_date\":\"2026-12-26\"},\"scan\":["
+                        + "{\"time\":\"2026-12-23 09:00:00\",\"location\":\"PUNE\",\"status_detail\":\"Booked\"},"
+                        + "{\"time\":\"2026-12-23 21:10:00\",\"location\":\"\",\"status_detail\":\"In transit\"},"
+                        + "{\"time\":\"2026-12-23 18:00:00\",\"location\":\"NASHIK HUB\",\"status_detail\":\"Arrived\"}]}}",
+                        MediaType.APPLICATION_JSON));
+
+        ShipwayClient.Track track = client.track(ACCOUNT, "OC1001");
+
+        assertThat(track.scans()).extracting(ShipwayClient.Scan::status).containsExactly("In transit", "Arrived", "Booked");
+        assertThat(track.location()).isEqualTo("NASHIK HUB");
+        assertThat(track.expectedOn()).isEqualTo("2026-12-26");
+        assertThat(track.trackingUrl()).isEqualTo("https://trackon.in/500");
+    }
+
+    @Test
+    void scansWithATimeThatCannotBeReadKeepShipwaysOrder() {
+        server.expect(requestTo("https://shipway.test/api/getOrderShipmentDetails"))
+                .andRespond(withSuccess("{\"status\":\"Success\",\"response\":{\"current_status_code\":\"INT\",\"scan\":["
+                        + "{\"time\":\"23 Dec\",\"location\":\"B\",\"status_detail\":\"two\"},"
+                        + "{\"time\":\"2026-12-24 09:00:00\",\"location\":\"A\",\"status_detail\":\"one\"}]}}", MediaType.APPLICATION_JSON));
+
+        assertThat(client.track(ACCOUNT, "OC1001").scans()).extracting(ShipwayClient.Scan::status).containsExactly("two", "one");
+    }
 }

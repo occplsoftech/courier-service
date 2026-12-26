@@ -63,7 +63,7 @@ class PublicRateServiceTest {
             assertThat(actor.authorities()).isEmpty();
             return new TariffQuoteService.Options(List.of(mock(TariffQuoteService.Quote.class)), List.of());
         });
-        assertThat(service.rates(input).quotes()).hasSize(1);
+        assertThat(service.rates(input, "10.0.0.1").quotes()).hasSize(1);
         assertThat(CompanyContext.isSet()).isFalse();
         assertThat(SecurityContextHolder.getContext().getAuthentication()).isNull();
     }
@@ -71,7 +71,7 @@ class PublicRateServiceTest {
     @Test
     void hidesTheTariffSetupAndUnbindsOnFailure() {
         when(quotes.quoteAll(any())).thenThrow(new BusinessRuleException("No active rate card for from zone PUNE"));
-        assertThatThrownBy(() -> service.rates(input)).hasMessage(PublicRateService.NO_RATE);
+        assertThatThrownBy(() -> service.rates(input, "10.0.0.1")).hasMessage(PublicRateService.NO_RATE);
         assertThat(CompanyContext.isSet()).isFalse();
         assertThat(SecurityContextHolder.getContext().getAuthentication()).isNull();
     }
@@ -128,15 +128,15 @@ class PublicRateServiceTest {
     @Test
     void noOptionsMeansNoRate() {
         when(quotes.quoteAll(any())).thenReturn(new TariffQuoteService.Options(List.of(), List.of()));
-        assertThatThrownBy(() -> service.rates(input)).hasMessage(PublicRateService.NO_RATE);
+        assertThatThrownBy(() -> service.rates(input, "10.0.0.1")).hasMessage(PublicRateService.NO_RATE);
     }
 
     @Test
     void offWhenNoCompanyIsConfiguredOrItIsInactive() {
         when(company.isActive()).thenReturn(false);
-        assertThatThrownBy(() -> service.rates(input)).isInstanceOf(BusinessRuleException.class);
+        assertThatThrownBy(() -> service.rates(input, "10.0.0.1")).isInstanceOf(BusinessRuleException.class);
         ReflectionTestUtils.setField(service, "companyCode", "");
-        assertThatThrownBy(() -> service.rates(input)).isInstanceOf(BusinessRuleException.class);
+        assertThatThrownBy(() -> service.rates(input, "10.0.0.1")).isInstanceOf(BusinessRuleException.class);
         verify(quotes, never()).quoteAll(any());
     }
 }

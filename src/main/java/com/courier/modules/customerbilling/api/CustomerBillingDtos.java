@@ -158,7 +158,7 @@ public final class CustomerBillingDtos {
     }
 
     public record UnbilledResponse(UUID customerId, int shipments, int quantity, BigDecimal weight,
-                                   BigDecimal amount, BigDecimal prepaid, int olderUnbilled) {
+                                   BigDecimal amount, BigDecimal prepaid, int olderUnbilled, int ratePending) {
     }
 
     public record CycleResult(int invoicesIssued) {

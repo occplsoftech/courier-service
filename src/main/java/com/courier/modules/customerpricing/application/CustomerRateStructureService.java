@@ -15,6 +15,7 @@ import com.courier.modules.master.domain.ServiceType;
 import com.courier.modules.master.domain.ServiceTypeRepository;
 import com.courier.shared.company.CompanyContext;
 import com.courier.shared.exception.BusinessRuleException;
+import com.courier.shared.exception.RateNotFoundException;
 import com.courier.shared.exception.ResourceNotFoundException;
 import com.courier.shared.security.Roles;
 import com.courier.shared.security.SecurityUtils;
@@ -193,19 +194,19 @@ public class CustomerRateStructureService {
             Place from = place(originPincode);
             OriginRegion origin = from.originRegion();
             if (origin == null) {
-                throw new BusinessRuleException("This customer's cargo rates have no row for shipments starting in %s (pincode %s)."
+                throw new RateNotFoundException("This customer's cargo rates have no row for shipments starting in %s (pincode %s)."
                         .formatted(from.regionLabel(), originPincode.trim()));
             }
             DestinationGroup group = from.stateId() != null && from.stateId().equals(to.stateId()) ? DestinationGroup.WITHIN_STATE
                     : to.northEast() ? DestinationGroup.NORTH_EAST : DestinationGroup.REST_OF_INDIA;
             rate = rows.stream().filter(r -> r.getOriginRegion() == origin && r.getDestinationGroup() == group).findFirst()
-                    .orElseThrow(() -> new BusinessRuleException("This customer's rate structure has no %s rate from %s to %s."
+                    .orElseThrow(() -> new RateNotFoundException("This customer's rate structure has no %s rate from %s to %s."
                             .formatted(serviceName(companyId, serviceTypeId), origin.label(), group.label())));
             label = "%s → %s".formatted(origin.label(), group.label());
         } else {
             DestinationGroup group = to.airCourierGroup();
             rate = rows.stream().filter(r -> r.getDestinationGroup() == group).findFirst()
-                    .orElseThrow(() -> new BusinessRuleException("This customer's rate structure has no %s rate to %s."
+                    .orElseThrow(() -> new RateNotFoundException("This customer's rate structure has no %s rate to %s."
                             .formatted(serviceName(companyId, serviceTypeId), group.label())));
             label = group.label();
         }

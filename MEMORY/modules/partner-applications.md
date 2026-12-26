@@ -125,6 +125,33 @@ Design: `docs/superpowers/specs/2026-12-24-franchise-part2-design.md`. `Franchis
 `suggestedTier`), `industryServed`, `nearestAirport`, `airportDistanceKm`, `existingTieUps`, `shipmentsPerDay`, `keyShippers`,
 `mapLink` (Google Maps links only, because staff open it), `leadSource`. The website form offers only the three types.
 
-## Later parts
-- **Part 3:** the franchise login manages its own PIN codes, services and cut-offs.
-- **Part 4:** monthly demand report. Rider and business client forms are also still to do.
+## The franchise's own PIN codes (franchise module, part 3, no migration)
+Design: `docs/superpowers/specs/2026-12-24-franchise-part3-design.md`. `FranchiseAreaService`, `/api/v1/franchise-areas`, for the
+franchise's BRANCH_MANAGER or HUB_MANAGER (own branch) and COMPANY_ADMIN (any franchise, `?branchId=`).
+
+- `GET /mine` `{franchise}`: whether the menu shows. `GET`: PIN codes with services and cut-offs, also those only mapped to the
+  branch by the office (no services yet). `GET /places?q=`: PIN codes to add.
+- `PUT` `{added, changed, removed}`: only what changed, all or nothing. A PIN code in `changed` gets exactly the services sent.
+  One already added, or no longer there, is refused with "Reload the page".
+- `removed`, and taking a PIN code over from the franchise's own hub, are for COMPANY_ADMIN only.
+- Counts at once, without an approval. Written on the application's timeline as `AREAS_CHANGED`.
+- Mapping follows the table above (DELIVERY, SUPER, BOOKING).
+
+## Demand for PIN codes we do not serve (part 4, module `pincodedemand`)
+- `PincodeDemandLog.missed(...)` is called wherever a delivery PIN code is refused. Add it to any new place that refuses one.
+- One request = one asker (customer, else user, else website visitor) on one day. Never fails the caller.
+- A plan (`pincode_plans`, one per company and PIN code) is PLANNED, WATCH, DONE or FAILED. `PincodePlanJob` does the due ones daily
+  (`app.pincode-plans.cron`), and catches up after a day the server was down.
+- The PIN code master is shared, so switching one on applies to every company.
+- Design: `docs/superpowers/specs/2026-12-24-franchise-part4-design.md`.
+
+## Co-loader lanes (module `coloaderlane`, V299)
+- TRIAL, LIVE or PAUSED. Live needs an active primary and backup and five trips received since `trial_from`.
+- Trips are read live from manifests by `LaneTripQueries`. A received parcel's history row names no manifest: match on the first row
+  after it was dispatched.
+- The lane's rate is the agreed term only. Trips are priced from the approved rate card.
+- Rates and claims are left out of the answer for anyone but a COMPANY_ADMIN.
+- Design: `docs/superpowers/specs/2026-12-24-co-loader-lanes-design.md`.
+
+## Still to do
+- Rider and business client forms, and handing over to another carrier where no branch serves.

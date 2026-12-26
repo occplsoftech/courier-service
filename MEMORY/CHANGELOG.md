@@ -16,6 +16,45 @@ All notable changes to this project. Format based on
 - A bulk row's price can be booked for 4 hours (`CUSTOMER_PORTAL_BULK_QUOTE_VALIDITY`) instead of 30 minutes, so a long sheet does
   not expire half way. Single bookings keep 30 minutes.
 - No migration. Deploy before e-commerce-business `feat/bulk-upload-no-limit`.
+## 2026-12-24 — Co-loader lanes
+
+- `/api/v1/co-loader-lanes`: hub-to-hub lanes with a primary and a backup co-loader, rate, transit days, departure and liability.
+  A lane goes live after five trial trips are received, and a new primary co-loader starts the trial again.
+- Scorecard per co-loader from real manifests: left on time, arrived on time, short, damaged, claims.
+- The franchise go-live step shows the lanes into its hub, and the PIN code demand report shows the hub and whether a lane is live.
+- Migration: V299, which also indexes `shipment_status_history` by manifest. See `modules/partner-applications.md`.
+
+## 2026-12-24 — Franchise module, part 4: monthly demand for PIN codes we do not serve
+
+- Every time someone asks for a delivery PIN code, area or service that is off, it is logged with the day, who asked and where
+  (counter, customer portal, website, API). The same person asking again that day counts once. Website addresses are not stored.
+- `/api/v1/pincode-demand` ranks a month's PIN codes, names the nearest delivering branch, and downloads as Excel. A company admin
+  can plan one to switch on from the 1st of next month with a branch, or keep watching it.
+- `PincodePlanJob` (00:05 India time) switches planned PIN codes on and tells the branch. See `modules/partner-applications.md`.
+- Migration: V297. The log starts empty: earlier requests are only in the all-time list.
+
+## 2026-12-24 — Franchise module, part 3: the franchise keeps its own PIN codes
+
+- A franchise's manager can add PIN codes to their own branch, choose the services at each and set both cut-off times
+  (`/api/v1/franchise-areas`). It counts at once and is written on the application's timeline.
+- A PIN code another branch delivers cannot be taken. Removing one, or moving one over from the franchise's hub, is for a company
+  admin. See `modules/partner-applications.md`.
+- No migration. Test: `FranchiseAreaServiceTest`.
+## 2026-12-26 — Credit bookings without a rate ("Rate pending")
+
+- Company Settings → Shipment has "Allow credit booking without a rate" (`allowBookingWithoutRate`, off by default). When on,
+  a business customer's credit booking with no rate for the service and destination is saved with no freight and
+  `ratePending = true`. Cash, To Pay, COD, portal and partner bookings still need a rate.
+- `POST /district-level-freight/calculate` then answers `ratePending` with `ratePendingReason` instead of 422. A service that
+  does not deliver to the pincode is still refused.
+- Such a booking is left off customer invoices (`/customer-invoices/unbilled` counts them in `ratePending`) until it is priced:
+  Recalculate charges, an admin's Rate/KG, or an edit once the rate exists.
+- V302 adds `company_settings_config.allow_booking_without_rate` and `shipments.rate_pending`.
+## 2026-12-26 — CD number on a manifest
+
+- `POST /manifests` and `PATCH /manifests/{id}` take `forwardingNumber`: the CD number, the co-loader's docket for the whole manifest. On PATCH,
+  omitted keeps the saved one and blank clears it. Dispatch now also keeps it when the request leaves it out.
+- No migration: it is the existing `manifests.forwarding_number`.
 
 ## 2026-12-24 — Every staff user can track a shipment
 
@@ -23,6 +62,19 @@ All notable changes to this project. Format based on
   Customers stay on the portal. The shipment list still needs the right.
 - Unchanged: a delivery person sees only their own deliveries, and a company-made role only shipments that touch its branch.
 - No migration.
+## 2026-12-24 — Fix: Petty Cash opening balance missed cash collected on credit bookings
+
+- Cash collected at delivery on a credit booking with a collection amount counted on its own day but was left out of the
+  opening balance of any later period, so the user seemed to owe less. The opening total now counts it; the freight of a
+  credit booking is still billed, never cash. No migration. Tests: `ShipmentUserActivityDirectoryTest`, `DeliveryCashIT` (MySQL).
+## 2026-12-24 — Edit an international booking
+
+- `PUT /international/shipments/{id}?version=` corrects a booking while it is BOOKED (company admin; branch manager and booking
+  operator for their own branch). Same body and checks as booking. The airway number and the branch cannot change.
+- The booked courier keeps the fuel % of the booking day; another courier brings its own.
+- On a customer invoice only the company admin may change the customer, the bill type or the amount. The invoice is not changed.
+- Every changed field goes to the shipment's change history. The booking detail also returns `declaredValue`, `version` and
+  `invoiceNumber`. No migration.
 
 ## 2026-12-24 — GST % per customer for invoices
 

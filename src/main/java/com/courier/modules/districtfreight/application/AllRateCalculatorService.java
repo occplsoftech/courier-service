@@ -73,6 +73,20 @@ public class AllRateCalculatorService {
                          BigDecimal gstPercent, List<Row> rows) {
     }
 
+    /** Logs a delivery PIN code we do not serve for the demand report. Absent in tests built by hand. */
+    private com.courier.modules.master.application.PincodeDemandLog demand;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setDemand(com.courier.modules.master.application.PincodeDemandLog demand) {
+        this.demand = demand;
+    }
+
+    private void missed(String pincode, UUID customerId) {
+        if (demand != null) {
+            demand.missed(pincode, null, null, customerId, null);
+        }
+    }
+
     @PreAuthorize("isAuthenticated()")
     public Result calculate(Input in) {
         UUID companyId = CompanyContext.getCompanyId().orElseThrow(() -> new BusinessRuleException(
@@ -84,8 +98,12 @@ public class AllRateCalculatorService {
         }
         PackageType packageType = packageType(companyId, in.packageTypeId());
         PincodeCoverageLookupPort.CoverageRef dest = coverageLookup.findByPincode(to)
-                .orElseThrow(() -> new BusinessRuleException("Pincode " + to + " is not in the pincode master."));
+                .orElseThrow(() -> {
+                    missed(to, in.customerId());
+                    return new BusinessRuleException("Pincode " + to + " is not in the pincode master.");
+                });
         if (!dest.serviceable()) {
+            missed(to, in.customerId());
             throw new BusinessRuleException("Pincode " + to + " is not serviceable.");
         }
         BigDecimal gstPercent = Optional.ofNullable(companySettings.get().getGstPercentage()).orElse(BigDecimal.ZERO);

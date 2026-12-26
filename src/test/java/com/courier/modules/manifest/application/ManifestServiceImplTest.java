@@ -174,6 +174,19 @@ class ManifestServiceImplTest {
     }
 
     @Test
+    @DisplayName("create saves the CD number, trimmed; blank is none")
+    void createSavesCdNumber() {
+        when(manifestRepository.existsByCompanyIdAndManifestNumber(eq(COMPANY), any())).thenReturn(false);
+        java.util.function.Function<String, Manifest> create = cd -> service.create(new CreateManifestCommand(BOOKING_BRANCH, DELIVERY_BRANCH,
+                DeliveryMode.BRANCH_DELIVERY, "Pune", List.of(UUID.randomUUID()), null, false,
+                com.courier.modules.shipment.domain.FlowType.STANDARD, cd));
+
+        assertThat(create.apply(" CD-5512 ").getForwardingNumber()).isEqualTo("CD-5512");
+        assertThat(create.apply("  ").getForwardingNumber()).isNull();
+        assertThat(create.apply(null).getForwardingNumber()).isNull();
+    }
+
+    @Test
     @DisplayName("create with hubTransfer attaches through the hub path when the delivery branch is a hub")
     void createHubTransferAttachesViaHub() {
         UUID s1 = UUID.randomUUID();
@@ -323,6 +336,15 @@ class ManifestServiceImplTest {
         service.updateDraft(draft.getId(), coLoader, null, null, 4);
         assertThat(draft.getCoLoaderId()).isEqualTo(coLoader);
         assertThat(draft.getBagsCount()).isEqualTo(4);
+
+        service.updateDraft(draft.getId(), coLoader, null, null, null, 4, " CD-5512 ");
+        assertThat(draft.getForwardingNumber()).isEqualTo("CD-5512");
+        service.updateDraft(draft.getId(), coLoader, null, null, 4);
+        assertThat(draft.getForwardingNumber()).as("a client that does not send it keeps it").isEqualTo("CD-5512");
+        assertThatThrownBy(() -> service.updateDraft(draft.getId(), coLoader, null, null, null, 4, "9".repeat(61)))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("60");
+        service.updateDraft(draft.getId(), coLoader, null, null, null, 4, " ");
+        assertThat(draft.getForwardingNumber()).isNull();
 
         Shipment onIt = Shipment.builder().shipmentNumber("TEST_BR-000011").build();
         onIt.setId(UUID.randomUUID());

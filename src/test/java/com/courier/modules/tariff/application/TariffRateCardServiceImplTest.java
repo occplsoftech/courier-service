@@ -458,8 +458,20 @@ class TariffRateCardServiceImplTest {
 
         when(pincodeService.location("462001")).thenReturn(Optional.of(new PincodeLocation(UUID.randomUUID(), null, null, null,
                 true, true, false, null, new NetworkCoverage(false, null, null), null, null)));
+        com.courier.modules.master.application.PincodeDemandLog demand =
+                org.mockito.Mockito.mock(com.courier.modules.master.application.PincodeDemandLog.class);
+        ((TariffQuoteServiceImpl) quotes).setDemand(demand);
         assertThatThrownBy(() -> quotes.quote(quoteInput("462001", "2.3", false)))
                 .hasMessageContaining("Document service does not deliver to pincode 462001");
+        // Asked for by name, then as "every service" with nothing left to offer.
+        assertThat(quotes.quoteAll(quoteInput("462001", "2.3", false)).quotes()).isEmpty();
+        org.mockito.Mockito.verify(demand, org.mockito.Mockito.atLeast(2)).missed("462001", null,
+                com.courier.modules.master.domain.ServiceNetwork.DOCUMENT, null, null);
+
+        when(pincodeService.location("499998")).thenReturn(Optional.empty());
+        when(zoneService.resolve(eq("499998"), eq(ZoneUsage.TO))).thenThrow(new com.courier.shared.exception.BusinessRuleException("not on file"));
+        assertThatThrownBy(() -> quotes.quote(quoteInput("499998", "1", false))).hasMessageContaining("not on file");
+        org.mockito.Mockito.verify(demand).missed("499998", null, null, null, null);
     }
 
     private LaneInput parcels(ServiceType service, String fixed, String perKg) {

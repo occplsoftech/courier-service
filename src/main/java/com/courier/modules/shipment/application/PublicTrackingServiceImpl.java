@@ -85,6 +85,14 @@ public class PublicTrackingServiceImpl implements PublicTrackingService {
         this.deliveryAssignments = deliveryAssignments;
     }
 
+    /** The outside courier's journey. Optional for the same reason as {@link #deliveryAssignments}. */
+    private com.courier.modules.shipment.domain.PartnerTrackingPort partnerTracking;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setPartnerTracking(com.courier.modules.shipment.domain.PartnerTrackingPort partnerTracking) {
+        this.partnerTracking = partnerTracking;
+    }
+
     @Override
     @Transactional(readOnly = true)
     public PublicTrackResponse track(String number) {
@@ -110,12 +118,17 @@ public class PublicTrackingServiceImpl implements PublicTrackingService {
         // The website shows an expected delivery date only once the shipment has been outscanned (owner, 2026-12-19):
         // from then on it is outscan date + delivery time.
         boolean outscanned = timeline.stream().anyMatch(e -> e.status() == ShipmentStatus.DISPATCHED);
-        return withBrand(new PublicTrackResponse(
+        var journey = partnerTracking == null ? Optional.<com.courier.modules.shipment.domain.PartnerTracking>empty()
+                : partnerTracking.forShipment(shipment.getCompanyId(), shipment.getId(), shipment.getStatus());
+        PublicTrackResponse answer = withBrand(new PublicTrackResponse(
                 shipment.getTrackingNumber(), shipment.getShipmentNumber(), shipment.getStatus(),
                 shipment.getBookingDate(), outscanned ? shipment.getExpectedDeliveryDate() : null,
                 shipment.getFromCity(), shipment.getToCity(), timeline), shipment.getCompanyId())
                 .withCurrentLocation(resolveCurrentLocation(shipment, shipment.getCompanyId()))
-                .inTransitWithPartnerIf(withPartner(shipment));
+                // A delivery user can stand for an outside courier too: the parcel is then on its way there, not at the door.
+                .inTransitWithPartnerIf(withPartner(shipment)
+                        || journey.map(com.courier.modules.shipment.domain.PartnerTracking::withCourier).orElse(false));
+        return journey.map(answer::withPartner).orElse(answer);
     }
 
     /**

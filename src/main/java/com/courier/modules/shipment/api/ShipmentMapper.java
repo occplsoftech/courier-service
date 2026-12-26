@@ -65,6 +65,19 @@ public class ShipmentMapper {
         this.partnerStatuses = partnerStatuses;
     }
 
+    /** The outside courier's scans; optional for the same reason. */
+    private com.courier.modules.shipment.domain.PartnerTrackingPort partnerTracking;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setPartnerTracking(com.courier.modules.shipment.domain.PartnerTrackingPort partnerTracking) {
+        this.partnerTracking = partnerTracking;
+    }
+
+    /** The outside courier's status, place and scans, or null when Shipway does not track the shipment. */
+    public com.courier.modules.shipment.domain.PartnerTracking courierTracking(Shipment s) {
+        return partnerTracking == null ? null : partnerTracking.forShipment(s.getCompanyId(), s.getId(), s.getStatus()).orElse(null);
+    }
+
     private java.util.Map<UUID, com.courier.modules.shipment.domain.PartnerStatus> partnerStatuses(java.util.Collection<UUID> ids) {
         if (partnerStatuses == null || ids.isEmpty()) {
             return java.util.Map.of();
@@ -202,7 +215,7 @@ public class ShipmentMapper {
                 podOverride(pod), installation(s), international(s),
                 pod != null && s.getForwarderNumber() != null && !s.getForwarderNumber().isBlank()
                         ? partnerStatuses(List.of(s.getId())).get(s.getId()) : null,
-                s.isDefaultRate());
+                s.isDefaultRate(), s.isRatePending());
     }
 
     static ShipmentResponse.InternationalInfo international(Shipment s) {

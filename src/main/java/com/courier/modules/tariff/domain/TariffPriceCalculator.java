@@ -1,6 +1,7 @@
 package com.courier.modules.tariff.domain;
 
 import com.courier.shared.exception.BusinessRuleException;
+import com.courier.shared.exception.RateNotFoundException;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -117,11 +118,11 @@ public final class TariffPriceCalculator {
     /** Freight for {@code weight} in {@code pieces} boxes on one lane. {@code laneSlabs} need not be sorted. */
     public static Freight freight(List<TariffRateSlab> laneSlabs, BigDecimal weight, int pieces) {
         if (laneSlabs == null || laneSlabs.isEmpty()) {
-            throw new BusinessRuleException("This rate card has no rate for that zone, service and package type.");
+            throw new RateNotFoundException("This rate card has no rate for that zone, service and package type.");
         }
         List<TariffRateSlab> sorted = laneSlabs.stream().sorted(Comparator.comparing(TariffRateSlab::getWeightFromKg)).toList();
         TariffRateSlab slab = sorted.stream().filter(x -> x.getWeightToKg().compareTo(weight) >= 0).findFirst()
-                .orElseThrow(() -> new BusinessRuleException("%s kg is above this rate's limit of %s kg."
+                .orElseThrow(() -> new RateNotFoundException("%s kg is above this rate's limit of %s kg."
                         .formatted(plain(weight), plain(sorted.get(sorted.size() - 1).getWeightToKg()))));
         if (slab.isFixed()) {
             return new Freight(money(slab.getRate()), slab, null, 0, "Fixed rate for " + slab.band());

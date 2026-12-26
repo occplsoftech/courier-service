@@ -154,7 +154,9 @@ public class ManifestController {
     public record UpdateManifestDraftRequest(UUID coLoaderId,
                                              @io.swagger.v3.oas.annotations.media.Schema(description = "Vendor (Pickup-Delivery Partner branch); null for none")
                                              UUID vendorBranchId, UUID vehicleId, UUID driverUserId,
-                                             @jakarta.validation.constraints.Min(0) @jakarta.validation.constraints.Max(9999) Integer bagsCount) {
+                                             @jakarta.validation.constraints.Min(0) @jakarta.validation.constraints.Max(9999) Integer bagsCount,
+                                             @io.swagger.v3.oas.annotations.media.Schema(description = "CD number (the co-loader's docket for the whole manifest); omit to keep it, blank to clear it")
+                                             @jakarta.validation.constraints.Size(max = 60) String forwardingNumber) {
     }
 
     public record AddManifestShipmentsRequest(@jakarta.validation.constraints.NotEmpty java.util.List<UUID> shipmentIds) {
@@ -164,10 +166,10 @@ public class ManifestController {
     }
 
     @org.springframework.web.bind.annotation.PatchMapping("/{id}")
-    @Operation(summary = "Change a draft manifest's trip details", description = "Only while CREATED: co-loader, vendor, vehicle, driver, bags.")
+    @Operation(summary = "Change a draft manifest's trip details", description = "Only while CREATED: co-loader, vendor, vehicle, driver, bags, CD number.")
     public ApiResponse<ManifestResponse> updateDraft(@PathVariable UUID id, @Valid @RequestBody UpdateManifestDraftRequest request) {
         Manifest m = manifestService.updateDraft(id, request.coLoaderId(), request.vendorBranchId(), request.vehicleId(),
-                request.driverUserId(), request.bagsCount());
+                request.driverUserId(), request.bagsCount(), request.forwardingNumber());
         return ApiResponse.success(mapper.toResponse(m, aggregateFor(m.getId())));
     }
 

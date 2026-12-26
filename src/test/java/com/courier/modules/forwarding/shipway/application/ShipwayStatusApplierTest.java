@@ -222,4 +222,28 @@ class ShipwayStatusApplierTest {
         assertThat(tracking.getPushError()).isEqualTo("POD photo needed");
         assertThat(tracking.getStatusCode()).isEqualTo("DEL");
     }
+
+    private static Track journey(String awb) {
+        return new Track("INT", "In Transit", "Bluedart", "2026-12-14 09:00:00", awb, "NASHIK HUB", "2026-12-16", "https://bluedart.com/1",
+                java.util.List.of(new com.courier.modules.forwarding.shipway.infrastructure.ShipwayClient.Scan(
+                        "2026-12-14 09:00:00", "NASHIK HUB", "Arrived")));
+    }
+
+    @Test
+    void theJourneyIsSavedAndAnAnswerWithoutScansKeepsIt() {
+        applier.apply(tracking, journey("BD998877"), "Bluedart", CO_LOADER, NOW);
+        assertThat(tracking.getLocation()).isEqualTo("NASHIK HUB");
+        assertThat(tracking.getScans()).contains("Arrived");
+
+        apply("INT", "In Transit", null);
+        assertThat(tracking.getScans()).contains("Arrived");
+    }
+
+    @Test
+    void anotherParcelsJourneyIsNeverSaved() {
+        applier.apply(tracking, journey("SOMEONE-ELSE"), "Bluedart", CO_LOADER, NOW);
+        assertThat(tracking.getLocation()).isNull();
+        assertThat(tracking.getScans()).isNull();
+        assertThat(ShipwayStatusApplier.otherParcel(tracking)).isTrue();
+    }
 }

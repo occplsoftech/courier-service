@@ -34,6 +34,11 @@ public record FreightCalculationResponse(
                 + "(no imported rate structure, no zone rate), so the company zone tariff or District Level Freight "
                 + "priced it at the default rate. The booking is still allowed; the shipment is marked. Always false "
                 + "for a cash booking (no businessCustomerId) and when the customer's own rates priced it")
-        boolean defaultRate
+        boolean defaultRate,
+        @Schema(description = "True when no rate is set up for this customer, service and destination and the company "
+                + "allows credit bookings without one: the amounts are zero and the booking is saved as rate pending")
+        boolean ratePending,
+        @Schema(description = "Why there is no rate; null unless ratePending")
+        String ratePendingReason
 ) {
 }

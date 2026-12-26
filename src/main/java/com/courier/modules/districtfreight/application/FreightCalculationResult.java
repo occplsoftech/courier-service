@@ -43,8 +43,30 @@ public record FreightCalculationResult(
         /** A customer zone rate card's docket, mathadi and packing charges (V280), fuel surcharge and FOV (V285), all
          *  already inside {@code customerExtraCharges}, kept apart for the tax invoice. Null when no customer zone card
          *  priced the booking. */
-        CardCharges cardCharges
+        CardCharges cardCharges,
+        /** Why there is no price: no rate is set up and the company lets credit bookings go ahead without one (V302). The
+         *  amounts are then zero. Null when the booking is priced. */
+        String ratePendingReason
 ) {
+    /** No rate is set up: the booking may be saved, marked "rate pending" (credit bookings only). */
+    public boolean ratePending() {
+        return ratePendingReason != null;
+    }
+
+    public FreightCalculationResult(UUID matchedFreightId, UUID bookingBranchId, String bookingBranchCode,
+                                    String bookingBranchName, UUID districtId, String districtCode,
+                                    String districtName, UUID destinationPincodeId, String destinationPincode,
+                                    String destinationCityName, BigDecimal chargeableWeight, String weightSlabLabel,
+                                    BigDecimal ratePerKg, BigDecimal baseFreight, boolean odaApplicable,
+                                    BigDecimal odaCharge, BigDecimal totalFreight, String customerZoneName,
+                                    BigDecimal customerExtraCharges, Integer tatHours, boolean defaultRate,
+                                    CardCharges cardCharges) {
+        this(matchedFreightId, bookingBranchId, bookingBranchCode, bookingBranchName, districtId, districtCode,
+                districtName, destinationPincodeId, destinationPincode, destinationCityName, chargeableWeight,
+                weightSlabLabel, ratePerKg, baseFreight, odaApplicable, odaCharge, totalFreight, customerZoneName,
+                customerExtraCharges, tatHours, defaultRate, cardCharges, null);
+    }
+
     /** The zone rate card's charges, each at least zero: docket, mathadi, packing, and its fuel surcharge and FOV (V285). */
     public record CardCharges(BigDecimal docket, BigDecimal mathadi, BigDecimal packing, BigDecimal fuel, BigDecimal fov) {
         public CardCharges(BigDecimal docket, BigDecimal mathadi, BigDecimal packing) {
@@ -70,7 +92,7 @@ public record FreightCalculationResult(
         return new FreightCalculationResult(matchedFreightId, bookingBranchId, bookingBranchCode, bookingBranchName,
                 districtId, districtCode, districtName, destinationPincodeId, destinationPincode, destinationCityName,
                 chargeableWeight, weightSlabLabel, ratePerKg, baseFreight, odaApplicable, odaCharge, totalFreight,
-                customerZoneName, customerExtraCharges, tatHours, defaultRate, charges);
+                customerZoneName, customerExtraCharges, tatHours, defaultRate, charges, ratePendingReason);
     }
 
     public FreightCalculationResult(UUID matchedFreightId, UUID bookingBranchId, String bookingBranchCode,
@@ -104,7 +126,7 @@ public record FreightCalculationResult(
         return new FreightCalculationResult(matchedFreightId, bookingBranchId, bookingBranchCode, bookingBranchName,
                 districtId, districtCode, districtName, destinationPincodeId, destinationPincode, destinationCityName,
                 chargeableWeight, weightSlabLabel, ratePerKg, baseFreight, odaApplicable, odaCharge, totalFreight,
-                customerZoneName, customerExtraCharges, hours, defaultRate, cardCharges);
+                customerZoneName, customerExtraCharges, hours, defaultRate, cardCharges, ratePendingReason);
     }
 
     /** The same result, marked as (or not as) a credit customer's booking priced at the default rate. */
@@ -112,7 +134,7 @@ public record FreightCalculationResult(
         return new FreightCalculationResult(matchedFreightId, bookingBranchId, bookingBranchCode, bookingBranchName,
                 districtId, districtCode, districtName, destinationPincodeId, destinationPincode, destinationCityName,
                 chargeableWeight, weightSlabLabel, ratePerKg, baseFreight, odaApplicable, odaCharge, totalFreight,
-                customerZoneName, customerExtraCharges, tatHours, marked, cardCharges);
+                customerZoneName, customerExtraCharges, tatHours, marked, cardCharges, ratePendingReason);
     }
 
     /** District Level Freight's shape — no customer zone involved. */
