@@ -202,6 +202,9 @@ public class StaffMisReportService {
               (SELECT d.name FROM master_pincodes p JOIN master_areas a ON a.id = p.area_id JOIN master_cities ci ON ci.id = a.city_id
                  JOIN master_districts d ON d.id = ci.district_id
                 WHERE p.code = s.delivery_pincode AND p.deleted = FALSE ORDER BY p.created_at LIMIT 1))""";
+    /** The destination's city alone: a booking saves "area, city" ("Bibvewadi, Pune City"), an international one "city, country",
+     *  which is shown whole. */
+    static final String TO_CITY = "(CASE WHEN s.booked_via = 'INTERNATIONAL' THEN s.to_city ELSE TRIM(SUBSTRING_INDEX(s.to_city, ',', -1)) END)";
     /** The receiver's whole address in one cell: street, city (unless the street is only its name), district (unless it is
      *  the city), state and pincode (once). */
     private static final String FULL_ADDRESS = "CONCAT_WS(', ', NULLIF(TRIM(s.receiver_address), ''), NULLIF(NULLIF(TRIM(s.to_city), ''), TRIM(s.receiver_address)), "
@@ -247,7 +250,7 @@ public class StaffMisReportService {
             Map.entry("pincode", "s.pickup_pincode"),
             Map.entry("consignee", "s.receiver_name"),
             Map.entry("fullAddress", FULL_ADDRESS),
-            Map.entry("receiverCity", "s.to_city"),
+            Map.entry("receiverCity", TO_CITY),
             Map.entry("district", DISTRICT),
             Map.entry("receiverPincode", "s.delivery_pincode"),
             Map.entry("state", STATE),
@@ -275,7 +278,7 @@ public class StaffMisReportService {
             Map.entry("type", "pt.name"),
             Map.entry("fwdNo", FORWARDING_NO),
             Map.entry("origin", "s.from_city"),
-            Map.entry("destination", "s.to_city"),
+            Map.entry("destination", TO_CITY),
             Map.entry("district", DISTRICT),
             Map.entry("customer", CUSTOMER),
             Map.entry("consigner", "s.sender_name"),
@@ -337,7 +340,7 @@ public class StaffMisReportService {
             Map.entry("deliveryAddress", "s.receiver_address"),
             Map.entry("fullAddress", FULL_ADDRESS),
             Map.entry("district", DISTRICT),
-            Map.entry("deliveryCity", "s.to_city"),
+            Map.entry("deliveryCity", TO_CITY),
             Map.entry("toPincode", "s.delivery_pincode"),
             Map.entry("deliveryContact", "s.receiver_contact"),
             Map.entry("paymentMethod", "pm.name"),

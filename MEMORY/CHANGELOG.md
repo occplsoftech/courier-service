@@ -38,6 +38,8 @@ All notable changes to this project. Format based on
 - A booking saves its destination as "area, city"; when both have the same name it is now saved once. MIS, reports, labels and tracking
   read that saved value. The MIS full address also leaves the city out when the street is only the city's name.
 - `R__shipments_doubled_city.sql` corrects the saved shipments. Only an exact repeat is changed; "Pune, Pune City" stays.
+- MIS, Account MIS and Shipment Report show only the city under Receiver City, Destination and Delivery City ("Pune City", not
+  "Bibvewadi, Pune City"), also in their filters and Excel. The full address keeps the area.
 
 ## 2026-12-24 — Franchise module, part 3: the franchise keeps its own PIN codes
 
