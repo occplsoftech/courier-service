@@ -202,9 +202,7 @@ public class StaffMisReportService {
               (SELECT d.name FROM master_pincodes p JOIN master_areas a ON a.id = p.area_id JOIN master_cities ci ON ci.id = a.city_id
                  JOIN master_districts d ON d.id = ci.district_id
                 WHERE p.code = s.delivery_pincode AND p.deleted = FALSE ORDER BY p.created_at LIMIT 1))""";
-    /** The destination's city alone: a booking saves "area, city" ("Bibvewadi, Pune City"), an international one "city, country",
-     *  which is shown whole. */
-    static final String TO_CITY = "(CASE WHEN s.booked_via = 'INTERNATIONAL' THEN s.to_city ELSE TRIM(SUBSTRING_INDEX(s.to_city, ',', -1)) END)";
+    private static final String TO_CITY = com.courier.modules.shipment.domain.DestinationCity.SQL;
     /** The receiver's whole address in one cell: street, city (unless the street is only its name), district (unless it is
      *  the city), state and pincode (once). */
     private static final String FULL_ADDRESS = "CONCAT_WS(', ', NULLIF(TRIM(s.receiver_address), ''), NULLIF(NULLIF(TRIM(s.to_city), ''), TRIM(s.receiver_address)), "

@@ -74,7 +74,8 @@ public class BillingReportService {
         check(from, to);
         MapSqlParameterSource p = params(from, to);
         List<Object[]> raw = jdbc.query("""
-                SELECT s.id, s.shipment_number, s.booking_date, s.from_city, s.to_city,
+                SELECT s.id, s.shipment_number, s.booking_date, s.from_city, """ + com.courier.modules.shipment.domain.DestinationCity.SQL + """
+                       ,
                        COALESCE(NULLIF(TRIM(c.company_name), ''), TRIM(CONCAT(COALESCE(c.first_name, ''), ' ', COALESCE(c.last_name, '')))) AS customer,
                        COALESCE(sc.net_amount - sc.gst_amount, 0) AS revenue,
                        (SELECT COALESCE(SUM(b.amount), 0) FROM cost_line_boxes b

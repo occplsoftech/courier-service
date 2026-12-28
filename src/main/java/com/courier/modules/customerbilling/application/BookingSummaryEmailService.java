@@ -270,7 +270,7 @@ public class BookingSummaryEmailService {
                     .append(td(cell, String.valueOf(i)))
                     .append(td(cell, awb(s)))
                     .append(td(cell, nz(s.getReceiverName())))
-                    .append(td(cell, nz(s.getToCity())))
+                    .append(td(cell, nz(com.courier.modules.shipment.domain.DestinationCity.of(s))))
                     .append(td(cell, s.getNumberOfPackages() == null ? "" : String.valueOf(s.getNumberOfPackages())))
                     .append(td(cell, nz(services.get(s.getServiceTypeId()))))
                     .append("</tr>");
@@ -361,7 +361,7 @@ public class BookingSummaryEmailService {
                 row.createCell(0).setCellValue(r);
                 row.createCell(1).setCellValue(awb(s));
                 row.createCell(2).setCellValue(nz(s.getReceiverName()));
-                row.createCell(3).setCellValue(nz(s.getToCity()));
+                row.createCell(3).setCellValue(nz(com.courier.modules.shipment.domain.DestinationCity.of(s)));
                 if (s.getNumberOfPackages() != null) row.createCell(4).setCellValue(s.getNumberOfPackages());
                 row.createCell(5).setCellValue(nz(services.get(s.getServiceTypeId())));
                 r++;
