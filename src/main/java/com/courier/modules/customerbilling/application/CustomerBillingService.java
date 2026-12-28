@@ -106,12 +106,13 @@ public interface CustomerBillingService {
     record InvoiceSettingsView(int nextInvoiceNo, String nextInvoiceFy, int defaultCreditDays, String msmeRegNo,
                                String bankAccountNo, String bankIfsc, String bankName, String bankBranch, String sacCode,
                                String serviceDescription, String terms, String nextInvoiceNumber,
-                               String invoicePhone, String invoiceEmail, String invoiceWebsite, String stampDataUrl) {
+                               String invoicePhone, String invoiceEmail, String invoiceWebsite, String stampDataUrl,
+                               String panNumber) {
         public InvoiceSettingsView(int nextInvoiceNo, String nextInvoiceFy, int defaultCreditDays, String msmeRegNo,
                                    String bankAccountNo, String bankIfsc, String bankName, String bankBranch, String sacCode,
                                    String serviceDescription, String terms, String nextInvoiceNumber) {
             this(nextInvoiceNo, nextInvoiceFy, defaultCreditDays, msmeRegNo, bankAccountNo, bankIfsc, bankName, bankBranch,
-                    sacCode, serviceDescription, terms, nextInvoiceNumber, null, null, null, null);
+                    sacCode, serviceDescription, terms, nextInvoiceNumber, null, null, null, null, null);
         }
     }
 

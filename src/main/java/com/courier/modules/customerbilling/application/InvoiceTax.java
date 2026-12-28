@@ -17,7 +17,7 @@ import java.util.regex.Pattern;
  *   <li>GST is worked out on the invoice: taxable value × GST %. When the customer (place of supply) is in the company's
  *       state it is CGST + SGST, half the rate each; otherwise IGST at the full rate. Additional charges carry no GST.
  *       The grand total is rounded to the rupee; the difference is the round-off.</li>
- *   <li>Final invoice numbers are {@code <FY>/<MON>/<n>}, e.g. {@code 2026-27/DEC/105}: one running number per financial
+ *   <li>Final invoice numbers are {@code <FY>/<MON>/<nnn>}, e.g. {@code 2026-27/DEC/004}: one running number per financial
  *       year (April–March); the month is the invoice date's. Proformas are {@code PF/<FY>/<nnnn>}.</li>
  *   <li>A state's GST code comes from the first two digits of a GSTIN, else from the state's name.</li>
  * </ul>
@@ -64,7 +64,7 @@ public final class InvoiceTax {
 
     public static String finalNumber(String fy, LocalDate invoiceDate, int runningNo) {
         return fy + "/" + invoiceDate.getMonth().getDisplayName(TextStyle.SHORT, Locale.ENGLISH).toUpperCase(Locale.ROOT)
-                + "/" + runningNo;
+                + "/" + "%03d".formatted(runningNo);
     }
 
     public static String proformaNumber(String fy, long runningNo) {

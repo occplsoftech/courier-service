@@ -126,6 +126,11 @@ All notable changes to this project. Format based on
 - `GET /shipments/{id}/delivery-run` also returns `deliveryPerson`: the name of the delivery user, co-loader or vendor on the
   DRS. Before, only the user id came back, so a role that may not list users, or a co-loader / vendor run, showed no name.
 - No migration. Test: `ShipmentHandlersIT.namesWhoHasTheDeliveryRun` (needs MySQL).
+## 2026-12-28 — Company PAN in Invoice settings, three-digit invoice numbers
+
+- `customer_invoice_settings.pan_number` (`R__invoice_settings_pan.sql`): printed on proformas and tax invoices; blank = the company profile's PAN.
+- Final invoice numbers are padded to three digits: `2026-27/DEC/004`. Invoices already issued keep their number; `4` and `004` typed by hand are the same number.
+
 ## 2026-12-24 — Franchise module, part 2: onboarding steps and new form answers
 
 - A franchise application now has onboarding steps with checklists: screening, interview, commercial terms, KYC and site check,

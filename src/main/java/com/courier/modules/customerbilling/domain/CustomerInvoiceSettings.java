@@ -45,6 +45,10 @@ public class CustomerInvoiceSettings extends CompanyOwnedEntity {
     @Column(name = "msme_reg_no", length = 50)
     private String msmeRegNo;
 
+    /** The company PAN printed on proformas and tax invoices; null = the company profile's. */
+    @Column(name = "pan_number", length = 10)
+    private String panNumber;
+
     @Column(name = "bank_account_no", length = 40)
     private String bankAccountNo;
 
