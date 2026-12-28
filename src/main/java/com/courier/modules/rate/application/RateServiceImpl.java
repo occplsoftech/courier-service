@@ -255,7 +255,8 @@ public class RateServiceImpl implements RateService {
                             + "type and payment mode.").formatted(bookingDate));
         }
 
-        BigDecimal actualWeight = command.actualWeight();
+        BigDecimal actualWeight = candidates.get(0).getWeightUnit() == com.courier.modules.rate.domain.WeightUnit.KG
+                ? com.courier.modules.pricing.domain.ChargeableWeightCalculator.roundUp(command.actualWeight()) : command.actualWeight();
         Rate exact = candidates.stream().filter(r -> r.covers(actualWeight)).findFirst().orElse(null);
 
         Rate matched;

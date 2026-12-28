@@ -481,7 +481,8 @@ public class InternationalBookingService {
 
         List<Box> boxes = packageLines(c.packages());
         BigDecimal actual = boxes.stream().map(Box::actualWeight).reduce(BigDecimal.ZERO, BigDecimal::add);
-        BigDecimal chargeable = boxes.stream().map(Box::chargeableWeight).reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal chargeable = com.courier.modules.pricing.domain.ChargeableWeightCalculator.roundUp(
+                boxes.stream().map(Box::chargeableWeight).reduce(BigDecimal.ZERO, BigDecimal::add));
         if (actual.compareTo(MAX_WEIGHT) > 0 || chargeable.compareTo(MAX_WEIGHT) > 0) {
             throw new BusinessRuleException("The total weight is too large.");
         }

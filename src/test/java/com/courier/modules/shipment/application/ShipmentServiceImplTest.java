@@ -1657,7 +1657,7 @@ class ShipmentServiceImplTest {
         // No divisor on the service: 64000 / 5000 = 12.8kg.
         Shipment byDefault = service.create(bulky);
         assertThat(byDefault.getVolumetricWeight()).isEqualByComparingTo("12.800");
-        assertThat(byDefault.getChargeableWeight()).isEqualByComparingTo("12.800");
+        assertThat(byDefault.getChargeableWeight()).isEqualByComparingTo("13");
 
         // Surface at 4000: 64000 / 4000 = 16kg.
         com.courier.modules.master.domain.ServiceType surface = new com.courier.modules.master.domain.ServiceType();
@@ -5592,6 +5592,23 @@ class ShipmentServiceImplTest {
         when(chargeRepository.findByShipmentIdWithinCompany(s.getId(), COMPANY)).thenReturn(Optional.of(stored));
         when(shipmentPaymentService.findForEdit(s.getId(), COMPANY)).thenReturn(Optional.empty());
         return s;
+    }
+
+    @Test
+    @DisplayName("Recalculate charges: a booking from before weights were rounded up is charged on the next full kg, written only on apply")
+    void recalculateRoundsTheWeightUp() {
+        var stored = com.courier.modules.shipment.domain.ShipmentCharge.builder().netAmount(new BigDecimal("50.00")).build();
+        Shipment s = creditBooking(UUID.randomUUID(), stored);
+        s.setChargeableWeight(new BigDecimal("2.300"));
+
+        var preview = service.recalculateCreditCharges(s.getId(), false, null);
+
+        assertThat(preview.notes()).anyMatch(n -> n.contains("rounded up from 2.3"));
+        assertThat(s.getChargeableWeight()).isEqualByComparingTo("2.3");
+
+        service.recalculateCreditCharges(s.getId(), true, "Weight rule");
+
+        assertThat(s.getChargeableWeight()).isEqualByComparingTo("3");
     }
 
     @Test

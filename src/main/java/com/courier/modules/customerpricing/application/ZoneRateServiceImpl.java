@@ -211,13 +211,14 @@ public class ZoneRateServiceImpl implements ZoneRateService {
                         : rates.findByZoneAndServiceType(companyId, zone.getId(), null).filter(r -> r.isActive() && r.coversDate(date)))
                 .orElseThrow(() -> new RateNotFoundException(
                         "Zone '%s' has no active rate effective on %s.".formatted(zone.getZoneName(), date)));
-        return price(companyId, zone, rate, q, true);
+        return price(companyId, zone, rate, q, null, true);
     }
 
     @Override
     @Transactional(readOnly = true)
     @PreAuthorize(READ)
-    public List<ServiceQuote> calculateEach(QuoteCommand q) {
+    public List<ServiceQuote> calculateEach(QuoteCommand q,
+            java.util.function.Function<com.courier.modules.master.domain.ServiceType, BigDecimal> volumetricKg) {
         UUID companyId = requireCompany();
         requireWeight(q);
         PricingZone zone;
@@ -232,12 +233,12 @@ public class ZoneRateServiceImpl implements ZoneRateService {
             if (!rate.isActive() || !rate.coversDate(date)) {
                 continue;
             }
-            Quote quote = price(companyId, zone, rate, q, false);
+            var type = rate.getServiceTypeId() == null ? java.util.Optional.<com.courier.modules.master.domain.ServiceType>empty()
+                    : serviceTypes.findByIdWithinCompany(rate.getServiceTypeId(), companyId);
+            Quote quote = price(companyId, zone, rate, q, volumetricKg.apply(type.orElse(null)), false);
             if (quote == null) {
                 continue; // no slab covers this weight on that card
             }
-            var type = rate.getServiceTypeId() == null ? java.util.Optional.<com.courier.modules.master.domain.ServiceType>empty()
-                    : serviceTypes.findByIdWithinCompany(rate.getServiceTypeId(), companyId);
             out.add(new ServiceQuote(rate.getServiceTypeId(), type.map(com.courier.modules.master.domain.ServiceType::getCode).orElse(null),
                     type.map(com.courier.modules.master.domain.ServiceType::getName).orElse(null), quote));
         }
@@ -257,8 +258,9 @@ public class ZoneRateServiceImpl implements ZoneRateService {
     }
 
     /** The price from one card; when no slab covers the weight, throws if {@code strict}, else null. */
-    private Quote price(UUID companyId, PricingZone zone, ZoneRate rate, QuoteCommand q, boolean strict) {
-        BigDecimal chargeable = q.actualWeight().max(rate.getMinChargeableWeight());
+    private Quote price(UUID companyId, PricingZone zone, ZoneRate rate, QuoteCommand q, BigDecimal volumetricKg, boolean strict) {
+        BigDecimal weight = volumetricKg == null ? q.actualWeight() : q.actualWeight().max(volumetricKg);
+        BigDecimal chargeable = com.courier.modules.pricing.domain.ChargeableWeightCalculator.calculate(weight, rate.getMinChargeableWeight());
         if (rate.isPerPackage()) {
             return perPackagePrice(zone, rate, q, chargeable);
         }

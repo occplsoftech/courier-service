@@ -108,6 +108,8 @@ public class FreightCalculationServiceImpl implements FreightCalculationService 
         if (chargeableWeight == null || chargeableWeight.signum() <= 0) {
             throw new BusinessRuleException("Shipment weight must be greater than zero to calculate freight.");
         }
+        // Booking sends it rounded already; a screen or app that sends 2.3 is quoted what booking will charge, 3 kg.
+        chargeableWeight = com.courier.modules.pricing.domain.ChargeableWeightCalculator.roundUp(chargeableWeight);
 
         BranchLookupPort.BranchRef branch = branchLookup.findBranch(bookingBranchId, companyId)
                 .orElseThrow(() -> new BusinessRuleException("No such booking branch: " + bookingBranchId));

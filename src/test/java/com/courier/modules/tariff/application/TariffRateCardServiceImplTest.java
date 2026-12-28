@@ -531,7 +531,7 @@ class TariffRateCardServiceImplTest {
         Map<String, BigDecimal> weight = new HashMap<>();
         all.quotes().forEach(q -> weight.put(q.serviceTypeCode() + " " + q.packageTypeCode(), q.price().chargeableWeightKg()));
         assertThat(weight.get("SURFACE NONDOC")).isEqualByComparingTo("9");
-        assertThat(weight.get("AIR NONDOC")).isEqualByComparingTo("7.2");
+        assertThat(weight.get("AIR NONDOC")).isEqualByComparingTo("8");
         assertThat(weight.get("AIR DOC")).isEqualByComparingTo("1");
     }
 
@@ -624,10 +624,10 @@ class TariffRateCardServiceImplTest {
         businessRates(true);
         pincodes();
 
-        // 1.2 kg: 60 up to 0.5 kg + 2 steps of 0.5 kg × 100.
+        // 1.2 kg is charged as 2: 60 up to 0.5 kg + 3 steps of 0.5 kg × 100.
         TariffQuoteService.Quote q = quotes.quote(customerQuote(air.getId(), doc.getId(), "1.2", null));
         assertThat(q.card().getId()).isEqualTo(own.getId());
-        assertThat(q.price().freight().amount()).isEqualByComparingTo("260");
+        assertThat(q.price().freight().amount()).isEqualByComparingTo("360");
         assertThat(q.price().freight().basis()).contains("per extra 0.5 kg");
 
         // The same customer without business rates: the company card.

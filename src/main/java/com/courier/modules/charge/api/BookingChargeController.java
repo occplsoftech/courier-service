@@ -130,7 +130,8 @@ public class BookingChargeController {
             + "chargeable weight, pieces and COD amount (the customer's value for this service type where overridden), "
             + "and the customer's effective automatic settings, for the booking screen.")
     public ApiResponse<Quote> quote(@RequestBody QuoteRequest r) {
-        return ApiResponse.success(service.quote(r.customerId(), r.serviceTypeId(), r.freight(), r.chargeableWeight(),
+        return ApiResponse.success(service.quote(r.customerId(), r.serviceTypeId(), r.freight(),
+                com.courier.modules.pricing.domain.ChargeableWeightCalculator.roundUp(r.chargeableWeight()),
                 r.pieces() == null ? 1 : r.pieces(), r.codAmount()));
     }
 

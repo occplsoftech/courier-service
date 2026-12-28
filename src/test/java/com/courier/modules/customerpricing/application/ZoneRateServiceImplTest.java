@@ -337,4 +337,19 @@ class ZoneRateServiceImplTest {
         when(zoneService.resolve(eq(CUSTOMER), any(), any())).thenReturn(Optional.empty());
         assertThat(service.calculateEach(cmd(null))).isEmpty();
     }
+
+    @Test
+    @DisplayName("charged on the higher of actual and volumetric weight, rounded up to the next full kg")
+    void higherWeightRoundedUp() {
+        when(rates.findAllByZone(COMPANY, zone.getId())).thenReturn(List.of(air));
+        BigDecimal actual = cmd(null).actualWeight();
+
+        ZoneRateService.Quote bulky = service.calculateEach(cmd(null), type -> actual.add(new BigDecimal("4.2"))).get(0).quote();
+        ZoneRateService.Quote dense = service.calculateEach(cmd(null), type -> new BigDecimal("0.1")).get(0).quote();
+
+        BigDecimal kg = actual.add(new BigDecimal("4.2")).setScale(0, java.math.RoundingMode.CEILING);
+        assertThat(bulky.chargeableWeight()).isEqualByComparingTo(kg);
+        assertThat(bulky.freight()).isEqualByComparingTo(kg.multiply(new BigDecimal("100")));
+        assertThat(dense.chargeableWeight()).isEqualByComparingTo(actual.setScale(0, java.math.RoundingMode.CEILING));
+    }
 }

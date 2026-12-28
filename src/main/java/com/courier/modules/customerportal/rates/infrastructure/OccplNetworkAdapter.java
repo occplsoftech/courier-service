@@ -44,7 +44,8 @@ import java.util.Optional;
  * {@code ZoneRateService}) — the same rates booking at the counter uses. No markup. Runs on the request
  * thread: it needs the bound company and the signed-in principal.
  *
- * <p>The rate card charges actual weight (or the zone minimum), not volumetric weight.
+ * <p>The rate card charges the higher of actual and volumetric weight (or the zone minimum), rounded up to the next full kg,
+ * with the divisor a counter booking uses: the customer's own CFT, else the service type's, else the default.
  *
  * <p>A customer with no rate card for the destination gets the company's zone tariff instead (the cash rates, module
  * tariff): one option per service type that has a parcel rate to the delivery zone, with the card's charges and GST.
@@ -127,6 +128,36 @@ public class OccplNetworkAdapter implements CourierProviderAdapter,
         return sum;
     }
 
+    /** The customer's own CFT. Absent in tests built by hand. */
+    private com.courier.modules.charge.application.BookingChargeService bookingCharges;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setBookingCharges(com.courier.modules.charge.application.BookingChargeService bookingCharges) {
+        this.bookingCharges = bookingCharges;
+    }
+
+    private com.courier.modules.pricing.application.PricingProperties pricing;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setPricing(com.courier.modules.pricing.application.PricingProperties pricing) {
+        this.pricing = pricing;
+    }
+
+    /** L x W x H x packages / the divisor for this service type ({@code null}: an all-services card); null for a document. */
+    BigDecimal volumetricKg(RateRequest r, com.courier.modules.master.domain.ServiceType type) {
+        if (r.document() || r.lengthCm() == null || r.breadthCm() == null || r.heightCm() == null) {
+            return null;
+        }
+        boolean air = type != null && (type.getNetwork() == com.courier.modules.master.domain.ServiceNetwork.AIR
+                || type.getNetwork() == com.courier.modules.master.domain.ServiceNetwork.AIR_CARGO);
+        Integer cft = bookingCharges == null ? null : bookingCharges.cft(r.customerId(), type == null ? null : type.getId(), air);
+        BigDecimal divisor = com.courier.modules.pricing.domain.VolumetricCalculator.divisor(
+                cft != null ? cft : type == null ? null : type.getVolumetricDivisor(),
+                pricing == null ? BigDecimal.valueOf(5000) : pricing.toConfiguration().volumetricDivisor());
+        return com.courier.modules.pricing.domain.VolumetricCalculator.calculate(r.lengthCm(), r.breadthCm(), r.heightCm(), divisor)
+                .multiply(BigDecimal.valueOf(Math.max(1, r.packageCount())));
+    }
+
     private void countUnserviceable(String pincode) {
         if (serviceability == null) {
             return;
@@ -163,7 +194,7 @@ public class OccplNetworkAdapter implements CourierProviderAdapter,
         }
         List<ZoneRateService.ServiceQuote> cards = zoneRates.calculateEach(new QuoteCommand(r.customerId(), delivery.districtId(),
                 delivery.cityId(), r.actualWeightKg(), r.declaredValue(), delivery.odaApplicable(), LocalDate.now(), null,
-                r.packageCount()));
+                r.packageCount()), type -> volumetricKg(r, type));
         if (cards.isEmpty()) {
             // No zone / no active card / no slab for this weight: the customer has no contract price here.
             log.debug("No OCCPL network rate for customer {} to {}", r.customerId(), r.deliveryPincode());
