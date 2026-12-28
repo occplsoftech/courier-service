@@ -35,9 +35,11 @@ public record CreateCustomerCommand(
         String billingState,
         String billingPincode,
         /** The GST rate on this customer's invoices; null = the company's Credit customer GST %. */
-        BigDecimal gstPercentage
+        BigDecimal gstPercentage,
+        /** The From pincode when booking; null = the billing pincode. */
+        String fromPincode
 ) {
-    /** Without a GST rate of its own. */
+    /** Without a GST rate or From pincode of its own. */
     public CreateCustomerCommand(String customerCode, CustomerType customerType, String companyName, String firstName,
                                  String middleName, String lastName, String mobile, String alternateMobile,
                                  String email, String gstNumber, String panNumber, String website,
@@ -49,6 +51,6 @@ public record CreateCustomerCommand(
         this(customerCode, customerType, companyName, firstName, middleName, lastName, mobile,
              alternateMobile, email, gstNumber, panNumber, website, whatsappEnabled, smsEnabled,
              emailEnabled, contactPerson, defaultPaymentMode, billingFrequency,
-             billingAddressLine1, billingAddressLine2, billingCity, billingState, billingPincode, null);
+             billingAddressLine1, billingAddressLine2, billingCity, billingState, billingPincode, null, null);
     }
 }

@@ -101,6 +101,11 @@ All notable changes to this project. Format based on
 - Cash collected at delivery on a credit booking with a collection amount counted on its own day but was left out of the
   opening balance of any later period, so the user seemed to owe less. The opening total now counts it; the freight of a
   credit booking is still billed, never cash. No migration. Tests: `ShipmentUserActivityDirectoryTest`, `DeliveryCashIT` (MySQL).
+## 2026-12-28 — From pincode on a customer
+
+- A customer can have a From pincode apart from the billing pincode (`customers.from_pincode`, `R__customers_from_pincode.sql`). Quick
+  Booking, Cash / Credit Shipment, the edit table and bulk upload start from it; blank = the billing pincode, as before.
+
 ## 2026-12-24 — Edit an international booking
 
 - `PUT /international/shipments/{id}?version=` corrects a booking while it is BOOKED (company admin; branch manager and booking

@@ -73,6 +73,10 @@ public record CreateCustomerRequest(
 
         @DecimalMin("0.0") @DecimalMax("100.0") @Digits(integer = 3, fraction = 2)
         @Schema(description = "GST % on this customer's invoices, 0–100. Null = the company's Credit customer GST %. "
-                + "Only a company admin may change it", example = "18.00") BigDecimal gstPercentage
+                + "Only a company admin may change it", example = "18.00") BigDecimal gstPercentage,
+
+        @Pattern(regexp = "^$|^[0-9]{6}$", message = "must be a 6-digit pincode")
+        @Schema(description = "From pincode when booking this customer's shipments; null = the billing pincode", example = "411019")
+        String fromPincode
 ) {
 }
