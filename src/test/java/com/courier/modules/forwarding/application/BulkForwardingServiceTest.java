@@ -45,7 +45,7 @@ class BulkForwardingServiceTest {
     @Test
     void optionsRowPerShipmentWithErrors() {
         UUID a = UUID.randomUUID(), b = UUID.randomUUID();
-        when(single.options(a)).thenReturn(new ForwardingService.ForwardOptions(a, "SH-1", null, "Hub, 411001", List.of(), List.of()));
+        when(single.options(a)).thenReturn(new ForwardingService.ForwardOptions(a, "SH-1", null, "Hub, 411001", List.of(), List.of(), null));
         when(single.options(b)).thenThrow(new org.springframework.security.access.AccessDeniedException("no"));
         List<BulkForwardingService.OptionsRow> rows = bulk.options(List.of(a, b, a));
         assertThat(rows).hasSize(2);

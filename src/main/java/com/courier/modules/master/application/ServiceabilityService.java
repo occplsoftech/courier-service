@@ -110,7 +110,8 @@ public class ServiceabilityService {
         return c;
     }
 
-    Check evaluate(String pincodeCode, UUID areaId) {
+    /** The same answer, counted nowhere. */
+    public Check evaluate(String pincodeCode, UUID areaId) {
         String code = pincodeCode == null ? "" : pincodeCode.trim();
         if (!code.matches("^[1-9][0-9]{5}$")) {
             throw new BusinessRuleException("Enter a 6-digit pincode.");

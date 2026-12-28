@@ -65,7 +65,9 @@ public record ShipmentSummaryResponse(
         @io.swagger.v3.oas.annotations.media.Schema(description = "Delivery district (location masters: the delivery area, else the "
                 + "delivery pincode); only on the shipment list and bulk tracking") String deliveryDistrict,
         @io.swagger.v3.oas.annotations.media.Schema(description = "Delivery state (pincode master sheet); only on the shipment list and bulk tracking")
-        String deliveryState
+        String deliveryState,
+        @io.swagger.v3.oas.annotations.media.Schema(description = "The partner carrier's service it was booked for, because we do not serve its "
+                + "PIN code: forward it from the hub. Null for our own network") String partnerCarrier
 ) {
 
     /** {@code quantity} boxes of one size; a side that was not entered is null. */

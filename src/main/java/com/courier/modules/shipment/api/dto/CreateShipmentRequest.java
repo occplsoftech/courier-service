@@ -176,7 +176,10 @@ public record CreateShipmentRequest(
         @DecimalMin(value = "0") BigDecimal fovCharge,
         @Schema(description = "Optional: the fuel surcharge the clerk typed in place of the customer's fuel %. "
                 + "Can be given when the customer has no fuel %. Null: the system's amount.")
-        @DecimalMin(value = "0") BigDecimal fuelCharge
+        @DecimalMin(value = "0") BigDecimal fuelCharge,
+        @Schema(description = "Books for a partner carrier to a PIN code we do not serve: the quoteId from POST /carrier-quotes, "
+                + "for the same branch, PIN code, parcels and amount to collect. Freight is the quote's. Null: our own network.")
+        UUID carrierQuoteId
 ) {
     /** One ticked Charges Master charge. */
     public record AdditionalCharge(
