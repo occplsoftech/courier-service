@@ -38,7 +38,8 @@ import java.util.stream.Collectors;
 /**
  * Keeps a company's co-loader shipments in step with Shipway: registers each forwarding number (with the office's contact,
  * never the receiver's), asks Shipway about the ones due (each about once an hour, at most {@link #MAX_CALLS} per run) and
- * hands every answer to {@link ShipwayStatusApplier}. Runs as {@link ShipwayActor}; one call per shipment, never a
+ * hands every answer to {@link ShipwayStatusApplier}. The courier is the one linked to the co-loader or delivery user, else
+ * the one it is named after ({@link ShipwayCourierMatcher}). Runs as {@link ShipwayActor}; one call per shipment, never a
  * transaction around a call to Shipway.
  */
 @Slf4j
@@ -62,6 +63,7 @@ public class ShipwaySyncService {
     private final CompanyRepository companies;
     private final ShipwayStatusApplier applier;
     private final com.courier.modules.forwarding.shipway.domain.ShipwayUserCourierRepository userCouriers;
+    private final com.courier.modules.auth.domain.UserRepository users;
 
     /** Companies with Shipway switched on, for the job. */
     public List<UUID> enabledCompanies() {
@@ -119,26 +121,38 @@ public class ShipwaySyncService {
         Map<UUID, CoLoader> byId = coLoaders.list(companyId, true).stream()
                 .collect(Collectors.toMap(CoLoader::getId, Function.identity()));
         List<ShipwayTracking> openRows = trackings.findOpen(companyId);
-        // Rows given to delivery users are read only when some user stands for a courier, or a user's row is still open
-        // (its courier was just removed: it stops as NO_COURIER and restarts if the courier is set again).
-        boolean userRows = !byUser.isEmpty() || openRows.stream()
-                .anyMatch(t -> t.getAssigneeId() != null && !byId.containsKey(t.getAssigneeId()));
         Map<UUID, ForwardedRow> candidates = java.util.stream.Stream.concat(
                         assignments.findOpenCoLoaderForwarded(companyId).stream(),
-                        userRows ? assignments.findOpenUserForwarded(companyId).stream()
-                                : java.util.stream.Stream.<ForwardedRow>empty())
+                        assignments.findOpenUserForwarded(companyId).stream())
                 .collect(Collectors.toMap(ForwardedRow::shipmentId, Function.identity(), (a, b) -> a));
-        Map<UUID, Courier> couriers = new HashMap<>();
+        Map<UUID, Courier> byHolder = new HashMap<>();
+        Map<UUID, String> unlinked = new HashMap<>();
         for (ForwardedRow c : candidates.values()) {
-            if (c.coLoaderId() != null) {
-                CoLoader co = byId.get(c.coLoaderId());
-                couriers.put(c.shipmentId(), new Courier(co == null ? null : co.getShipwayCarrierId(),
-                        co == null ? null : co.getShipwayCarrierName()));
+            CoLoader co = c.coLoaderId() == null ? null : byId.get(c.coLoaderId());
+            var m = c.coLoaderId() != null ? null : byUser.get(c.deliveryUserId());
+            if (co != null && co.getShipwayCarrierId() != null) {
+                byHolder.put(holder(c), new Courier(co.getShipwayCarrierId(), co.getShipwayCarrierName()));
+            } else if (m != null) {
+                byHolder.put(holder(c), new Courier(m.getCarrierId(), m.getCarrierName()));
             } else {
-                var m = byUser.get(c.deliveryUserId());
-                couriers.put(c.shipmentId(), new Courier(m == null ? null : m.getCarrierId(), m == null ? null : m.getCarrierName()));
+                unlinked.put(holder(c), co == null ? null : co.getName());
             }
         }
+        boolean matched = true;
+        if (!unlinked.isEmpty()) {
+            try {
+                matched = matchByName(companyId, account, unlinked, byHolder);
+            } catch (ShipwayException e) {
+                if (e.credentials()) {
+                    credentialsRefused(companyId, e);
+                    return null;
+                }
+                log.warn("Shipway courier list for company {} failed: {}", companyId, e.getMessage());
+                matched = false;
+            }
+        }
+        Map<UUID, Courier> couriers = new HashMap<>();
+        candidates.values().forEach(c -> couriers.put(c.shipmentId(), byHolder.getOrDefault(holder(c), new Courier(null, null))));
         Map<UUID, ShipwayTracking> rows = new HashMap<>();
         if (!candidates.isEmpty()) {
             trackings.findByShipmentIds(companyId, candidates.keySet()).forEach(t -> rows.put(t.getShipmentId(), t));
@@ -154,9 +168,14 @@ public class ShipwaySyncService {
             Integer carrier = couriers.get(c.shipmentId()).carrierId();
             ShipwayTracking t = rows.get(c.shipmentId());
             String awb = c.forwarderNumber().replaceAll("\\s+", "");
-            UUID assignee = c.coLoaderId() != null ? c.coLoaderId() : c.deliveryUserId();
+            UUID assignee = holder(c);
             // Given to someone else (another co-loader or user) since it was registered.
             boolean moved = t != null && t.getAssigneeId() != null && !t.getAssigneeId().equals(assignee);
+            if (carrier == null && !matched && t != null && !moved) {
+                // The courier list could not be read this time: a row matched by name earlier keeps its courier.
+                carrier = t.getCarrierId();
+                couriers.put(c.shipmentId(), new Courier(carrier, t.getCourier()));
+            }
             if (carrier == null) {
                 if (t != null && t.getStoppedReason() == null) {
                     stop(t, moved ? "STAFF_UPDATED" : "NO_COURIER");
@@ -213,6 +232,29 @@ public class ShipwaySyncService {
         Map<UUID, ShipwayTracking> open = new HashMap<>();
         rows.values().stream().filter(t -> t.getStoppedReason() == null).forEach(t -> open.put(t.getShipmentId(), t));
         return new Prepared(candidates, couriers, open);
+    }
+
+    /** The co-loader or delivery user the row was given to. */
+    private static UUID holder(ForwardedRow c) {
+        return c.coLoaderId() != null ? c.coLoaderId() : c.deliveryUserId();
+    }
+
+    /** Adds the courier each unlinked holder is named after (users come without a name); false when Shipway's list came back empty. */
+    private boolean matchByName(UUID companyId, ShipwayAccount account, Map<UUID, String> unlinked, Map<UUID, Courier> byHolder) {
+        List<ShipwayClient.Carrier> carriers = client.carriers(account);
+        if (carriers.isEmpty()) {
+            return false;
+        }
+        users.findAllById(unlinked.keySet()).stream().filter(u -> companyId.equals(u.getCompanyId()))
+                .forEach(u -> unlinked.put(u.getId(), u.displayName()));
+        String own = companies.findById(companyId).map(Company::getCompanyName).orElse(null);
+        unlinked.forEach((id, name) -> {
+            ShipwayClient.Carrier k = ShipwayCourierMatcher.match(name, carriers, own);
+            if (k != null) {
+                byHolder.put(id, new Courier(k.id(), k.name()));
+            }
+        });
+        return true;
     }
 
     /** Registers the rows; every row saved is replaced in {@code rows} by the instance save returned (fresh version). */

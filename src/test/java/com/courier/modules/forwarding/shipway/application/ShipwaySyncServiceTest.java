@@ -67,6 +67,7 @@ class ShipwaySyncServiceTest {
     @Mock private CompanyRepository companies;
     @Mock private ShipwayStatusApplier applier;
     @Mock private com.courier.modules.forwarding.shipway.domain.ShipwayUserCourierRepository userCouriers;
+    @Mock private com.courier.modules.auth.domain.UserRepository users;
 
     private ShipwaySyncService service;
     private final List<ShipwayTracking> rows = new ArrayList<>();
@@ -75,7 +76,7 @@ class ShipwaySyncServiceTest {
     @BeforeEach
     void setUp() {
         service = new ShipwaySyncService(credentials, integrations, client, trackings, assignments, coLoaders, branches,
-                companies, applier, userCouriers);
+                companies, applier, userCouriers, users);
         when(credentials.shipway(COMPANY)).thenReturn(ACCOUNT);
         bluedart = new CoLoader();
         bluedart.setId(CO_LOADER);
@@ -83,6 +84,8 @@ class ShipwaySyncServiceTest {
         bluedart.setShipwayCarrierId(3);
         bluedart.setShipwayCarrierName("Bluedart");
         when(coLoaders.list(COMPANY, true)).thenReturn(List.of(bluedart));
+        when(client.carriers(ACCOUNT)).thenReturn(List.of(new ShipwayClient.Carrier(3, "Bluedart"),
+                new ShipwayClient.Carrier(23, "Trackon")));
         when(assignments.findOpenUserForwarded(COMPANY)).thenReturn(List.of());
         when(userCouriers.findAllWithinCompany(COMPANY)).thenReturn(List.of());
         Branch branch = new Branch();
@@ -205,6 +208,7 @@ class ShipwaySyncServiceTest {
         UUID s = UUID.randomUUID();
         ShipwayTracking t = tracked(s, "BD1", NOW.minus(Duration.ofDays(1)));
         bluedart.setShipwayCarrierId(null);
+        bluedart.setName("Air Point");
         when(assignments.findOpenCoLoaderForwarded(COMPANY)).thenReturn(List.of(row(s, "OC1001", "BD1")));
 
         service.syncCompany(COMPANY, NOW);
@@ -488,12 +492,63 @@ class ShipwaySyncServiceTest {
         assertThat(t.getStoppedReason()).isEqualTo("STAFF_UPDATED");
     }
 
+    private void nameDnsUser(String first, String last) {
+        com.courier.modules.auth.domain.User u = new com.courier.modules.auth.domain.User();
+        u.setId(DNS_USER);
+        u.setCompanyId(COMPANY);
+        u.setFirstName(first);
+        u.setLastName(last);
+        when(users.findAllById(any())).thenReturn(List.of(u));
+    }
+
     @Test
-    void noMappedUsersSkipsTheUserQuery() {
-        when(assignments.findOpenCoLoaderForwarded(COMPANY)).thenReturn(List.of());
+    void unlinkedUserNamedAfterACourierIsSentWithThatCourier() {
+        nameDnsUser("Trackon Couriers", "Pvt Ltd");
+        when(assignments.findOpenUserForwarded(COMPANY)).thenReturn(List.of(userRow(UUID.randomUUID(), "726663", "53709948062")));
 
         service.syncCompany(COMPANY, NOW);
 
-        verify(assignments, never()).findOpenUserForwarded(any());
+        ArgumentCaptor<List<PushOrder>> pushed = ArgumentCaptor.forClass(List.class);
+        verify(client).push(eq(ACCOUNT), pushed.capture());
+        assertThat(pushed.getValue().get(0).carrierId()).isEqualTo(23);
+        assertThat(rows).singleElement().extracting(ShipwayTracking::getCourier).isEqualTo("Trackon");
+    }
+
+    @Test
+    void unlinkedCoLoaderNamedAfterACourierIsSentWithThatCourier() {
+        bluedart.setShipwayCarrierId(null);
+        when(assignments.findOpenCoLoaderForwarded(COMPANY)).thenReturn(List.of(row(UUID.randomUUID(), "OC1001", "BD1")));
+
+        service.syncCompany(COMPANY, NOW);
+
+        ArgumentCaptor<List<PushOrder>> pushed = ArgumentCaptor.forClass(List.class);
+        verify(client).push(eq(ACCOUNT), pushed.capture());
+        assertThat(pushed.getValue().get(0).carrierId()).isEqualTo(3);
+    }
+
+    @Test
+    void theLinkedCourierWinsOverTheName() {
+        mapDnsUserToBluedart();
+        nameDnsUser("Trackon", "Courier");
+        when(assignments.findOpenUserForwarded(COMPANY)).thenReturn(List.of(userRow(UUID.randomUUID(), "1", "A1")));
+
+        service.syncCompany(COMPANY, NOW);
+
+        assertThat(rows).singleElement().extracting(ShipwayTracking::getCarrierId).isEqualTo(3);
+        verify(client, never()).carriers(any());
+    }
+
+    @Test
+    void courierListFailureKeepsRowsMatchedEarlier() {
+        when(client.carriers(ACCOUNT)).thenReturn(List.of());
+        UUID s = UUID.randomUUID();
+        ShipwayTracking t = tracked(s, "21177224084", NOW.minus(Duration.ofDays(1)));
+        t.setAssigneeId(DNS_USER);
+        when(assignments.findOpenUserForwarded(COMPANY)).thenReturn(List.of(userRow(s, "279584", "21177224084")));
+
+        service.syncCompany(COMPANY, NOW);
+
+        assertThat(t.getStoppedReason()).isNull();
+        assertThat(t.getCarrierId()).isEqualTo(3);
     }
 }
