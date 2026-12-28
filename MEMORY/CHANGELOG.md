@@ -8,13 +8,6 @@ All notable changes to this project. Format based on
 
 ---
 
-## 2026-12-28 — Shipway: deliveries made before the DRS are accepted
-
-- When the courier had delivered before our DRS was made, the update was refused every hour ("The delivered date cannot be before the
-  shipment went out for delivery"). The delivery now takes the DRS date, and its remark keeps the courier's date.
-- A delivery dated before the shipment was booked is not applied: the courier's number belonged to an older parcel.
-- No migration. Waiting rows update by themselves at their next hourly check.
-
 ## 2026-12-26 — Customer portal: no limit on the rows of a bulk booking sheet
 
 - `POST /customer-portal/bulk-bookings/read` returns every row of the sheet without pricing it. The portal then checks each with
@@ -57,6 +50,13 @@ All notable changes to this project. Format based on
 - Such a booking is left off customer invoices (`/customer-invoices/unbilled` counts them in `ratePending`) until it is priced:
   Recalculate charges, an admin's Rate/KG, or an edit once the rate exists.
 - V302 adds `company_settings_config.allow_booking_without_rate` and `shipments.rate_pending`.
+## 2026-12-28 — Shipway: deliveries made before the DRS are accepted
+
+- When the courier had delivered before our DRS was made, the update was refused every hour ("The delivered date cannot be before the
+  shipment went out for delivery"). The delivery now takes the DRS date, and its remark keeps the courier's date.
+- A delivery dated before the shipment was booked is not applied: the courier's number belonged to an older parcel.
+- No migration. Waiting rows update by themselves at their next hourly check.
+
 ## 2026-12-26 — CD number on a manifest
 
 - `POST /manifests` and `PATCH /manifests/{id}` take `forwardingNumber`: the CD number, the co-loader's docket for the whole manifest. On PATCH,
