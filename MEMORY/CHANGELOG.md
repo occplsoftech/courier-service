@@ -16,6 +16,12 @@ All notable changes to this project. Format based on
 - A bulk row's price can be booked for 4 hours (`CUSTOMER_PORTAL_BULK_QUOTE_VALIDITY`) instead of 30 minutes, so a long sheet does
   not expire half way. Single bookings keep 30 minutes.
 - No migration. Deploy before e-commerce-business `feat/bulk-upload-no-limit`.
+## 2026-12-28 — City name no longer doubled ("Chiplun, Chiplun")
+
+- A booking saves its destination as "area, city"; when both have the same name it is now saved once. MIS, reports, labels and tracking
+  read that saved value. The MIS full address also leaves the city out when the street is only the city's name.
+- `R__shipments_doubled_city.sql` corrects the saved shipments. Only an exact repeat is changed; "Pune, Pune City" stays.
+
 ## 2026-12-24 — Co-loader lanes
 
 - `/api/v1/co-loader-lanes`: hub-to-hub lanes with a primary and a backup co-loader, rate, transit days, departure and liability.

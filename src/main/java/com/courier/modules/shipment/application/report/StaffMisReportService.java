@@ -202,8 +202,9 @@ public class StaffMisReportService {
               (SELECT d.name FROM master_pincodes p JOIN master_areas a ON a.id = p.area_id JOIN master_cities ci ON ci.id = a.city_id
                  JOIN master_districts d ON d.id = ci.district_id
                 WHERE p.code = s.delivery_pincode AND p.deleted = FALSE ORDER BY p.created_at LIMIT 1))""";
-    /** The receiver's whole address in one cell: street, city, district (unless it is the city), state and pincode (once). */
-    private static final String FULL_ADDRESS = "CONCAT_WS(', ', NULLIF(TRIM(s.receiver_address), ''), NULLIF(TRIM(s.to_city), ''), "
+    /** The receiver's whole address in one cell: street, city (unless the street is only its name), district (unless it is
+     *  the city), state and pincode (once). */
+    private static final String FULL_ADDRESS = "CONCAT_WS(', ', NULLIF(TRIM(s.receiver_address), ''), NULLIF(NULLIF(TRIM(s.to_city), ''), TRIM(s.receiver_address)), "
             + "NULLIF(" + DISTRICT + ", s.to_city), " + STATE + ", CASE WHEN COALESCE(s.receiver_address, '') LIKE CONCAT('%', s.delivery_pincode, '%') "
             + "THEN NULL ELSE s.delivery_pincode END)";
     private static final String USER = "COALESCE(NULLIF(TRIM(u.display_name), ''), NULLIF(TRIM(CONCAT_WS(' ', u.first_name, u.last_name)), ''), u.username)";

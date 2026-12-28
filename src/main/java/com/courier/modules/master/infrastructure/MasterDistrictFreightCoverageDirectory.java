@@ -116,7 +116,12 @@ public class MasterDistrictFreightCoverageDirectory implements PincodeCoverageLo
             }
             return Optional.of(new CoverageRef(pincode.getId(), pincode.getCode(), pincode.isServiceable() && link.isServiceable(),
                     link.isOdaApplicable(), district.getId(), district.getCode(), district.getName(),
-                    district.isActive(), area.getName() + ", " + city.getName(), city.getId()));
+                    district.isActive(), place(area.getName(), city.getName()), city.getId()));
         });
+    }
+
+    /** "Bibvewadi, Pune City"; the name once when the area and its city share it ("Chiplun", not "Chiplun, Chiplun"). */
+    static String place(String area, String city) {
+        return area.trim().equalsIgnoreCase(city.trim()) ? city.trim() : area + ", " + city;
     }
 }
