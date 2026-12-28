@@ -47,6 +47,15 @@ All notable changes to this project. Format based on
   the stored weight up and says so. What other couriers and vendors charge us is unchanged.
 - No migration.
 
+## 2026-12-28 — Failed deliveries and returns shown step by step in tracking
+
+- A failed attempt is stored as IN_SCAN and a return reuses the ordinary statuses, so both looked like normal movement.
+  `DeliveryJourney` reads the lines already written and names each step: Undelivered (attempt N), Out for delivery again,
+  Return to sender started, on the way back, back at the booking branch, Returned to sender. No migration; old shipments too.
+- `GET /track/{n}`: each timeline entry has `step`, `title`, `reason`; the answer has `currentStep`, `currentTitle`,
+  `currentReason`. Only the fixed reasons go out: a staff note or return reason can name a person or the outside courier.
+- `GET /shipments/{id}/history`: each entry has `step` and `title`.
+
 ## 2026-12-24 — Co-loader lanes
 
 - `/api/v1/co-loader-lanes`: hub-to-hub lanes with a primary and a backup co-loader, rate, transit days, departure and liability.

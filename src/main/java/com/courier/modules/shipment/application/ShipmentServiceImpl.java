@@ -4417,7 +4417,7 @@ public class ShipmentServiceImpl implements ShipmentService {
         shipment.setUndeliveredChoiceAt(null);
         shipment.transitionTo(ShipmentStatus.IN_SCAN);
         Shipment saved = shipmentRepository.save(shipment);
-        String line = "Delivery attempt " + saved.getFailedAttempts() + " failed: " + reason.getLabel()
+        String line = com.courier.modules.shipment.domain.DeliveryJourney.UNDELIVERED_PREFIX + saved.getFailedAttempts() + " failed: " + reason.getLabel()
                 + (cleanNote == null ? "" : " (" + cleanNote + ")");
         appendHistory(saved, companyId, previous, ShipmentStatus.IN_SCAN, line, shipment.getDeliveryBranchId(), saved.getManifestId(), null);
         auditService.record(AuditAction.SHIPMENT_DELIVERY_FAILED, ENTITY, saved.getId(),
@@ -4616,7 +4616,7 @@ public class ShipmentServiceImpl implements ShipmentService {
         shipment.setRto(true);
         shipment.setRtoStartedAt(Instant.now());
         shipment.setUndeliveredOpen(false);
-        String note = why == null ? "Return to sender started" : "Return to sender started: " + why;
+        String note = com.courier.modules.shipment.domain.DeliveryJourney.RTO_STARTED_PREFIX + (why == null ? "" : ": " + why);
         ShipmentStatus next;
         if (Objects.equals(here, origin)) {
             // Delivered from its own booking branch: it is already back, waiting to be handed to the sender.
