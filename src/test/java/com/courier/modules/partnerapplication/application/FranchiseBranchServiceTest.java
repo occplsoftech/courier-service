@@ -20,6 +20,7 @@ import com.courier.modules.partnerapplication.domain.FranchiseServiceAreaReposit
 import com.courier.modules.partnerapplication.domain.FranchiseType;
 import com.courier.modules.partnerapplication.domain.LocationTier;
 import com.courier.modules.partnerapplication.domain.PartnerApplication;
+import com.courier.modules.partnerapplication.domain.PartnerApplicationKind;
 import com.courier.modules.partnerapplication.domain.PartnerApplicationHistoryRepository;
 import com.courier.modules.partnerapplication.domain.PartnerApplicationPincode;
 import com.courier.modules.partnerapplication.domain.PartnerApplicationPincodeRepository;
@@ -292,5 +293,12 @@ class FranchiseBranchServiceTest {
         verify(pincodes).searchPlaces(any(), eq("4110%"), eq(""), any());
         service.searchPlaces(ID, "ba%r");
         verify(pincodes).searchPlaces(any(), eq(""), eq("%ba\\%r%"), any());
+    }
+
+    @Test
+    @DisplayName("refuses a delivery partner's or business client's application")
+    void otherKindsRefused() {
+        app.setKind(PartnerApplicationKind.BUSINESS_CLIENT);
+        assertThatThrownBy(() -> service.setup(ID)).hasMessageContaining("Only franchise");
     }
 }

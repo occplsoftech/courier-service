@@ -12,6 +12,7 @@ import com.courier.modules.partnerapplication.api.dto.OnboardingDtos.StepView;
 import com.courier.modules.partnerapplication.domain.FranchiseOwnership;
 import com.courier.modules.partnerapplication.domain.OnboardingStep;
 import com.courier.modules.partnerapplication.domain.PartnerApplication;
+import com.courier.modules.partnerapplication.domain.PartnerApplicationKind;
 import com.courier.modules.partnerapplication.domain.PartnerApplicationApproval;
 import com.courier.modules.partnerapplication.domain.PartnerApplicationApprovalRepository;
 import com.courier.modules.partnerapplication.domain.PartnerApplicationHistory;
@@ -250,5 +251,12 @@ class FranchiseOnboardingServiceTest {
             app.setStatus(s);
             assertThatThrownBy(() -> finish(OnboardingStep.SCREENING)).hasMessageContaining("Reopen it first");
         }
+    }
+
+    @Test
+    @DisplayName("refuses a delivery partner's or business client's application")
+    void otherKindsRefused() {
+        app.setKind(PartnerApplicationKind.BUSINESS_CLIENT);
+        assertThatThrownBy(() -> service.get(ID)).hasMessageContaining("Only franchise");
     }
 }

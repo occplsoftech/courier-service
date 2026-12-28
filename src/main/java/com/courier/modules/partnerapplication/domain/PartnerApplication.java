@@ -17,7 +17,11 @@ import org.hibernate.type.SqlTypes;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.Arrays;
+import java.util.EnumSet;
+import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 /**
  * One "Join with us" application from the public website. Written once by the applicant (after verifying their
@@ -40,7 +44,7 @@ public class PartnerApplication extends CompanyOwnedEntity {
     @Enumerated(EnumType.STRING)
     @JdbcTypeCode(SqlTypes.VARCHAR)
     @Column(name = "kind", nullable = false, length = 20, updatable = false)
-    private PartnerApplicationKind kind;
+    private PartnerApplicationKind kind = PartnerApplicationKind.FRANCHISE;
 
     @Enumerated(EnumType.STRING)
     @JdbcTypeCode(SqlTypes.VARCHAR)
@@ -195,6 +199,46 @@ public class PartnerApplication extends CompanyOwnedEntity {
     @Column(name = "lead_source", length = 40)
     private String leadSource;
 
+    // Delivery partner (RIDER) only. The PIN codes they want to work in are in partner_application_pincodes.
+
+    @Enumerated(EnumType.STRING)
+    @JdbcTypeCode(SqlTypes.VARCHAR)
+    @Column(name = "vehicle_type", length = 20)
+    private RiderVehicle vehicleType;
+
+    @Column(name = "has_driving_licence")
+    private Boolean hasDrivingLicence;
+
+    /** An Android phone: the rider app runs on nothing else. */
+    @Column(name = "has_smartphone")
+    private Boolean hasSmartphone;
+
+    @Enumerated(EnumType.STRING)
+    @JdbcTypeCode(SqlTypes.VARCHAR)
+    @Column(name = "work_type", length = 20)
+    private WorkType workType;
+
+    @Column(name = "can_start", length = 40)
+    private String canStart;
+
+    // BUSINESS_CLIENT only. ownerName is the contact person, firmName the company, office* the pickup address.
+
+    @Column(name = "designation", length = 100)
+    private String designation;
+
+    @Column(name = "goods_type", length = 200)
+    private String goodsType;
+
+    @Column(name = "usual_weight", length = 40)
+    private String usualWeight;
+
+    /** Comma-separated {@link ClientService} names; read and written through {@link #clientServices()}. */
+    @Column(name = "client_services", length = 150)
+    private String clientServices;
+
+    @Column(name = "ships_to", length = 40)
+    private String shipsTo;
+
     // The terms agreed with an outside owner, set in the onboarding steps.
 
     @Column(name = "margin_percent", precision = 5, scale = 2)
@@ -208,4 +252,21 @@ public class PartnerApplication extends CompanyOwnedEntity {
 
     @Column(name = "agreement_valid_till")
     private LocalDate agreementValidTill;
+
+    /** Only a franchise has departments to approve it, onboarding steps, a tier and a branch. */
+    public boolean isFranchise() {
+        return kind == PartnerApplicationKind.FRANCHISE;
+    }
+
+    public Set<ClientService> clientServices() {
+        if (clientServices == null || clientServices.isBlank()) {
+            return EnumSet.noneOf(ClientService.class);
+        }
+        return Arrays.stream(clientServices.split(",")).map(ClientService::valueOf)
+                .collect(Collectors.toCollection(() -> EnumSet.noneOf(ClientService.class)));
+    }
+
+    public void clientServices(Set<ClientService> chosen) {
+        this.clientServices = chosen.stream().sorted().map(Enum::name).collect(Collectors.joining(","));
+    }
 }

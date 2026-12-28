@@ -59,8 +59,8 @@ public class FranchiseOnboardingService {
     @PreAuthorize(PartnerApplicationService.READ)
     public OnboardingResponse get(UUID id) {
         UUID companyId = PartnerApplicationService.requireCompany();
-        return respond(applications.findByIdWithinCompany(id, companyId)
-                .orElseThrow(() -> new ResourceNotFoundException("PartnerApplication", id)));
+        return respond(PartnerApplicationService.franchise(applications.findByIdWithinCompany(id, companyId)
+                .orElseThrow(() -> new ResourceNotFoundException("PartnerApplication", id))));
     }
 
     @Transactional
@@ -269,8 +269,8 @@ public class FranchiseOnboardingService {
 
     /** Locked, so terms cannot change while a department is deciding on them. */
     private PartnerApplication lock(UUID id) {
-        return applications.findForUpdate(id, PartnerApplicationService.requireCompany())
-                .orElseThrow(() -> new ResourceNotFoundException("PartnerApplication", id));
+        return PartnerApplicationService.franchise(applications.findForUpdate(id, PartnerApplicationService.requireCompany())
+                .orElseThrow(() -> new ResourceNotFoundException("PartnerApplication", id)));
     }
 
     private void record(PartnerApplication a, PartnerApplicationHistoryAction action, PartnerApplicationStatus from,

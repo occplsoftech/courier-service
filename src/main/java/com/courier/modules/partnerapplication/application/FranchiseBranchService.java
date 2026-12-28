@@ -251,8 +251,8 @@ public class FranchiseBranchService {
     }
 
     private PartnerApplication load(UUID id) {
-        return applications.findByIdWithinCompany(id, CompanyContext.requireCompanyId())
-                .orElseThrow(() -> new ResourceNotFoundException("PartnerApplication", id));
+        return PartnerApplicationService.franchise(applications.findByIdWithinCompany(id, CompanyContext.requireCompanyId())
+                .orElseThrow(() -> new ResourceNotFoundException("PartnerApplication", id)));
     }
 
     private static String cut(String s) {

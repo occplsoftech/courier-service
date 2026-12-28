@@ -16,6 +16,7 @@ import com.courier.modules.partnerapplication.domain.FranchiseOwnership;
 import com.courier.modules.partnerapplication.domain.FranchiseType;
 import com.courier.modules.partnerapplication.domain.LocationTier;
 import com.courier.modules.partnerapplication.domain.OnboardingStep;
+import com.courier.modules.partnerapplication.domain.PartnerApplicationKind;
 import com.courier.modules.partnerapplication.domain.PartnerApplicationStatus;
 import com.courier.shared.api.ApiResponse;
 import com.courier.shared.api.PageResponse;
@@ -52,7 +53,7 @@ import java.util.UUID;
 @RequestMapping("/api/v1/partner-applications")
 @RequiredArgsConstructor
 @SecurityRequirement(name = "bearerAuth")
-@Tag(name = "Partner Applications", description = "Review franchise applications from the website")
+@Tag(name = "Partner Applications", description = "Review franchise, delivery partner and business client applications from the website")
 public class PartnerApplicationController {
 
     private final PartnerApplicationService service;
@@ -67,12 +68,13 @@ public class PartnerApplicationController {
             @RequestParam(required = false) FranchiseType franchiseType,
             @RequestParam(required = false) FranchiseOwnership ownership,
             @RequestParam(required = false) LocationTier locationTier,
+            @RequestParam(required = false) PartnerApplicationKind kind,
             @RequestParam(required = false) String q,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) Instant from,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) Instant to,
             @PageableDefault(size = 20, sort = "createdAt", direction = Sort.Direction.DESC) Pageable pageable) {
         var page = service.search(new PartnerApplicationService.Criteria(status, franchiseType, q, from, to,
-                ownership, locationTier), pageable);
+                ownership, locationTier, kind), pageable);
         return ApiResponse.success(PageResponse.from(page, PartnerApplicationMapper::toResponse));
     }
 
@@ -83,11 +85,12 @@ public class PartnerApplicationController {
             @RequestParam(required = false) FranchiseType franchiseType,
             @RequestParam(required = false) FranchiseOwnership ownership,
             @RequestParam(required = false) LocationTier locationTier,
+            @RequestParam(required = false) PartnerApplicationKind kind,
             @RequestParam(required = false) String q,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) Instant from,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) Instant to) {
         byte[] file = service.export(new PartnerApplicationService.Criteria(status, franchiseType, q, from, to,
-                ownership, locationTier));
+                ownership, locationTier, kind));
         return ResponseEntity.ok()
                 .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"partner-applications-" + LocalDate.now() + ".xlsx\"")
                 .contentType(MediaType.parseMediaType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
@@ -95,9 +98,15 @@ public class PartnerApplicationController {
     }
 
     @GetMapping("/summary")
-    @Operation(summary = "How many applications are in each status")
-    public ApiResponse<Map<PartnerApplicationStatus, Long>> summary() {
-        return ApiResponse.success(service.summary());
+    @Operation(summary = "How many applications are in each status", description = "Of one kind, or of all when kind is left out.")
+    public ApiResponse<Map<PartnerApplicationStatus, Long>> summary(@RequestParam(required = false) PartnerApplicationKind kind) {
+        return ApiResponse.success(service.summary(kind));
+    }
+
+    @GetMapping("/summary/new")
+    @Operation(summary = "How many applications of each kind are still NEW")
+    public ApiResponse<Map<PartnerApplicationKind, Long>> newByKind() {
+        return ApiResponse.success(service.newByKind());
     }
 
     @GetMapping("/{id}")
@@ -115,7 +124,7 @@ public class PartnerApplicationController {
 
     @PatchMapping("/{id}/status")
     @Operation(summary = "Change status", description = "Nothing goes back to NEW and APPROVED is final. ON_HOLD and "
-            + "REJECTED need a reason (note). APPROVED is not set here: it follows the three department approvals.")
+            + "REJECTED need a reason (note). A franchise is not APPROVED here: that follows the three department approvals.")
     public ApiResponse<PartnerApplicationResponse> changeStatus(@PathVariable UUID id, @Valid @RequestBody ChangeStatusRequest r) {
         return ApiResponse.success(PartnerApplicationMapper.toResponse(service.changeStatus(id, r.status(), r.note())),
                 "Status updated");

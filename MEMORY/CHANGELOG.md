@@ -8,6 +8,14 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-24 — Delivery partner and business client applications
+
+- The website's "Join with us" now takes delivery partner and business client applications as well as franchises:
+  `POST /api/v1/public/partner-applications/rider` and `/business-client`. Reference numbers start with RD- and BC-.
+- Partner Applications lists each kind on its own (`kind`), counts what is new per kind and adds their answers to the Excel file.
+- They are approved by a status change; the three departments, onboarding and branch creation stay for franchises only.
+- Migration: V303. See `modules/partner-applications.md`.
+
 ## 2026-12-26 — Customer portal: no limit on the rows of a bulk booking sheet
 
 - `POST /customer-portal/bulk-bookings/read` returns every row of the sheet without pricing it. The portal then checks each with

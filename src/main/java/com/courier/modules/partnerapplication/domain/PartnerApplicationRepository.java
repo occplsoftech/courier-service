@@ -31,8 +31,15 @@ public interface PartnerApplicationRepository extends JpaRepository<PartnerAppli
     @Query("select a from PartnerApplication a where a.companyId = :companyId and a.mobile = :mobile order by a.createdAt desc")
     List<PartnerApplication> findByMobile(@Param("companyId") UUID companyId, @Param("mobile") String mobile);
 
-    @Query("select a.status, count(a) from PartnerApplication a where a.companyId = :companyId group by a.status")
-    List<Object[]> countByStatus(@Param("companyId") UUID companyId);
+    /** {@code kind} null counts every kind. */
+    @Query("select a.status, count(a) from PartnerApplication a where a.companyId = :companyId "
+            + "and (:kind is null or a.kind = :kind) group by a.status")
+    List<Object[]> countByStatus(@Param("companyId") UUID companyId, @Param("kind") PartnerApplicationKind kind);
+
+    /** How many of each kind nobody has looked at yet. */
+    @Query("select a.kind, count(a) from PartnerApplication a where a.companyId = :companyId "
+            + "and a.status = com.courier.modules.partnerapplication.domain.PartnerApplicationStatus.NEW group by a.kind")
+    List<Object[]> countNewByKind(@Param("companyId") UUID companyId);
 
     /**
      * Advances the company's reference-number counter. {@link #advanceSequence} and {@link #sequenceValue} must run

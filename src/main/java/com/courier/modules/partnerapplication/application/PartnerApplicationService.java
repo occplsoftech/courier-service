@@ -7,6 +7,7 @@ import com.courier.modules.company.domain.DepartmentRepository;
 import com.courier.modules.company.domain.User;
 import com.courier.modules.partnerapplication.domain.ApprovalDecision;
 import com.courier.modules.partnerapplication.domain.ApprovalStep;
+import com.courier.modules.partnerapplication.domain.ClientService;
 import com.courier.modules.partnerapplication.domain.FranchiseOwnership;
 import com.courier.modules.partnerapplication.domain.FranchiseType;
 import com.courier.modules.partnerapplication.domain.LocationTier;
@@ -16,6 +17,7 @@ import com.courier.modules.partnerapplication.domain.PartnerApplicationApprovalR
 import com.courier.modules.partnerapplication.domain.PartnerApplicationHistory;
 import com.courier.modules.partnerapplication.domain.PartnerApplicationHistoryAction;
 import com.courier.modules.partnerapplication.domain.PartnerApplicationHistoryRepository;
+import com.courier.modules.partnerapplication.domain.PartnerApplicationKind;
 import com.courier.modules.partnerapplication.domain.PartnerApplicationPincode;
 import com.courier.modules.partnerapplication.domain.PartnerApplicationPincodeRepository;
 import com.courier.modules.partnerapplication.domain.PartnerApplicationRepository;
@@ -84,7 +86,9 @@ public class PartnerApplicationService {
             "GST Number", "Udyam Number", "Has Office", "Office Area (sq ft)", "Has Vehicles", "Two Wheelers",
             "Three Wheelers", "Four Wheelers", "Staff Count", "Reason for Applying", "Mobile Verified (IST)",
             "Last Updated (IST)", "Owned By", "Location Tier", "Area Type", "Industry Served", "Nearest Airport",
-            "Airport Distance (km)", "Existing Tie-ups", "Shipments per Day", "Key Shippers", "Map Link", "Heard of Us From"};
+            "Airport Distance (km)", "Existing Tie-ups", "Shipments per Day", "Key Shippers", "Map Link", "Heard of Us From",
+            "Applied As", "Vehicle", "Driving Licence", "Android Phone", "Work Type", "Can Start", "Designation", "Ships What",
+            "Usual Weight", "Services Needed", "Ships To"};
 
     private final PartnerApplicationRepository applications;
     private final PartnerApplicationPincodeRepository pincodes;
@@ -100,9 +104,11 @@ public class PartnerApplicationService {
             PartnerApplicationStatus.CONTACTED, PartnerApplicationStatus.SHORTLISTED, PartnerApplicationStatus.KYC_SUBMITTED);
 
     public record Criteria(PartnerApplicationStatus status, FranchiseType franchiseType, String q, Instant from, Instant to,
-                           FranchiseOwnership ownership, LocationTier locationTier) {
+                           FranchiseOwnership ownership, LocationTier locationTier, PartnerApplicationKind kind) {
+        static final Criteria ALL = new Criteria(null, null, null, null, null);
+
         public Criteria(PartnerApplicationStatus status, FranchiseType franchiseType, String q, Instant from, Instant to) {
-            this(status, franchiseType, q, from, to, null, null);
+            this(status, franchiseType, q, from, to, null, null, null);
         }
     }
 
@@ -122,7 +128,7 @@ public class PartnerApplicationService {
     @PreAuthorize(READ)
     public Page<PartnerApplication> search(Criteria criteria, Pageable pageable) {
         UUID companyId = requireCompany();
-        return applications.findAll(matching(companyId, criteria == null ? new Criteria(null, null, null, null, null) : criteria),
+        return applications.findAll(matching(companyId, criteria == null ? Criteria.ALL : criteria),
                 pageable);
     }
 
@@ -132,7 +138,7 @@ public class PartnerApplicationService {
     public byte[] export(Criteria criteria) {
         UUID companyId = requireCompany();
         List<PartnerApplication> rows = applications.findAll(
-                matching(companyId, criteria == null ? new Criteria(null, null, null, null, null) : criteria),
+                matching(companyId, criteria == null ? Criteria.ALL : criteria),
                 PageRequest.of(0, MAX_EXPORT, Sort.by(Sort.Direction.DESC, "createdAt"))).getContent();
         try (Workbook wb = new XSSFWorkbook(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
             Sheet sheet = wb.createSheet("Partner applications");
@@ -184,7 +190,7 @@ public class PartnerApplicationService {
                 text(x, i++, a.getReason());
                 text(x, i++, stamp(a.getMobileVerifiedAt()));
                 text(x, i++, stamp(a.getUpdatedAt()));
-                text(x, i++, a.getOwnership() == null ? null : a.getOwnership().label());
+                text(x, i++, a.getOwnership() == null || !a.isFranchise() ? null : a.getOwnership().label());
                 text(x, i++, a.getLocationTier() == null ? null : a.getLocationTier().label());
                 text(x, i++, a.getAreaType() == null ? null : a.getAreaType().label());
                 text(x, i++, a.getIndustryServed());
@@ -194,10 +200,22 @@ public class PartnerApplicationService {
                 number(x, i++, a.getShipmentsPerDay());
                 text(x, i++, a.getKeyShippers());
                 text(x, i++, a.getMapLink());
-                text(x, i, a.getLeadSource());
+                text(x, i++, a.getLeadSource());
+                text(x, i++, a.getKind().label());
+                text(x, i++, a.getVehicleType() == null ? null : a.getVehicleType().label());
+                text(x, i++, yesNo(a.getHasDrivingLicence()));
+                text(x, i++, yesNo(a.getHasSmartphone()));
+                text(x, i++, a.getWorkType() == null ? null : a.getWorkType().label());
+                text(x, i++, a.getCanStart());
+                text(x, i++, a.getDesignation());
+                text(x, i++, a.getGoodsType());
+                text(x, i++, a.getUsualWeight());
+                text(x, i++, a.clientServices().stream().map(ClientService::label).collect(Collectors.joining(", ")));
+                text(x, i, a.getShipsTo());
             }
             int[] widths = {16, 18, 24, 26, 14, 14, 28, 22, 16, 18, 18, 18, 14, 18, 20, 10, 40, 18, 14, 16, 16, 18, 18, 10,
-                    12, 12, 12, 12, 12, 10, 50, 18, 18, 10, 24, 16, 24, 24, 14, 36, 12, 36, 36, 18};
+                    12, 12, 12, 12, 12, 10, 50, 18, 18, 10, 24, 16, 24, 24, 14, 36, 12, 36, 36, 18,
+                    18, 20, 14, 14, 12, 16, 20, 30, 16, 40, 18};
             for (int i = 0; i < EXPORT_HEADERS.length; i++) {
                 sheet.setColumnWidth(i, widths[i] * 256);
             }
@@ -266,7 +284,7 @@ public class PartnerApplicationService {
     @Transactional
     @PreAuthorize(UPDATE)
     public Detail changeDetails(UUID id, FranchiseOwnership ownership, LocationTier tier, FranchiseType type) {
-        PartnerApplication a = load(id);
+        PartnerApplication a = franchise(load(id));
         if (a.getBranchId() != null) {
             throw new BusinessRuleException("The branch is already created. These details can no longer change.");
         }
@@ -308,27 +326,44 @@ public class PartnerApplicationService {
                 h.getChangedByUserId() == null ? null : names.get(h.getChangedByUserId()))).toList();
     }
 
-    /** How many applications are in each status, every status present (zero when none). */
+    /** How many applications of {@code kind} (null: any) are in each status, every status present (zero when none). */
     @Transactional(readOnly = true)
     @PreAuthorize(READ)
-    public Map<PartnerApplicationStatus, Long> summary() {
+    public Map<PartnerApplicationStatus, Long> summary(PartnerApplicationKind kind) {
         UUID companyId = requireCompany();
         Map<PartnerApplicationStatus, Long> counts = new EnumMap<>(PartnerApplicationStatus.class);
         for (PartnerApplicationStatus s : PartnerApplicationStatus.values()) {
             counts.put(s, 0L);
         }
-        for (Object[] row : applications.countByStatus(companyId)) {
+        for (Object[] row : applications.countByStatus(companyId, kind)) {
             counts.put((PartnerApplicationStatus) row[0], ((Number) row[1]).longValue());
         }
         return counts;
     }
 
-    /** Moves the application to {@code status}. Putting it on hold or rejecting it needs a reason. */
+    /** How many of each kind are still NEW, every kind present. */
+    @Transactional(readOnly = true)
+    @PreAuthorize(READ)
+    public Map<PartnerApplicationKind, Long> newByKind() {
+        Map<PartnerApplicationKind, Long> counts = new EnumMap<>(PartnerApplicationKind.class);
+        for (PartnerApplicationKind k : PartnerApplicationKind.values()) {
+            counts.put(k, 0L);
+        }
+        for (Object[] row : applications.countNewByKind(requireCompany())) {
+            counts.put((PartnerApplicationKind) row[0], ((Number) row[1]).longValue());
+        }
+        return counts;
+    }
+
+    /**
+     * Moves the application to {@code status}. Putting it on hold or rejecting it needs a reason. A franchise is
+     * approved by the three departments ({@link #decide}); a delivery partner or business client is approved here.
+     */
     @Transactional
     @PreAuthorize(UPDATE)
     public PartnerApplication changeStatus(UUID id, PartnerApplicationStatus status, String note) {
         PartnerApplication a = load(id);
-        if (status == PartnerApplicationStatus.APPROVED && a.getStatus() != PartnerApplicationStatus.APPROVED) {
+        if (a.isFranchise() && status == PartnerApplicationStatus.APPROVED && a.getStatus() != PartnerApplicationStatus.APPROVED) {
             throw new BusinessRuleException("An application is approved once Accounts, IT & Tech and Operation "
                     + "have each approved it.");
         }
@@ -357,7 +392,7 @@ public class PartnerApplicationService {
     @Transactional(readOnly = true)
     @PreAuthorize(READ)
     public List<StepView> approvals(UUID id) {
-        return steps(load(id));
+        return steps(franchise(load(id)));
     }
 
     /**
@@ -370,8 +405,8 @@ public class PartnerApplicationService {
         if (step == null || decision == null) {
             throw new BusinessRuleException("Choose a step and approve or reject.");
         }
-        PartnerApplication a = applications.findForUpdate(id, requireCompany())
-                .orElseThrow(() -> new ResourceNotFoundException(ENTITY, id));
+        PartnerApplication a = franchise(applications.findForUpdate(id, requireCompany())
+                .orElseThrow(() -> new ResourceNotFoundException(ENTITY, id)));
         if (!DECIDABLE.contains(a.getStatus())) {
             throw new BusinessRuleException(switch (a.getStatus()) {
                 case APPROVED -> "This application is already approved.";
@@ -519,12 +554,24 @@ public class PartnerApplicationService {
                 .orElseThrow(() -> new ResourceNotFoundException(ENTITY, id));
     }
 
+    /** Refuses a delivery partner's or business client's application where only a franchise has the thing asked for. */
+    static PartnerApplication franchise(PartnerApplication a) {
+        if (!a.isFranchise()) {
+            throw new BusinessRuleException("This is a " + a.getKind().label().toLowerCase()
+                    + " application. Only franchise applications have this.");
+        }
+        return a;
+    }
+
     private static Specification<PartnerApplication> matching(UUID companyId, Criteria c) {
         return (root, query, cb) -> {
             List<Predicate> where = new ArrayList<>();
             where.add(cb.equal(root.get("companyId"), companyId));
             if (c.status() != null) {
                 where.add(cb.equal(root.get("status"), c.status()));
+            }
+            if (c.kind() != null) {
+                where.add(cb.equal(root.get("kind"), c.kind()));
             }
             if (c.franchiseType() != null) {
                 where.add(cb.equal(root.get("franchiseType"), c.franchiseType()));

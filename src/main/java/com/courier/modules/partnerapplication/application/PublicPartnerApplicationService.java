@@ -4,6 +4,7 @@ import com.courier.modules.company.domain.Company;
 import com.courier.modules.company.domain.CompanyRepository;
 import com.courier.modules.master.application.PincodeGeography;
 import com.courier.modules.partnerapplication.domain.AreaType;
+import com.courier.modules.partnerapplication.domain.ClientService;
 import com.courier.modules.partnerapplication.domain.FranchiseType;
 import com.courier.modules.partnerapplication.domain.PartnerApplication;
 import com.courier.modules.partnerapplication.domain.PartnerApplicationHistory;
@@ -17,6 +18,8 @@ import com.courier.modules.partnerapplication.domain.PartnerApplicationPincodeRe
 import com.courier.modules.partnerapplication.domain.PartnerApplicationRepository;
 import com.courier.modules.partnerapplication.domain.PartnerApplicationStatus;
 import com.courier.modules.partnerapplication.domain.PartnerService;
+import com.courier.modules.partnerapplication.domain.RiderVehicle;
+import com.courier.modules.partnerapplication.domain.WorkType;
 import com.courier.modules.tariff.application.PublicRateService;
 import com.courier.shared.company.CompanyContext;
 import com.courier.shared.domain.TimeOrderedUuid;
@@ -38,6 +41,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Consumer;
 import java.util.regex.Pattern;
 
 /**
@@ -59,6 +63,9 @@ public class PublicPartnerApplicationService {
     private static final int MAX_SENDS_PER_HOUR = 5;
     private static final int MAX_ATTEMPTS = 5;
     private static final int MAX_PINCODES = 50;
+    private static final int MAX_RIDER_PINCODES = 20;
+    private static final Pattern EMAIL = Pattern.compile("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$");
+    private static final Pattern GST = Pattern.compile("^[0-9]{2}[A-Za-z0-9]{13}$");
     /** Google Maps only: staff open this link, so it must not lead anywhere else. */
     private static final Pattern MAP_LINK = Pattern.compile("^https://(?:maps\\.app\\.goo\\.gl/|goo\\.gl/maps/|maps\\.google\\.(?:com|co\\.in)/"
             + "|(?:www\\.)?google\\.(?:com|co\\.in)/maps[/?])[^\\s\"'<>]{0,440}$");
@@ -110,6 +117,23 @@ public class PublicPartnerApplicationService {
         static final Market NONE = new Market(null, null, null, null, null, null, null, null, null);
     }
 
+    /** What every form asks: who is applying, where they are, and their consent. */
+    public record Contact(String name, String mobile, String whatsapp, String email, String pincode, String address,
+                          String leadSource, String message, boolean consent, String honeypot) {
+    }
+
+    /** The delivery partner form. {@code adult}: they say they are 18 or older. */
+    public record RiderCommand(Contact contact, boolean adult, RiderVehicle vehicle, Boolean drivingLicence,
+                               Boolean smartphone, WorkType workType, String experience, String canStart,
+                               List<String> pincodes) {
+    }
+
+    /** The business client form. The contact is the person to call; its address is where we would pick up. */
+    public record ClientCommand(Contact contact, String company, String designation, String gstNumber, String goodsType,
+                                String usualWeight, Integer shipmentsPerDay, Set<ClientService> services, String shipsTo,
+                                String currentCourier) {
+    }
+
     public record Submitted(String referenceNo, boolean alreadyApplied) {
     }
 
@@ -154,11 +178,7 @@ public class PublicPartnerApplicationService {
 
     @Transactional(noRollbackFor = BusinessRuleException.class)
     public Submitted submit(SubmitCommand c, String clientIp) {
-        limiter.check("partner-submit " + clientIp, 5, Duration.ofHours(1));
-        if (c.honeypot() != null && !c.honeypot().isBlank()) {
-            log.info("Partner application from {} dropped: honeypot field filled", clientIp);
-            throw new BusinessRuleException("Your application could not be accepted. Please call 93711 21219.");
-        }
+        allow(c.honeypot(), clientIp);
         String m = mobile(c.mobile());
         validate(c);
         UUID companyId = companyId();
@@ -166,15 +186,14 @@ public class PublicPartnerApplicationService {
             // The website no longer asks for a code; one is still checked when given (mobile then marked verified).
             Instant verifiedAt = c.code() == null || c.code().isBlank() ? null : consumeCode(companyId, m, c.code());
 
-            Optional<PartnerApplication> open = applications.findByMobile(companyId, m).stream()
-                    .filter(a -> a.getStatus().isOpen()).findFirst();
+            Optional<PartnerApplication> open = open(companyId, m, PartnerApplicationKind.FRANCHISE);
             if (open.isPresent()) {
                 return new Submitted(open.get().getReferenceNo(), true);
             }
 
             PartnerApplication a = new PartnerApplication();
             a.setCompanyId(companyId);
-            a.setReferenceNo(nextReference(companyId));
+            a.setReferenceNo(nextReference(companyId, PartnerApplicationKind.FRANCHISE));
             a.setKind(PartnerApplicationKind.FRANCHISE);
             a.setStatus(PartnerApplicationStatus.NEW);
             a.setFranchiseType(c.franchiseType());
@@ -183,15 +202,7 @@ public class PublicPartnerApplicationService {
             a.setMobile(m);
             a.setWhatsapp(c.whatsapp() == null || c.whatsapp().isBlank() ? null : mobile(c.whatsapp()));
             a.setEmail(text(c.email(), 255));
-            a.setOfficePincode(c.officePincode().trim());
-            place(a.getOfficePincode()).ifPresent(g -> {
-                a.setOfficeArea(g.areaName());
-                a.setOfficeCity(g.cityName());
-                a.setOfficeDistrict(g.districtName());
-                a.setOfficeState(g.stateName());
-                a.setOfficeTaluka(g.cityName());
-                a.setOfficeZone(g.regionalZoneName());
-            });
+            office(a, c.officePincode());
             a.setOfficeAddress(text(c.officeAddress(), 500));
             a.setBusinessExperience(text(c.businessExperience(), 40));
             a.setLogisticsExperience(c.logisticsExperience());
@@ -228,33 +239,212 @@ public class PublicPartnerApplicationService {
                 PartnerApplicationPincode p = new PartnerApplicationPincode();
                 p.setCompanyId(companyId);
                 p.setApplicationId(saved.getId());
-                p.setPincode(e.pincode().trim());
-                place(p.getPincode()).ifPresent(g -> {
-                    p.setArea(g.areaName());
-                    p.setDistrict(g.districtName());
-                    p.setState(g.stateName());
-                    p.setTaluka(g.cityName());
-                    p.setZone(g.regionalZoneName());
-                });
+                pincode(p, e.pincode());
                 p.services(e.services());
                 p.setFirstCutoffTime(e.firstCutoff());
                 p.setSecondCutoffTime(e.secondCutoff());
                 pincodes.save(p);
             }
 
-            PartnerApplicationHistory h = new PartnerApplicationHistory();
-            h.setCompanyId(companyId);
-            h.setApplicationId(saved.getId());
-            h.setAction(PartnerApplicationHistoryAction.SUBMITTED);
-            h.setToStatus(PartnerApplicationStatus.NEW);
-            h.setNote("Submitted from the website");
-            history.save(h);
-
+            submittedFromWebsite(saved);
             log.info("Partner application {} received ({}, {} pincodes)", saved.getReferenceNo(), c.franchiseType(),
                     c.pincodes().size());
             notifier.submitted(companyId, saved);
             return new Submitted(saved.getReferenceNo(), false);
         });
+    }
+
+    // ------------------------------------------------------------------ delivery partners and business clients
+
+    @Transactional
+    public Submitted submitRider(RiderCommand c, String clientIp) {
+        Contact who = c.contact();
+        allow(who.honeypot(), clientIp);
+        String m = mobile(who.mobile());
+        validate(who, "Enter your name.", "Enter your 6-digit home PIN code.", "Enter your home address.");
+        if (!c.adult()) {
+            throw new BusinessRuleException("A delivery partner must be 18 or older.");
+        }
+        if (c.vehicle() == null) {
+            throw new BusinessRuleException("Choose your vehicle.");
+        }
+        if (c.drivingLicence() == null) {
+            throw new BusinessRuleException("Tell us whether you have a driving licence.");
+        }
+        if (c.vehicle().needsLicence() && !c.drivingLicence()) {
+            throw new BusinessRuleException("You need a driving licence to deliver with this vehicle.");
+        }
+        if (c.smartphone() == null) {
+            throw new BusinessRuleException("Tell us whether you have an Android phone.");
+        }
+        if (c.workType() == null) {
+            throw new BusinessRuleException("Choose full time or part time.");
+        }
+        List<String> pins = c.pincodes() == null ? List.of()
+                : c.pincodes().stream().map(p -> p == null ? "" : p.trim()).distinct().toList();
+        if (pins.isEmpty()) {
+            throw new BusinessRuleException("Add at least one PIN code where you want to work.");
+        }
+        if (pins.size() > MAX_RIDER_PINCODES) {
+            throw new BusinessRuleException("Add at most " + MAX_RIDER_PINCODES + " PIN codes.");
+        }
+        if (!pins.stream().allMatch(PublicPartnerApplicationService::pincode)) {
+            throw new BusinessRuleException("Every PIN code must have 6 digits.");
+        }
+        return receive(PartnerApplicationKind.RIDER, who, m, clientIp, a -> {
+            a.setVehicleType(c.vehicle());
+            a.setHasDrivingLicence(c.drivingLicence());
+            a.setHasSmartphone(c.smartphone());
+            a.setWorkType(c.workType());
+            a.setBusinessExperience(text(c.experience(), 40));
+            a.setCanStart(text(c.canStart(), 40));
+        }, pins);
+    }
+
+    @Transactional
+    public Submitted submitClient(ClientCommand c, String clientIp) {
+        Contact who = c.contact();
+        allow(who.honeypot(), clientIp);
+        String m = mobile(who.mobile());
+        if (c.company() == null || c.company().isBlank()) {
+            throw new BusinessRuleException("Enter your company's name.");
+        }
+        validate(who, "Enter the contact person's name.", "Enter the 6-digit pickup PIN code.", "Enter the pickup address.");
+        if (who.email() == null || who.email().isBlank()) {
+            throw new BusinessRuleException("Enter your e-mail address.");
+        }
+        if (c.gstNumber() != null && !c.gstNumber().isBlank() && !GST.matcher(c.gstNumber().trim()).matches()) {
+            throw new BusinessRuleException("A GST number has 15 characters, e.g. 27ABCDE1234F1Z5.");
+        }
+        if (c.goodsType() == null || c.goodsType().isBlank()) {
+            throw new BusinessRuleException("Tell us what you ship.");
+        }
+        if (c.shipmentsPerDay() == null || c.shipmentsPerDay() < 0 || c.shipmentsPerDay() > 1_000_000) {
+            throw new BusinessRuleException("Enter the shipments you send per day (0 if you do not know).");
+        }
+        if (c.services() == null || c.services().isEmpty()) {
+            throw new BusinessRuleException("Choose at least one service you need.");
+        }
+        return receive(PartnerApplicationKind.BUSINESS_CLIENT, who, m, clientIp, a -> {
+            a.setFirmName(text(c.company(), 150));
+            a.setDesignation(text(c.designation(), 100));
+            a.setGstNumber(upper(c.gstNumber(), 15));
+            a.setGoodsType(text(c.goodsType(), 200));
+            a.setUsualWeight(text(c.usualWeight(), 40));
+            a.setShipmentsPerDay(c.shipmentsPerDay());
+            a.clientServices(c.services());
+            a.setShipsTo(text(c.shipsTo(), 40));
+            a.setExistingTieUps(text(c.currentCourier(), 500));
+        }, List.of());
+    }
+
+    /** Saves a checked application, unless this mobile already has an open one of the same kind. */
+    private Submitted receive(PartnerApplicationKind kind, Contact who, String mobile, String clientIp,
+                              Consumer<PartnerApplication> answers, List<String> pins) {
+        UUID companyId = companyId();
+        return CompanyContext.runAs(companyId, () -> {
+            Optional<PartnerApplication> open = open(companyId, mobile, kind);
+            if (open.isPresent()) {
+                return new Submitted(open.get().getReferenceNo(), true);
+            }
+            PartnerApplication a = new PartnerApplication();
+            a.setCompanyId(companyId);
+            a.setKind(kind);
+            a.setReferenceNo(nextReference(companyId, kind));
+            a.setStatus(PartnerApplicationStatus.NEW);
+            a.setOwnerName(text(who.name(), 150));
+            a.setMobile(mobile);
+            a.setWhatsapp(who.whatsapp() == null || who.whatsapp().isBlank() ? null : mobile(who.whatsapp()));
+            a.setEmail(text(who.email(), 255));
+            office(a, who.pincode());
+            a.setOfficeAddress(text(who.address(), 500));
+            a.setLeadSource(text(who.leadSource(), 40));
+            a.setReason(text(who.message(), 2000));
+            a.setConsentAt(Instant.now());
+            a.setSourceIp(clientIp);
+            answers.accept(a);
+            PartnerApplication saved = applications.save(a);
+            for (String pin : pins) {
+                PartnerApplicationPincode p = new PartnerApplicationPincode();
+                p.setCompanyId(companyId);
+                p.setApplicationId(saved.getId());
+                pincode(p, pin);
+                p.services(Set.of());
+                pincodes.save(p);
+            }
+            submittedFromWebsite(saved);
+            log.info("Partner application {} received ({})", saved.getReferenceNo(), kind);
+            notifier.submitted(companyId, saved);
+            return new Submitted(saved.getReferenceNo(), false);
+        });
+    }
+
+    private static void validate(Contact who, String noName, String badPincode, String noAddress) {
+        if (!who.consent()) {
+            throw new BusinessRuleException("Please confirm the declaration.");
+        }
+        if (who.name() == null || who.name().isBlank()) {
+            throw new BusinessRuleException(noName);
+        }
+        if (who.email() != null && !who.email().isBlank() && !EMAIL.matcher(who.email().trim()).matches()) {
+            throw new BusinessRuleException("Enter a valid e-mail address.");
+        }
+        if (!pincode(who.pincode())) {
+            throw new BusinessRuleException(badPincode);
+        }
+        if (who.address() == null || who.address().isBlank()) {
+            throw new BusinessRuleException(noAddress);
+        }
+    }
+
+    // ------------------------------------------------------------------ shared by the three forms
+
+    /** At most five submissions an hour per address, whichever form; a filled honeypot field is a bot. */
+    private void allow(String honeypot, String clientIp) {
+        limiter.check("partner-submit " + clientIp, 5, Duration.ofHours(1));
+        if (honeypot != null && !honeypot.isBlank()) {
+            log.info("Partner application from {} dropped: honeypot field filled", clientIp);
+            throw new BusinessRuleException("Your application could not be accepted. Please call 93711 21219.");
+        }
+    }
+
+    /** This mobile's application of this kind that is still being worked; a rider may also apply for a franchise. */
+    private Optional<PartnerApplication> open(UUID companyId, String mobile, PartnerApplicationKind kind) {
+        return applications.findByMobile(companyId, mobile).stream()
+                .filter(a -> a.getKind() == kind && a.getStatus().isOpen()).findFirst();
+    }
+
+    private void office(PartnerApplication a, String pincode) {
+        a.setOfficePincode(pincode.trim());
+        place(a.getOfficePincode()).ifPresent(g -> {
+            a.setOfficeArea(g.areaName());
+            a.setOfficeCity(g.cityName());
+            a.setOfficeDistrict(g.districtName());
+            a.setOfficeState(g.stateName());
+            a.setOfficeTaluka(g.cityName());
+            a.setOfficeZone(g.regionalZoneName());
+        });
+    }
+
+    private void pincode(PartnerApplicationPincode p, String pincode) {
+        p.setPincode(pincode.trim());
+        place(p.getPincode()).ifPresent(g -> {
+            p.setArea(g.areaName());
+            p.setDistrict(g.districtName());
+            p.setState(g.stateName());
+            p.setTaluka(g.cityName());
+            p.setZone(g.regionalZoneName());
+        });
+    }
+
+    private void submittedFromWebsite(PartnerApplication a) {
+        PartnerApplicationHistory h = new PartnerApplicationHistory();
+        h.setCompanyId(a.getCompanyId());
+        h.setApplicationId(a.getId());
+        h.setAction(PartnerApplicationHistoryAction.SUBMITTED);
+        h.setToStatus(PartnerApplicationStatus.NEW);
+        h.setNote("Submitted from the website");
+        history.save(h);
     }
 
     private Instant consumeCode(UUID companyId, String mobile, String code) {
@@ -293,7 +483,7 @@ public class PublicPartnerApplicationService {
         if (c.officeAddress() == null || c.officeAddress().isBlank()) {
             throw new BusinessRuleException("Enter the full office address.");
         }
-        if (c.email() != null && !c.email().isBlank() && !c.email().trim().matches("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$")) {
+        if (c.email() != null && !c.email().isBlank() && !EMAIL.matcher(c.email().trim()).matches()) {
             throw new BusinessRuleException("Enter a valid e-mail address.");
         }
         Capacity cap = c.capacity();
@@ -368,9 +558,9 @@ public class PublicPartnerApplicationService {
         }
     }
 
-    private String nextReference(UUID companyId) {
+    private String nextReference(UUID companyId, PartnerApplicationKind kind) {
         applications.advanceSequence(TimeOrderedUuid.toBytes(companyId));
-        return "FR-%06d".formatted(applications.sequenceValue());
+        return "%s-%06d".formatted(kind.prefix(), applications.sequenceValue());
     }
 
     private UUID companyId() {

@@ -14,6 +14,9 @@ import com.courier.modules.partnerapplication.domain.LocationTier;
 import com.courier.modules.partnerapplication.domain.PartnerApplicationApproval;
 import com.courier.modules.partnerapplication.domain.PartnerApplicationApprovalRepository;
 import com.courier.modules.partnerapplication.domain.PartnerApplication;
+import com.courier.modules.partnerapplication.domain.RiderVehicle;
+import com.courier.modules.partnerapplication.domain.ClientService;
+import com.courier.modules.partnerapplication.domain.PartnerApplicationKind;
 import com.courier.modules.partnerapplication.domain.PartnerApplicationHistory;
 import com.courier.modules.partnerapplication.domain.PartnerApplicationHistoryAction;
 import com.courier.modules.partnerapplication.domain.PartnerApplicationHistoryRepository;
@@ -325,8 +328,8 @@ class PartnerApplicationServiceTest {
     @Test
     @DisplayName("summary lists every status, zero when none")
     void summary() {
-        when(applications.countByStatus(COMPANY)).thenReturn(List.<Object[]>of(new Object[]{PartnerApplicationStatus.NEW, 4L}));
-        var counts = service.summary();
+        when(applications.countByStatus(COMPANY, null)).thenReturn(List.<Object[]>of(new Object[]{PartnerApplicationStatus.NEW, 4L}));
+        var counts = service.summary(null);
         assertThat(counts).hasSize(PartnerApplicationStatus.values().length);
         assertThat(counts.get(PartnerApplicationStatus.NEW)).isEqualTo(4L);
         assertThat(counts.get(PartnerApplicationStatus.APPROVED)).isZero();
@@ -405,6 +408,67 @@ class PartnerApplicationServiceTest {
         when(applications.findAll(any(Specification.class), any(Pageable.class))).thenReturn(Page.empty());
         try (XSSFWorkbook wb = new XSSFWorkbook(new ByteArrayInputStream(service.export(null)))) {
             assertThat(wb.getSheetAt(0).getLastRowNum()).isZero();
+        }
+    }
+
+    @Test
+    @DisplayName("a delivery partner or business client is approved by a status change, and that is final")
+    void approvesOtherKinds() {
+        for (PartnerApplicationKind kind : List.of(PartnerApplicationKind.RIDER, PartnerApplicationKind.BUSINESS_CLIENT)) {
+            app.setKind(kind);
+            app.setStatus(PartnerApplicationStatus.CONTACTED);
+            service.changeStatus(ID, PartnerApplicationStatus.APPROVED, null);
+            assertThat(app.getStatus()).isEqualTo(PartnerApplicationStatus.APPROVED);
+            assertThatThrownBy(() -> service.changeStatus(ID, PartnerApplicationStatus.CONTACTED, null))
+                    .hasMessageContaining("already approved");
+        }
+    }
+
+    @Test
+    @DisplayName("franchise details and department approvals refuse the other kinds")
+    void franchiseOnly() {
+        signIn(null);
+        app.setKind(PartnerApplicationKind.RIDER);
+        assertThatThrownBy(() -> service.approvals(ID)).hasMessageContaining("delivery partner application");
+        assertThatThrownBy(() -> service.decide(ID, ApprovalStep.ADMIN_LEGAL, ApprovalDecision.APPROVED, null))
+                .hasMessageContaining("Only franchise");
+        assertThatThrownBy(() -> service.changeDetails(ID, FranchiseOwnership.SELF, null, FranchiseType.SUPER))
+                .hasMessageContaining("Only franchise");
+        verify(applications, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("new applications are counted for every kind, zero when none")
+    void newByKind() {
+        when(applications.countNewByKind(COMPANY)).thenReturn(List.<Object[]>of(new Object[]{PartnerApplicationKind.RIDER, 3L}));
+        assertThat(service.newByKind()).containsEntry(PartnerApplicationKind.RIDER, 3L)
+                .containsEntry(PartnerApplicationKind.FRANCHISE, 0L).containsEntry(PartnerApplicationKind.BUSINESS_CLIENT, 0L);
+    }
+
+    @Test
+    @DisplayName("the Excel file shows the rider's and the client's own answers, and no owner for them")
+    @SuppressWarnings("unchecked")
+    void exportOtherKinds() throws Exception {
+        PartnerApplication r = new PartnerApplication();
+        r.setKind(PartnerApplicationKind.RIDER);
+        r.setStatus(PartnerApplicationStatus.NEW);
+        r.setVehicleType(RiderVehicle.ELECTRIC);
+        r.setHasDrivingLicence(false);
+        PartnerApplication c = new PartnerApplication();
+        c.setKind(PartnerApplicationKind.BUSINESS_CLIENT);
+        c.setStatus(PartnerApplicationStatus.NEW);
+        c.clientServices(Set.of(ClientService.COD, ClientService.DOCUMENT));
+        c.setShipsTo("All India");
+        when(applications.findAll(any(Specification.class), any(Pageable.class))).thenReturn(new PageImpl<>(List.of(r, c)));
+        try (XSSFWorkbook wb = new XSSFWorkbook(new ByteArrayInputStream(service.export(null)))) {
+            var rider = wb.getSheetAt(0).getRow(1);
+            assertThat(rider.getCell(33).getStringCellValue()).isEmpty();
+            assertThat(rider.getCell(44).getStringCellValue()).isEqualTo("Delivery partner");
+            assertThat(rider.getCell(45).getStringCellValue()).isEqualTo("Electric two-wheeler");
+            assertThat(rider.getCell(46).getStringCellValue()).isEqualTo("No");
+            var client = wb.getSheetAt(0).getRow(2);
+            assertThat(client.getCell(53).getStringCellValue()).isEqualTo("Documents, Cash on delivery");
+            assertThat(client.getCell(54).getStringCellValue()).isEqualTo("All India");
         }
     }
 }
