@@ -109,7 +109,7 @@ class TariffPriceCalculatorTest {
                 1, null, false, false, false, CENTRAL, AIR, NONDOC, true);
         Price p = TariffPriceCalculator.price(card(5000, TotalRounding.NONE), AIR_DOC, List.of(), box);
         assertThat(p.volumetricWeightKg()).isEqualByComparingTo("4.8");
-        assertThat(p.chargeableWeightKg()).isEqualByComparingTo("4.8");
+        assertThat(p.chargeableWeightKg()).isEqualByComparingTo("5");
         assertThat(p.freight().amount()).isEqualByComparingTo("1000");
 
         Shipment envelope = new Shipment(new BigDecimal("0.3"), new BigDecimal("40"), new BigDecimal("30"), new BigDecimal("20"),
@@ -128,7 +128,7 @@ class TariffPriceCalculatorTest {
         assertThat(TariffPriceCalculator.price(card(null, TotalRounding.NONE), AIR_DOC, List.of(), box).chargeableWeightKg())
                 .isEqualByComparingTo("12");
         assertThat(TariffPriceCalculator.price(card(5000, TotalRounding.NONE), AIR_DOC, List.of(), box).chargeableWeightKg())
-                .isEqualByComparingTo("9.6");
+                .isEqualByComparingTo("10");
 
         Shipment envelope = new Shipment(new BigDecimal("0.3"), new BigDecimal("40"), new BigDecimal("30"), new BigDecimal("20"),
                 1, null, false, false, true, CENTRAL, AIR, DOC, true, 4000);
@@ -242,5 +242,25 @@ class TariffPriceCalculatorTest {
         assertThat(y2025.covers(LocalDate.of(2026, 3, 31))).isTrue();
         assertThat(y2025.covers(LocalDate.of(2026, 4, 1))).isFalse();
         assertThat(open.covers(LocalDate.of(2030, 1, 1))).isTrue();
+    }
+
+    @Test
+    @DisplayName("a parcel is rounded up to the next full kg, a document is not; a lane whose rates stop below it prices at its last slab")
+    void roundsUpWithinTheLane() {
+        List<TariffRateSlab> upTo500g = AIR_DOC.stream().filter(x -> x.getWeightToKg().compareTo(BigDecimal.ONE) < 0).toList();
+        Price light = TariffPriceCalculator.price(card(null, TotalRounding.NONE), upTo500g, List.of(), shipment("0.3", false, true));
+        assertThat(light.chargeableWeightKg()).isEqualByComparingTo("1");
+        assertThat(light.freight().amount()).isEqualByComparingTo(freight(AIR_DOC, "0.5"));
+
+        Price rounded = TariffPriceCalculator.price(card(null, TotalRounding.NONE), AIR_DOC, List.of(), shipment("2.3", false, true));
+        assertThat(rounded.freight().amount()).isEqualByComparingTo(freight(AIR_DOC, "3"));
+
+        assertThatThrownBy(() -> TariffPriceCalculator.price(card(null, TotalRounding.NONE), upTo500g, List.of(), shipment("0.7", false, true)))
+                .isInstanceOf(BusinessRuleException.class);
+
+        // a document keeps its grams
+        Price envelope = TariffPriceCalculator.price(card(null, TotalRounding.NONE), AIR_DOC, List.of(), shipment("0.3", true, true));
+        assertThat(envelope.chargeableWeightKg()).isEqualByComparingTo("0.3");
+        assertThat(envelope.freight().amount()).isEqualByComparingTo(freight(AIR_DOC, "0.3"));
     }
 }

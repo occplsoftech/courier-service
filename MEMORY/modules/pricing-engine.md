@@ -203,7 +203,7 @@ Three single-purpose classes in `domain`, none doing I/O:
 - **`VolumetricCalculator.calculate(length, width, height, divisor)`** — `L x W x H /
   divisor`, zero when any dimension is missing (dimensions are optional input; a shipment
   with none captured prices on actual weight alone, not refused).
-- **`ChargeableWeightCalculator.calculate(actual, volumetric)`** — `MAX(actual,
+- **`ChargeableWeightCalculator.calculate(actual, volumetric)`** — a parcel's is rounded up to the next full kg by the caller (`charged`), `MAX(actual,
   volumetric)`. This is the courier-industry meaning of "chargeable weight" and is a
   **different quantity** from `rate.application.RateCalculationResult.chargeableWeight`,
   which is the weight billed *after* Rate Master's own slab/overage arithmetic on top of

@@ -337,4 +337,18 @@ class ZoneRateServiceImplTest {
         when(zoneService.resolve(eq(CUSTOMER), any(), any())).thenReturn(Optional.empty());
         assertThat(service.calculateEach(cmd(null))).isEmpty();
     }
+
+    @Test
+    @DisplayName("calculateEach charges each card on the higher of actual and volumetric weight")
+    void higherWeight() {
+        when(rates.findAllByZone(COMPANY, zone.getId())).thenReturn(List.of(air));
+        BigDecimal actual = cmd(null).actualWeight();
+        BigDecimal bulky = actual.add(new BigDecimal("4"));
+
+        assertThat(service.calculateEach(cmd(null), type -> bulky).get(0).quote().chargeableWeight()).isEqualByComparingTo(bulky);
+        assertThat(service.calculateEach(cmd(null), type -> bulky).get(0).quote().freight())
+                .isEqualByComparingTo(bulky.multiply(new BigDecimal("100")));
+        assertThat(service.calculateEach(cmd(null), type -> new BigDecimal("0.1")).get(0).quote().chargeableWeight())
+                .isEqualByComparingTo(actual);
+    }
 }

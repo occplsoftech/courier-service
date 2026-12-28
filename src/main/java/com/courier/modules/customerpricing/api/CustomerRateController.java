@@ -115,7 +115,8 @@ public class CustomerRateController {
             + "active zone for the destination, then prices from its rate card. Read-only.")
     public ApiResponse<CalculateResponse> calculate(@Valid @RequestBody CalculateRequest r) {
         Quote q = service.calculate(new QuoteCommand(r.customerId(), r.districtId(), r.cityId(),
-                r.actualWeight(), r.declaredValue(), r.odaApplicable(), r.bookingDate(), r.serviceTypeId(), r.packages()));
+                // the calculator prices a parcel
+                com.courier.modules.pricing.domain.ChargeableWeightCalculator.roundUp(r.actualWeight()), r.declaredValue(), r.odaApplicable(), r.bookingDate(), r.serviceTypeId(), r.packages()));
         return ApiResponse.success(new CalculateResponse(q.zoneId(), q.zoneName(), q.actualWeight(),
                 q.chargeableWeight(), q.ratePerKg(), q.freight(), q.docketCharge(), q.mathadiCharge(),
                 q.packCharge(), q.odaCharge(), q.fuelSurcharge(), q.fovCharge(), q.total(), q.fixedRate(), q.tiered(), q.minFreightApplied(),

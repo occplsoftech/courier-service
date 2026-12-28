@@ -44,7 +44,7 @@ Writes `COMPANY_ADMIN` (on the service); reads any signed-in user. Audit: `TARIF
   PER_EXTRA_KG → rate of the last fixed slab before it + `rate` × ceil((weight − that slab's upper weight) / step). Same for every
   service type. The sheet's Premium rows say "Addition 500GM"; the user said per extra kg for all, so the import should use
   step 1 unless told otherwise (step is per slab, so 0.5 stays possible).
-- Chargeable weight: max(actual, volumetric), volumetric = L×W×H×pieces / divisor, skipped for `PackageType.documentType`; rounded
+- Chargeable weight: max(actual, volumetric) rounded up to the next full kg for parcels, not documents (2026-12-28), volumetric = L×W×H×pieces / divisor, skipped for `PackageType.documentType`; rounded
   up to the gram.
 - `tariff_charge_rules`: code (FUEL, HAMALI, DOCKET, COD, FOV, ODA…), name, optional to zone / service type / package type filters,
   `applies_when` ALWAYS / COD_ONLY / ODA_ONLY (ODA from the pincode master), `calc_method` FLAT / PERCENT_OF_FREIGHT / PER_KG

@@ -39,7 +39,17 @@ public interface ZoneRateService {
      * One price per card of the matching zone that is active, in date and covers the weight: the "all services" card (service
      * type null) and every service type's own. Empty when the customer has no usable card for the destination.
      */
-    List<ServiceQuote> calculateEach(QuoteCommand command);
+    default List<ServiceQuote> calculateEach(QuoteCommand command) {
+        return calculateEach(command, type -> null);
+    }
+
+    /**
+     * As above, each card charged on the higher of the actual weight and {@code volumetricKg} for its service type (null for the
+     * "all services" card): the volumetric divisor differs by service. A null answer means no volumetric weight.
+     * The weights are used as given: the caller rounds a parcel's up to the next full kg.
+     */
+    List<ServiceQuote> calculateEach(QuoteCommand command,
+                                     java.util.function.Function<com.courier.modules.master.domain.ServiceType, BigDecimal> volumetricKg);
 
     record ServiceQuote(UUID serviceTypeId, String serviceTypeCode, String serviceTypeName, Quote quote) {
     }

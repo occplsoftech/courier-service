@@ -282,11 +282,11 @@ class RateServiceImplTest {
         rate.setGstPercentage(BigDecimal.ZERO);
         stubCandidates(rate);
 
-        // 1.2 kg over the 5 kg cap -> ceil(1.2 / 0.5) = 3 increments -> 100 + 3*20 = 160
+        // 6.2 kg is charged as 7: 2 kg over the 5 kg cap = 4 increments of 0.5 -> 100 + 4*20 = 180
         RateCalculationResult result = service.calculate(calcCommand("6.200"));
 
-        assertThat(result.freight()).isEqualByComparingTo("160.00");
-        assertThat(result.chargeableWeight()).isEqualByComparingTo("6.500");
+        assertThat(result.freight()).isEqualByComparingTo("180.00");
+        assertThat(result.chargeableWeight()).isEqualByComparingTo("7.000");
     }
 
     @Test

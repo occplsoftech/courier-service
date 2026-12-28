@@ -168,8 +168,8 @@ class InternationalBookingServiceTest {
         assertThat(s.getRemarks()).isEqualTo("Clothes");
         assertThat(s.getNumberOfPackages()).isEqualTo(3);
         assertThat(s.getActualWeight()).isEqualByComparingTo("8.000");
-        // row 2: 40x30x20/5000 = 4.8 kg volumetric > 1 kg actual
-        assertThat(s.getChargeableWeight()).isEqualByComparingTo("11.800");
+        // row 2: 40x30x20/5000 = 4.8 kg volumetric > 1 kg actual; 7 + 4.8 = 11.8, rounded up
+        assertThat(s.getChargeableWeight()).isEqualByComparingTo("12");
         assertThat(s.getKycNumber()).isEqualTo("1234 5678 9012");
         assertThat(b.boxes()).extracting(InternationalBookingService.Box::lineNo).containsExactly(1, 2);
 
@@ -190,7 +190,7 @@ class InternationalBookingServiceTest {
         var b = service.book(command("AWB9", BillType.CREDIT, PayBy.CREDIT, customer,
                 List.of(new PackageLine(1, new BigDecimal("0.3"), null, null, null, new BigDecimal("0.5"))),
                 charges("900", null, null, null, "162")));
-        assertThat(b.shipment().getChargeableWeight()).isEqualByComparingTo("0.500");
+        assertThat(b.shipment().getChargeableWeight()).isEqualByComparingTo("1");
         assertThat(b.charge().getNetAmount()).isEqualByComparingTo("1228.50");
         verify(shipmentService).createInternational(any(), any(), anyList(), eq(true), any());
     }

@@ -86,7 +86,7 @@ class OccplNetworkAdapterTest {
     @DisplayName("a rate card per service type gives one option per type, marked as the customer's business rate")
     void rateCardPerServiceType() {
         served();
-        when(zoneRates.calculateEach(any())).thenReturn(List.of(
+        when(zoneRates.calculateEach(any(), any())).thenReturn(List.of(
                 new ZoneRateService.ServiceQuote(UUID.randomUUID(), "AIR", "Air", quote("900.00")),
                 new ZoneRateService.ServiceQuote(UUID.randomUUID(), "SRF", "Surface", quote("588.00"))));
         when(tariff.quoteOptions(any(), org.mockito.ArgumentMatchers.eq(false))).thenReturn(List.of());
@@ -104,14 +104,14 @@ class OccplNetworkAdapterTest {
     @DisplayName("the parcel's package count goes to the rate card, so a per-package card prices packages x rate")
     void packageCountReachesTheRateCard() {
         served();
-        when(zoneRates.calculateEach(any())).thenReturn(List.of(new ZoneRateService.ServiceQuote(null, null, null, quote("588.00"))));
+        when(zoneRates.calculateEach(any(), any())).thenReturn(List.of(new ZoneRateService.ServiceQuote(null, null, null, quote("588.00"))));
         when(tariff.quoteOptions(any(), org.mockito.ArgumentMatchers.eq(false))).thenReturn(List.of());
 
         RateRequest r = request();
         adapter.getRates(r);
 
         var cap = org.mockito.ArgumentCaptor.forClass(ZoneRateService.QuoteCommand.class);
-        org.mockito.Mockito.verify(zoneRates).calculateEach(cap.capture());
+        org.mockito.Mockito.verify(zoneRates).calculateEach(cap.capture(), any());
         assertThat(cap.getValue().packages()).isEqualTo(r.packageCount());
     }
 
@@ -125,7 +125,7 @@ class OccplNetworkAdapterTest {
         ZoneRateService.Quote surface = new ZoneRateService.Quote(UUID.randomUUID(), "North", new BigDecimal("25"), new BigDecimal("25"),
                 new BigDecimal("40"), new BigDecimal("1000"), BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO,
                 BigDecimal.ZERO, BigDecimal.ZERO, new BigDecimal("1000"), false, BigDecimal.ONE);
-        when(zoneRates.calculateEach(any())).thenReturn(List.of(
+        when(zoneRates.calculateEach(any(), any())).thenReturn(List.of(
                 new ZoneRateService.ServiceQuote(UUID.randomUUID(), "CRG", "Cargo", cargo),
                 new ZoneRateService.ServiceQuote(UUID.randomUUID(), "SRF", "Surface", surface)));
         when(tariff.quoteOptions(any(), org.mockito.ArgumentMatchers.eq(false))).thenReturn(List.of());
@@ -149,11 +149,11 @@ class OccplNetworkAdapterTest {
                 new TariffQuoteService.Quote(card, where, where, UUID.randomUUID(), "AIR", "Air", 2, UUID.randomUUID(), "NONDOC", false, price),
                 new TariffQuoteService.Quote(card, where, where, UUID.randomUUID(), "CARGO", "Cargo", 5, UUID.randomUUID(), "NONDOC", false, price)));
 
-        when(zoneRates.calculateEach(any())).thenReturn(List.of(new ZoneRateService.ServiceQuote(UUID.randomUUID(), "AIR", "Air", quote("900.00"))));
+        when(zoneRates.calculateEach(any(), any())).thenReturn(List.of(new ZoneRateService.ServiceQuote(UUID.randomUUID(), "AIR", "Air", quote("900.00"))));
         assertThat(adapter.getRates(request()).rates()).extracting(r -> r.serviceCode()).containsExactly("OCCPL_AIR", "OCCPL_CARGO");
         assertThat(adapter.getRates(request()).rates().get(1).providerQuoteRef()).isNotEqualTo(OccplNetworkAdapter.BUSINESS_REFERENCE);
 
-        when(zoneRates.calculateEach(any())).thenReturn(List.of(new ZoneRateService.ServiceQuote(null, null, null, quote("588.00"))));
+        when(zoneRates.calculateEach(any(), any())).thenReturn(List.of(new ZoneRateService.ServiceQuote(null, null, null, quote("588.00"))));
         assertThat(adapter.getRates(request()).rates()).extracting(r -> r.serviceCode()).containsExactly(OccplNetworkAdapter.BUSINESS_SERVICE_CODE);
     }
 
@@ -161,7 +161,7 @@ class OccplNetworkAdapterTest {
     @DisplayName("prices from the customer's own rate card, one line per charge, no zero lines")
     void pricesFromRateCard() {
         served();
-        when(zoneRates.calculateEach(any())).thenReturn(List.of(new ZoneRateService.ServiceQuote(null, null, null, quote("588.00"))));
+        when(zoneRates.calculateEach(any(), any())).thenReturn(List.of(new ZoneRateService.ServiceQuote(null, null, null, quote("588.00"))));
 
         ProviderResult result = adapter.getRates(request());
 
@@ -175,7 +175,7 @@ class OccplNetworkAdapterTest {
     @DisplayName("no zone/rate for the destination means unavailable, not an error")
     void noRateCard() {
         served();
-        when(zoneRates.calculateEach(any())).thenReturn(List.of());
+        when(zoneRates.calculateEach(any(), any())).thenReturn(List.of());
 
         ProviderResult result = adapter.getRates(request());
 
@@ -187,7 +187,7 @@ class OccplNetworkAdapterTest {
     @DisplayName("no contract rate: the company's zone tariff, one option per service type, with its charges and GST")
     void zoneTariffFallback() {
         served();
-        when(zoneRates.calculateEach(any())).thenReturn(List.of());
+        when(zoneRates.calculateEach(any(), any())).thenReturn(List.of());
         TariffPriceCalculator.Price price = new TariffPriceCalculator.Price(new BigDecimal("12"), null, new BigDecimal("12"),
                 new TariffPriceCalculator.Freight(new BigDecimal("1200.00"), null, null, 0, "Fixed"),
                 List.of(new TariffPriceCalculator.ChargeLine("FUEL", "Fuel surcharge", new BigDecimal("120.00"), true, "10% of freight", null)),
@@ -904,5 +904,22 @@ class OccplNetworkAdapterTest {
     void noLabels() {
         assertThat(adapter.label(new ShipmentRef(null, null, null, "PU-7", null, null)).available()).isFalse();
         assertThat(adapter.labelHosts()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("volumetric weight for the customer's card: every package, by the customer's CFT, else the service type's divisor, else 5000")
+    void volumetricForTheRateCard() {
+        RateRequest r = new RateRequest(UUID.randomUUID(), UUID.randomUUID(), "411016", "110001", new BigDecimal("2"),
+                new BigDecimal("40"), new BigDecimal("40"), new BigDecimal("40"), 2, new BigDecimal("5000"), RateRequest.PaymentMode.PREPAID);
+        var surface = new com.courier.modules.master.domain.ServiceType();
+        surface.setVolumetricDivisor(4000);
+
+        assertThat(adapter.volumetricKg(r, null)).isEqualByComparingTo("25.6");
+        assertThat(adapter.volumetricKg(r, surface)).isEqualByComparingTo("32");
+
+        var charges = mock(com.courier.modules.charge.application.BookingChargeService.class);
+        when(charges.cft(any(), any(), org.mockito.ArgumentMatchers.anyBoolean())).thenReturn(2000);
+        adapter.setBookingCharges(charges);
+        assertThat(adapter.volumetricKg(r, surface)).isEqualByComparingTo("64");
     }
 }
