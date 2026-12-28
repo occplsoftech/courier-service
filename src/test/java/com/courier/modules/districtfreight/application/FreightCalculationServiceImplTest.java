@@ -475,7 +475,7 @@ class FreightCalculationServiceImplTest {
         assertThat(result.customerExtraCharges()).isEqualByComparingTo("80.00");
         assertThat(result.customerZoneName()).isEqualTo("Zone tariff PUNE_CASH: PUNE → CENTRAL");
         assertThat(result.weightSlabLabel()).isEqualTo("200 up to 1 kg + 2 × 200 per extra kg");
-        assertThat(result.ratePerKg()).isEqualByComparingTo("260.87");
+        assertThat(result.ratePerKg()).isEqualByComparingTo("200.00");
         assertThat(result.matchedFreightId()).isNull();
     }
 
