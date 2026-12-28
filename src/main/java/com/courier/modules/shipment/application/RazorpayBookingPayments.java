@@ -79,7 +79,7 @@ public class RazorpayBookingPayments {
             Map.entry("bookedBy", new Col("TRIM(CONCAT(COALESCE(u.first_name, ''), ' ', COALESCE(u.last_name, '')))", "text")),
             Map.entry("senderName", new Col("s.sender_name", "text")),
             Map.entry("receiverName", new Col("s.receiver_name", "text")),
-            Map.entry("toCity", new Col("s.to_city", "text")),
+            Map.entry("toCity", new Col(com.courier.modules.shipment.domain.DestinationCity.SQL, "text")),
             Map.entry("amount", new Col("p.amount", "money")),
             Map.entry("paymentStatus", new Col("p.status", "code")),
             Map.entry("gatewayStatus", new Col(GATEWAY_STATUS_SQL, "code")),
@@ -158,7 +158,8 @@ public class RazorpayBookingPayments {
         List<Row> rows = jdbc.query("""
                 SELECT p.id, p.shipment_id, p.shipment_number, s.booking_date, s.created_at AS booked_at, s.status AS shipment_status,
                        b.branch_name, TRIM(CONCAT(COALESCE(u.first_name, ''), ' ', COALESCE(u.last_name, ''))) AS booked_by,
-                       s.sender_name, s.sender_contact, s.receiver_name, s.to_city, p.amount, p.status, p.gateway_order_id,
+                       s.sender_name, s.sender_contact, s.receiver_name, """ + com.courier.modules.shipment.domain.DestinationCity.SQL + """
+                        AS to_city, p.amount, p.status, p.gateway_order_id,
                        p.gateway_qr_id, p.qr_close_by, p.gateway_payment_id, p.paid_amount, p.paid_at
                 """ + FROM + where + " ORDER BY s.created_at DESC, p.id LIMIT :limit OFFSET :offset", params, RazorpayBookingPayments::row);
 

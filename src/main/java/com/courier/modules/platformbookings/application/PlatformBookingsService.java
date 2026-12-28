@@ -152,7 +152,7 @@ public class PlatformBookingsService {
             + "SELECT 'SHIPMENT' AS kind, s.id AS id, s.company_id AS company_id, s.created_at AS booked_at, s.shipment_number AS number, "
             + "s.tracking_number AS awb, CASE WHEN pb.id IS NULL THEN 'COUNTER' ELSE COALESCE(po.source, 'PORTAL') END AS channel, "
             + "COALESCE(" + CUSTOMER + ", s.sender_name) AS customer, s.pickup_pincode AS from_pin, s.from_city AS from_city, "
-            + "s.delivery_pincode AS to_pin, s.to_city AS to_city, "
+            + "s.delivery_pincode AS to_pin, " + com.courier.modules.shipment.domain.DestinationCity.SQL + " AS to_city, "
             + "CASE WHEN s.forward_state = 'BOOKED' THEN 'FORWARDED' ELSE 'OCCPL' END AS carried, "
             + "CASE WHEN s.forward_state = 'BOOKED' THEN s.forward_provider END AS provider, "
             + "CASE WHEN s.forward_state = 'BOOKED' THEN s.forward_service END AS service, "

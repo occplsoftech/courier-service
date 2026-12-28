@@ -33,6 +33,15 @@ All notable changes to this project. Format based on
 - `PincodePlanJob` (00:05 India time) switches planned PIN codes on and tells the branch. See `modules/partner-applications.md`.
 - Migration: V297. The log starts empty: earlier requests are only in the all-time list.
 
+## 2026-12-28 — City name no longer doubled ("Chiplun, Chiplun")
+
+- A booking saves its destination as "area, city"; when both have the same name it is now saved once. MIS, reports, labels and tracking
+  read that saved value. The MIS full address also leaves the city out when the street is only the city's name.
+- `R__shipments_doubled_city.sql` corrects the saved shipments. Only an exact repeat is changed; "Pune, Pune City" stays.
+- Every report shows only the city as the destination ("Pune City", not "Bibvewadi, Pune City"), also in filters and Excel
+  (`DestinationCity`): MIS, Account MIS, Shipment Report, Razorpay Payments, vendor billing margins (its lanes are now city to city),
+  the platform's All Bookings and the customer's booking summary email. The full address, labels, tracking and invoices keep the area.
+
 ## 2026-12-24 — Franchise module, part 3: the franchise keeps its own PIN codes
 
 - A franchise's manager can add PIN codes to their own branch, choose the services at each and set both cut-off times
