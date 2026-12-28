@@ -49,6 +49,9 @@ class InvoiceTaxTest {
         assertThat(InvoiceTax.financialYear(LocalDate.of(2027, 3, 31))).isEqualTo("2026-27");
         assertThat(InvoiceTax.financialYear(LocalDate.of(2027, 4, 1))).isEqualTo("2027-28");
         assertThat(InvoiceTax.finalNumber("2026-27", LocalDate.of(2026, 12, 5), 104)).isEqualTo("2026-27/DEC/104");
+        assertThat(InvoiceTax.finalNumber("2026-27", LocalDate.of(2026, 12, 5), 4)).isEqualTo("2026-27/DEC/004");
+        assertThat(InvoiceTax.finalNumber("2026-27", LocalDate.of(2026, 12, 5), 1000)).isEqualTo("2026-27/DEC/1000");
+        assertThat(InvoiceTax.parse("2026-27/DEC/004")).isEqualTo(InvoiceTax.parse("2026-27/DEC/4"));
         assertThat(InvoiceTax.proformaNumber("2026-27", 7)).isEqualTo("PF/2026-27/0007");
         assertThat(InvoiceTax.parse(" 2026-27/dec/105 ")).contains(new InvoiceTax.Series("2026-27", "DEC", 105));
         assertThat(InvoiceTax.parse("2026-28/DEC/105")).isEmpty();

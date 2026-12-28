@@ -331,6 +331,7 @@ class InvoiceQaFixesTest {
                 "9000000000", "info@company.test", "company.test"});
         CustomerInvoiceSettings s = new CustomerInvoiceSettings();
         s.setInvoicePhone("8000000000");
+        s.setPanNumber("BBBBB1111B");
         s.setInvoiceEmail("accounts@company.test");
         s.setStampDataUrl("data:image/png;base64,AAAA");
         when(settings.findForCompany(COMPANY)).thenReturn(Optional.of(s));
@@ -339,6 +340,9 @@ class InvoiceQaFixesTest {
         var issuer = service.get(invoice.getId()).issuer();
 
         assertThat(issuer.phone()).isEqualTo("8000000000");
+        assertThat(issuer.panNumber()).isEqualTo("BBBBB1111B");
+        s.setPanNumber(null);
+        assertThat(service.get(invoice.getId()).issuer().panNumber()).isEqualTo("AAAAA0000A");
         assertThat(issuer.email()).isEqualTo("accounts@company.test");
         assertThat(issuer.website()).isEqualTo("company.test");
         assertThat(issuer.stampDataUrl()).isEqualTo("data:image/png;base64,AAAA");
@@ -349,11 +353,12 @@ class InvoiceQaFixesTest {
     void settingsSaveContact() {
         when(invoices.maxSeriesNo(any(), anyString())).thenReturn(null);
         var in = new CustomerBillingService.InvoiceSettingsView(1, null, 0, null, null, null, null, null, null, null, null, null,
-                " 8000000000 ", "accounts@company.test", "  ", null);
+                " 8000000000 ", "accounts@company.test", "  ", null, " aaaaa0000a ");
         var out = service.updateSettings(in);
         assertThat(out.invoicePhone()).isEqualTo("8000000000");
         assertThat(out.invoiceEmail()).isEqualTo("accounts@company.test");
         assertThat(out.invoiceWebsite()).isNull();
+        assertThat(out.panNumber()).isEqualTo("AAAAA0000A");
         verify(audit).record(eq(AuditAction.CUSTOMER_INVOICE_SETTINGS_UPDATED), anyString(), any(), anyMap());
     }
 

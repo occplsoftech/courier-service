@@ -7,6 +7,7 @@ import com.courier.modules.customerbilling.domain.InvoiceStatus;
 import com.courier.modules.customerbilling.domain.PaymentMethod;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 
 import java.math.BigDecimal;
@@ -129,12 +130,15 @@ public final class CustomerBillingDtos {
                                      @Size(max = 30) String invoicePhone, @Size(max = 150) String invoiceEmail,
                                      @Size(max = 150) String invoiceWebsite,
                                      /** Read-only here: set through PUT / DELETE /settings/stamp. */
-                                     String stampDataUrl) {
+                                     String stampDataUrl,
+                                     /** Blank = the company profile's PAN. */
+                                     @Pattern(regexp = "^\\s*$|^\\s*[A-Za-z]{5}[0-9]{4}[A-Za-z]\\s*$",
+                                             message = "PAN must be 10 characters, like AAAAA0000A") String panNumber) {
         public InvoiceSettingsDto(int nextInvoiceNo, String nextInvoiceFy, int defaultCreditDays, String msmeRegNo,
                                   String bankAccountNo, String bankIfsc, String bankName, String bankBranch, String sacCode,
                                   String serviceDescription, String terms, String nextInvoiceNumber) {
             this(nextInvoiceNo, nextInvoiceFy, defaultCreditDays, msmeRegNo, bankAccountNo, bankIfsc, bankName, bankBranch,
-                    sacCode, serviceDescription, terms, nextInvoiceNumber, null, null, null, null);
+                    sacCode, serviceDescription, terms, nextInvoiceNumber, null, null, null, null, null);
         }
     }
 
