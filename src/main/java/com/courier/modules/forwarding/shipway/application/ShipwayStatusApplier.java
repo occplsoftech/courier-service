@@ -40,6 +40,7 @@ public class ShipwayStatusApplier {
     private static final Set<String> FLAG = Set.of("CAN", "LOST");
     private static final com.fasterxml.jackson.databind.ObjectMapper JSON = new com.fasterxml.jackson.databind.ObjectMapper();
 
+    private static final java.time.format.DateTimeFormatter DAY = java.time.format.DateTimeFormatter.ofPattern("dd-MM-yyyy");
     private static final String OTHER_PARCEL = "Shipway reports AWB ";
 
     private final ShipmentService shipmentService;
@@ -91,9 +92,21 @@ public class ShipwayStatusApplier {
         String courier = courierName == null || courierName.isBlank() ? "the courier" : courierName.trim();
         try {
             if ("DEL".equals(code)) {
+                LocalDate delivered = deliveredOn(track.time());
+                if (delivered != null && shipment.getBookingDate() != null && delivered.isBefore(shipment.getBookingDate())) {
+                    // Couriers use their numbers again: a delivery before we even booked it is an older parcel's.
+                    throw new BusinessRuleException("Shipway says delivered on " + DAY.format(delivered)
+                            + ", before this shipment was booked; not applied. Check the forwarding number.");
+                }
+                // A DRS made after the courier had already delivered: our delivery cannot be dated before the DRS, so it takes the
+                // DRS date and the remark keeps the courier's own.
+                LocalDate wentOut = assignment.getAssignedAt() == null ? null
+                        : assignment.getAssignedAt().atZone(ShipwayTimes.INDIA).toLocalDate();
+                boolean late = delivered != null && wentOut != null && delivered.isBefore(wentOut);
+                String remark = "Updated from Shipway: " + (track.text() == null ? "Delivered" : track.text().trim());
                 shipmentService.deliver(t.getShipmentId(), new DeliverCommand("Delivered by " + courier,
-                        cut("Updated from Shipway: " + (track.text() == null ? "Delivered" : track.text().trim()), 500),
-                        null, null, null, null, DeliveryProof.DROP, deliveredOn(track.time()),
+                        late ? cut(remark, 400) + " (delivered on " + DAY.format(delivered) + ", before the DRS was made)" : cut(remark, 500),
+                        null, null, null, null, DeliveryProof.DROP, late ? wentOut : delivered,
                         com.courier.modules.shipment.domain.PodOverrideReason.COURIER_PARTNER,
                         "Delivered by " + courier + " per Shipway"));
                 t.setOutcome(ShipwayOutcome.DELIVERED);
