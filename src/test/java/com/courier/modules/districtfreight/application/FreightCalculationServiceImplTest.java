@@ -462,7 +462,7 @@ class FreightCalculationServiceImplTest {
     void zoneTariffPrices() {
         when(coverageLookup.findByPincode(DESTINATION_PINCODE)).thenReturn(Optional.of(SERVICEABLE_NON_ODA));
         when(branchLookup.findPostalCode(BRANCH, COMPANY)).thenReturn(Optional.of("416115"));
-        when(zoneTariff.price("416115", DESTINATION_PINCODE, SERVICE, PACKAGE, new BigDecimal("3.000"), 2, null,
+        when(zoneTariff.price("416115", DESTINATION_PINCODE, SERVICE, PACKAGE, new BigDecimal("2.3"), 2, null,
                 java.time.LocalDate.of(2025, 6, 1), null))
                 .thenReturn(Optional.of(new ZoneTariffPort.TariffPrice("Zone tariff PUNE_CASH: PUNE → CENTRAL",
                         "200 up to 1 kg + 2 × 200 per extra kg", new BigDecimal("600"), new BigDecimal("80"))));
@@ -475,7 +475,7 @@ class FreightCalculationServiceImplTest {
         assertThat(result.customerExtraCharges()).isEqualByComparingTo("80.00");
         assertThat(result.customerZoneName()).isEqualTo("Zone tariff PUNE_CASH: PUNE → CENTRAL");
         assertThat(result.weightSlabLabel()).isEqualTo("200 up to 1 kg + 2 × 200 per extra kg");
-        assertThat(result.ratePerKg()).isEqualByComparingTo("200.00");
+        assertThat(result.ratePerKg()).isEqualByComparingTo("260.87");
         assertThat(result.matchedFreightId()).isNull();
     }
 
@@ -710,7 +710,7 @@ class FreightCalculationServiceImplTest {
     void cashBookingIsNeverDefaultRate() {
         when(coverageLookup.findByPincode(DESTINATION_PINCODE)).thenReturn(Optional.of(SERVICEABLE_NON_ODA));
         when(branchLookup.findPostalCode(BRANCH, COMPANY)).thenReturn(Optional.of("416115"));
-        when(zoneTariff.price("416115", DESTINATION_PINCODE, SERVICE, PACKAGE, new BigDecimal("3.000"), 2, null,
+        when(zoneTariff.price("416115", DESTINATION_PINCODE, SERVICE, PACKAGE, new BigDecimal("2.3"), 2, null,
                 java.time.LocalDate.of(2025, 6, 1), null))
                 .thenReturn(Optional.of(new ZoneTariffPort.TariffPrice("Zone tariff PUNE_CASH", "y", new BigDecimal("600"),
                         BigDecimal.ZERO)));

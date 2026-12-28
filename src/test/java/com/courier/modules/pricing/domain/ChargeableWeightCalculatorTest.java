@@ -24,7 +24,7 @@ class ChargeableWeightCalculatorTest {
         BigDecimal result = ChargeableWeightCalculator.calculate(
                 new BigDecimal("1.000"), new BigDecimal("4.500"));
 
-        assertThat(result).isEqualByComparingTo("5");
+        assertThat(result).isEqualByComparingTo("4.500");
     }
 
     @Test
@@ -37,17 +37,18 @@ class ChargeableWeightCalculatorTest {
     }
 
     @Test
-    @DisplayName("light parcel: no company minimum, but charged on a full kg")
+    @DisplayName("a document: no company minimum, charged on its own grams")
     void noCompanyMinimum() {
         BigDecimal result = ChargeableWeightCalculator.calculate(
-                new BigDecimal("0.500"), new BigDecimal("0.200"));
+                new BigDecimal("0.500"), new BigDecimal("0.200"), true);
 
-        assertThat(result).isEqualByComparingTo("1");
+        assertThat(result).isEqualByComparingTo("0.500");
     }
 
     @Test
-    @DisplayName("rounds up to the next full kg; a full kg stays")
+    @DisplayName("a parcel rounds up to the next full kg; a full kg stays")
     void roundsUp() {
+        assertThat(ChargeableWeightCalculator.calculate(new BigDecimal("1"), new BigDecimal("4.5"), false)).isEqualByComparingTo("5");
         assertThat(ChargeableWeightCalculator.roundUp(new BigDecimal("0.001"))).isEqualByComparingTo("1");
         assertThat(ChargeableWeightCalculator.roundUp(new BigDecimal("2.000"))).isEqualByComparingTo("2");
         assertThat(ChargeableWeightCalculator.roundUp(new BigDecimal("2.001"))).isEqualByComparingTo("3");

@@ -260,7 +260,7 @@ public class ZoneRateServiceImpl implements ZoneRateService {
     /** The price from one card; when no slab covers the weight, throws if {@code strict}, else null. */
     private Quote price(UUID companyId, PricingZone zone, ZoneRate rate, QuoteCommand q, BigDecimal volumetricKg, boolean strict) {
         BigDecimal weight = volumetricKg == null ? q.actualWeight() : q.actualWeight().max(volumetricKg);
-        BigDecimal chargeable = com.courier.modules.pricing.domain.ChargeableWeightCalculator.calculate(weight, rate.getMinChargeableWeight());
+        BigDecimal chargeable = weight.max(rate.getMinChargeableWeight());
         if (rate.isPerPackage()) {
             return perPackagePrice(zone, rate, q, chargeable);
         }

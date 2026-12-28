@@ -211,8 +211,7 @@ public class CustomerRateStructureService {
             label = group.label();
         }
         BigDecimal weight = chargeableWeight == null ? BigDecimal.ZERO : chargeableWeight;
-        BigDecimal chargeable = com.courier.modules.pricing.domain.ChargeableWeightCalculator.calculate(weight,
-                rate.getMinChargeableKg() == null ? BigDecimal.ZERO : rate.getMinChargeableKg());
+        BigDecimal chargeable = weight.max(rate.getMinChargeableKg() == null ? BigDecimal.ZERO : rate.getMinChargeableKg());
         BigDecimal freight = rate.getRatePerKg().multiply(chargeable).setScale(MONEY, RoundingMode.HALF_UP);
         return Optional.of(new Quote(rate.getRatePerKg(), chargeable, freight, "Rate structure: " + label));
     }

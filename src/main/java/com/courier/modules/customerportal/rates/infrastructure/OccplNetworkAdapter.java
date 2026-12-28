@@ -44,8 +44,8 @@ import java.util.Optional;
  * {@code ZoneRateService}) — the same rates booking at the counter uses. No markup. Runs on the request
  * thread: it needs the bound company and the signed-in principal.
  *
- * <p>The rate card charges the higher of actual and volumetric weight (or the zone minimum), rounded up to the next full kg,
- * with the divisor a counter booking uses: the customer's own CFT, else the service type's, else the default.
+ * <p>The rate card charges the higher of actual and volumetric weight (or the zone minimum), a parcel's rounded up to the next
+ * full kg, with the divisor a counter booking uses: the customer's own CFT, else the service type's, else the default.
  *
  * <p>A customer with no rate card for the destination gets the company's zone tariff instead (the cash rates, module
  * tariff): one option per service type that has a parcel rate to the delivery zone, with the card's charges and GST.
@@ -193,8 +193,8 @@ public class OccplNetworkAdapter implements CourierProviderAdapter,
             return unavailable("Cash on delivery is not available at " + r.deliveryPincode() + " on OCCPL network.");
         }
         List<ZoneRateService.ServiceQuote> cards = zoneRates.calculateEach(new QuoteCommand(r.customerId(), delivery.districtId(),
-                delivery.cityId(), r.actualWeightKg(), r.declaredValue(), delivery.odaApplicable(), LocalDate.now(), null,
-                r.packageCount()), type -> volumetricKg(r, type));
+                delivery.cityId(), com.courier.modules.pricing.domain.ChargeableWeightCalculator.charged(r.actualWeightKg(), r.document()), r.declaredValue(), delivery.odaApplicable(), LocalDate.now(), null,
+                r.packageCount()), type -> com.courier.modules.pricing.domain.ChargeableWeightCalculator.roundUp(volumetricKg(r, type)));
         if (cards.isEmpty()) {
             // No zone / no active card / no slab for this weight: the customer has no contract price here.
             log.debug("No OCCPL network rate for customer {} to {}", r.customerId(), r.deliveryPincode());

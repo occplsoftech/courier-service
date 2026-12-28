@@ -46,6 +46,7 @@ public interface ZoneRateService {
     /**
      * As above, each card charged on the higher of the actual weight and {@code volumetricKg} for its service type (null for the
      * "all services" card): the volumetric divisor differs by service. A null answer means no volumetric weight.
+     * The weights are used as given: the caller rounds a parcel's up to the next full kg.
      */
     List<ServiceQuote> calculateEach(QuoteCommand command,
                                      java.util.function.Function<com.courier.modules.master.domain.ServiceType, BigDecimal> volumetricKg);

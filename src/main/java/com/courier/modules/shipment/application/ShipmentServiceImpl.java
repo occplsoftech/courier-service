@@ -491,7 +491,8 @@ public class ShipmentServiceImpl implements ShipmentService {
 
         List<ShipmentItem> items = buildItems(command.items(), command.actualWeight(),
                 command.length(), command.width(), command.height());
-        WeightSummary weight = summariseWeight(items, command.serviceTypeId(), companyId, command.businessCustomerId());
+        WeightSummary weight = summariseWeight(items, command.serviceTypeId(), companyId, command.businessCustomerId(),
+                isDocument(command.packageTypeId(), command.shipmentType()));
         requireWithinPackageTypeCeiling(command.packageTypeId(), weight.actualWeight());
 
         LocalDate bookingDate = command.bookingDate() == null ? LocalDate.now() : command.bookingDate();
@@ -782,7 +783,7 @@ public class ShipmentServiceImpl implements ShipmentService {
                         description.length() > 150 ? description.substring(0, 150) : description, Math.max(1, c.numberOfPackages()),
                         c.actualWeight(), c.length(), c.breadth(), c.height(), c.declaredValue(), false, false)),
                 c.actualWeight(), c.length(), c.breadth(), c.height());
-        WeightSummary weight = summariseWeight(items, serviceType.getVolumetricDivisor());
+        WeightSummary weight = summariseWeight(items, serviceType.getVolumetricDivisor(), c.document());
         LocalDate bookingDate = LocalDate.now();
 
         String ownNumber = c.shipmentNumber() == null || c.shipmentNumber().isBlank() ? null : c.shipmentNumber().trim();
@@ -1236,7 +1237,8 @@ public class ShipmentServiceImpl implements ShipmentService {
         List<ShipmentItem> previousItems = itemRepository.findAllByShipmentIdWithinCompany(id, companyId);
         List<ShipmentItem> items = buildItems(command.items(), command.actualWeight(),
                 command.length(), command.width(), command.height());
-        WeightSummary weight = summariseWeight(items, command.serviceTypeId(), companyId, customerId);
+        WeightSummary weight = summariseWeight(items, command.serviceTypeId(), companyId, customerId,
+                isDocument(command.packageTypeId(), command.shipmentType()));
         if (priceKept && sameParcels(previousItems, items, shipment.getActualWeight(), weight.actualWeight())) {
             weight = new WeightSummary(shipment.getActualWeight(), shipment.getVolumetricWeight(), shipment.getChargeableWeight());
         }
@@ -2160,7 +2162,7 @@ public class ShipmentServiceImpl implements ShipmentService {
         // ---- priced afresh from today's rate card and Charges Master, as at its booking date and with its own parcels
         List<String> notes = new java.util.ArrayList<>();
         // Booked before weights were rounded up: charged, like a new booking, on the next full kg.
-        BigDecimal chargeableWeight = ChargeableWeightCalculator.roundUp(shipment.getChargeableWeight());
+        BigDecimal chargeableWeight = chargedWeight(shipment);
         if (chargeableWeight != null && chargeableWeight.compareTo(shipment.getChargeableWeight()) != 0) {
             notes.add("Chargeable weight rounded up from %s to %s kg.".formatted(plain(shipment.getChargeableWeight()), plain(chargeableWeight)));
         }
@@ -2505,7 +2507,7 @@ public class ShipmentServiceImpl implements ShipmentService {
                                        UUID paymentModeId, BigDecimal ratePerKgOverride,
                                        BigDecimal toPayCharge, boolean markShipment) {
         List<ShipmentItem> items = itemRepository.findAllByShipmentIdWithinCompany(shipment.getId(), companyId);
-        BigDecimal chargeableWeight = ChargeableWeightCalculator.roundUp(shipment.getChargeableWeight());
+        BigDecimal chargeableWeight = chargedWeight(shipment);
         FreightCalculationResult freightCalc = freightCalculationService.calculate(
                 shipment.getBookingBranchId(), shipment.getDeliveryPincode(), shipment.getDestinationAreaId(),
                 chargeableWeight, shipment.getBusinessCustomerId(), shipment.getDeclaredValue(),
@@ -6256,16 +6258,23 @@ public class ShipmentServiceImpl implements ShipmentService {
      * the same "not refused" rule {@code VolumetricCalculator} documents for a single
      * parcel.
      *
-     * <p>Chargeable weight is the higher of the two, rounded up to the next full kg.
+     * <p>Chargeable weight is the higher of the two; a parcel's is rounded up to the next full kg.
      * The volumetric divisor is the booked service type's own (Air and Surface commonly
      * differ), else the deployment default.
      */
-    private WeightSummary summariseWeight(List<ShipmentItem> items, UUID serviceTypeId, UUID companyId) {
-        return summariseWeight(items, serviceTypeId, companyId, null);
+    /** A document keeps its grams; a parcel is charged on the next full kg. The package type decides, as for the rate cards
+     *  (many documents are saved with shipment type NON_DOCUMENT); a booking without one goes by its shipment type. */
+    private boolean isDocument(UUID packageTypeId, ShipmentType shipmentType) {
+        return packageTypeId == null ? shipmentType == ShipmentType.DOCUMENT : packageTypeService.getById(packageTypeId).isDocumentType();
+    }
+
+    private BigDecimal chargedWeight(Shipment s) {
+        return ChargeableWeightCalculator.charged(s.getChargeableWeight(), isDocument(s.getPackageTypeId(), s.getShipmentType()));
     }
 
     /** As above; a business customer's own CFT (V195: air for Air / Air Cargo service types, else surface) comes first. */
-    private WeightSummary summariseWeight(List<ShipmentItem> items, UUID serviceTypeId, UUID companyId, UUID customerId) {
+    private WeightSummary summariseWeight(List<ShipmentItem> items, UUID serviceTypeId, UUID companyId, UUID customerId,
+                                          boolean document) {
         ServiceType type = serviceTypeId == null ? null : serviceTypeRepository
                 .findByIdWithinCompany(serviceTypeId, companyId).orElse(null);
         Integer divisor = type == null ? null : type.getVolumetricDivisor();
@@ -6277,10 +6286,10 @@ public class ShipmentServiceImpl implements ShipmentService {
                 divisor = cft;
             }
         }
-        return summariseWeight(items, divisor);
+        return summariseWeight(items, divisor, document);
     }
 
-    private WeightSummary summariseWeight(List<ShipmentItem> items, Integer serviceTypeDivisor) {
+    private WeightSummary summariseWeight(List<ShipmentItem> items, Integer serviceTypeDivisor, boolean document) {
         BigDecimal divisor = VolumetricCalculator.divisor(serviceTypeDivisor,
                 pricingProperties.toConfiguration().volumetricDivisor());
         BigDecimal actual = BigDecimal.ZERO;
@@ -6294,7 +6303,7 @@ public class ShipmentServiceImpl implements ShipmentService {
         }
         BigDecimal normalisedActual = WeightCalculator.normalise(actual);
         BigDecimal normalisedVolumetric = WeightCalculator.normalise(volumetric);
-        BigDecimal chargeable = ChargeableWeightCalculator.calculate(normalisedActual, normalisedVolumetric);
+        BigDecimal chargeable = ChargeableWeightCalculator.calculate(normalisedActual, normalisedVolumetric, document);
         return new WeightSummary(normalisedActual, normalisedVolumetric, chargeable);
     }
 

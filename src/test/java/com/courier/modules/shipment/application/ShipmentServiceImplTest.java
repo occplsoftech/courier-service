@@ -5612,6 +5612,23 @@ class ShipmentServiceImplTest {
     }
 
     @Test
+    @DisplayName("Recalculate charges: a document keeps its grams, by its package type even when saved as NON_DOCUMENT")
+    void recalculateKeepsADocumentInGrams() {
+        PackageType document = packageType(null);
+        document.setDocumentType(true);
+        when(packageTypeService.getById(PACKAGE_TYPE)).thenReturn(document);
+        var stored = com.courier.modules.shipment.domain.ShipmentCharge.builder().netAmount(new BigDecimal("50.00")).build();
+        Shipment s = creditBooking(UUID.randomUUID(), stored);
+        s.setShipmentType(com.courier.modules.shipment.domain.ShipmentType.NON_DOCUMENT);
+        s.setChargeableWeight(new BigDecimal("0.250"));
+
+        var applied = service.recalculateCreditCharges(s.getId(), true, "Weight rule");
+
+        assertThat(applied.notes()).noneMatch(n -> n.contains("rounded up"));
+        assertThat(s.getChargeableWeight()).isEqualByComparingTo("0.25");
+    }
+
+    @Test
     @DisplayName("Recalculate charges: priced from the customer's charges now; a typed charge and typed Other stay; written only on apply")
     void recalculateCreditCharges() {
         UUID customerId = UUID.randomUUID();

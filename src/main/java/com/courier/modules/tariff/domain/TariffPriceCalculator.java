@@ -76,7 +76,7 @@ public final class TariffPriceCalculator {
         BigDecimal actual = s.actualWeightKg().setScale(3, RoundingMode.CEILING);
         BigDecimal volumetric = volumetric(card, s, pieces);
         BigDecimal higher = volumetric != null && volumetric.compareTo(actual) > 0 ? volumetric : actual;
-        BigDecimal chargeable = com.courier.modules.pricing.domain.ChargeableWeightCalculator.roundUp(higher);
+        BigDecimal chargeable = com.courier.modules.pricing.domain.ChargeableWeightCalculator.charged(higher, s.document());
 
         Freight freight = freight(laneSlabs, withinLane(laneSlabs, higher, chargeable), pieces);
         List<ChargeLine> charges = charges(rules, s, pieces, chargeable, freight.amount());
@@ -98,7 +98,7 @@ public final class TariffPriceCalculator {
                 total.subtract(beforeRounding), total);
     }
 
-    /** A lane whose rates stop below the rounded-up weight (a document lane up to 500 g) prices at its last slab, not "no rate". */
+    /** A lane whose rates stop below the rounded-up weight (parcels up to 500 g) prices at its last slab, not "no rate". */
     private static BigDecimal withinLane(List<TariffRateSlab> laneSlabs, BigDecimal weight, BigDecimal rounded) {
         BigDecimal top = laneSlabs.stream().map(TariffRateSlab::getWeightToKg).max(Comparator.naturalOrder()).orElse(rounded);
         return rounded.compareTo(top) > 0 && weight.compareTo(top) <= 0 ? top : rounded;

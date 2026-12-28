@@ -115,7 +115,7 @@ class TariffPriceCalculatorTest {
         Shipment envelope = new Shipment(new BigDecimal("0.3"), new BigDecimal("40"), new BigDecimal("30"), new BigDecimal("20"),
                 1, null, false, false, true, CENTRAL, AIR, DOC, true);
         assertThat(TariffPriceCalculator.price(card(5000, TotalRounding.NONE), AIR_DOC, List.of(), envelope).chargeableWeightKg())
-                .isEqualByComparingTo("1");
+                .isEqualByComparingTo("0.3");
         assertThat(TariffPriceCalculator.price(card(null, TotalRounding.NONE), AIR_DOC, List.of(), box).chargeableWeightKg())
                 .isEqualByComparingTo("2");
     }
@@ -133,7 +133,7 @@ class TariffPriceCalculatorTest {
         Shipment envelope = new Shipment(new BigDecimal("0.3"), new BigDecimal("40"), new BigDecimal("30"), new BigDecimal("20"),
                 1, null, false, false, true, CENTRAL, AIR, DOC, true, 4000);
         assertThat(TariffPriceCalculator.price(card(null, TotalRounding.NONE), AIR_DOC, List.of(), envelope).chargeableWeightKg())
-                .isEqualByComparingTo("1");
+                .isEqualByComparingTo("0.3");
     }
 
     @Test
@@ -245,17 +245,22 @@ class TariffPriceCalculatorTest {
     }
 
     @Test
-    @DisplayName("rounded up to the next full kg; a lane whose rates stop below it prices at its last slab")
+    @DisplayName("a parcel is rounded up to the next full kg, a document is not; a lane whose rates stop below it prices at its last slab")
     void roundsUpWithinTheLane() {
         List<TariffRateSlab> upTo500g = AIR_DOC.stream().filter(x -> x.getWeightToKg().compareTo(BigDecimal.ONE) < 0).toList();
-        Price light = TariffPriceCalculator.price(card(null, TotalRounding.NONE), upTo500g, List.of(), shipment("0.3", true, true));
+        Price light = TariffPriceCalculator.price(card(null, TotalRounding.NONE), upTo500g, List.of(), shipment("0.3", false, true));
         assertThat(light.chargeableWeightKg()).isEqualByComparingTo("1");
         assertThat(light.freight().amount()).isEqualByComparingTo(freight(AIR_DOC, "0.5"));
 
-        Price rounded = TariffPriceCalculator.price(card(null, TotalRounding.NONE), AIR_DOC, List.of(), shipment("2.3", true, true));
+        Price rounded = TariffPriceCalculator.price(card(null, TotalRounding.NONE), AIR_DOC, List.of(), shipment("2.3", false, true));
         assertThat(rounded.freight().amount()).isEqualByComparingTo(freight(AIR_DOC, "3"));
 
-        assertThatThrownBy(() -> TariffPriceCalculator.price(card(null, TotalRounding.NONE), upTo500g, List.of(), shipment("0.7", true, true)))
+        assertThatThrownBy(() -> TariffPriceCalculator.price(card(null, TotalRounding.NONE), upTo500g, List.of(), shipment("0.7", false, true)))
                 .isInstanceOf(BusinessRuleException.class);
+
+        // a document keeps its grams
+        Price envelope = TariffPriceCalculator.price(card(null, TotalRounding.NONE), AIR_DOC, List.of(), shipment("0.3", true, true));
+        assertThat(envelope.chargeableWeightKg()).isEqualByComparingTo("0.3");
+        assertThat(envelope.freight().amount()).isEqualByComparingTo(freight(AIR_DOC, "0.3"));
     }
 }

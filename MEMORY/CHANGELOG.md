@@ -16,15 +16,16 @@ All notable changes to this project. Format based on
 - A bulk row's price can be booked for 4 hours (`CUSTOMER_PORTAL_BULK_QUOTE_VALIDITY`) instead of 30 minutes, so a long sheet does
   not expire half way. Single bookings keep 30 minutes.
 - No migration. Deploy before e-commerce-business `feat/bulk-upload-no-limit`.
-## 2026-12-28 — Charges use the higher weight, rounded up to the next full kg
+## 2026-12-28 — Charges use the higher weight, a parcel's rounded up to the next full kg
 
-- Chargeable weight = max(actual, volumetric), rounded up to the next kg, for documents and parcels alike: 0.1 kg is charged as 1 kg and
-  2.3 kg as 3 kg (`ChargeableWeightCalculator`). Used by counter and app bookings, the customer portal, zone tariff, customer rate cards
-  and rate structures, the rate calculators, the Charges Master quote and the total of an international booking.
+- Chargeable weight = max(actual, volumetric). A parcel's is rounded up to the next kg: 0.1 kg is charged as 1 kg and 2.3 kg as 3 kg. A
+  document keeps its grams and the 250 g / 500 g rates. The package type's "Is a document" decides, not the shipment type, which most
+  documents have as NON_DOCUMENT (`ChargeableWeightCalculator`). Used by counter and app bookings, the customer portal, zone tariff, customer rate cards
+  and rate structures, the rate calculators and the total of an international booking.
 - Fix: the customer portal priced a customer's own rate card on actual weight only. It now also counts L x W x H, with the same divisor as
   a counter booking (the customer's CFT, the service type's divisor, else 5000).
-- A tariff lane whose rates stop below 1 kg (documents up to 500 g) prices at its last slab instead of "no rate".
-- Saved bookings keep their price until they are edited or recalculated. "Recalculate charges" on a credit customer's bookings also rounds
+- A tariff lane whose rates stop below 1 kg prices a parcel at its last slab instead of "no rate".
+- Saved bookings keep their price until they are edited or recalculated. "Recalculate charges" on a credit customer's parcels also rounds
   the stored weight up and says so. What other couriers and vendors charge us is unchanged.
 - No migration.
 
