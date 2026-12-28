@@ -139,6 +139,48 @@ class ShipwayStatusApplierTest {
         assertThat(tracking.getStatusCode()).isEqualTo("DEL");
     }
 
+    private DeliverCommand delivered() {
+        ArgumentCaptor<DeliverCommand> cmd = ArgumentCaptor.forClass(DeliverCommand.class);
+        verify(shipmentService).deliver(eq(SHIPMENT), cmd.capture());
+        return cmd.getValue();
+    }
+
+    @Test
+    void deliveredBeforeTheDrsWasMadeTakesTheDrsDateAndKeepsTheCouriersInTheRemark() {
+        shipment.setBookingDate(LocalDate.of(2026, 12, 2));
+        assignment.setAssignedAt(Instant.parse("2026-12-26T09:50:58Z"));
+
+        apply("DEL", "Delivered", "2026-12-05 15:26:00");
+
+        DeliverCommand cmd = delivered();
+        assertThat(cmd.deliveredOn()).isEqualTo(LocalDate.of(2026, 12, 26));
+        assertThat(cmd.remarks()).isEqualTo("Updated from Shipway: Delivered (delivered on 05-12-2026, before the DRS was made)");
+        assertThat(tracking.getOutcome()).isEqualTo(ShipwayOutcome.DELIVERED);
+        assertThat(tracking.getPushError()).isNull();
+    }
+
+    @Test
+    void theDrsDayIsTheIndianDay() {
+        assignment.setAssignedAt(Instant.parse("2026-12-12T19:30:00Z")); // 13 Dec, 01:00 in India
+
+        apply("DEL", "Delivered", "2026-12-13 15:20:00");
+
+        DeliverCommand cmd = delivered();
+        assertThat(cmd.deliveredOn()).isEqualTo(LocalDate.of(2026, 12, 13));
+        assertThat(cmd.remarks()).isEqualTo("Updated from Shipway: Delivered");
+    }
+
+    @Test
+    void deliveredBeforeTheBookingIsAnotherParcel() {
+        shipment.setBookingDate(LocalDate.of(2026, 12, 10));
+
+        apply("DEL", "Delivered", "2026-12-09 15:20:00");
+
+        verify(shipmentService, never()).deliver(any(), any());
+        assertThat(tracking.getOutcome()).isEqualTo(ShipwayOutcome.NONE);
+        assertThat(tracking.getPushError()).contains("09-12-2026").contains("before this shipment was booked");
+    }
+
     @Test
     void delWithBadTimeDeliversToday() {
         apply("DEL", "Delivered", "yesterday-ish");
