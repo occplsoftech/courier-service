@@ -142,6 +142,10 @@ public class Customer extends CompanyOwnedEntity {
     @Column(name = "billing_pincode", length = 10)
     private String billingPincode;
 
+    /** Where this customer's shipments start, when that is not the billing address: fills From pincode when booking. */
+    @Column(name = "from_pincode", length = 10)
+    private String fromPincode;
+
     @Enumerated(EnumType.STRING)
     @Column(name = "status", nullable = false, length = 20)
     @Builder.Default
@@ -213,6 +217,7 @@ public class Customer extends CompanyOwnedEntity {
         this.billingCity = trim(billingCity);
         this.billingState = trim(billingState);
         this.billingPincode = trim(billingPincode);
+        this.fromPincode = trim(fromPincode);
         if (defaultPaymentMode == null) {
             this.defaultPaymentMode = CustomerPaymentMode.PAID;
         }
@@ -252,5 +257,10 @@ public class Customer extends CompanyOwnedEntity {
 
     private static String trim(String value) {
         return value == null ? null : value.trim();
+    }
+
+    /** The From pincode of a new booking: the customer's own, else the billing pincode. */
+    public String bookingFromPincode() {
+        return fromPincode == null || fromPincode.isBlank() ? billingPincode : fromPincode;
     }
 }

@@ -104,6 +104,7 @@ public class CustomerServiceImpl implements CustomerService {
                 .billingCity(command.billingCity())
                 .billingState(command.billingState())
                 .billingPincode(command.billingPincode())
+                .fromPincode(command.fromPincode())
                 .gstPercentage(command.gstPercentage())
                 .status(CustomerStatus.ACTIVE)
                 .build();
@@ -214,6 +215,9 @@ public class CustomerServiceImpl implements CustomerService {
         customer.setBillingCity(command.billingCity());
         customer.setBillingState(command.billingState());
         customer.setBillingPincode(command.billingPincode());
+        if (command.fromPincode() != null) { // a screen that does not know the field leaves it as it is
+            customer.setFromPincode(command.fromPincode());
+        }
         customer.setGstPercentage(command.gstPercentage());
 
         customer.applyInvariants();

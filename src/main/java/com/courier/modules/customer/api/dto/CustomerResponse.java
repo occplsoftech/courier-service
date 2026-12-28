@@ -33,6 +33,7 @@ public record CustomerResponse(
         List<CustomerAddressResponse> addresses,
         @Schema(description = "The branch this business customer belongs to; its couriers are the customer's default (13.2)") UUID homeBranchId,
         @Schema(description = "GST % on this customer's invoices; null = the company's Credit customer GST %")
-        java.math.BigDecimal gstPercentage
+        java.math.BigDecimal gstPercentage,
+        @Schema(description = "From pincode when booking; null = the billing pincode") String fromPincode
 ) {
 }

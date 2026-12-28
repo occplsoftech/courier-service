@@ -50,6 +50,11 @@ All notable changes to this project. Format based on
 - Such a booking is left off customer invoices (`/customer-invoices/unbilled` counts them in `ratePending`) until it is priced:
   Recalculate charges, an admin's Rate/KG, or an edit once the rate exists.
 - V302 adds `company_settings_config.allow_booking_without_rate` and `shipments.rate_pending`.
+## 2026-12-28 — From pincode on a customer
+
+- A customer can have a From pincode apart from the billing pincode (`customers.from_pincode`, `R__customers_from_pincode.sql`). Quick
+  Booking, Cash / Credit Shipment, the edit table and bulk upload start from it; blank = the billing pincode, as before.
+
 ## 2026-12-26 — CD number on a manifest
 
 - `POST /manifests` and `PATCH /manifests/{id}` take `forwardingNumber`: the CD number, the co-loader's docket for the whole manifest. On PATCH,

@@ -262,7 +262,28 @@ class CustomerServiceImplTest {
         return new UpdateCustomerCommand(
                 CustomerType.BUSINESS, "Acme", "Asha", null, "Shah",
                 "9876500000", null, null, "27AAPFU0939F1ZV", null, null, true, true, true,
-                null, null, null, null, null, null, null, null, 2L, null, gst == null ? null : new java.math.BigDecimal(gst));
+                null, null, null, null, null, null, null, null, 2L, null, gst == null ? null : new java.math.BigDecimal(gst), null);
+    }
+
+    private static UpdateCustomerCommand fromPincodeUpdate(String fromPincode) {
+        return new UpdateCustomerCommand(
+                CustomerType.INDIVIDUAL, null, "Asha", null, "Shah",
+                "9876500000", null, null, null, null, null, true, true, true,
+                null, null, null, null, null, null, null, "411001", 2L, null, null, fromPincode);
+    }
+
+    @Test
+    @DisplayName("a booking starts from the customer's From pincode, else the billing one; an update without the field keeps it, blank clears it")
+    void fromPincodeForBooking() {
+        Customer existing = existing("CUST1", "9876500000");
+        existing.setVersion(2L);
+        when(repository.findByIdWithinCompany(existing.getId(), COMPANY)).thenReturn(Optional.of(existing));
+
+        assertThat(service.update(existing.getId(), fromPincodeUpdate("411019")).bookingFromPincode()).isEqualTo("411019");
+        assertThat(service.update(existing.getId(), fromPincodeUpdate(null)).bookingFromPincode()).isEqualTo("411019");
+        Customer cleared = service.update(existing.getId(), fromPincodeUpdate(""));
+        assertThat(cleared.bookingFromPincode()).isEqualTo("411001");
+        assertThat(cleared.getBillingPincode()).isEqualTo("411001");
     }
 
     @Test

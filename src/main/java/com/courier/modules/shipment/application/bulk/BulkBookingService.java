@@ -285,7 +285,7 @@ public class BulkBookingService {
         String senderName = or(f.get(SENDER_NAME), credit ? customer.displayName() : null);
         String senderMobile = or(f.get(SENDER_MOBILE), credit ? customer.getMobile() : null);
         String senderAddress = or(f.get(SENDER_ADDRESS), credit ? customerAddress(customer) : null);
-        String pickupPincode = or(f.get(PICKUP_PINCODE), or(credit ? customer.getBillingPincode() : null, branch.getPostalCode()));
+        String pickupPincode = or(f.get(PICKUP_PINCODE), or(credit ? customer.bookingFromPincode() : null, branch.getPostalCode()));
         require(senderName, SENDER_NAME);
         require(senderMobile, SENDER_MOBILE);
         require(senderAddress, SENDER_ADDRESS);
