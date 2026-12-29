@@ -699,7 +699,7 @@ class TariffRateCardServiceImplTest {
     }
 
     @Test
-    @DisplayName("customer card marked for reverse pickup: PUNE → CENTRAL also prices CENTRAL → PUNE, before the cash card (owner, 2026-12-29)")
+    @DisplayName("customer card, on by default: PUNE → CENTRAL also prices CENTRAL → PUNE, before the cash card (owner, 2026-12-29)")
     void customerCardUsedBackwards() {
         TariffZone centralFrom = zone("CENTRAL_FROM", ZoneUsage.BOTH);
         cashCard("CENTRAL_CASH", centralFrom, "999");
@@ -713,7 +713,9 @@ class TariffRateCardServiceImplTest {
         TariffQuoteService.QuoteInput back = new TariffQuoteService.QuoteInput("462001", "411030", air.getId(), doc.getId(),
                 new BigDecimal("1.2"), null, null, null, null, null, false, LocalDate.of(2025, 6, 1), CUSTOMER);
 
-        // Not marked: nothing changes, their card is not used.
+        // Switched off for this card: it is not used backwards.
+        assertThat(own.isReversePickup()).isTrue(); // on by default
+        own.setReversePickup(false);
         assertThatThrownBy(() -> quotes.quote(back)).isInstanceOf(BusinessRuleException.class);
         assertThat(quotes.hasReverseCard("462001", "411030", LocalDate.of(2025, 6, 1), CUSTOMER)).isFalse();
 
@@ -738,13 +740,6 @@ class TariffRateCardServiceImplTest {
 
         // Another customer, or none, never gets it.
         assertThat(quotes.hasReverseCard("462001", "411030", LocalDate.of(2025, 6, 1), null)).isFalse();
-    }
-
-    @Test
-    @DisplayName("reverse pickup is for customers' own cards only")
-    void reversePickupOnCompanyCardRefused() {
-        assertThatThrownBy(() -> service.create(new CardInput("PUNE_CASH", "Pune cash", pune.getId(), LocalDate.of(2025, 4, 1), null,
-                null, null, null, null, true))).isInstanceOf(BusinessRuleException.class).hasMessageContaining("reverse pickup");
     }
 
     @Test

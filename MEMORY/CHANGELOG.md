@@ -111,8 +111,11 @@ All notable changes to this project. Format based on
 - No migration.
 ## 2026-12-29 — A customer's rates also for reverse pickup
 
-- `tariff_rate_cards.reverse_pickup` (`R__tariff_card_reverse_pickup.sql`, guarded; off for every card): the customer card's
+- `tariff_rate_cards.reverse_pickup` (`R__tariff_card_reverse_pickup.sql`, guarded; on by default for every customer, can be switched
+  off per card): the customer card's
   lanes also price the way back. Order: the customer's direct card, their card backwards, then the company's cash card.
+- Rate calculator (`POST /rate-calculator`): with a customer picked, adds their own Charges Master charges, FOV and fuel, as a
+  staff booking does in either direction; each is listed in `customerCharges` and is inside `otherCharges`.
 - A reverse pickup booked at the card's own branch stays priced from the sender, not from the branch's local lane.
 
 ## 2026-12-24 — Fix: Petty Cash opening balance missed cash collected on credit bookings
