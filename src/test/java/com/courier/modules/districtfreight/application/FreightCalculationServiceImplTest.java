@@ -751,4 +751,22 @@ class FreightCalculationServiceImplTest {
         assertThat(cash.baseFreight()).isEqualByComparingTo("310.00");
         assertThat(cash.defaultRate()).isTrue();
     }
+
+    @Test
+    @DisplayName("reverse pickup their card prices backwards: priced from the sender, not from the booking branch's local lane")
+    void reversePickupStaysWithTheSender() {
+        when(coverageLookup.findByPincode(DESTINATION_PINCODE)).thenReturn(Optional.of(SERVICEABLE_NON_ODA));
+        when(branchLookup.findPostalCode(BRANCH, COMPANY)).thenReturn(Optional.of("411030"));
+        when(zoneTariff.hasCustomerCard("490006", null, CUSTOMER)).thenReturn(false);
+        when(zoneTariff.hasCustomerCard("411030", null, CUSTOMER)).thenReturn(true);
+        when(zoneTariff.hasReverseCard("490006", DESTINATION_PINCODE, null, CUSTOMER)).thenReturn(true);
+        when(zoneTariff.price("490006", DESTINATION_PINCODE, SERVICE, PACKAGE, new BigDecimal("5"), 1, null, null, CUSTOMER))
+                .thenReturn(Optional.of(new ZoneTariffPort.TariffPrice("Zone tariff CUST-PUNE", "y", new BigDecimal("1800"),
+                        BigDecimal.ZERO, true)));
+
+        FreightCalculationResult back = service.calculate(BRANCH, DESTINATION_PINCODE, null, new BigDecimal("5"), CUSTOMER, null,
+                new FreightCalculationService.TariffInput(SERVICE, PACKAGE, 1, null, "490006"));
+        assertThat(back.baseFreight()).isEqualByComparingTo("1800.00");
+        assertThat(back.defaultRate()).isFalse();
+    }
 }

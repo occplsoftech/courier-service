@@ -302,6 +302,12 @@ public class TariffRateCardServiceImpl implements TariffRateCardService {
         card.setVolumetricDivisor(input.volumetricDivisor());
         card.setTotalRounding(input.totalRounding() == null ? TotalRounding.NEAREST_RUPEE : input.totalRounding());
         card.setDescription(input.description());
+        if (input.reversePickup() != null) {
+            if (input.reversePickup() && !card.isCustomerCard()) {
+                throw new BusinessRuleException("Only a business customer's own rate card can be used for reverse pickup.");
+            }
+            card.setReversePickup(input.reversePickup());
+        }
         card.applyInvariants();
     }
 

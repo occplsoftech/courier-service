@@ -53,7 +53,13 @@ public interface TariffRateCardService {
     RateCardDetail deleteCharge(UUID cardId, UUID chargeId);
 
     record CardInput(String code, String name, UUID fromZoneId, LocalDate effectiveFrom, LocalDate effectiveTo,
-                     BigDecimal gstPercent, Integer volumetricDivisor, TotalRounding totalRounding, String description) {
+                     BigDecimal gstPercent, Integer volumetricDivisor, TotalRounding totalRounding, String description,
+                     /** Null leaves it as it is. Business customers' cards only. */
+                     Boolean reversePickup) {
+        public CardInput(String code, String name, UUID fromZoneId, LocalDate effectiveFrom, LocalDate effectiveTo,
+                         BigDecimal gstPercent, Integer volumetricDivisor, TotalRounding totalRounding, String description) {
+            this(code, name, fromZoneId, effectiveFrom, effectiveTo, gstPercent, volumetricDivisor, totalRounding, description, null);
+        }
     }
 
     record SlabInput(BigDecimal weightFromKg, BigDecimal weightToKg, SlabRateType rateType, BigDecimal rate, BigDecimal stepKg) {

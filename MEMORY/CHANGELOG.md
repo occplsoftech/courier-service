@@ -109,6 +109,12 @@ All notable changes to this project. Format based on
   Customers stay on the portal. The shipment list still needs the right.
 - Unchanged: a delivery person sees only their own deliveries, and a company-made role only shipments that touch its branch.
 - No migration.
+## 2026-12-29 — A customer's rates also for reverse pickup
+
+- `tariff_rate_cards.reverse_pickup` (`R__tariff_card_reverse_pickup.sql`, guarded; off for every card): the customer card's
+  lanes also price the way back. Order: the customer's direct card, their card backwards, then the company's cash card.
+- A reverse pickup booked at the card's own branch stays priced from the sender, not from the branch's local lane.
+
 ## 2026-12-24 — Fix: Petty Cash opening balance missed cash collected on credit bookings
 
 - Cash collected at delivery on a credit booking with a collection amount counted on its own day but was left out of the

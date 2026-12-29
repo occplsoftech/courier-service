@@ -78,6 +78,11 @@ public class TariffRateCard extends CompanyOwnedEntity {
     @Builder.Default
     private TotalRounding totalRounding = TotalRounding.NEAREST_RUPEE;
 
+    /** A customer card whose lanes also price the way back: PUNE → CENTRAL for a pickup in CENTRAL delivered in PUNE. */
+    @Column(name = "reverse_pickup", nullable = false)
+    @Builder.Default
+    private boolean reversePickup = false;
+
     @Column(name = "description", length = 255)
     private String description;
 

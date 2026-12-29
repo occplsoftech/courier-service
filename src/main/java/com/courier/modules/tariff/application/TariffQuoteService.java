@@ -27,6 +27,9 @@ public interface TariffQuoteService {
     /** True when the business customer's own active card prices pickups at the pincode on the date (null = today). */
     boolean hasCustomerCard(String originPincode, LocalDate bookingDate, UUID customerId);
 
+    /** True when the customer's own card from the delivery pincode, marked for reverse pickup, prices this pickup backwards. */
+    boolean hasReverseCard(String originPincode, String destinationPincode, LocalDate bookingDate, UUID customerId);
+
     /**
      * Every lane the applicable card has to the delivery pincode's zone for documents ({@code documents}) or for
      * parcels, one quote each, cheapest first. Empty when the tariff does not apply or has no such lane. The input's
