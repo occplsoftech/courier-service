@@ -89,6 +89,7 @@ public class CompanySettingsServiceImpl implements CompanySettingsService {
         applySecurity(settings, command);
         applyBranding(settings, command);
         applyDocument(settings, command);
+        renameCompany(settings, command);
 
         return save(settings, "all");
     }
@@ -98,7 +99,10 @@ public class CompanySettingsServiceImpl implements CompanySettingsService {
     @CacheEvict(cacheNames = RedisConfig.CACHE_COMPANY_CONFIG, key = CACHE_KEY)
     @PreAuthorize(WRITERS)
     public CompanySettings patchGeneral(CompanySettingsCommand command) {
-        return patch("general", command, s -> applyGeneral(s, command));
+        return patch("general", command, s -> {
+            applyGeneral(s, command);
+            renameCompany(s, command);
+        });
     }
 
     @Override
@@ -209,6 +213,28 @@ public class CompanySettingsServiceImpl implements CompanySettingsService {
     private String awbPrefixSeed(Company company) {
         String cleaned = company.getCompanyCode().replaceAll("[^A-Za-z0-9]", "").toUpperCase();
         return cleaned.length() <= 6 ? cleaned : cleaned.substring(0, 6);
+    }
+
+    /**
+     * One company name everywhere (owner, 2026-12-29): the name saved here also becomes the company record's, which sign-in,
+     * bilties, DRS, manifests, tracking and messages read. The legal name follows it, so the invoice prints the same one.
+     */
+    private void renameCompany(CompanySettings s, CompanySettingsCommand c) {
+        String name = c.companyName() == null || c.companyName().isBlank() ? null : c.companyName().trim();
+        String display = c.displayName() == null || c.displayName().isBlank() ? null : c.displayName().trim();
+        if (name == null && display == null) {
+            return;
+        }
+        companyRepository.findByCompanyId(s.getCompanyId()).ifPresent(company -> {
+            if (name != null && !name.equals(company.getCompanyName())) {
+                company.setCompanyName(name);
+                company.setLegalName(name);
+            }
+            if (display != null) {
+                company.setDisplayName(display);
+            }
+            companyRepository.save(company);
+        });
     }
 
     private void requireCurrentVersion(CompanySettings settings, Long expectedVersion) {

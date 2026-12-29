@@ -56,6 +56,7 @@ class CompanySubscriptionTest {
     @Mock private CompanyRepository repository;
     @Mock private CompanyRoleRepository roleRepository;
     @Mock private CompanySettingRepository settingRepository;
+    @Mock private com.courier.modules.company.domain.CompanySettingsRepository companySettingsRepository;
     @Mock private CompanyProvisioningService provisioningService;
     @Mock private SubscriptionPlanService subscriptionPlanService;
     @Mock private AuditService auditService;
@@ -67,7 +68,7 @@ class CompanySubscriptionTest {
 
     @BeforeEach
     void setUp() {
-        service = new CompanyServiceImpl(repository, roleRepository, settingRepository,
+        service = new CompanyServiceImpl(repository, roleRepository, settingRepository, companySettingsRepository,
                 provisioningService, subscriptionPlanService, auditService, eventPublisher, fileStoragePort);
 
         plan = SubscriptionPlan.builder()

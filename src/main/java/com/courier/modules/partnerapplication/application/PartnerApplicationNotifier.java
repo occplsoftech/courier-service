@@ -66,7 +66,7 @@ public class PartnerApplicationNotifier {
                         "<p>Hello " + HtmlUtils.htmlEscape(a.getOwnerName()) + ",</p>"
                                 + "<p>" + thanks + " Your reference number is <strong>"
                                 + ref + "</strong>.</p><p>Our team will review it and contact you soon.</p>"
-                                + "<p>OCCPL Logistics Pvt. Ltd.</p>");
+                                + "<p>OCCPL Logistics Pvt Ltd</p>");
             } catch (RuntimeException e) {
                 log.warn("Partner application {} confirmation e-mail failed: {}", ref, e.getMessage());
             }
