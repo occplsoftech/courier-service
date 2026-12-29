@@ -204,9 +204,10 @@ public class UserPerformanceServiceImpl implements UserPerformanceService {
             acc.put(caller.userId(), own);
         }
 
+        Map<UUID, String> names = scope.displayNames(acc.keySet().stream().filter(k -> !SYSTEM.equals(k)).toList(), w.companyId);
         List<Row> rows = acc.entrySet().stream()
                 .filter(e -> !team || e.getValue().hasAnything())
-                .map(e -> toRow(e.getKey(), e.getValue(), w.companyId))
+                .map(e -> toRow(e.getKey(), e.getValue(), names, w.companyId))
                 .sorted(Comparator.comparing(Row::system)
                         .thenComparing(Row::cashCollected, Comparator.reverseOrder())
                         .thenComparing(Row::booked, Comparator.reverseOrder())
@@ -215,7 +216,7 @@ public class UserPerformanceServiceImpl implements UserPerformanceService {
                 .toList();
         Acc sum = new Acc();
         acc.values().forEach(sum::add);
-        Row total = toRow(null, sum, w.companyId);
+        Row total = toRow(null, sum, names, w.companyId);
 
         BigDecimal attributedDebits = sum.walletDebit;
         Reconciliation reconciliation = team
@@ -413,10 +414,11 @@ public class UserPerformanceServiceImpl implements UserPerformanceService {
         }
     }
 
-    private Row toRow(UUID key, Acc a, UUID companyId) {
+    private Row toRow(UUID key, Acc a, Map<UUID, String> names, UUID companyId) {
         boolean system = SYSTEM.equals(key);
         UUID userId = key == null || system ? null : key;
-        String name = key == null ? "Branch total" : system ? SYSTEM_NAME : scope.displayName(key, companyId);
+        String name = key == null ? "Branch total" : system ? SYSTEM_NAME
+                : names.containsKey(key) ? names.get(key) : scope.displayName(key, companyId);
         long assigned = a.delivered + a.deliveryPending;
         BigDecimal success = assigned == 0 ? null
                 : BigDecimal.valueOf(a.delivered * 100L).divide(BigDecimal.valueOf(assigned), 1, RoundingMode.HALF_UP);

@@ -74,6 +74,7 @@ import com.courier.modules.shipment.domain.InstallationStatus;
 import com.courier.modules.shipment.domain.ShipmentFieldChange;
 import com.courier.modules.shipment.domain.ShipmentStatusHistory;
 import com.courier.modules.shipment.domain.ShipmentSummaryStats;
+import com.courier.modules.shipment.domain.ShipmentTotals;
 import com.courier.modules.shipment.domain.ShipmentStatusHistoryRepository;
 import com.courier.modules.shipment.domain.ShipmentType;
 import com.courier.modules.shipment.domain.VendorAuditRow;
@@ -3016,20 +3017,7 @@ public class ShipmentServiceImpl implements ShipmentService {
     @PreAuthorize(READERS)
     public ShipmentSummaryStats summaryStats(ShipmentCriteria criteria) {
         denyDeliveryPerson();
-        // Report summary row: aggregates over every matching shipment, not just the current
-        // page — unpaged on purpose. This module's data volumes are a company's own shipment
-        // history, not a platform-wide table, so an in-memory reduce (matching the existing
-        // netAmountsFor/deliveredAtFor "batch by id" style) is simpler than hand-written JPQL
-        // aggregate queries for what stays a modest row count.
-        List<Shipment> matches = shipmentRepository.findAll(buildSpecification(criteria));
-        List<UUID> ids = matches.stream().map(Shipment::getId).toList();
-        BigDecimal totalAmount = netAmountsFor(ids).values().stream()
-                .filter(Objects::nonNull).reduce(BigDecimal.ZERO, BigDecimal::add);
-        BigDecimal totalWeight = matches.stream().map(Shipment::getChargeableWeight)
-                .filter(Objects::nonNull).reduce(BigDecimal.ZERO, BigDecimal::add);
-        Map<ShipmentStatus, Long> statusCounts = matches.stream()
-                .collect(Collectors.groupingBy(Shipment::getStatus, Collectors.counting()));
-        return new ShipmentSummaryStats(matches.size(), totalWeight, totalAmount, statusCounts);
+        return ShipmentReportTotals.summary(shipmentRepository.totalsOf(buildSpecification(criteria)));
     }
 
     @Override
@@ -3037,30 +3025,7 @@ public class ShipmentServiceImpl implements ShipmentService {
     @PreAuthorize(READERS)
     public List<BranchCommissionSummary> commissionSummary(ShipmentCriteria criteria) {
         denyDeliveryPerson();
-        List<Shipment> matches = shipmentRepository.findAll(buildSpecification(criteria));
-        Map<UUID, ShipmentCharge> charges = chargesFor(matches.stream().map(Shipment::getId).toList());
-        return matches.stream()
-                .filter(s -> charges.containsKey(s.getId()))
-                .collect(Collectors.groupingBy(Shipment::getBookingBranchId))
-                .entrySet().stream()
-                .map(e -> {
-                    List<ShipmentCharge> branchCharges = e.getValue().stream()
-                            .map(s -> charges.get(s.getId())).toList();
-                    return new BranchCommissionSummary(
-                            e.getKey(),
-                            branchCharges.size(),
-                            sum(branchCharges, ShipmentCharge::getNetAmount),
-                            sum(branchCharges, ShipmentCharge::getCommissionOnBasicFreight),
-                            sum(branchCharges, ShipmentCharge::getBranchCommissionOnOtherAmount),
-                            sum(branchCharges, ShipmentCharge::getCompanyCommissionOnBasicFreight),
-                            sum(branchCharges, ShipmentCharge::getTotalCommission));
-                })
-                .sorted(Comparator.comparing(BranchCommissionSummary::totalCommission).reversed())
-                .toList();
-    }
-
-    private static BigDecimal sum(List<ShipmentCharge> charges, java.util.function.Function<ShipmentCharge, BigDecimal> field) {
-        return charges.stream().map(field).filter(Objects::nonNull).reduce(BigDecimal.ZERO, BigDecimal::add);
+        return ShipmentReportTotals.commission(shipmentRepository.totalsOf(buildSpecification(criteria)));
     }
 
     @Override
@@ -3068,29 +3033,7 @@ public class ShipmentServiceImpl implements ShipmentService {
     @PreAuthorize(READERS)
     public List<BranchPerformanceSummary> branchPerformance(ShipmentCriteria criteria) {
         denyDeliveryPerson();
-        List<Shipment> matches = shipmentRepository.findAll(buildSpecification(criteria));
-        Map<UUID, BigDecimal> netAmounts = netAmountsFor(matches.stream().map(Shipment::getId).toList());
-        return matches.stream()
-                .collect(Collectors.groupingBy(Shipment::getBookingBranchId))
-                .entrySet().stream()
-                .map(e -> {
-                    List<Shipment> branchShipments = e.getValue();
-                    Map<ShipmentStatus, Long> statusCounts = branchShipments.stream()
-                            .collect(Collectors.groupingBy(Shipment::getStatus, Collectors.counting()));
-                    long delivered = statusCounts.getOrDefault(ShipmentStatus.DELIVERED, 0L);
-                    long returned = statusCounts.getOrDefault(ShipmentStatus.RETURNED, 0L);
-                    long cancelled = statusCounts.getOrDefault(ShipmentStatus.CANCELLED, 0L);
-                    long total = branchShipments.size();
-                    BigDecimal weight = branchShipments.stream().map(Shipment::getChargeableWeight)
-                            .filter(Objects::nonNull).reduce(BigDecimal.ZERO, BigDecimal::add);
-                    BigDecimal amount = branchShipments.stream()
-                            .map(s -> netAmounts.get(s.getId()))
-                            .filter(Objects::nonNull).reduce(BigDecimal.ZERO, BigDecimal::add);
-                    return new BranchPerformanceSummary(e.getKey(), total, delivered,
-                            total - delivered - returned - cancelled, returned, cancelled, weight, amount);
-                })
-                .sorted(Comparator.comparing(BranchPerformanceSummary::shipmentCount).reversed())
-                .toList();
+        return ShipmentReportTotals.performance(shipmentRepository.totalsOf(buildSpecification(criteria)));
     }
 
     @Override
@@ -3098,71 +3041,13 @@ public class ShipmentServiceImpl implements ShipmentService {
     @PreAuthorize(READERS)
     public List<VendorAuditRow> vendorAudit(ShipmentCriteria criteria) {
         denyDeliveryPerson();
-        List<Shipment> matches = shipmentRepository.findAll(buildSpecification(criteria));
-        List<UUID> ids = matches.stream().map(Shipment::getId).toList();
-        Map<UUID, ShipmentCharge> charges = chargesFor(ids);
-        Map<UUID, Long> quantities = itemRepository.findByShipmentIdIn(ids).stream()
-                .collect(Collectors.groupingBy(ShipmentItem::getShipmentId,
-                        Collectors.summingLong(ShipmentItem::getQuantity)));
-        Map<UUID, PaymentMode> paymentModes = matches.stream()
-                .map(Shipment::getPaymentModeId).distinct()
+        Specification<Shipment> filter = buildSpecification(criteria);
+        List<ShipmentTotals> totals = shipmentRepository.totalsOf(filter);
+        Map<UUID, PaymentMode> paymentModes = totals.stream()
+                .map(ShipmentTotals::paymentModeId).distinct()
                 .collect(Collectors.toMap(id -> id, paymentModeService::getById));
-
-        Map<UUID, List<Shipment>> byBookingBranch = matches.stream()
-                .collect(Collectors.groupingBy(Shipment::getBookingBranchId));
-        Map<UUID, List<Shipment>> byDeliveryBranch = matches.stream()
-                .filter(s -> s.getStatus() == ShipmentStatus.DELIVERED && s.getDeliveryBranchId() != null)
-                .collect(Collectors.groupingBy(Shipment::getDeliveryBranchId));
-
-        Map<UUID, BigDecimal> drsRates = new java.util.HashMap<>();
-        byDeliveryBranch.keySet().forEach(branchId ->
-                drsRates.put(branchId, branchService.drsChargePerQtyOf(branchId)));
-
-        Set<UUID> branchIds = new java.util.HashSet<>(byBookingBranch.keySet());
-        branchIds.addAll(byDeliveryBranch.keySet());
-
-        return branchIds.stream().map(branchId -> {
-            List<Shipment> booked = byBookingBranch.getOrDefault(branchId, List.of());
-            List<Shipment> delivered = byDeliveryBranch.getOrDefault(branchId, List.of());
-
-            List<Shipment> paid = booked.stream()
-                    .filter(s -> paymentModes.get(s.getPaymentModeId()).isCollectAtBooking()).toList();
-            List<Shipment> topay = booked.stream()
-                    .filter(s -> paymentModes.get(s.getPaymentModeId()).isCollectAtDelivery()).toList();
-
-            BigDecimal paidAmount = sumCharge(paid, charges, ShipmentCharge::getNetAmount);
-            BigDecimal topayAmount = sumCharge(topay, charges, ShipmentCharge::getNetAmount);
-            BigDecimal paidCommission = sumCharge(paid, charges, ShipmentCharge::getTotalCommission);
-            BigDecimal bookingTotalCommission = sumCharge(booked, charges, ShipmentCharge::getTotalCommission);
-            BigDecimal odaCharges = sumCharge(booked, charges, ShipmentCharge::getOdaCharge);
-            BigDecimal otherCharges = sumCharge(booked, charges, ShipmentCharge::getOtherCharges);
-            long cancelledCount = booked.stream()
-                    .filter(s -> s.getStatus() == ShipmentStatus.CANCELLED).count();
-
-            BigDecimal drsRate = drsRates.getOrDefault(branchId, BigDecimal.ZERO);
-            long deliveredQty = sumQty(delivered, quantities);
-            BigDecimal deliveryCommission = drsRate.multiply(BigDecimal.valueOf(deliveredQty));
-
-            return new VendorAuditRow(branchId,
-                    paid.size(), sumQty(paid, quantities), paidAmount,
-                    topay.size(), sumQty(topay, quantities), topayAmount,
-                    paidCommission, deliveryCommission,
-                    booked.size(), delivered.size(),
-                    bookingTotalCommission, deliveryCommission,
-                    odaCharges, otherCharges, cancelledCount);
-        })
-        .sorted(Comparator.comparing(VendorAuditRow::totalBookedOrderCount).reversed())
-        .toList();
-    }
-
-    private static BigDecimal sumCharge(List<Shipment> shipments, Map<UUID, ShipmentCharge> charges,
-            java.util.function.Function<ShipmentCharge, BigDecimal> field) {
-        return shipments.stream().map(s -> charges.get(s.getId())).filter(Objects::nonNull)
-                .map(field).filter(Objects::nonNull).reduce(BigDecimal.ZERO, BigDecimal::add);
-    }
-
-    private static long sumQty(List<Shipment> shipments, Map<UUID, Long> quantities) {
-        return shipments.stream().mapToLong(s -> quantities.getOrDefault(s.getId(), 0L)).sum();
+        return ShipmentReportTotals.vendorAudit(totals, shipmentRepository.piecesOf(filter), paymentModes,
+                branchService::drsChargePerQtyOf);
     }
 
     /** Shared by {@link #search} and {@link #summaryStats} — see the class-level note on

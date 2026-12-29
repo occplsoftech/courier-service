@@ -85,7 +85,7 @@ public class ShipmentController {
             Map.entry("createdDate", "createdAt"),
             Map.entry("createdAt", "createdAt"));
 
-    private static final int MAX_PAGE_SIZE = 100;
+    private static final int MAX_PAGE_SIZE = 500;
 
     private final ShipmentService shipmentService;
     private final ShipmentMapper mapper;
@@ -333,7 +333,7 @@ public class ShipmentController {
             description = """
                     Paged, sorted, filtered, searchable. Sort: `shipmentNumber`,
                     `trackingNumber`, `bookingDate`, `status`, `chargeableWeight`,
-                    `createdDate`. `size` capped at 100.
+                    `createdDate`. `size` capped at 500, for reports that read every page.
                     """)
     public ApiResponse<PageResponse<ShipmentSummaryResponse>> list(
             @Valid @ParameterObject ShipmentSearchRequest search,
