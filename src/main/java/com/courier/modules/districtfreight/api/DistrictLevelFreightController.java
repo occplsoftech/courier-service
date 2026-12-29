@@ -93,7 +93,7 @@ public class DistrictLevelFreightController {
         java.math.BigDecimal weight = com.courier.modules.pricing.domain.ChargeableWeightCalculator.charged(request.chargeableWeight(), document);
         if (request.businessCustomerId() != null) {
             weight = com.courier.modules.pricing.domain.ChargeableWeightCalculator.atLeast(weight,
-                    bookingCharges.minWeight(request.businessCustomerId(), request.serviceTypeId()), document);
+                    bookingCharges.minWeight(request.businessCustomerId(), request.serviceTypeId(), request.packageTypeId()), document);
         }
         return ApiResponse.success(mapper.toResponse(freightCalculationService.calculate(
                 request.bookingBranchId(), request.destinationPincode(), request.destinationAreaId(),

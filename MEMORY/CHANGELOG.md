@@ -146,6 +146,17 @@ All notable changes to this project. Format based on
 - `GET /shipments` gives up to 500 rows a page (was 100), so a report that reads every page needs a fifth of the requests.
 - The Petty Cash report (`/branch-wallet/user-performance`) reads only the fields it uses, and all user names in one query.
 - No migration.
+## 2026-12-29 — Customer charges per package type and service type
+
+- A business customer's own charges (AWB, pick up, delivery…) and automatic settings (fuel, FOV, CFT, COD slabs, minimum weight)
+  can be set for one package type, one service type, or one of each together: `packageTypeId` beside `serviceTypeId` on
+  `/api/v1/booking-charges/customers/**` and on `POST /booking-charges/quote`.
+- A booking takes each value from the most specific place it is set: service + package type, service type, package type, All Modes,
+  then the company's own charge. What is set today is for every package type, so no price changes until something is added.
+- Used by staff, bulk, portal and partner bookings, edits, Recalculate charges and the rate calculators; Copy rates copies it too.
+- Charges Master shows one customer as a sheet (service types across the top): `GET /booking-charges/customers?customerId=` gives that
+  customer's rows, `POST /booking-charges/sheet` writes the sheet as Excel and `/sheet/read` reads it back (saves nothing).
+- Migration: V306 (after V305, the minimum chargeable weight).
 
 ## 2026-12-24 — Franchise module, part 3: the franchise keeps its own PIN codes
 

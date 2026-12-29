@@ -110,21 +110,21 @@ public class AllRateCalculatorService {
     /**
      * What a booking for this customer adds on its own: the charges set for them (the reverse pick up ones only on a reverse pickup), their FOV rule on the declared value, then fuel — the same steps as a staff booking.
      */
-    private List<ChargeAmount> customerCharges(UUID customerId, UUID serviceTypeId, BigDecimal freight, BigDecimal cardCharges,
+    private List<ChargeAmount> customerCharges(UUID customerId, UUID serviceTypeId, UUID packageTypeId, BigDecimal freight, BigDecimal cardCharges,
                                                BigDecimal kg, BigDecimal declaredValue, boolean reversePickup) {
         if (customerId == null || bookingCharges == null) {
             return List.of();
         }
-        BookingChargeService.Resolved own = bookingCharges.resolve(customerId, serviceTypeId,
-                bookingCharges.withCustomerCharges(customerId, serviceTypeId, List.of(), null, reversePickup), freight, kg, 1, null);
+        BookingChargeService.Resolved own = bookingCharges.resolve(customerId, serviceTypeId, packageTypeId,
+                bookingCharges.withCustomerCharges(customerId, serviceTypeId, packageTypeId, List.of(), null, reversePickup), freight, kg, 1, null);
         List<ChargeAmount> out = new ArrayList<>();
         own.lines().forEach(l -> out.add(new ChargeAmount(l.name(), l.amount())));
-        BigDecimal fov = bookingCharges.fov(customerId, serviceTypeId, declaredValue);
+        BigDecimal fov = bookingCharges.fov(customerId, serviceTypeId, packageTypeId, declaredValue);
         if (fov != null && fov.signum() > 0) {
             out.add(new ChargeAmount("FOV", fov));
         }
         BigDecimal total = out.stream().map(ChargeAmount::amount).reduce(freight.add(cardCharges), BigDecimal::add);
-        BigDecimal fuel = bookingCharges.fuel(customerId, serviceTypeId, freight, total);
+        BigDecimal fuel = bookingCharges.fuel(customerId, serviceTypeId, packageTypeId, freight, total);
         if (fuel != null && fuel.signum() > 0) {
             out.add(new ChargeAmount("Fuel Surcharge", fuel));
         }
@@ -189,7 +189,7 @@ public class AllRateCalculatorService {
             BigDecimal weight = com.courier.modules.pricing.domain.ChargeableWeightCalculator.charged(in.weightKg(), packageType.isDocumentType());
             if (in.customerId() != null && bookingCharges != null) {
                 weight = com.courier.modules.pricing.domain.ChargeableWeightCalculator.atLeast(weight,
-                        bookingCharges.minWeight(in.customerId(), service.getId()), packageType.isDocumentType());
+                        bookingCharges.minWeight(in.customerId(), service.getId(), packageType.getId()), packageType.isDocumentType());
             }
 
             if (in.customerId() != null) {
@@ -197,7 +197,7 @@ public class AllRateCalculatorService {
                         rateStructure.quote(in.customerId(), service.getId(), from, to, weight);
                 if (structured.isPresent()) {
                     var q = structured.get();
-                    return priced(service, "Customer rate structure", q.label(), q.chargeableWeight(), q.freight(),
+                    return priced(service, packageType.getId(), "Customer rate structure", q.label(), q.chargeableWeight(), q.freight(),
                             BigDecimal.ZERO, gstPercent, days, tat, in);
                 }
                 PricingZoneView zone = zoneService.resolve(in.customerId(), dest.districtId(), dest.cityId()).orElse(null);
@@ -206,7 +206,7 @@ public class AllRateCalculatorService {
                             dest.districtId(), dest.cityId(), weight, in.declaredValue(), dest.odaApplicable(), null, service.getId()));
                     BigDecimal charges = q.odaCharge().add(q.docketCharge()).add(q.mathadiCharge()).add(q.packCharge())
                             .add(q.fuelSurcharge()).add(q.fovCharge());
-                    return priced(service, "Customer pricing zone", "Zone " + q.zoneName(), q.chargeableWeight(), q.freight(),
+                    return priced(service, packageType.getId(), "Customer pricing zone", "Zone " + q.zoneName(), q.chargeableWeight(), q.freight(),
                             charges, gstPercent, days, tat, in);
                 }
             }
@@ -214,7 +214,7 @@ public class AllRateCalculatorService {
                     weight, 1, in.declaredValue(), LocalDate.now(INDIA), in.customerId());
             if (tariff.isPresent()) {
                 var t = tariff.get();
-                return priced(service, "Zone Tariff", t.label() + (t.basis() == null ? "" : " · " + t.basis()), weight,
+                return priced(service, packageType.getId(), "Zone Tariff", t.label() + (t.basis() == null ? "" : " · " + t.basis()), weight,
                         t.freight(), t.extras(), gstPercent, days, tat, in);
             }
             return failed(service, "No rate for this route on this service.");
@@ -223,11 +223,11 @@ public class AllRateCalculatorService {
         }
     }
 
-    private Row priced(ServiceType s, String source, String basis, BigDecimal chargeable, BigDecimal freight,
+    private Row priced(ServiceType s, UUID packageTypeId, String source, String basis, BigDecimal chargeable, BigDecimal freight,
                               BigDecimal charges, BigDecimal gstPercent, Integer days, Integer tat, Input in) {
         BigDecimal f = freight.setScale(MONEY, RoundingMode.HALF_UP);
         BigDecimal card = (charges == null ? BigDecimal.ZERO : charges).setScale(MONEY, RoundingMode.HALF_UP);
-        List<ChargeAmount> own = customerCharges(in.customerId(), s.getId(), f, card, chargeable, in.declaredValue(), in.reversePickup());
+        List<ChargeAmount> own = customerCharges(in.customerId(), s.getId(), packageTypeId, f, card, chargeable, in.declaredValue(), in.reversePickup());
         BigDecimal c = own.stream().map(ChargeAmount::amount).reduce(card, BigDecimal::add).setScale(MONEY, RoundingMode.HALF_UP);
         BigDecimal gst = f.add(c).multiply(gstPercent).divide(BigDecimal.valueOf(100), MONEY, RoundingMode.HALF_UP);
         return new Row(s.getId(), s.getCode(), s.getName(), source, basis, chargeable, f, c, gst, f.add(c).add(gst),

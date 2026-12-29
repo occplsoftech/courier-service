@@ -544,7 +544,8 @@ public class TariffQuoteServiceImpl implements TariffQuoteService {
                 oda, packageType.isDocumentType(), laneZone.zone().getId(), serviceType.getId(),
                 packageType.getId(), fromState != null && Objects.equals(fromState, toState),
                 serviceDivisor(serviceType), // used only when the card has no divisor of its own
-                bookingCharges == null || in.customerId() == null ? null : bookingCharges.minWeight(in.customerId(), serviceType.getId()));
+                bookingCharges == null || in.customerId() == null ? null
+                        : bookingCharges.minWeight(in.customerId(), serviceType.getId(), packageType.getId()));
         TariffPriceCalculator.Price price = TariffPriceCalculator.price(card, lane, rules, shipment);
         return new Quote(card, from, to, serviceType.getId(), serviceType.getCode(),
                 serviceType.getName(), deliveryDays, packageType.getId(), packageType.getCode(), oda, price, tatHours);

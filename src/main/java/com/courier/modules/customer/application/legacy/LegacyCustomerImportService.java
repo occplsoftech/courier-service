@@ -148,10 +148,10 @@ public class LegacyCustomerImportService {
             }
             UUID customerId = g.customer.customerId;
             if (g.settings != null) {
-                charges.saveCustomerSettings(customerId, g.serviceTypeId, g.settings);
+                charges.saveCustomerSettings(customerId, g.serviceTypeId, null, g.settings);
             }
             for (Map.Entry<BookingChargeCode, RateInput> e : g.overrides.entrySet()) {
-                charges.saveCustomerRate(customerId, g.serviceTypeId, e.getKey(), e.getValue());
+                charges.saveCustomerRate(customerId, g.serviceTypeId, null, e.getKey(), e.getValue());
             }
         }
         Report r = report(ctx, true);

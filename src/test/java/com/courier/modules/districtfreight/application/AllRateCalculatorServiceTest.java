@@ -91,8 +91,8 @@ class AllRateCalculatorServiceTest {
     void customerMinimumWeight() {
         BookingChargeService charges = org.mockito.Mockito.mock(BookingChargeService.class);
         service.setBookingCharges(charges);
-        when(charges.minWeight(CUSTOMER, air.getId())).thenReturn(new BigDecimal("10"));
-        when(charges.resolve(any(), any(), any(), any(), any(), anyInt(), any())).thenReturn(
+        when(charges.minWeight(CUSTOMER, air.getId(), parcel.getId())).thenReturn(new BigDecimal("10"));
+        when(charges.resolve(any(), any(), any(), any(), any(), any(), anyInt(), any())).thenReturn(
                 new BookingChargeService.Resolved(BigDecimal.ZERO, BigDecimal.ZERO, List.of()));
         when(zoneTariff.price(any(), any(), eq(air.getId()), any(), any(), anyInt(), any(), any(), any()))
                 .thenReturn(Optional.of(new ZoneTariffPort.TariffPrice("Card", "Fixed", new BigDecimal("100"), BigDecimal.ZERO, true)));
@@ -119,14 +119,14 @@ class AllRateCalculatorServiceTest {
                 .thenReturn(Optional.of(new ZoneTariffPort.TariffPrice("Zone tariff CUST-PUNE", "Fixed", new BigDecimal("1800"), BigDecimal.ZERO, true)));
         List<BookingChargeService.Picked> picked = List.of(new BookingChargeService.Picked(BookingChargeCode.PICKUP, null),
                 new BookingChargeService.Picked(BookingChargeCode.DELIVERY, null));
-        when(charges.withCustomerCharges(CUSTOMER, air.getId(), List.of(), null, true)).thenReturn(picked);
-        when(charges.resolve(eq(CUSTOMER), eq(air.getId()), eq(picked), any(), any(), eq(1), any())).thenReturn(
+        when(charges.withCustomerCharges(CUSTOMER, air.getId(), parcel.getId(), List.of(), null, true)).thenReturn(picked);
+        when(charges.resolve(eq(CUSTOMER), eq(air.getId()), eq(parcel.getId()), eq(picked), any(), any(), eq(1), any())).thenReturn(
                 new BookingChargeService.Resolved(BigDecimal.ZERO, new BigDecimal("150"), List.of(
                         new BookingChargeService.Line(BookingChargeCode.PICKUP, "Pick up Charges", new BigDecimal("50")),
                         new BookingChargeService.Line(BookingChargeCode.DELIVERY, "Delivery Charges", new BigDecimal("100")))));
-        when(charges.fov(CUSTOMER, air.getId(), new BigDecimal("10000"))).thenReturn(new BigDecimal("50"));
+        when(charges.fov(CUSTOMER, air.getId(), parcel.getId(), new BigDecimal("10000"))).thenReturn(new BigDecimal("50"));
         // Fuel comes last, on everything before it: 1800 + 150 + 50.
-        when(charges.fuel(eq(CUSTOMER), eq(air.getId()), any(), org.mockito.ArgumentMatchers.argThat(t -> t != null && t.compareTo(new BigDecimal("2000")) == 0)))
+        when(charges.fuel(eq(CUSTOMER), eq(air.getId()), eq(parcel.getId()), any(), org.mockito.ArgumentMatchers.argThat(t -> t != null && t.compareTo(new BigDecimal("2000")) == 0)))
                 .thenReturn(new BigDecimal("200"));
 
         var row = service.calculate(new AllRateCalculatorService.Input("490006", "560052", new BigDecimal("5"), null, CUSTOMER,

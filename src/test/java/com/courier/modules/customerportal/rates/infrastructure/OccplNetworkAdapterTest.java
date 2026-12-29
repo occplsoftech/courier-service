@@ -914,17 +914,17 @@ class OccplNetworkAdapterTest {
         var surface = new com.courier.modules.master.domain.ServiceType();
         surface.setVolumetricDivisor(4000);
 
-        assertThat(adapter.volumetricKg(r, null)).isEqualByComparingTo("25.6");
-        assertThat(adapter.volumetricKg(r, surface)).isEqualByComparingTo("32");
+        assertThat(adapter.volumetricKg(r, null, null)).isEqualByComparingTo("25.6");
+        assertThat(adapter.volumetricKg(r, surface, null)).isEqualByComparingTo("32");
 
         var charges = mock(com.courier.modules.charge.application.BookingChargeService.class);
-        when(charges.cft(any(), any(), org.mockito.ArgumentMatchers.anyBoolean())).thenReturn(2000);
+        when(charges.cft(any(), any(), any(), org.mockito.ArgumentMatchers.anyBoolean())).thenReturn(2000);
         adapter.setBookingCharges(charges);
-        assertThat(adapter.volumetricKg(r, surface)).isEqualByComparingTo("64");
+        assertThat(adapter.volumetricKg(r, surface, null)).isEqualByComparingTo("64");
 
         // The customer's minimum counts when it is more than the volumetric weight.
-        assertThat(adapter.volumetricKg(r, surface)).isEqualByComparingTo("64");
-        when(charges.minWeight(any(), any())).thenReturn(new BigDecimal("80"));
-        assertThat(adapter.volumetricKg(r, surface)).isEqualByComparingTo("80");
+        assertThat(adapter.volumetricKg(r, surface, null)).isEqualByComparingTo("64");
+        when(charges.minWeight(any(), any(), any())).thenReturn(new BigDecimal("80"));
+        assertThat(adapter.volumetricKg(r, surface, null)).isEqualByComparingTo("80");
     }
 }
