@@ -78,6 +78,14 @@ public class TariffQuoteServiceImpl implements TariffQuoteService {
         this.demand = demand;
     }
 
+    /** The customer's own minimum chargeable weight. Absent in tests built by hand. */
+    private com.courier.modules.charge.application.BookingChargeService bookingCharges;
+
+    @Autowired(required = false)
+    void setBookingCharges(com.courier.modules.charge.application.BookingChargeService bookingCharges) {
+        this.bookingCharges = bookingCharges;
+    }
+
     private void missed(QuoteInput in, ServiceNetwork product) {
         if (demand != null) {
             demand.missed(in.destinationPincode(), null, product, in.customerId(), null);
@@ -535,7 +543,8 @@ public class TariffQuoteServiceImpl implements TariffQuoteService {
                 in.widthCm(), in.heightCm(), in.pieces() == null ? 1 : in.pieces(), in.declaredValue(), in.cod(),
                 oda, packageType.isDocumentType(), laneZone.zone().getId(), serviceType.getId(),
                 packageType.getId(), fromState != null && Objects.equals(fromState, toState),
-                serviceDivisor(serviceType)); // used only when the card has no divisor of its own
+                serviceDivisor(serviceType), // used only when the card has no divisor of its own
+                bookingCharges == null || in.customerId() == null ? null : bookingCharges.minWeight(in.customerId(), serviceType.getId()));
         TariffPriceCalculator.Price price = TariffPriceCalculator.price(card, lane, rules, shipment);
         return new Quote(card, from, to, serviceType.getId(), serviceType.getCode(),
                 serviceType.getName(), deliveryDays, packageType.getId(), packageType.getCode(), oda, price, tatHours);

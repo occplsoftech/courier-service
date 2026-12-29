@@ -921,5 +921,10 @@ class OccplNetworkAdapterTest {
         when(charges.cft(any(), any(), org.mockito.ArgumentMatchers.anyBoolean())).thenReturn(2000);
         adapter.setBookingCharges(charges);
         assertThat(adapter.volumetricKg(r, surface)).isEqualByComparingTo("64");
+
+        // The customer's minimum counts when it is more than the volumetric weight.
+        assertThat(adapter.volumetricOrMinimum(r, surface)).isEqualByComparingTo("64");
+        when(charges.minWeight(any(), any())).thenReturn(new BigDecimal("80"));
+        assertThat(adapter.volumetricOrMinimum(r, surface)).isEqualByComparingTo("80");
     }
 }

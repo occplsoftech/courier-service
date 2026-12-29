@@ -46,6 +46,7 @@ public class BookingChargeServiceImpl implements BookingChargeService {
     private static final String ADMIN = "hasRole('" + Roles.COMPANY_ADMIN + "')";
     private static final String READ = "isAuthenticated()";
     private static final BigDecimal HUNDRED = new BigDecimal("100");
+    private static final BigDecimal MAX_MIN_WEIGHT = new BigDecimal("10000");
     /** A typed amount above this is a typo, not a charge. */
     private static final BigDecimal MAX_AMOUNT = new BigDecimal("100000");
 
@@ -225,6 +226,7 @@ public class BookingChargeServiceImpl implements BookingChargeService {
         row.setFovMin(s.fovMin());
         row.setCftSurface(s.cftSurface());
         row.setCftAir(s.cftAir());
+        row.setMinChargeableWeight(s.minChargeableWeight());
         row.setCodSlabs(s.codSlabs() == null || s.codSlabs().isEmpty() ? null : write(s.codSlabs()));
         CustomerBookingSetting saved = settings.save(row);
         Map<String, Object> d = new LinkedHashMap<>();
@@ -291,7 +293,7 @@ public class BookingChargeServiceImpl implements BookingChargeService {
         if (input.settings() != null) {
             Settings s = check(input.settings());
             if (Settings.NONE.equals(new Settings(s.fuelPercent(), null, s.fovPercent(), s.fovValueLimit(), s.fovPercentAbove(),
-                    s.fovMin(), s.cftSurface(), s.cftAir(), s.codSlabs()))) {
+                    s.fovMin(), s.cftSurface(), s.cftAir(), s.codSlabs(), s.minChargeableWeight()))) {
                 resetCustomerSettings(customerId, serviceTypeId);
             } else {
                 saveCustomerSettings(customerId, serviceTypeId, s);
@@ -348,6 +350,7 @@ public class BookingChargeServiceImpl implements BookingChargeService {
             n.setFovMin(s.getFovMin());
             n.setCftSurface(s.getCftSurface());
             n.setCftAir(s.getCftAir());
+            n.setMinChargeableWeight(s.getMinChargeableWeight());
             n.setCodSlabs(s.getCodSlabs());
             return n;
         }).toList());
@@ -375,12 +378,13 @@ public class BookingChargeServiceImpl implements BookingChargeService {
                 ownFov ? own.fovPercentAbove() : all.fovPercentAbove(), ownFov ? own.fovMin() : all.fovMin(),
                 own.cftSurface() != null ? own.cftSurface() : all.cftSurface(),
                 own.cftAir() != null ? own.cftAir() : all.cftAir(),
-                own.codSlabs() != null && !own.codSlabs().isEmpty() ? own.codSlabs() : all.codSlabs());
+                own.codSlabs() != null && !own.codSlabs().isEmpty() ? own.codSlabs() : all.codSlabs(),
+                own.minChargeableWeight() != null ? own.minChargeableWeight() : all.minChargeableWeight());
     }
 
     private Settings toSettings(CustomerBookingSetting s) {
         return new Settings(s.getFuelPercent(), s.getFuelOn(), s.getFovPercent(), s.getFovValueLimit(), s.getFovPercentAbove(),
-                s.getFovMin(), s.getCftSurface(), s.getCftAir(), read(s.getCodSlabs()));
+                s.getFovMin(), s.getCftSurface(), s.getCftAir(), read(s.getCodSlabs()), s.getMinChargeableWeight());
     }
 
     /** Refuses settings that cannot be applied; returns them with blank fields as null. */
@@ -401,6 +405,10 @@ public class BookingChargeServiceImpl implements BookingChargeService {
                 throw new BusinessRuleException("CFT is a divisor above 0 (e.g. 2700 surface, 5000 air).");
             }
         }
+        if (s.minChargeableWeight() != null && (s.minChargeableWeight().signum() < 0
+                || s.minChargeableWeight().compareTo(MAX_MIN_WEIGHT) > 0)) {
+            throw new BusinessRuleException("The minimum chargeable weight must be between 0 and 10000 kg.");
+        }
         List<CodSlab> slabs = s.codSlabs() == null ? List.of() : s.codSlabs().stream().filter(Objects::nonNull)
                 .sorted(Comparator.comparing(CodSlab::from, Comparator.nullsFirst(Comparator.naturalOrder()))).toList();
         BigDecimal lastTo = null;
@@ -417,7 +425,7 @@ public class BookingChargeServiceImpl implements BookingChargeService {
             lastTo = slab.to();
         }
         return new Settings(s.fuelPercent(), s.fuelOn(), s.fovPercent(), s.fovValueLimit(), s.fovPercentAbove(), s.fovMin(),
-                s.cftSurface(), s.cftAir(), slabs.isEmpty() ? null : slabs);
+                s.cftSurface(), s.cftAir(), slabs.isEmpty() ? null : slabs, s.minChargeableWeight());
     }
 
     private static void percent(String what, BigDecimal v) {
@@ -666,6 +674,13 @@ public class BookingChargeServiceImpl implements BookingChargeService {
     public Integer cft(UUID customerId, UUID serviceTypeId, boolean air) {
         Settings s = effectiveSettings(customerId, serviceTypeId);
         return air ? s.cftAir() : s.cftSurface();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public BigDecimal minWeight(UUID customerId, UUID serviceTypeId) {
+        BigDecimal kg = effectiveSettings(customerId, serviceTypeId).minChargeableWeight();
+        return kg == null || kg.signum() <= 0 ? null : kg;
     }
 
     private static BigDecimal pct(BigDecimal amount, BigDecimal percent) {

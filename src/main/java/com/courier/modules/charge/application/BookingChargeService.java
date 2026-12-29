@@ -40,11 +40,13 @@ public interface BookingChargeService {
 
     /**
      * What a customer's booking gets automatically. Any field may be null: not set (in a scope's own row), or the system's
-     * rule (effective). {@code fuelOn}: FREIGHT or TOTAL.
+     * rule (effective). {@code fuelOn}: FREIGHT or TOTAL. {@code minChargeableWeight}: a parcel is charged on at least
+     * this many kg (0 on a service type: none there, whatever All Modes says).
      */
     record Settings(BigDecimal fuelPercent, String fuelOn, BigDecimal fovPercent, BigDecimal fovValueLimit,
-                    BigDecimal fovPercentAbove, BigDecimal fovMin, Integer cftSurface, Integer cftAir, List<CodSlab> codSlabs) {
-        public static final Settings NONE = new Settings(null, null, null, null, null, null, null, null, null);
+                    BigDecimal fovPercentAbove, BigDecimal fovMin, Integer cftSurface, Integer cftAir, List<CodSlab> codSlabs,
+                    BigDecimal minChargeableWeight) {
+        public static final Settings NONE = new Settings(null, null, null, null, null, null, null, null, null, null);
     }
 
     /** What an active charge comes to on one booking, for the clerk to tick. */
@@ -156,6 +158,9 @@ public interface BookingChargeService {
 
     /** The customer's volumetric divisor (CFT) for this service type, or null (the service type's own applies). */
     Integer cft(UUID customerId, UUID serviceTypeId, boolean air);
+
+    /** The least kg a parcel of this customer is charged on for this service type, or null when there is no minimum. */
+    BigDecimal minWeight(UUID customerId, UUID serviceTypeId);
 
     /** Keeps a booking's picked charges with it. */
     void record(UUID shipmentId, List<Line> lines);

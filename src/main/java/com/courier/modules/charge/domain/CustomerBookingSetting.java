@@ -62,6 +62,10 @@ public class CustomerBookingSetting extends CompanyOwnedEntity {
     @Column(name = "cft_air")
     private Integer cftAir;
 
+    /** A parcel is charged on at least this many kg (V305); 0 on a service type = none there. */
+    @Column(name = "min_chargeable_weight", precision = 12, scale = 3)
+    private BigDecimal minChargeableWeight;
+
     /** JSON array of {from, to, percent}. */
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "cod_slabs", columnDefinition = "json")

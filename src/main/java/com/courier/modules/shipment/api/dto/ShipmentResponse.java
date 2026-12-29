@@ -35,6 +35,8 @@ public record ShipmentResponse(
         ShipmentType shipmentType,
         LocalDate expectedDeliveryDate,
         BigDecimal actualWeight, BigDecimal volumetricWeight, BigDecimal chargeableWeight,
+        @Schema(description = "The customer's minimum chargeable weight that raised chargeableWeight; null when none did")
+        BigDecimal minWeightApplied,
         BigDecimal declaredValue, Integer numberOfPackages,
         ShipmentStatus status,
         String remarks,

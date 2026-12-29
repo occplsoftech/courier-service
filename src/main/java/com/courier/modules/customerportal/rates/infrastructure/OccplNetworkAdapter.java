@@ -158,6 +158,19 @@ public class OccplNetworkAdapter implements CourierProviderAdapter,
                 .multiply(BigDecimal.valueOf(Math.max(1, r.packageCount())));
     }
 
+    /** The customer's own minimum chargeable weight on this service type; null for a document or without one. */
+    private BigDecimal minWeight(RateRequest r, UUID serviceTypeId) {
+        return r.document() || bookingCharges == null ? null : bookingCharges.minWeight(r.customerId(), serviceTypeId);
+    }
+
+    /** What a card is charged on when it is more than the actual weight: the volumetric weight or the customer's minimum. */
+    BigDecimal volumetricOrMinimum(RateRequest r, com.courier.modules.master.domain.ServiceType type) {
+        BigDecimal volumetric = com.courier.modules.pricing.domain.ChargeableWeightCalculator.roundUp(volumetricKg(r, type));
+        BigDecimal minimum = minWeight(r, type == null ? null : type.getId());
+        return minimum == null ? volumetric : com.courier.modules.pricing.domain.ChargeableWeightCalculator.atLeast(
+                volumetric == null ? BigDecimal.ZERO : volumetric, minimum, false);
+    }
+
     private void countUnserviceable(String pincode) {
         if (serviceability == null) {
             return;
@@ -194,7 +207,7 @@ public class OccplNetworkAdapter implements CourierProviderAdapter,
         }
         List<ZoneRateService.ServiceQuote> cards = zoneRates.calculateEach(new QuoteCommand(r.customerId(), delivery.districtId(),
                 delivery.cityId(), com.courier.modules.pricing.domain.ChargeableWeightCalculator.charged(r.actualWeightKg(), r.document()), r.declaredValue(), delivery.odaApplicable(), LocalDate.now(), null,
-                r.packageCount()), type -> com.courier.modules.pricing.domain.ChargeableWeightCalculator.roundUp(volumetricKg(r, type)));
+                r.packageCount()), type -> volumetricOrMinimum(r, type));
         if (cards.isEmpty()) {
             // No zone / no active card / no slab for this weight: the customer has no contract price here.
             log.debug("No OCCPL network rate for customer {} to {}", r.customerId(), r.deliveryPincode());
@@ -202,7 +215,8 @@ public class OccplNetworkAdapter implements CourierProviderAdapter,
         }
         // One option per service type the customer has a card for (AIR, SURFACE...), or one "Standard" option for an
         // all-services card. Service types the customer has no card for are priced at the company's rates.
-        List<ProviderRate> rates = new ArrayList<>(cards.stream().map(OccplNetworkAdapter::businessRate).toList());
+        List<ProviderRate> rates = new ArrayList<>(cards.stream()
+                .map(c -> businessRate(c, minWeight(r, c.serviceTypeId()))).toList());
         if (cards.stream().noneMatch(c -> c.serviceTypeId() == null)) {
             java.util.Set<String> covered = cards.stream().map(c -> c.serviceTypeCode() == null ? "" : c.serviceTypeCode().toUpperCase())
                     .collect(java.util.stream.Collectors.toSet());
@@ -213,7 +227,7 @@ public class OccplNetworkAdapter implements CourierProviderAdapter,
     }
 
     /** An option priced from the customer's own rate card; the {@code BUSINESS_RATE} reference marks it (the bulk upload prefers these). */
-    static ProviderRate businessRate(ZoneRateService.ServiceQuote c) {
+    static ProviderRate businessRate(ZoneRateService.ServiceQuote c, BigDecimal customerMinimum) {
         Quote q = c.quote();
         List<ChargeLine> lines = new ArrayList<>();
         lines.add(new ChargeLine("FREIGHT", "Freight", ChargeComponent.FREIGHT, q.freight()));
@@ -224,8 +238,10 @@ public class OccplNetworkAdapter implements CourierProviderAdapter,
         add(lines, "FUEL", "Fuel surcharge", ChargeComponent.FUEL_SURCHARGE, q.fuelSurcharge());
         add(lines, "FOV", "Risk cover (FOV)", ChargeComponent.INSURANCE, q.fovCharge());
         // A card with a minimum chargeable weight above 1 kg says so (e.g. Cargo: 20 kg), whatever the parcel weighs.
-        String note = q.minChargeableWeight() != null && q.minChargeableWeight().compareTo(BigDecimal.ONE) > 0
-                ? "Minimum chargeable weight " + q.minChargeableWeight().stripTrailingZeros().toPlainString() + " kg" : null;
+        BigDecimal minimum = q.minChargeableWeight() == null ? customerMinimum
+                : customerMinimum == null ? q.minChargeableWeight() : q.minChargeableWeight().max(customerMinimum);
+        String note = minimum != null && minimum.compareTo(BigDecimal.ONE) > 0
+                ? "Minimum chargeable weight " + minimum.stripTrailingZeros().toPlainString() + " kg" : null;
         // A parcel charged the card's minimum freight says so, so a light parcel's price is not a surprise.
         if (q.minFreightApplied()) {
             note = note == null ? "Minimum freight applies" : note + " · minimum freight applies";

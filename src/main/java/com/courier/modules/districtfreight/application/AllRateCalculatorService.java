@@ -177,6 +177,10 @@ public class AllRateCalculatorService {
             }
             Integer days = tat != null ? Integer.valueOf((tat + 23) / 24) : service.getDeliveryDays();
             BigDecimal weight = com.courier.modules.pricing.domain.ChargeableWeightCalculator.charged(in.weightKg(), packageType.isDocumentType());
+            if (in.customerId() != null && bookingCharges != null) {
+                weight = com.courier.modules.pricing.domain.ChargeableWeightCalculator.atLeast(weight,
+                        bookingCharges.minWeight(in.customerId(), service.getId()), packageType.isDocumentType());
+            }
 
             if (in.customerId() != null) {
                 Optional<CustomerRateStructureService.Quote> structured =

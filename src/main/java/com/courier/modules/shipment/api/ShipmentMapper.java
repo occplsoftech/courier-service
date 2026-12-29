@@ -197,7 +197,7 @@ public class ShipmentMapper {
                 s.getReceiverName(), s.getReceiverAddress(), s.getReceiverContact(),
                 s.getServiceTypeId(), s.getPackageTypeId(), s.getPaymentModeId(),
                 s.getShipmentType(), s.getExpectedDeliveryDate(),
-                s.getActualWeight(), s.getVolumetricWeight(), s.getChargeableWeight(),
+                s.getActualWeight(), s.getVolumetricWeight(), s.getChargeableWeight(), s.getMinWeightApplied(),
                 s.getDeclaredValue(), s.getNumberOfPackages(), s.getStatus(), s.getRemarks(),
                 s.isAppointmentDelivery(), s.getAppointmentDate(), s.getAppointmentTimeSlot(),
                 s.isInsuranceApplicable(), s.getDeliveryType(),

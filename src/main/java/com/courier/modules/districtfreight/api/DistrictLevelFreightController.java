@@ -74,6 +74,7 @@ public class DistrictLevelFreightController {
     private final DistrictLevelFreightExcelImportService importService;
     private final FreightCalculationService freightCalculationService;
     private final com.courier.modules.master.application.PackageTypeService packageTypes;
+    private final com.courier.modules.charge.application.BookingChargeService bookingCharges;
 
     @PostMapping("/calculate")
     @Operation(summary = "Calculate freight for a booking", description = """
@@ -89,9 +90,14 @@ public class DistrictLevelFreightController {
     public ApiResponse<FreightCalculationResponse> calculate(@Valid @RequestBody FreightCalculationRequest request) {
         // Screens and apps may send 2.3 kg for a parcel: quoted on the 3 kg booking will charge.
         boolean document = request.packageTypeId() != null && packageTypes.getById(request.packageTypeId()).isDocumentType();
+        java.math.BigDecimal weight = com.courier.modules.pricing.domain.ChargeableWeightCalculator.charged(request.chargeableWeight(), document);
+        if (request.businessCustomerId() != null) {
+            weight = com.courier.modules.pricing.domain.ChargeableWeightCalculator.atLeast(weight,
+                    bookingCharges.minWeight(request.businessCustomerId(), request.serviceTypeId()), document);
+        }
         return ApiResponse.success(mapper.toResponse(freightCalculationService.calculate(
                 request.bookingBranchId(), request.destinationPincode(), request.destinationAreaId(),
-                com.courier.modules.pricing.domain.ChargeableWeightCalculator.charged(request.chargeableWeight(), document),
+                weight,
                 request.businessCustomerId(), request.declaredValue(),
                 new FreightCalculationService.TariffInput(request.serviceTypeId(), request.packageTypeId(),
                         request.numberOfPackages(), request.bookingDate(), request.originPincode()))));

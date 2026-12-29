@@ -114,7 +114,8 @@ public class BookingChargeController {
     @Operation(summary = "Set a customer's automatic settings", description = "COMPANY_ADMIN. Replaces this scope's row; "
             + "a null field is not set here. `fuelOn` FREIGHT or TOTAL (default TOTAL: freight + every other charge, before GST). "
             + "FOV: `fovPercent` of the value up to `fovValueLimit`, `fovPercentAbove` on the rest, at least `fovMin`. "
-            + "CFT: kg = L x W x H (cm) / CFT. `codSlabs`: [{from, to, percent}].")
+            + "CFT: kg = L x W x H (cm) / CFT. `minChargeableWeight`: a parcel is charged on at least this many kg "
+            + "(0 on a service type: no minimum there). `codSlabs`: [{from, to, percent}].")
     public ApiResponse<Settings> saveSettings(@PathVariable UUID customerId, @RequestParam(required = false) UUID serviceTypeId,
                                               @RequestBody Settings settings) {
         return ApiResponse.success(service.saveCustomerSettings(customerId, serviceTypeId, settings), "Customer settings saved");
