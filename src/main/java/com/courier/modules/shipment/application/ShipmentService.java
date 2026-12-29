@@ -293,6 +293,14 @@ public interface ShipmentService {
     ChargeRecalculation recalculateCreditCharges(UUID shipmentId, boolean apply, String reason);
 
     /**
+     * As {@link #recalculateCreditCharges}, but only for what rounding the weight up to the next full kg changes (owner,
+     * 2026-12-29). A booking is changed only when today's rates on its weight before the round-off still give the amount it
+     * was booked at, so the whole difference is the round-off. Otherwise something else changed since (the rate card, a
+     * charge, GST, a minimum weight) and it is skipped, saying so.
+     */
+    ChargeRecalculation recalculateForRoundOff(UUID shipmentId, boolean apply, String reason);
+
+    /**
      * {@code COMPANY_ADMIN} only: sets the Rate/KG of a still-{@code BOOKED} shipment and
      * recomputes freight, GST, commissions and net amount from it — nothing else about the
      * booking changes. May go below the slab rate (unlike booking, where it can only be raised).

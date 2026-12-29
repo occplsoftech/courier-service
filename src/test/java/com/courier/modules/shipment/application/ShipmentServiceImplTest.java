@@ -5721,6 +5721,60 @@ class ShipmentServiceImplTest {
         assertThat(s.getChargeableWeight()).isEqualByComparingTo("3");
     }
 
+    /** Freight at {@code rate} for each kg charged, so the weight the booking is priced on shows in its amount. */
+    private void freightPerKg(String rate) {
+        when(freightCalculationService.calculate(any(), any(), any(), any(), any(), any(), any())).thenAnswer(i ->
+                freightCalculationResult(new BigDecimal(rate).multiply(i.getArgument(3, BigDecimal.class)).setScale(2), BigDecimal.ZERO));
+    }
+
+    @Test
+    @DisplayName("Round-off only: changed when the round-off is the whole difference, before or after the weight itself was rounded")
+    void roundOffOnlyChangesAPureRoundOff() {
+        freightPerKg("100");
+        var stored = com.courier.modules.shipment.domain.ShipmentCharge.builder().netAmount(BigDecimal.ONE).build();
+        Shipment s = creditBooking(UUID.randomUUID(), stored);
+        s.setActualWeight(new BigDecimal("2.500"));
+        s.setChargeableWeight(new BigDecimal("2.500"));
+        BigDecimal booked = com.courier.modules.pricing.domain.ChargeableWeightCalculator.beforeRoundOff(new BigDecimal("2.5"),
+                () -> service.recalculateCreditCharges(s.getId(), false, null).newNet());
+        stored.setNetAmount(booked);
+
+        for (String saved : List.of("2.500", "3.000")) {   // 3.000: after the data fix rounded the shipment's weight
+            s.setChargeableWeight(new BigDecimal(saved));
+            var preview = service.recalculateForRoundOff(s.getId(), false, null);
+            assertThat(preview.outcome()).isEqualTo(ShipmentService.ChargeRecalculation.CHANGES);
+            assertThat(preview.previousNet()).isEqualByComparingTo(booked);
+            assertThat(preview.newNet()).isGreaterThan(booked);
+            assertThat(preview.notes()).containsOnlyOnce("Chargeable weight rounded up from 2.5 to 3 kg.");
+        }
+        verify(chargeRepository, never()).save(any());
+
+        assertThat(service.recalculateForRoundOff(s.getId(), true, "Weight round-off").outcome())
+                .isEqualTo(ShipmentService.ChargeRecalculation.CHANGED);
+        assertThat(s.getChargeableWeight()).isEqualByComparingTo("3");
+        verify(chargeRepository).save(any());
+    }
+
+    @Test
+    @DisplayName("Round-off only: left alone when the rates changed too, or when the weight was never rounded")
+    void roundOffOnlyLeavesOtherChangesAlone() {
+        freightPerKg("100");
+        var stored = com.courier.modules.shipment.domain.ShipmentCharge.builder().netAmount(new BigDecimal("50.00")).build();
+        Shipment s = creditBooking(UUID.randomUUID(), stored);
+        s.setActualWeight(new BigDecimal("2.500"));
+        s.setChargeableWeight(new BigDecimal("2.500"));
+
+        var rateChanged = service.recalculateForRoundOff(s.getId(), true, "Weight round-off");
+        assertThat(rateChanged.outcome()).isEqualTo(ShipmentService.ChargeRecalculation.SKIPPED);
+        assertThat(rateChanged.message()).contains("also changed since it was booked").contains("booked at 50");
+        assertThat(rateChanged.newNet()).isEqualByComparingTo("50");
+
+        s.setActualWeight(new BigDecimal("3.000"));
+        s.setChargeableWeight(new BigDecimal("3.000"));
+        assertThat(service.recalculateForRoundOff(s.getId(), true, "Weight round-off").message()).contains("not rounded off");
+        verify(chargeRepository, never()).save(any());
+    }
+
     @Test
     @DisplayName("Recalculate charges: a document keeps its grams, by its package type even when saved as NON_DOCUMENT")
     void recalculateKeepsADocumentInGrams() {

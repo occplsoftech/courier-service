@@ -45,11 +45,15 @@ public class ChargeRecalculationController {
 
     public record PreviewResponse(UUID customerId, LocalDate from, LocalDate to, int shipments, int changes, int skipped,
                                   BigDecimal previousTotal, BigDecimal newTotal, BigDecimal difference,
-                                  List<String> pendingInvoices, List<RowResponse> rows) {
+                                  List<String> pendingInvoices, List<RowResponse> rows,
+                                  /** Echoed, so the screen knows this server applies it. */
+                                  boolean roundOffOnly) {
     }
 
     public record ApplyRequest(@NotNull UUID customerId, @NotNull LocalDate from, @NotNull LocalDate to,
-                               List<UUID> shipmentIds, @NotNull @Size(min = 5, max = 500) String reason) {
+                               List<UUID> shipmentIds, @NotNull @Size(min = 5, max = 500) String reason,
+                               /** Only what rounding the weight up to the next full kg changes; null = everything. */
+                               Boolean roundOffOnly) {
     }
 
     public record RunResponse(UUID id, UUID customerId, LocalDate from, LocalDate to, String reason, int shipmentsChanged,
@@ -68,18 +72,19 @@ public class ChargeRecalculationController {
     @Operation(summary = "What a recalculation would do", description = "Nothing is written.")
     public ApiResponse<PreviewResponse> preview(@RequestParam UUID customerId,
                                                 @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
-                                                @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
-        var p = service.preview(customerId, from, to);
+                                                @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
+                                                @RequestParam(defaultValue = "false") boolean roundOffOnly) {
+        var p = service.preview(customerId, from, to, roundOffOnly);
         var t = p.totals();
         return ApiResponse.success(new PreviewResponse(p.customerId(), p.from(), p.to(), t.shipments(), t.changes(), t.skipped(),
                 t.previousTotal(), t.newTotal(), t.difference(), p.pendingInvoices(),
-                p.rows().stream().map(ChargeRecalculationController::row).toList()));
+                p.rows().stream().map(ChargeRecalculationController::row).toList(), roundOffOnly));
     }
 
     @PostMapping
     @Operation(summary = "Recalculate", description = "All or nothing. Pending invoices holding a changed shipment are cancelled and raised again.")
     public ApiResponse<RunResponse> apply(@Valid @RequestBody ApplyRequest r) {
-        RunView v = service.apply(r.customerId(), r.from(), r.to(), r.shipmentIds(), r.reason());
+        RunView v = service.apply(r.customerId(), r.from(), r.to(), r.shipmentIds(), r.reason(), Boolean.TRUE.equals(r.roundOffOnly()));
         return ApiResponse.success(run(v.run(), v.runByName(), v), "Charges recalculated");
     }
 
