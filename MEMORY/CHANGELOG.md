@@ -56,6 +56,11 @@ All notable changes to this project. Format based on
   `currentReason`. Only the fixed reasons go out: a staff note or return reason can name a person or the outside courier.
 - `GET /shipments/{id}/history`: each entry has `step` and `title`.
 
+## 2026-12-29 — Shipment Booking report: delivery operator and current branch
+
+- `GET /shipments` rows carry `deliveredBy` (delivery boy, co-loader, vendor or courier partner; null until delivered), as Bulk
+  Tracking does. The report shows it, then the branch the shipment is at; once delivered, the last branch that had it.
+
 ## 2026-12-24 — Co-loader lanes
 
 - `/api/v1/co-loader-lanes`: hub-to-hub lanes with a primary and a backup co-loader, rate, transit days, departure and liability.
