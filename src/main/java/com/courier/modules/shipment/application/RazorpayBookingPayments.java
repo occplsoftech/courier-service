@@ -121,7 +121,8 @@ public class RazorpayBookingPayments {
         String order = "money".equals(col.type()) ? "cell + 0" : "cell";
         List<ColumnValue> found = jdbc.query("SELECT cell, COUNT(*) AS n FROM (SELECT " + text(col, "%Y-%m-%d") + " AS cell " + FROM
                         + q.where() + ") x GROUP BY cell ORDER BY cell = '', " + order + " LIMIT :limit", q.params(),
-                (rs, i) -> new ColumnValue(rs.getString("cell"), rs.getLong("n")));
+                (rs, i) -> new ColumnValue("toCity".equals(key) ? com.courier.modules.shipment.domain.DestinationCity.spelled(rs.getString("cell"))
+                        : rs.getString("cell"), rs.getLong("n")));
         boolean more = found.size() > MAX_VALUES;
         return new ColumnValues(more ? found.subList(0, MAX_VALUES) : found, more);
     }
@@ -221,7 +222,7 @@ public class RazorpayBookingPayments {
         return new Row(uuid(rs, "id"), uuid(rs, "shipment_id"), rs.getString("shipment_number"),
                 bd == null ? null : bd.toLocalDate(), instant(rs.getTimestamp("booked_at")), rs.getString("shipment_status"),
                 rs.getString("branch_name"), blankToNull(rs.getString("booked_by")), rs.getString("sender_name"),
-                rs.getString("sender_contact"), rs.getString("receiver_name"), rs.getString("to_city"), rs.getBigDecimal("amount"),
+                rs.getString("sender_contact"), rs.getString("receiver_name"), com.courier.modules.shipment.domain.DestinationCity.spelled(rs.getString("to_city")), rs.getBigDecimal("amount"),
                 status, gatewayStatus(status, orderId, qrId, instant(rs.getTimestamp("qr_close_by")), Instant.now()), orderId, qrId,
                 rs.getString("gateway_payment_id"), rs.getBigDecimal("paid_amount"), instant(rs.getTimestamp("paid_at")));
     }
