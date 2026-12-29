@@ -583,10 +583,10 @@ public class ShipmentServiceImpl implements ShipmentService {
 
         List<ShipmentItem> items = buildItems(command.items(), command.actualWeight(),
                 command.length(), command.width(), command.height());
-        WeightSummary weight = summariseWeight(items, command.serviceTypeId(), companyId, command.businessCustomerId(),
+        WeightSummary weight = summariseWeight(items, command.serviceTypeId(), command.packageTypeId(), companyId, command.businessCustomerId(),
                 isDocument(command.packageTypeId(), command.shipmentType()));
         if (command.carrierQuoteId() == null) {   // a partner carrier's quote is for the parcel's own weight
-            weight = withMinimum(weight, command.businessCustomerId(), command.serviceTypeId(),
+            weight = withMinimum(weight, command.businessCustomerId(), command.serviceTypeId(), command.packageTypeId(),
                     isDocument(command.packageTypeId(), command.shipmentType()));
         }
         requireWithinPackageTypeCeiling(command.packageTypeId(), weight.actualWeight());
@@ -673,13 +673,13 @@ public class ShipmentServiceImpl implements ShipmentService {
         // A typed FOV amount above zero turns FOV on (Cash / Credit Booking, owner 2026-12-19).
         boolean insuranceApplicable = Boolean.TRUE.equals(command.insuranceApplicable())
                 || command.fovCharge() != null && command.fovCharge().signum() > 0
-                || credit && bookingChargeService.hasCustomerFov(command.businessCustomerId(), command.serviceTypeId());
+                || credit && bookingChargeService.hasCustomerFov(command.businessCustomerId(), command.serviceTypeId(), command.packageTypeId());
         DeliveryType deliveryType = command.deliveryType() == null ? DeliveryType.DOOR : command.deliveryType();
         BigDecimal doorDeliveryCharge = deliveryType == DeliveryType.DOOR && command.doorDeliveryCharge() != null
                 ? command.doorDeliveryCharge() : BigDecimal.ZERO;
         BigDecimal toPayCharge = toPayChargeFor(paymentMode);
-        Extras extras = extras(command.businessCustomerId(), command.serviceTypeId(), command.otherCharges(),
-                credit ? bookingChargeService.withCustomerCharges(command.businessCustomerId(), command.serviceTypeId(),
+        Extras extras = extras(command.businessCustomerId(), command.serviceTypeId(), command.packageTypeId(), command.otherCharges(),
+                credit ? bookingChargeService.withCustomerCharges(command.businessCustomerId(), command.serviceTypeId(), command.packageTypeId(),
                         command.additionalCharges(), codAmount, command.returnPickup()) : command.additionalCharges(), List.of(), freightCalc, command.ratePerKgOverride(), command.odaCharge(),
                 weight.chargeableWeight(), totalQuantity(items), codAmount, insuranceApplicable,
                 fovValue(command.invoiceValue(), command.declaredValue()), command.fovCharge(), command.fuelCharge());
@@ -864,6 +864,17 @@ public class ShipmentServiceImpl implements ShipmentService {
     }
 
     @Override
+    @Transactional(readOnly = true)
+    public UUID portalPackageTypeId(UUID companyId, boolean document) {
+        return portalPackageType(companyId, document).map(PackageType::getId).orElse(null);
+    }
+
+    private java.util.Optional<PackageType> portalPackageType(UUID companyId, boolean document) {
+        return bookingPackageType(packageTypeRepository.findAll().stream()
+                .filter(p -> companyId.equals(p.getCompanyId()) && p.isActive()).toList(), document);
+    }
+
+    @Override
     @Transactional
     public Shipment createFromPortalBooking(com.courier.modules.shipment.application.command.PortalShipmentCommand c) {
         UUID companyId = requireCompany();
@@ -871,8 +882,7 @@ public class ShipmentServiceImpl implements ShipmentService {
                 .orElseThrow(() -> new BusinessRuleException("The booking branch is not available."));
         PaymentMode paymentMode = portalPaymentMode(companyId, c.paymentKind());
         ServiceType serviceType = portalServiceType(companyId, c.serviceCode());
-        com.courier.modules.master.domain.PackageType packageType = bookingPackageType(packageTypeRepository.findAll().stream()
-                .filter(p -> companyId.equals(p.getCompanyId()) && p.isActive()).toList(), c.document())
+        com.courier.modules.master.domain.PackageType packageType = portalPackageType(companyId, c.document())
                 .orElseThrow(() -> new BusinessRuleException("No active package type is set up."));
 
         // One item row as a staff booking makes it: the customer's Package Description (the bulk sheet's column, or the booking's
@@ -883,7 +893,7 @@ public class ShipmentServiceImpl implements ShipmentService {
                         c.actualWeight(), c.length(), c.breadth(), c.height(), c.declaredValue(), false, false)),
                 c.actualWeight(), c.length(), c.breadth(), c.height());
         WeightSummary weight = withMinimum(summariseWeight(items, serviceType.getVolumetricDivisor(), c.document()),
-                c.businessCustomerId(), serviceType.getId(), c.document());
+                c.businessCustomerId(), serviceType.getId(), packageType.getId(), c.document());
         LocalDate bookingDate = LocalDate.now();
 
         String ownNumber = c.shipmentNumber() == null || c.shipmentNumber().isBlank() ? null : c.shipmentNumber().trim();
@@ -1340,13 +1350,13 @@ public class ShipmentServiceImpl implements ShipmentService {
         List<ShipmentItem> previousItems = itemRepository.findAllByShipmentIdWithinCompany(id, companyId);
         List<ShipmentItem> items = buildItems(command.items(), command.actualWeight(),
                 command.length(), command.width(), command.height());
-        WeightSummary weight = summariseWeight(items, command.serviceTypeId(), companyId, customerId,
+        WeightSummary weight = summariseWeight(items, command.serviceTypeId(), command.packageTypeId(), companyId, customerId,
                 isDocument(command.packageTypeId(), command.shipmentType()));
         if (priceKept && sameParcels(previousItems, items, shipment.getActualWeight(), weight.actualWeight())) {
             weight = new WeightSummary(shipment.getActualWeight(), shipment.getVolumetricWeight(), shipment.getChargeableWeight(),
                     shipment.getMinWeightApplied());
         } else if (!shipment.isForPartnerCarrier()) {
-            weight = withMinimum(weight, customerId, command.serviceTypeId(),
+            weight = withMinimum(weight, customerId, command.serviceTypeId(), command.packageTypeId(),
                     isDocument(command.packageTypeId(), command.shipmentType()));
         }
         requireWithinPackageTypeCeiling(command.packageTypeId(), weight.actualWeight());
@@ -1381,7 +1391,7 @@ public class ShipmentServiceImpl implements ShipmentService {
         }
         boolean credit = customerBooking(customerId);
         boolean insuranceApplicable = Boolean.TRUE.equals(command.insuranceApplicable())
-                || credit && !priceKept && bookingChargeService.hasCustomerFov(customerId, command.serviceTypeId());
+                || credit && !priceKept && bookingChargeService.hasCustomerFov(customerId, command.serviceTypeId(), command.packageTypeId());
         DeliveryType deliveryType = command.deliveryType() == null ? DeliveryType.DOOR : command.deliveryType();
         com.courier.modules.company.domain.Branch bookingBranch = branchService.getById(branchId);
 
@@ -1457,15 +1467,15 @@ public class ShipmentServiceImpl implements ShipmentService {
 
             BigDecimal value = fovValue(command.invoiceValue(), command.declaredValue());
             extras = form != null
-                    ? extras(customerId, command.serviceTypeId(), command.otherCharges(), credit
-                                    ? bookingChargeService.withCustomerCharges(customerId, command.serviceTypeId(),
+                    ? extras(customerId, command.serviceTypeId(), command.packageTypeId(), command.otherCharges(), credit
+                                    ? bookingChargeService.withCustomerCharges(customerId, command.serviceTypeId(), command.packageTypeId(),
                                             pickedOnEdit(form, previousLines, codAmount), codAmount, form.returnPickup())
                                     : pickedOnEdit(form, previousLines, codAmount),
                             previousLines, freightCalc, command.ratePerKgOverride(), command.odaCharge(), weight.chargeableWeight(),
                             totalQuantity(items), codAmount, insuranceApplicable, value, null, null)
                     // Without the form, the Charges Master lines and the fuel ride unchanged inside Other Charges.
                     : new Extras(nz(command.otherCharges()), codChargeOnEdit(id, customerId, codAmount),
-                            fovFor(customerId, command.serviceTypeId(), value), null);
+                            fovFor(customerId, command.serviceTypeId(), command.packageTypeId(), value), null);
         }
 
         ServiceType serviceType = serviceTypeService.getById(command.serviceTypeId());
@@ -2129,7 +2139,7 @@ public class ShipmentServiceImpl implements ShipmentService {
         return customerId != null;
     }
 
-    private Extras extras(UUID customerId, UUID serviceTypeId, BigDecimal typedOther,
+    private Extras extras(UUID customerId, UUID serviceTypeId, UUID packageTypeId, BigDecimal typedOther,
                           List<com.courier.modules.charge.application.BookingChargeService.Picked> picked,
                           List<com.courier.modules.charge.application.BookingChargeService.Line> booked,
                           FreightCalculationResult freightCalc, BigDecimal ratePerKgOverride, BigDecimal odaCharge,
@@ -2137,15 +2147,15 @@ public class ShipmentServiceImpl implements ShipmentService {
                           BigDecimal typedFov, BigDecimal typedFuel) {
         BigDecimal freight = effectiveFreight(freightCalc, ratePerKgOverride);
         com.courier.modules.charge.application.BookingChargeService.Resolved masterCharges = bookingChargeService.resolveOnEdit(
-                customerId, serviceTypeId, picked, freight, chargeableWeight, pieces, codAmount, booked);
+                customerId, serviceTypeId, packageTypeId, picked, freight, chargeableWeight, pieces, codAmount, booked);
         BigDecimal otherCharges = nz(typedOther).add(masterCharges.othersTotal());
         BigDecimal codCharge = masterCharges.codCharge();
         // V195: the customer's FOV rule (else 0.2%, min 100), then their fuel surcharge last — % of freight, or of the
         // total (freight, ODA, FOV, every other charge and COD, before GST) — riding as Other Charges, kept as a line.
         // The clerk may type the FOV and the fuel surcharge in place of these (Cash / Credit Booking): typed wins.
-        BigDecimal fovAmount = typedFov != null ? typedFov : fovFor(customerId, serviceTypeId, fovValue);
+        BigDecimal fovAmount = typedFov != null ? typedFov : fovFor(customerId, serviceTypeId, packageTypeId, fovValue);
         BigDecimal oda = odaCharge != null ? odaCharge : nz(freightCalc.odaCharge());
-        BigDecimal fuel = typedFuel != null ? typedFuel : bookingChargeService.fuel(customerId, serviceTypeId, freight,
+        BigDecimal fuel = typedFuel != null ? typedFuel : bookingChargeService.fuel(customerId, serviceTypeId, packageTypeId, freight,
                 freight.add(oda).add(insuranceApplicable ? fovAmount : BigDecimal.ZERO).add(otherCharges).add(codCharge));
         List<com.courier.modules.charge.application.BookingChargeService.Line> lines = new java.util.ArrayList<>(masterCharges.lines());
         if (fuel.signum() > 0) {
@@ -2288,6 +2298,7 @@ public class ShipmentServiceImpl implements ShipmentService {
         }
         List<ShipmentItem> items = itemRepository.findAllByShipmentIdWithinCompany(id, companyId);
         UUID serviceTypeId = shipment.getServiceTypeId();
+        UUID packageTypeId = shipment.getPackageTypeId();
         FreightCalculationResult freightCalc = freightCalculationService.calculate(
                 shipment.getBookingBranchId(), shipment.getDeliveryPincode(), shipment.getDestinationAreaId(),
                 chargeableWeight, customerId, shipment.getDeclaredValue(),
@@ -2314,7 +2325,7 @@ public class ShipmentServiceImpl implements ShipmentService {
         // The customer's automatic charges are priced again; any other charge the clerk ticked keeps the amount booked.
         java.util.Set<com.courier.modules.charge.domain.BookingChargeCode> automatic = new java.util.HashSet<>();
         List<com.courier.modules.charge.application.BookingChargeService.Picked> auto =
-                bookingChargeService.withCustomerCharges(customerId, serviceTypeId, List.of(), null, shipment.isReturnPickup());
+                bookingChargeService.withCustomerCharges(customerId, serviceTypeId, packageTypeId, List.of(), null, shipment.isReturnPickup());
         if (auto != null) {
             auto.forEach(p -> automatic.add(p.code()));
         }
@@ -2332,15 +2343,15 @@ public class ShipmentServiceImpl implements ShipmentService {
                         automatic.contains(l.code()) ? null : l.amount()));
             }
         }
-        picked = bookingChargeService.withCustomerCharges(customerId, serviceTypeId, picked, codAmount, shipment.isReturnPickup());
+        picked = bookingChargeService.withCustomerCharges(customerId, serviceTypeId, packageTypeId, picked, codAmount, shipment.isReturnPickup());
         BigDecimal typedOther = typedOtherCharges(stored, previousLines);
         if (freightCalc.customerZoneName() != null && freightCalc.customerExtraCharges() != null
                 && typedOther.compareTo(freightCalc.customerExtraCharges()) < 0) {
             typedOther = freightCalc.customerExtraCharges();
             notes.add("Other Charges raised to %s, the customer zone rate card's own charges.".formatted(plain(typedOther)));
         }
-        boolean insuranceApplicable = shipment.isInsuranceApplicable() || bookingChargeService.hasCustomerFov(customerId, serviceTypeId);
-        Extras extras = extras(customerId, serviceTypeId, typedOther, picked, previousLines, freightCalc, ratePerKg, null,
+        boolean insuranceApplicable = shipment.isInsuranceApplicable() || bookingChargeService.hasCustomerFov(customerId, serviceTypeId, packageTypeId);
+        Extras extras = extras(customerId, serviceTypeId, packageTypeId, typedOther, picked, previousLines, freightCalc, ratePerKg, null,
                 chargeableWeight, totalQuantity(items), codAmount, insuranceApplicable,
                 fovValue(shipment.getInvoiceValue(), shipment.getDeclaredValue()), null, null);
         com.courier.modules.company.domain.Branch bookingBranch = branchService.getById(shipment.getBookingBranchId());
@@ -5074,7 +5085,7 @@ public class ShipmentServiceImpl implements ShipmentService {
     /** The Installation Charges before GST, or zero when the Charges Master has no active one for this customer. */
     private BigDecimal installationAmount(Shipment shipment, ShipmentCharge charge) {
         try {
-            var resolved = bookingChargeService.resolve(shipment.getBusinessCustomerId(), shipment.getServiceTypeId(),
+            var resolved = bookingChargeService.resolve(shipment.getBusinessCustomerId(), shipment.getServiceTypeId(), shipment.getPackageTypeId(),
                     List.of(new com.courier.modules.charge.application.BookingChargeService.Picked(
                             com.courier.modules.charge.domain.BookingChargeCode.INSTALLATION, null)),
                     nz(charge.getFreight()), shipment.getChargeableWeight(), Math.max(1, shipment.getNumberOfPackages() == null ? 1 : shipment.getNumberOfPackages()), null);
@@ -6402,22 +6413,22 @@ public class ShipmentServiceImpl implements ShipmentService {
                 : ChargeableWeightCalculator.calculate(s.getActualWeight(), s.getVolumetricWeight());
         WeightSummary weight = new WeightSummary(s.getActualWeight(), s.getVolumetricWeight(),
                 ChargeableWeightCalculator.charged(own, document), null);
-        return withMinimum(weight, s.getBusinessCustomerId(), s.getServiceTypeId(), document);
+        return withMinimum(weight, s.getBusinessCustomerId(), s.getServiceTypeId(), s.getPackageTypeId(), document);
     }
 
     /** Raises a parcel's chargeable weight to the business customer's minimum for the service type (V305), when it has one. */
-    private WeightSummary withMinimum(WeightSummary w, UUID customerId, UUID serviceTypeId, boolean document) {
+    private WeightSummary withMinimum(WeightSummary w, UUID customerId, UUID serviceTypeId, UUID packageTypeId, boolean document) {
         if (customerId == null) {
             return w;
         }
-        BigDecimal minimum = bookingChargeService.minWeight(customerId, serviceTypeId);
+        BigDecimal minimum = bookingChargeService.minWeight(customerId, serviceTypeId, packageTypeId);
         BigDecimal charged = ChargeableWeightCalculator.atLeast(w.chargeableWeight(), minimum, document);
         return Objects.equals(charged, w.chargeableWeight()) ? w
                 : new WeightSummary(w.actualWeight(), w.volumetricWeight(), charged, minimum);
     }
 
     /** As above; a business customer's own CFT (V195: air for Air / Air Cargo service types, else surface) comes first. */
-    private WeightSummary summariseWeight(List<ShipmentItem> items, UUID serviceTypeId, UUID companyId, UUID customerId,
+    private WeightSummary summariseWeight(List<ShipmentItem> items, UUID serviceTypeId, UUID packageTypeId, UUID companyId, UUID customerId,
                                           boolean document) {
         ServiceType type = serviceTypeId == null ? null : serviceTypeRepository
                 .findByIdWithinCompany(serviceTypeId, companyId).orElse(null);
@@ -6425,7 +6436,7 @@ public class ShipmentServiceImpl implements ShipmentService {
         if (customerId != null) {
             boolean air = type != null && (type.getNetwork() == com.courier.modules.master.domain.ServiceNetwork.AIR
                     || type.getNetwork() == com.courier.modules.master.domain.ServiceNetwork.AIR_CARGO);
-            Integer cft = bookingChargeService.cft(customerId, serviceTypeId, air);
+            Integer cft = bookingChargeService.cft(customerId, serviceTypeId, packageTypeId, air);
             if (cft != null) {
                 divisor = cft;
             }
@@ -6744,7 +6755,7 @@ public class ShipmentServiceImpl implements ShipmentService {
                     .map(com.courier.modules.charge.application.BookingChargeService.Line::amount)
                     .findFirst().orElse(BigDecimal.ZERO);
         }
-        return bookingChargeService.resolve(customerId, null, null, BigDecimal.ZERO, BigDecimal.ZERO, 1, codAmount).codCharge();
+        return bookingChargeService.resolve(customerId, null, null, null, BigDecimal.ZERO, BigDecimal.ZERO, 1, codAmount).codCharge();
     }
 
     /** 2% of the COD collection amount or {@link #COD_MINIMUM}, whichever is higher; zero when it is not COD. */
@@ -6780,8 +6791,8 @@ public class ShipmentServiceImpl implements ShipmentService {
     }
 
     /** The FOV amount for this value: the customer's FOV rule (V195), else 0.2% / min 100. Applied only when ticked. */
-    private BigDecimal fovFor(UUID customerId, UUID serviceTypeId, BigDecimal value) {
-        BigDecimal own = customerId == null ? null : bookingChargeService.fov(customerId, serviceTypeId, value);
+    private BigDecimal fovFor(UUID customerId, UUID serviceTypeId, UUID packageTypeId, BigDecimal value) {
+        BigDecimal own = customerId == null ? null : bookingChargeService.fov(customerId, serviceTypeId, packageTypeId, value);
         return own != null ? own : fov(value);
     }
 

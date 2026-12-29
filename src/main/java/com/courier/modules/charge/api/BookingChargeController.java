@@ -39,7 +39,7 @@ public class BookingChargeController {
 
     private final BookingChargeService service;
 
-    public record QuoteRequest(UUID customerId, UUID serviceTypeId, BigDecimal freight, BigDecimal chargeableWeight,
+    public record QuoteRequest(UUID customerId, UUID serviceTypeId, UUID packageTypeId, BigDecimal freight, BigDecimal chargeableWeight,
                                Integer pieces, BigDecimal codAmount,
                                /** Booked as a Reverse Shipment: its reverse pick up and packing charges apply. */
                                Boolean returnPickup) {
@@ -61,7 +61,7 @@ public class BookingChargeController {
 
     @GetMapping("/customers")
     @Operation(summary = "Every business customer's own charges", description = "COMPANY_ADMIN. One row per active business "
-            + "customer for All Modes (`serviceTypeId` null) and one per service type they have something of their own for. "
+            + "customer for All Modes (`serviceTypeId` null) and one per service type / package type they have something of their own for. "
             + "A null setting or a missing charge is not set there: what applies without it applies.")
     public ApiResponse<List<ChargeRow>> customerRows() {
         return ApiResponse.success(service.customerChargeRows());
@@ -71,40 +71,46 @@ public class BookingChargeController {
     @Operation(summary = "Save one customer's row", description = "COMPANY_ADMIN. All or nothing. `settings` omitted = "
             + "unchanged, else it replaces this scope's settings. `charges`: only the changed ones by code; null removes one.")
     public ApiResponse<ChargeRow> saveCustomerRow(@PathVariable UUID customerId, @RequestParam(required = false) UUID serviceTypeId,
+            @RequestParam(required = false) UUID packageTypeId,
                                                   @RequestBody ChargeRowInput input) {
-        return ApiResponse.success(service.saveCustomerChargeRow(customerId, serviceTypeId, input), "Customer charges saved");
+        return ApiResponse.success(service.saveCustomerChargeRow(customerId, serviceTypeId, packageTypeId, input), "Customer charges saved");
     }
 
     @GetMapping("/customers/{customerId}")
     @Operation(summary = "A business customer's charges", description = "Each charge with what applies without an override "
             + "here and the customer's override. `serviceTypeId` omitted = All Modes; given = that service type's overrides "
-            + "(what applies without one is the customer's All Modes override, else the company's).")
+            + "(what applies without one is the customer's less specific override, else the company's). "
+            + "`packageTypeId` omitted = every package type; given = that package type's overrides.")
     public ApiResponse<List<CustomerRate>> customer(@PathVariable UUID customerId,
-                                                    @RequestParam(required = false) UUID serviceTypeId) {
-        return ApiResponse.success(service.customerRates(customerId, serviceTypeId));
+                                                    @RequestParam(required = false) UUID serviceTypeId,
+            @RequestParam(required = false) UUID packageTypeId) {
+        return ApiResponse.success(service.customerRates(customerId, serviceTypeId, packageTypeId));
     }
 
     @PutMapping("/customers/{customerId}/{code}")
     @Operation(summary = "Override a charge for a business customer", description = "COMPANY_ADMIN. `serviceTypeId` omitted = All Modes.")
     public ApiResponse<Rate> saveCustomer(@PathVariable UUID customerId, @PathVariable BookingChargeCode code,
-                                          @RequestParam(required = false) UUID serviceTypeId, @RequestBody RateInput input) {
-        return ApiResponse.success(service.saveCustomerRate(customerId, serviceTypeId, code, input), "Customer charge saved");
+                                          @RequestParam(required = false) UUID serviceTypeId,
+            @RequestParam(required = false) UUID packageTypeId, @RequestBody RateInput input) {
+        return ApiResponse.success(service.saveCustomerRate(customerId, serviceTypeId, packageTypeId, code, input), "Customer charge saved");
     }
 
     @DeleteMapping("/customers/{customerId}/{code}")
     @Operation(summary = "Reset a customer's override", description = "COMPANY_ADMIN. What applies without it applies again.")
     public ApiResponse<Void> resetCustomer(@PathVariable UUID customerId, @PathVariable BookingChargeCode code,
-                                           @RequestParam(required = false) UUID serviceTypeId) {
-        service.resetCustomerRate(customerId, serviceTypeId, code);
+                                           @RequestParam(required = false) UUID serviceTypeId,
+            @RequestParam(required = false) UUID packageTypeId) {
+        service.resetCustomerRate(customerId, serviceTypeId, packageTypeId, code);
         return ApiResponse.success(null, "Customer charge reset");
     }
 
     @GetMapping("/customers/{customerId}/settings")
     @Operation(summary = "A customer's automatic settings", description = "Fuel surcharge, FOV, CFT and COD slabs of this "
             + "scope's own row (`serviceTypeId` omitted = All Modes), and the effective ones a booking uses.")
-    public ApiResponse<SettingsView> settings(@PathVariable UUID customerId, @RequestParam(required = false) UUID serviceTypeId) {
-        return ApiResponse.success(new SettingsView(service.customerSettings(customerId, serviceTypeId),
-                service.effectiveSettings(customerId, serviceTypeId)));
+    public ApiResponse<SettingsView> settings(@PathVariable UUID customerId, @RequestParam(required = false) UUID serviceTypeId,
+            @RequestParam(required = false) UUID packageTypeId) {
+        return ApiResponse.success(new SettingsView(service.customerSettings(customerId, serviceTypeId, packageTypeId),
+                service.effectiveSettings(customerId, serviceTypeId, packageTypeId)));
     }
 
     public record SettingsView(Settings own, Settings effective) {
@@ -117,23 +123,25 @@ public class BookingChargeController {
             + "CFT: kg = L x W x H (cm) / CFT. `minChargeableWeight`: a parcel is charged on at least this many kg "
             + "(0 on a service type: no minimum there). `codSlabs`: [{from, to, percent}].")
     public ApiResponse<Settings> saveSettings(@PathVariable UUID customerId, @RequestParam(required = false) UUID serviceTypeId,
+            @RequestParam(required = false) UUID packageTypeId,
                                               @RequestBody Settings settings) {
-        return ApiResponse.success(service.saveCustomerSettings(customerId, serviceTypeId, settings), "Customer settings saved");
+        return ApiResponse.success(service.saveCustomerSettings(customerId, serviceTypeId, packageTypeId, settings), "Customer settings saved");
     }
 
     @DeleteMapping("/customers/{customerId}/settings")
     @Operation(summary = "Reset a customer's automatic settings", description = "COMPANY_ADMIN.")
-    public ApiResponse<Void> resetSettings(@PathVariable UUID customerId, @RequestParam(required = false) UUID serviceTypeId) {
-        service.resetCustomerSettings(customerId, serviceTypeId);
+    public ApiResponse<Void> resetSettings(@PathVariable UUID customerId, @RequestParam(required = false) UUID serviceTypeId,
+            @RequestParam(required = false) UUID packageTypeId) {
+        service.resetCustomerSettings(customerId, serviceTypeId, packageTypeId);
         return ApiResponse.success(null, "Customer settings reset");
     }
 
     @PostMapping("/quote")
     @Operation(summary = "Charges for a booking", description = "Every active charge with its amount for this freight, "
-            + "chargeable weight, pieces and COD amount (the customer's value for this service type where overridden), "
+            + "chargeable weight, pieces and COD amount (the customer's value for this service type and package type where overridden), "
             + "and the customer's effective automatic settings, for the booking screen.")
     public ApiResponse<Quote> quote(@RequestBody QuoteRequest r) {
-        return ApiResponse.success(service.quote(r.customerId(), r.serviceTypeId(), r.freight(), r.chargeableWeight(),
+        return ApiResponse.success(service.quote(r.customerId(), r.serviceTypeId(), r.packageTypeId(), r.freight(), r.chargeableWeight(),
                 r.pieces() == null ? 1 : r.pieces(), r.codAmount(), Boolean.TRUE.equals(r.returnPickup())));
     }
 

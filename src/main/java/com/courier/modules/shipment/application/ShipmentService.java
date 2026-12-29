@@ -99,6 +99,9 @@ public interface ShipmentService {
     /** Whether a shipment of the company already has this shipment number. No {@code @PreAuthorize}: the portal checks a customer's own. */
     boolean isShipmentNumberInUse(UUID companyId, String shipmentNumber);
 
+    /** The package type {@link #createFromPortalBooking} files a parcel or documents under; null when none is set up. */
+    UUID portalPackageTypeId(UUID companyId, boolean document);
+
     /**
      * The next number of a business customer's own series, {@code <CUSTOMER_CODE><4-digit serial>} (e.g. VIWA0001, V224), skipping one already
      * used. Null when the customer has no code or it is too long for a shipment number (the monthly number is used then).

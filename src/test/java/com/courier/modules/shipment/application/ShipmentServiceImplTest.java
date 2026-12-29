@@ -2061,7 +2061,7 @@ class ShipmentServiceImplTest {
     @DisplayName("V195: a customer's fuel % of the total rides as Other Charges with GST and is kept as a FUEL line")
     void customerFuelOnTotal() {
         UUID customerId = UUID.randomUUID();
-        var row = com.courier.modules.charge.domain.CustomerBookingSetting.of(customerId, null);
+        var row = com.courier.modules.charge.domain.CustomerBookingSetting.of(customerId, null, null);
         row.setFuelPercent(new BigDecimal("10"));
         row.setFuelOn("TOTAL");
         when(bookingSettings.findForCustomer(any(), org.mockito.ArgumentMatchers.eq(customerId))).thenReturn(List.of(row));
@@ -2081,12 +2081,37 @@ class ShipmentServiceImplTest {
     }
 
     @Test
+    @DisplayName("V306: a booking takes the customer's fuel % of its own package type, not another's")
+    void customerFuelPerPackageType() {
+        UUID customerId = UUID.randomUUID();
+        var all = com.courier.modules.charge.domain.CustomerBookingSetting.of(customerId, null, null);
+        all.setFuelPercent(new BigDecimal("10"));
+        var other = com.courier.modules.charge.domain.CustomerBookingSetting.of(customerId, null, UUID.randomUUID());
+        other.setFuelPercent(new BigDecimal("50"));
+        var own = com.courier.modules.charge.domain.CustomerBookingSetting.of(customerId, null, command().packageTypeId());
+        own.setFuelPercent(new BigDecimal("20"));
+        when(bookingSettings.findForCustomer(any(), org.mockito.ArgumentMatchers.eq(customerId))).thenReturn(List.of(all, other));
+        allowWallet();
+        org.mockito.ArgumentCaptor<com.courier.modules.charge.domain.ShipmentBookingCharge> line =
+                org.mockito.ArgumentCaptor.forClass(com.courier.modules.charge.domain.ShipmentBookingCharge.class);
+
+        service.create(withCustomer(command(), customerId));
+        when(bookingSettings.findForCustomer(any(), org.mockito.ArgumentMatchers.eq(customerId))).thenReturn(List.of(all, other, own));
+        service.create(withCustomer(command(), customerId));
+
+        verify(bookingChargeLines, org.mockito.Mockito.times(2)).save(line.capture());
+        assertThat(line.getAllValues().get(0).getAmount()).isPositive();
+        assertThat(line.getAllValues().get(1).getAmount())
+                .isEqualByComparingTo(line.getAllValues().get(0).getAmount().multiply(new BigDecimal("2")));
+    }
+
+    @Test
     @DisplayName("V305: a business customer's minimum weight for the service is charged and stored; not on a document, nor without the customer")
     void customerMinimumWeightAtBooking() {
         UUID customerId = UUID.randomUUID();
-        var all = com.courier.modules.charge.domain.CustomerBookingSetting.of(customerId, null);
+        var all = com.courier.modules.charge.domain.CustomerBookingSetting.of(customerId, null, null);
         all.setMinChargeableWeight(new BigDecimal("50"));
-        var own = com.courier.modules.charge.domain.CustomerBookingSetting.of(customerId, command().serviceTypeId());
+        var own = com.courier.modules.charge.domain.CustomerBookingSetting.of(customerId, command().serviceTypeId(), null);
         own.setMinChargeableWeight(new BigDecimal("80"));
         when(bookingSettings.findForCustomer(any(), org.mockito.ArgumentMatchers.eq(customerId))).thenReturn(List.of(all, own));
         allowWallet();
@@ -2125,7 +2150,7 @@ class ShipmentServiceImplTest {
                 customerId, com.courier.modules.charge.domain.BookingChargeCode.REVERSE_PACKING);
         packing.set(com.courier.modules.charge.domain.BookingChargeCalc.FIXED, new BigDecimal("30"), null, true);
         when(bookingChargeRates.findCustomerRates(any(), org.mockito.ArgumentMatchers.eq(customerId))).thenReturn(List.of(pickup, reverse, packing));
-        var row = com.courier.modules.charge.domain.CustomerBookingSetting.of(customerId, null);
+        var row = com.courier.modules.charge.domain.CustomerBookingSetting.of(customerId, null, null);
         row.setFovPercent(new BigDecimal("0.2"));
         row.setFovMin(new BigDecimal("150"));
         when(bookingSettings.findForCustomer(any(), org.mockito.ArgumentMatchers.eq(customerId))).thenReturn(List.of(row));
@@ -2172,7 +2197,7 @@ class ShipmentServiceImplTest {
     @DisplayName("Cash / Credit Booking: a typed FOV and fuel surcharge replace the system's; typed with no fuel % still applies")
     void typedFovAndFuelReplaceTheSystems() {
         UUID customerId = UUID.randomUUID();
-        var row = com.courier.modules.charge.domain.CustomerBookingSetting.of(customerId, null);
+        var row = com.courier.modules.charge.domain.CustomerBookingSetting.of(customerId, null, null);
         row.setFuelPercent(new BigDecimal("10"));
         row.setFovPercent(new BigDecimal("0.2"));
         row.setFovMin(new BigDecimal("150"));
@@ -5758,7 +5783,7 @@ class ShipmentServiceImplTest {
         s.setActualWeight(new BigDecimal("2.300"));
         s.setVolumetricWeight(BigDecimal.ZERO);
         s.setChargeableWeight(new BigDecimal("3.000"));
-        var row = com.courier.modules.charge.domain.CustomerBookingSetting.of(customerId, null);
+        var row = com.courier.modules.charge.domain.CustomerBookingSetting.of(customerId, null, null);
         row.setMinChargeableWeight(new BigDecimal("10"));
         when(bookingSettings.findForCustomer(COMPANY, customerId)).thenReturn(List.of(row));
 
@@ -5805,7 +5830,7 @@ class ShipmentServiceImplTest {
                 customerId, com.courier.modules.charge.domain.BookingChargeCode.REVERSE_PICKUP);
         reverse.set(com.courier.modules.charge.domain.BookingChargeCalc.FIXED, new BigDecimal("300"), null, true);
         when(bookingChargeRates.findCustomerRates(any(), org.mockito.ArgumentMatchers.eq(customerId))).thenReturn(List.of(reverse));
-        var row = com.courier.modules.charge.domain.CustomerBookingSetting.of(customerId, null);
+        var row = com.courier.modules.charge.domain.CustomerBookingSetting.of(customerId, null, null);
         row.setFovPercent(new BigDecimal("0.2"));
         row.setFovMin(new BigDecimal("150"));
         when(bookingSettings.findForCustomer(any(), org.mockito.ArgumentMatchers.eq(customerId))).thenReturn(List.of(row));

@@ -82,6 +82,16 @@ All notable changes to this project. Format based on
   (`DestinationCity`): MIS, Account MIS, Shipment Report, Razorpay Payments, vendor billing margins (its lanes are now city to city),
   the platform's All Bookings and the customer's booking summary email. The full address, labels, tracking and invoices keep the area.
 
+## 2026-12-29 — Customer charges per package type and service type
+
+- A business customer's own charges (AWB, pick up, delivery…) and automatic settings (fuel, FOV, CFT, COD slabs, minimum weight)
+  can be set for one package type, one service type, or one of each together: `packageTypeId` beside `serviceTypeId` on
+  `/api/v1/booking-charges/customers/**` and on `POST /booking-charges/quote`.
+- A booking takes each value from the most specific place it is set: service + package type, service type, package type, All Modes,
+  then the company's own charge. What is set today is for every package type, so no price changes until something is added.
+- Used by staff, bulk, portal and partner bookings, edits, Recalculate charges and the rate calculators; Copy rates copies it too.
+- Migration: V306 (after V305, the minimum chargeable weight).
+
 ## 2026-12-24 — Franchise module, part 3: the franchise keeps its own PIN codes
 
 - A franchise's manager can add PIN codes to their own branch, choose the services at each and set both cut-off times

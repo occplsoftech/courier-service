@@ -119,7 +119,7 @@ public class CustomerRateController {
                 // the calculator prices a parcel
                 com.courier.modules.pricing.domain.ChargeableWeightCalculator.atLeast(
                         com.courier.modules.pricing.domain.ChargeableWeightCalculator.roundUp(r.actualWeight()),
-                        bookingCharges.minWeight(r.customerId(), r.serviceTypeId()), false), r.declaredValue(), r.odaApplicable(), r.bookingDate(), r.serviceTypeId(), r.packages()));
+                        bookingCharges.minWeight(r.customerId(), r.serviceTypeId(), null), false), r.declaredValue(), r.odaApplicable(), r.bookingDate(), r.serviceTypeId(), r.packages()));
         return ApiResponse.success(new CalculateResponse(q.zoneId(), q.zoneName(), q.actualWeight(),
                 q.chargeableWeight(), q.ratePerKg(), q.freight(), q.docketCharge(), q.mathadiCharge(),
                 q.packCharge(), q.odaCharge(), q.fuelSurcharge(), q.fovCharge(), q.total(), q.fixedRate(), q.tiered(), q.minFreightApplied(),

@@ -17,7 +17,7 @@ import java.util.UUID;
 
 /**
  * What a business customer's booking gets automatically (V195): fuel surcharge, FOV, CFT and COD slabs, for All Modes
- * ({@code serviceTypeId} null) or one service type. A null field is not set here.
+ * ({@code serviceTypeId} null) or one service type, for every package type or one. A null field is not set here.
  */
 @Entity
 @Getter
@@ -36,6 +36,11 @@ public class CustomerBookingSetting extends CompanyOwnedEntity {
     @JdbcTypeCode(SqlTypes.BINARY)
     @Column(name = "service_type_id", columnDefinition = "BINARY(16)", updatable = false)
     private UUID serviceTypeId;
+
+    /** For one package type only (V306); null = every package type. */
+    @JdbcTypeCode(SqlTypes.BINARY)
+    @Column(name = "package_type_id", columnDefinition = "BINARY(16)", updatable = false)
+    private UUID packageTypeId;
 
     @Column(name = "fuel_percent", precision = 6, scale = 3)
     private BigDecimal fuelPercent;
@@ -71,10 +76,11 @@ public class CustomerBookingSetting extends CompanyOwnedEntity {
     @Column(name = "cod_slabs", columnDefinition = "json")
     private String codSlabs;
 
-    public static CustomerBookingSetting of(UUID customerId, UUID serviceTypeId) {
+    public static CustomerBookingSetting of(UUID customerId, UUID serviceTypeId, UUID packageTypeId) {
         CustomerBookingSetting s = new CustomerBookingSetting();
         s.customerId = customerId;
         s.serviceTypeId = serviceTypeId;
+        s.packageTypeId = packageTypeId;
         return s;
     }
 }
