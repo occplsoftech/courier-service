@@ -54,6 +54,14 @@ public final class ChargeableWeightCalculator {
         }
     }
 
+    /**
+     * At least {@code minimum} kg for a parcel: a business customer's own minimum chargeable weight for the service type
+     * (null: none). A document keeps its grams.
+     */
+    public static BigDecimal atLeast(BigDecimal weight, BigDecimal minimum, boolean document) {
+        return document || weight == null || minimum == null || minimum.compareTo(weight) <= 0 ? weight : roundUp(minimum);
+    }
+
     /** The next full kg: 0.1 is 1, 2 stays 2, 2.001 is 3. Null and zero are left as they are. */
     public static BigDecimal roundUp(BigDecimal weight) {
         if (weight == null) {

@@ -2112,6 +2112,37 @@ class ShipmentServiceImplTest {
     }
 
     @Test
+    @DisplayName("V305: a business customer's minimum weight for the service is charged and stored; not on a document, nor without the customer")
+    void customerMinimumWeightAtBooking() {
+        UUID customerId = UUID.randomUUID();
+        var all = com.courier.modules.charge.domain.CustomerBookingSetting.of(customerId, null);
+        all.setMinChargeableWeight(new BigDecimal("50"));
+        var own = com.courier.modules.charge.domain.CustomerBookingSetting.of(customerId, command().serviceTypeId());
+        own.setMinChargeableWeight(new BigDecimal("80"));
+        when(bookingSettings.findForCustomer(any(), org.mockito.ArgumentMatchers.eq(customerId))).thenReturn(List.of(all, own));
+        allowWallet();
+
+        Shipment booked = service.create(withCustomer(command(), customerId));
+        assertThat(booked.getActualWeight()).isLessThan(new BigDecimal("80"));
+        assertThat(booked.getChargeableWeight()).isEqualByComparingTo("80");
+        assertThat(booked.getMinWeightApplied()).isEqualByComparingTo("80");
+        // The freight is worked out on it too.
+        verify(freightCalculationService).calculate(any(), any(), any(),
+                org.mockito.ArgumentMatchers.argThat(kg -> kg != null && kg.compareTo(new BigDecimal("80")) == 0), any(), any(), any());
+
+        Shipment cash = service.create(command());
+        assertThat(cash.getChargeableWeight()).isLessThan(new BigDecimal("80"));
+        assertThat(cash.getMinWeightApplied()).isNull();
+
+        PackageType document = packageType(null);
+        document.setDocumentType(true);
+        when(packageTypeService.getById(PACKAGE_TYPE)).thenReturn(document);
+        Shipment papers = service.create(withCustomer(command(), customerId));
+        assertThat(papers.getChargeableWeight()).isLessThan(new BigDecimal("80"));
+        assertThat(papers.getMinWeightApplied()).isNull();
+    }
+
+    @Test
     @DisplayName("Business customer: their own charges and FOV rule are added without ticking, on TBB and on Paid; not without a customer")
     void customerBookingAddsCustomerChargesAndFov() {
         UUID customerId = UUID.randomUUID();
@@ -5801,6 +5832,37 @@ class ShipmentServiceImplTest {
         s.setChargeableWeight(new BigDecimal("3.000"));
         assertThat(service.recalculateForRoundOff(s.getId(), true, "Weight round-off").message()).contains("not rounded off");
         verify(chargeRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("Recalculate charges: the customer's minimum weight raises it, and lowering or removing the minimum brings it back")
+    void recalculateFollowsTheCustomersMinimum() {
+        UUID customerId = UUID.randomUUID();
+        var stored = com.courier.modules.shipment.domain.ShipmentCharge.builder().netAmount(new BigDecimal("50.00")).build();
+        Shipment s = creditBooking(customerId, stored);
+        s.setActualWeight(new BigDecimal("2.300"));
+        s.setVolumetricWeight(BigDecimal.ZERO);
+        s.setChargeableWeight(new BigDecimal("3.000"));
+        var row = com.courier.modules.charge.domain.CustomerBookingSetting.of(customerId, null);
+        row.setMinChargeableWeight(new BigDecimal("10"));
+        when(bookingSettings.findForCustomer(COMPANY, customerId)).thenReturn(List.of(row));
+
+        assertThat(service.recalculateCreditCharges(s.getId(), true, "Minimum set").notes())
+                .anyMatch(n -> n.contains("from 3 to 10 kg: the customer's minimum"));
+        assertThat(s.getChargeableWeight()).isEqualByComparingTo("10");
+        assertThat(s.getMinWeightApplied()).isEqualByComparingTo("10");
+
+        stored.setNetAmount(new BigDecimal("50.00"));   // another total, so there is something to write
+        row.setMinChargeableWeight(new BigDecimal("5"));
+        service.recalculateCreditCharges(s.getId(), true, "Minimum lowered");
+        assertThat(s.getChargeableWeight()).isEqualByComparingTo("5");
+
+        stored.setNetAmount(new BigDecimal("50.00"));   // another total, so there is something to write
+        row.setMinChargeableWeight(null);
+        assertThat(service.recalculateCreditCharges(s.getId(), true, "Minimum removed").notes())
+                .anyMatch(n -> n.contains("no longer applies"));
+        assertThat(s.getChargeableWeight()).isEqualByComparingTo("3");
+        assertThat(s.getMinWeightApplied()).isNull();
     }
 
     @Test

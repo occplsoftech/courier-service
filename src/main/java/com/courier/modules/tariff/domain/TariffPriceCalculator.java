@@ -39,18 +39,18 @@ public final class TariffPriceCalculator {
 
     /**
      * What is being priced. Dimensions are per piece, in cm, and may be null. {@code volumetricDivisor} is used when the
-     * card has none; null there too prices on actual weight only.
+     * card has none; null there too prices on actual weight only. {@code minChargeableKg}: the customer's own minimum for a parcel, or null.
      */
     public record Shipment(BigDecimal actualWeightKg, BigDecimal lengthCm, BigDecimal widthCm, BigDecimal heightCm,
                            int pieces, BigDecimal declaredValue, boolean cod, boolean oda, boolean document,
                            UUID toZoneId, UUID serviceTypeId, UUID packageTypeId, boolean sameState,
-                           Integer volumetricDivisor) {
+                           Integer volumetricDivisor, BigDecimal minChargeableKg) {
 
         public Shipment(BigDecimal actualWeightKg, BigDecimal lengthCm, BigDecimal widthCm, BigDecimal heightCm,
                         int pieces, BigDecimal declaredValue, boolean cod, boolean oda, boolean document,
                         UUID toZoneId, UUID serviceTypeId, UUID packageTypeId, boolean sameState) {
             this(actualWeightKg, lengthCm, widthCm, heightCm, pieces, declaredValue, cod, oda, document, toZoneId,
-                    serviceTypeId, packageTypeId, sameState, null);
+                    serviceTypeId, packageTypeId, sameState, null, null);
         }
     }
 
@@ -76,6 +76,7 @@ public final class TariffPriceCalculator {
         BigDecimal actual = s.actualWeightKg().setScale(3, RoundingMode.CEILING);
         BigDecimal volumetric = volumetric(card, s, pieces);
         BigDecimal higher = volumetric != null && volumetric.compareTo(actual) > 0 ? volumetric : actual;
+        higher = com.courier.modules.pricing.domain.ChargeableWeightCalculator.atLeast(higher, s.minChargeableKg(), s.document());
         BigDecimal chargeable = com.courier.modules.pricing.domain.ChargeableWeightCalculator.charged(higher, s.document());
 
         Freight freight = freight(laneSlabs, withinLane(laneSlabs, higher, chargeable), pieces);

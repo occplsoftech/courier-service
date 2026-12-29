@@ -165,10 +165,10 @@ class BookingChargeServiceImplTest {
     @Test
     @DisplayName("FOV is tiered: % up to the limit, the other % above it, at least the minimum; no rule = none (0.2%/100 applies)")
     void fovTiered() {
-        var s = new BookingChargeService.Settings(null, null, d("0.2"), d("50000"), d("0.1"), d("100"), null, null, null);
+        var s = new BookingChargeService.Settings(null, null, d("0.2"), d("50000"), d("0.1"), d("100"), null, null, null, null);
         assertThat(BookingChargeServiceImpl.fovAmount(s, d("60000"))).isEqualByComparingTo("110");  // 100 + 10
         assertThat(BookingChargeServiceImpl.fovAmount(s, d("20000"))).isEqualByComparingTo("100");  // 40, minimum 100
-        var flat = new BookingChargeService.Settings(null, null, d("2"), null, null, null, null, null, null);
+        var flat = new BookingChargeService.Settings(null, null, d("2"), null, null, null, null, null, null, null);
         assertThat(BookingChargeServiceImpl.fovAmount(flat, d("1000"))).isEqualByComparingTo("20");
         assertThat(service.fov(CUSTOMER, null, d("60000"))).isNull();
     }
@@ -181,6 +181,43 @@ class BookingChargeServiceImplTest {
         settingList.get(0).setFuelOn("FREIGHT");
         assertThat(service.fuel(CUSTOMER, null, d("1000"), d("2710"))).isEqualByComparingTo("200");
         assertThat(service.fuel(null, null, d("1000"), d("2710"))).isEqualByComparingTo("0");
+    }
+
+    @Test
+    @DisplayName("minimum chargeable weight: the service type's own, else All Modes; 0 there = no minimum; none for another customer")
+    void minimumWeight() {
+        UUID cargo = UUID.randomUUID();
+        UUID document = UUID.randomUUID();
+        assertThat(service.minWeight(CUSTOMER, cargo)).isNull();
+        setting(null).setMinChargeableWeight(d("5"));
+        setting(cargo).setMinChargeableWeight(d("20"));
+        setting(document).setMinChargeableWeight(d("0"));
+
+        assertThat(service.minWeight(CUSTOMER, cargo)).isEqualByComparingTo("20");
+        assertThat(service.minWeight(CUSTOMER, UUID.randomUUID())).isEqualByComparingTo("5");
+        assertThat(service.minWeight(CUSTOMER, null)).isEqualByComparingTo("5");
+        assertThat(service.minWeight(CUSTOMER, document)).isNull();
+        assertThat(service.minWeight(null, cargo)).isNull();
+    }
+
+    @Test
+    @DisplayName("minimum chargeable weight: saved alone keeps the row, read back, and refused below 0 or above 10000 kg")
+    void minimumWeightSaved() throws Exception {
+        var alpha = business(CUSTOMER, "C1", "Alpha");
+        when(customers.findActiveBusinessCustomer(COMPANY, CUSTOMER)).thenReturn(java.util.Optional.of(alpha));
+        // As the web sends it.
+        var in = new com.fasterxml.jackson.databind.ObjectMapper()
+                .readValue("{\"settings\":{\"minChargeableWeight\":10}}", BookingChargeService.ChargeRowInput.class);
+        service.saveCustomerChargeRow(CUSTOMER, null, in);
+        var saved = org.mockito.ArgumentCaptor.forClass(com.courier.modules.charge.domain.CustomerBookingSetting.class);
+        org.mockito.Mockito.verify(settingRows).save(saved.capture());
+        assertThat(saved.getValue().isDeleted()).isFalse();
+        assertThat(saved.getValue().getMinChargeableWeight()).isEqualByComparingTo("10");
+
+        for (String bad : new String[]{"-1", "10001"}) {
+            assertThatThrownBy(() -> BookingChargeServiceImpl.check(new BookingChargeService.Settings(null, null, null, null, null,
+                    null, null, null, null, d(bad)))).isInstanceOf(BusinessRuleException.class).hasMessageContaining("minimum chargeable weight");
+        }
     }
 
     @Test
@@ -233,14 +270,14 @@ class BookingChargeServiceImplTest {
     @Test
     @DisplayName("settings that cannot be applied are refused")
     void settingsChecked() {
-        assertThatThrownBy(() -> BookingChargeServiceImpl.check(new BookingChargeService.Settings(d("120"), null, null, null, null, null, null, null, null)))
+        assertThatThrownBy(() -> BookingChargeServiceImpl.check(new BookingChargeService.Settings(d("120"), null, null, null, null, null, null, null, null, null)))
                 .isInstanceOf(BusinessRuleException.class);
-        assertThatThrownBy(() -> BookingChargeServiceImpl.check(new BookingChargeService.Settings(null, null, null, null, null, d("100"), null, null, null)))
+        assertThatThrownBy(() -> BookingChargeServiceImpl.check(new BookingChargeService.Settings(null, null, null, null, null, d("100"), null, null, null, null)))
                 .isInstanceOf(BusinessRuleException.class).hasMessageContaining("FOV %");
-        assertThatThrownBy(() -> BookingChargeServiceImpl.check(new BookingChargeService.Settings(null, null, null, null, null, null, 0, null, null)))
+        assertThatThrownBy(() -> BookingChargeServiceImpl.check(new BookingChargeService.Settings(null, null, null, null, null, null, 0, null, null, null)))
                 .isInstanceOf(BusinessRuleException.class).hasMessageContaining("CFT");
         assertThatThrownBy(() -> BookingChargeServiceImpl.check(new BookingChargeService.Settings(null, null, null, null, null, null, null, null,
-                List.of(new BookingChargeService.CodSlab(d("1"), d("200"), d("10")), new BookingChargeService.CodSlab(d("100"), d("300"), d("20"))))))
+                List.of(new BookingChargeService.CodSlab(d("1"), d("200"), d("10")), new BookingChargeService.CodSlab(d("100"), d("300"), d("20"))), null)))
                 .isInstanceOf(BusinessRuleException.class).hasMessageContaining("overlap");
     }
 
@@ -388,7 +425,7 @@ class BookingChargeServiceImplTest {
         var charges = new java.util.EnumMap<BookingChargeCode, RateInput>(BookingChargeCode.class);
         charges.put(BookingChargeCode.AWB, null);
         charges.put(BookingChargeCode.PICKUP, new RateInput(BookingChargeCalc.FIXED, d("1500"), null, true));
-        var in = new BookingChargeService.Settings(d("10"), null, null, null, null, null, 2700, 5000, null);
+        var in = new BookingChargeService.Settings(d("10"), null, null, null, null, null, 2700, 5000, null, null);
 
         service.saveCustomerChargeRow(CUSTOMER, null, new BookingChargeService.ChargeRowInput(in, charges));
 
