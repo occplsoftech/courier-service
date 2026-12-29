@@ -15,6 +15,7 @@ import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.xssf.streaming.SXSSFWorkbook;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -79,8 +80,9 @@ public class StaffMisReportService {
     /** Money columns a credit row still shows to everyone: what the goods are worth and the COD to collect, not charges. */
     static final java.util.Set<String> NOT_CHARGES = java.util.Set.of("cod", "invoiceValue", "valueCargo");
 
-    /** The reports, one per sheet of the sample workbook. */
-    public enum Report { MIS, ACCOUNT, SHIPMENT }
+    /** The reports, one per sheet of the sample workbook. UNBILLED is the Account MIS of only the business customers'
+     *  shipments that are on no invoice yet (company admin only), to choose from and bill. */
+    public enum Report { MIS, ACCOUNT, SHIPMENT, UNBILLED }
 
     /** {@code type}: text, date, number or money, for alignment and Excel formatting. */
     public record Column(String key, String header, String type) {
@@ -106,6 +108,10 @@ public class StaffMisReportService {
 
     /** {@code more}: there are further values than the {@value #MAX_VALUES} listed. */
     public record ColumnValues(List<ColumnValue> values, boolean more) {
+    }
+
+    /** A shipment of the UNBILLED report that can be billed. {@code bookedOn}: the day billing counts it on (IST day it was entered). */
+    public record Billable(UUID shipmentId, UUID customerId, String customer, LocalDate bookedOn, BigDecimal amount) {
     }
 
     /** Totals over the whole filtered range, not just the page: shipments, chargeable weight (kg), grand total and GST. */
@@ -390,12 +396,17 @@ public class StaffMisReportService {
 
     private static final String MIS_SELECT = selectOf(MIS_COLUMNS, MIS_CELLS);
     private static final String ACCOUNT_SELECT = selectOf(ACCOUNT_COLUMNS, ACCOUNT_CELLS);
+    /** The Account MIS columns, plus what ticking a row needs: which shipment it is and whether it still waits for a rate. */
+    private static final String UNBILLED_SELECT = ACCOUNT_SELECT + ", s.id AS `__id`, s.rate_pending AS `__pending`\n";
+    /** What the billing itself would take ({@code CustomerInvoiceGenerator}), and those still waiting for a rate. */
+    private static final String UNBILLED_ONLY = " AND s.business_customer_id IS NOT NULL AND s.legacy_order_id IS NULL"
+            + " AND NOT EXISTS (SELECT 1 FROM customer_invoice_lines l WHERE l.shipment_id = s.id AND l.deleted = FALSE)";
     private static final String SHIPMENT_SELECT = selectOf(SHIPMENT_COLUMNS, SHIPMENT_CELLS);
 
     static Map<String, String> cells(Report report) {
         return switch (report) {
             case MIS -> MIS_CELLS;
-            case ACCOUNT -> ACCOUNT_CELLS;
+            case ACCOUNT, UNBILLED -> ACCOUNT_CELLS;
             case SHIPMENT -> SHIPMENT_CELLS;
         };
     }
@@ -417,7 +428,7 @@ public class StaffMisReportService {
     static List<Column> columns(Report report) {
         return switch (report) {
             case MIS -> MIS_COLUMNS;
-            case ACCOUNT -> ACCOUNT_COLUMNS;
+            case ACCOUNT, UNBILLED -> ACCOUNT_COLUMNS;
             case SHIPMENT -> SHIPMENT_COLUMNS;
         };
     }
@@ -426,6 +437,7 @@ public class StaffMisReportService {
         return switch (report) {
             case MIS -> MIS_SELECT;
             case ACCOUNT -> ACCOUNT_SELECT;
+            case UNBILLED -> UNBILLED_SELECT;
             case SHIPMENT -> SHIPMENT_SELECT;
         };
     }
@@ -438,6 +450,7 @@ public class StaffMisReportService {
         return switch (report) {
             case MIS -> "MIS";
             case ACCOUNT -> "account mis";
+            case UNBILLED -> "unbilled shipments";
             case SHIPMENT -> "shipment report";
         };
     }
@@ -455,8 +468,27 @@ public class StaffMisReportService {
         List<Column> cols = columns(report);
         long first = (long) p * s;
         List<Map<String, Object>> rows = jdbc.query(sql(report, q.where, " LIMIT :limit OFFSET :offset"), q.params,
-                (rs, i) -> row(rs, cols, first + i + 1, hide));
+                (rs, i) -> {
+                    Map<String, Object> r = row(rs, cols, first + i + 1, hide);
+                    if (report == Report.UNBILLED) {
+                        r.put("shipmentId", uuid(rs, "__id"));
+                        r.put("ratePending", rs.getBoolean("__pending"));
+                    }
+                    return r;
+                });
         return new Table(report.name(), cols, rows, summary, p, s, total, (int) Math.ceil(total / (double) s));
+    }
+
+    /** Every shipment of the UNBILLED report, on all its pages, that can be billed: those without a rate are left out. */
+    @Transactional(readOnly = true)
+    @PreAuthorize(STAFF)
+    public List<Billable> billable(Filter filter) {
+        Query q = query(Report.UNBILLED, filter);
+        return jdbc.query("SELECT s.id AS id, s.business_customer_id AS customer_id, " + CUSTOMER + " AS customer,"
+                        + " DATE(s.created_at + INTERVAL 330 MINUTE) AS booked_on, c.net_amount AS amount " + FROM + q.where
+                        + " AND s.rate_pending = FALSE" + ORDER, q.params,
+                (rs, i) -> new Billable(uuid(rs, "id"), uuid(rs, "customer_id"), rs.getString("customer"),
+                        rs.getDate("booked_on").toLocalDate(), money(zero(rs.getBigDecimal("amount")))));
     }
 
     /** The whole range as an .xlsx with the sample sheet's headers, at most {@value #MAX_EXPORT} rows. */
@@ -508,6 +540,9 @@ public class StaffMisReportService {
     private Query query(Report report, Filter f) {
         UUID companyId = CompanyContext.getCompanyId()
                 .orElseThrow(() -> new BusinessRuleException("No company is bound to this request."));
+        if (report == Report.UNBILLED && !SecurityUtils.requireCurrentUser().hasRole(Roles.COMPANY_ADMIN)) {
+            throw new AccessDeniedException("Only the company admin bills customers.");
+        }
         if (f == null || f.from() == null || f.to() == null) {
             throw new BusinessRuleException("Choose a From and To date.");
         }
@@ -521,7 +556,10 @@ public class StaffMisReportService {
                 .addValue("companyId", bytes(companyId)).addValue("from", f.from()).addValue("to", f.to());
         StringBuilder where = new StringBuilder(
                 " WHERE s.company_id = :companyId AND s.deleted = FALSE AND s.booking_date BETWEEN :from AND :to");
-        if (!f.includeCancelled()) {
+        if (report == Report.UNBILLED) {
+            where.append(UNBILLED_ONLY);
+        }
+        if (!f.includeCancelled() || report == Report.UNBILLED) {
             where.append(" AND s.status <> 'CANCELLED'");
         }
         if (f.branchId() != null) {

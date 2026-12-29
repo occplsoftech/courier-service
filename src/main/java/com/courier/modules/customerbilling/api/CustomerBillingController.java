@@ -177,10 +177,10 @@ public class CustomerBillingController {
 
     @PostMapping("/generate")
     @Operation(summary = "Generate an invoice now", description = "Bills every unbilled booking of the customer from `from` "
-            + "(optional) to `asOf` (default today). 422 when there is nothing to bill.")
+            + "(optional) to `asOf` (default today), or only `shipmentIds`. 422 when there is nothing to bill.")
     public ResponseEntity<ApiResponse<InvoiceResponse>> generate(@Valid @RequestBody GenerateRequest request) {
         return ResponseEntity.status(HttpStatus.CREATED).body(ApiResponse.success(
-                toResponse(service.generate(request.customerId(), request.from(), request.asOf())), "Invoice generated"));
+                toResponse(service.generate(request.customerId(), request.from(), request.asOf(), request.shipmentIds())), "Invoice generated"));
     }
 
     @PostMapping("/run-cycle")
