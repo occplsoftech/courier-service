@@ -143,8 +143,18 @@ public class OccplNetworkAdapter implements CourierProviderAdapter,
         this.pricing = pricing;
     }
 
-    /** L x W x H x packages / the divisor for this service type ({@code null}: an all-services card); null for a document. */
+    /**
+     * What a card is charged on when it is more than the actual weight: the volumetric weight, or the customer's own minimum
+     * chargeable weight on this service type when that is higher. Null for a document, or with neither.
+     */
     BigDecimal volumetricKg(RateRequest r, com.courier.modules.master.domain.ServiceType type) {
+        BigDecimal volumetric = sizeKg(r, type);
+        BigDecimal minimum = minWeight(r, type == null ? null : type.getId());
+        return minimum == null || volumetric != null && volumetric.compareTo(minimum) >= 0 ? volumetric : minimum;
+    }
+
+    /** L x W x H x packages / the divisor for this service type ({@code null}: an all-services card); null for a document. */
+    private BigDecimal sizeKg(RateRequest r, com.courier.modules.master.domain.ServiceType type) {
         if (r.document() || r.lengthCm() == null || r.breadthCm() == null || r.heightCm() == null) {
             return null;
         }
@@ -161,14 +171,6 @@ public class OccplNetworkAdapter implements CourierProviderAdapter,
     /** The customer's own minimum chargeable weight on this service type; null for a document or without one. */
     private BigDecimal minWeight(RateRequest r, UUID serviceTypeId) {
         return r.document() || bookingCharges == null ? null : bookingCharges.minWeight(r.customerId(), serviceTypeId);
-    }
-
-    /** What a card is charged on when it is more than the actual weight: the volumetric weight or the customer's minimum. */
-    BigDecimal volumetricOrMinimum(RateRequest r, com.courier.modules.master.domain.ServiceType type) {
-        BigDecimal volumetric = com.courier.modules.pricing.domain.ChargeableWeightCalculator.roundUp(volumetricKg(r, type));
-        BigDecimal minimum = minWeight(r, type == null ? null : type.getId());
-        return minimum == null ? volumetric : com.courier.modules.pricing.domain.ChargeableWeightCalculator.atLeast(
-                volumetric == null ? BigDecimal.ZERO : volumetric, minimum, false);
     }
 
     private void countUnserviceable(String pincode) {
@@ -207,7 +209,7 @@ public class OccplNetworkAdapter implements CourierProviderAdapter,
         }
         List<ZoneRateService.ServiceQuote> cards = zoneRates.calculateEach(new QuoteCommand(r.customerId(), delivery.districtId(),
                 delivery.cityId(), com.courier.modules.pricing.domain.ChargeableWeightCalculator.charged(r.actualWeightKg(), r.document()), r.declaredValue(), delivery.odaApplicable(), LocalDate.now(), null,
-                r.packageCount()), type -> volumetricOrMinimum(r, type));
+                r.packageCount()), type -> com.courier.modules.pricing.domain.ChargeableWeightCalculator.roundUp(volumetricKg(r, type)));
         if (cards.isEmpty()) {
             // No zone / no active card / no slab for this weight: the customer has no contract price here.
             log.debug("No OCCPL network rate for customer {} to {}", r.customerId(), r.deliveryPincode());
