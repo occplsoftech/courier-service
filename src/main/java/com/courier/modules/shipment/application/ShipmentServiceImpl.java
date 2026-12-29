@@ -675,7 +675,7 @@ public class ShipmentServiceImpl implements ShipmentService {
         BigDecimal toPayCharge = toPayChargeFor(paymentMode);
         Extras extras = extras(command.businessCustomerId(), command.serviceTypeId(), command.otherCharges(),
                 credit ? bookingChargeService.withCustomerCharges(command.businessCustomerId(), command.serviceTypeId(),
-                        command.additionalCharges(), codAmount) : command.additionalCharges(), List.of(), freightCalc, command.ratePerKgOverride(), command.odaCharge(),
+                        command.additionalCharges(), codAmount, command.returnPickup()) : command.additionalCharges(), List.of(), freightCalc, command.ratePerKgOverride(), command.odaCharge(),
                 weight.chargeableWeight(), totalQuantity(items), codAmount, insuranceApplicable,
                 fovValue(command.invoiceValue(), command.declaredValue()), command.fovCharge(), command.fuelCharge());
         BigDecimal otherCharges = extras.otherCharges();
@@ -1446,7 +1446,7 @@ public class ShipmentServiceImpl implements ShipmentService {
             extras = form != null
                     ? extras(customerId, command.serviceTypeId(), command.otherCharges(), credit
                                     ? bookingChargeService.withCustomerCharges(customerId, command.serviceTypeId(),
-                                            pickedOnEdit(form, previousLines, codAmount), codAmount)
+                                            pickedOnEdit(form, previousLines, codAmount), codAmount, form.returnPickup())
                                     : pickedOnEdit(form, previousLines, codAmount),
                             previousLines, freightCalc, command.ratePerKgOverride(), command.odaCharge(), weight.chargeableWeight(),
                             totalQuantity(items), codAmount, insuranceApplicable, value, null, null)
@@ -2295,7 +2295,7 @@ public class ShipmentServiceImpl implements ShipmentService {
         // The customer's automatic charges are priced again; any other charge the clerk ticked keeps the amount booked.
         java.util.Set<com.courier.modules.charge.domain.BookingChargeCode> automatic = new java.util.HashSet<>();
         List<com.courier.modules.charge.application.BookingChargeService.Picked> auto =
-                bookingChargeService.withCustomerCharges(customerId, serviceTypeId, List.of(), null);
+                bookingChargeService.withCustomerCharges(customerId, serviceTypeId, List.of(), null, shipment.isReturnPickup());
         if (auto != null) {
             auto.forEach(p -> automatic.add(p.code()));
         }
@@ -2313,7 +2313,7 @@ public class ShipmentServiceImpl implements ShipmentService {
                         automatic.contains(l.code()) ? null : l.amount()));
             }
         }
-        picked = bookingChargeService.withCustomerCharges(customerId, serviceTypeId, picked, codAmount);
+        picked = bookingChargeService.withCustomerCharges(customerId, serviceTypeId, picked, codAmount, shipment.isReturnPickup());
         BigDecimal typedOther = typedOtherCharges(stored, previousLines);
         if (freightCalc.customerZoneName() != null && freightCalc.customerExtraCharges() != null
                 && typedOther.compareTo(freightCalc.customerExtraCharges()) < 0) {

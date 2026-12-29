@@ -211,7 +211,7 @@ public class FreightCalculationServiceImpl implements FreightCalculationService 
         }
 
         List<String> origins = tariff == null || tariff.serviceTypeId() == null || tariff.packageTypeId() == null ? List.of()
-                : businessCustomerId != null ? ownCardFirst(customerOrigins, tariff.bookingDate(), businessCustomerId)
+                : businessCustomerId != null ? ownCardFirst(customerOrigins, coverage.pincodeCode(), tariff.bookingDate(), businessCustomerId)
                 : branchLookup.findPostalCode(branch.branchId(), companyId).map(List::of).orElse(List.of());
         // The next origin is tried only when no card applies at this one. A card that applies but has no rate for this
         // lane is the answer (its refusal says why): a credit client is never priced from another city's cash card.
@@ -274,11 +274,13 @@ public class FreightCalculationServiceImpl implements FreightCalculationService 
 
     /**
      * The same origins, those the client's own tariff card prices from first. Without it, a company cash card at the
-     * sender (Mumbai's, from WEST) would price a client whose own card is from the booking branch (PUNE).
+     * sender (Mumbai's, from WEST) would price a client whose own card is from the booking branch (PUNE). A reverse pickup
+     * their card prices backwards stays with the sender: the branch's own lane (PUNE to PUNE) is not what it travels.
      */
-    private List<String> ownCardFirst(List<String> origins, java.time.LocalDate bookingDate, UUID customerId) {
+    private List<String> ownCardFirst(List<String> origins, String destination, java.time.LocalDate bookingDate, UUID customerId) {
         if (origins.size() < 2 || zoneTariff.hasCustomerCard(origins.get(0), bookingDate, customerId)
-                || !zoneTariff.hasCustomerCard(origins.get(1), bookingDate, customerId)) {
+                || !zoneTariff.hasCustomerCard(origins.get(1), bookingDate, customerId)
+                || zoneTariff.hasReverseCard(origins.get(0), destination, bookingDate, customerId)) {
             return origins;
         }
         return List.of(origins.get(1), origins.get(0));

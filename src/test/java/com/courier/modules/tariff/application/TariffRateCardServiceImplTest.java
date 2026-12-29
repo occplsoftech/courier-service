@@ -699,6 +699,50 @@ class TariffRateCardServiceImplTest {
     }
 
     @Test
+    @DisplayName("customer card, on by default: PUNE → CENTRAL also prices CENTRAL → PUNE, before the cash card (owner, 2026-12-29)")
+    void customerCardUsedBackwards() {
+        TariffZone centralFrom = zone("CENTRAL_FROM", ZoneUsage.BOTH);
+        cashCard("CENTRAL_CASH", centralFrom, "999");
+        TariffRateCard own = customerCard("100");
+        businessRates(true);
+        pincodes();
+        when(zoneService.resolve(eq("462001"), eq(ZoneUsage.FROM))).thenReturn(Optional.of(resolution(centralFrom, MP)));
+        when(zoneService.resolve(eq("411030"), eq(ZoneUsage.TO))).thenReturn(Optional.of(resolution(pune, MAHARASHTRA)));
+        when(pincodeService.location("411030")).thenReturn(Optional.of(new PincodeLocation(UUID.randomUUID(), null, null, null,
+                true, true, false)));
+        TariffQuoteService.QuoteInput back = new TariffQuoteService.QuoteInput("462001", "411030", air.getId(), doc.getId(),
+                new BigDecimal("1.2"), null, null, null, null, null, false, LocalDate.of(2025, 6, 1), CUSTOMER);
+
+        // Switched off for this card: it is not used backwards.
+        assertThat(own.isReversePickup()).isTrue(); // on by default
+        own.setReversePickup(false);
+        assertThatThrownBy(() -> quotes.quote(back)).isInstanceOf(BusinessRuleException.class);
+        assertThat(quotes.hasReverseCard("462001", "411030", LocalDate.of(2025, 6, 1), CUSTOMER)).isFalse();
+
+        own.setReversePickup(true);
+        TariffQuoteService.Quote q = quotes.quote(back);
+        assertThat(q.card().getId()).isEqualTo(own.getId());
+        assertThat(q.from().zone().getCode()).isEqualTo("CENTRAL");
+        assertThat(q.to().zone().getCode()).isEqualTo("PUNE");
+        assertThat(q.price().total()).isEqualByComparingTo(quotes.quote(customerQuote(air.getId(), doc.getId(), "1.2", null)).price().total());
+        assertThat(quotes.hasReverseCard("462001", "411030", LocalDate.of(2025, 6, 1), CUSTOMER)).isTrue();
+        assertThat(quotes.quoteAll(back).quotes()).extracting(x -> x.serviceTypeCode() + "/" + x.card().getCode()).contains("AIR/CUST-A-PUNE");
+
+        // A direct card of theirs for the lane wins.
+        TariffRateCard direct = TariffRateCard.builder().customerId(CUSTOMER).code("CUST-A-CENTRAL").name("A rates")
+                .fromZoneId(centralFrom.getId()).effectiveFrom(LocalDate.of(2025, 4, 1)).status(TariffStatus.INACTIVE).build();
+        direct.applyInvariants();
+        cards.save(direct);
+        service.saveLane(direct.getId(), new LaneInput(pune.getId(), air.getId(), doc.getId(), List.of(
+                new SlabInput(new BigDecimal("0.001"), new BigDecimal("5"), SlabRateType.FIXED, new BigDecimal("75"), null))));
+        service.activate(direct.getId());
+        assertThat(quotes.quote(back).price().freight().amount()).isEqualByComparingTo("75");
+
+        // Another customer, or none, never gets it.
+        assertThat(quotes.hasReverseCard("462001", "411030", LocalDate.of(2025, 6, 1), null)).isFalse();
+    }
+
+    @Test
     @DisplayName("cash card: the pickup's Region card first; none → the card for its Zone (Andheri on the WEST card; owner, 2026-12-24)")
     void cashCardFromPickupRegionThenZone() {
         TariffZone maharashtra = zone("MAHARASHTRA", ZoneUsage.BOTH);

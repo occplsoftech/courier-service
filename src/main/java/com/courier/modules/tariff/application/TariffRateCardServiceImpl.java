@@ -302,6 +302,9 @@ public class TariffRateCardServiceImpl implements TariffRateCardService {
         card.setVolumetricDivisor(input.volumetricDivisor());
         card.setTotalRounding(input.totalRounding() == null ? TotalRounding.NEAREST_RUPEE : input.totalRounding());
         card.setDescription(input.description());
+        if (input.reversePickup() != null) {
+            card.setReversePickup(input.reversePickup());
+        }
         card.applyInvariants();
     }
 

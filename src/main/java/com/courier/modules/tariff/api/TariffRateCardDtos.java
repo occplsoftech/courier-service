@@ -36,7 +36,9 @@ public final class TariffRateCardDtos {
             @Positive Integer volumetricDivisor,
             TotalRounding totalRounding,
             @Size(max = 255) String description,
-            @PositiveOrZero Long version) {
+            @PositiveOrZero Long version,
+            /** Customer cards: the lanes also price the way back. Left out = unchanged. */
+            Boolean reversePickup) {
     }
 
     public record SlabRequest(@NotNull BigDecimal weightFromKg, @NotNull BigDecimal weightToKg, @NotNull SlabRateType rateType,
@@ -84,7 +86,8 @@ public final class TariffRateCardDtos {
                                List<ChargeResponse> charges, Instant createdDate, Instant updatedDate, Long version,
                                UUID customerId,
                                /** The business customer a customer card belongs to; null on a company card. */
-                               String customerName) {
+                               String customerName,
+                               boolean reversePickup) {
     }
 
     public record QuoteRequest(

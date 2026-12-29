@@ -104,7 +104,7 @@ public class TariffRateCardController {
     private static CardResponse withCustomerName(CardResponse r, String name) {
         return new CardResponse(r.id(), r.code(), r.name(), r.fromZoneId(), r.fromZoneCode(), r.effectiveFrom(), r.effectiveTo(),
                 r.gstPercent(), r.volumetricDivisor(), r.totalRounding(), r.description(), r.status(), r.laneCount(),
-                r.chargeCount(), r.lanes(), r.charges(), r.createdDate(), r.updatedDate(), r.version(), r.customerId(), name);
+                r.chargeCount(), r.lanes(), r.charges(), r.createdDate(), r.updatedDate(), r.version(), r.customerId(), name, r.reversePickup());
     }
 
     @PostMapping("/quote")
@@ -231,7 +231,7 @@ public class TariffRateCardController {
 
     private static CardInput input(CardRequest r) {
         return new CardInput(r.code(), r.name(), r.fromZoneId(), r.effectiveFrom(), r.effectiveTo(), r.gstPercent(),
-                r.volumetricDivisor(), r.totalRounding(), r.description());
+                r.volumetricDivisor(), r.totalRounding(), r.description(), r.reversePickup());
     }
 
     private static ChargeInput chargeInput(ChargeRequest r) {
@@ -275,6 +275,6 @@ public class TariffRateCardController {
         return new CardResponse(c.getId(), c.getCode(), c.getName(), c.getFromZoneId(), fromZoneCode, c.getEffectiveFrom(),
                 c.getEffectiveTo(), c.getGstPercent(), c.getVolumetricDivisor(), c.getTotalRounding(), c.getDescription(),
                 c.getStatus(), laneCount, chargeCount, lanes, charges, c.getCreatedAt(), c.getUpdatedAt(), c.getVersion(),
-                c.getCustomerId(), null);
+                c.getCustomerId(), null, c.isCustomerCard() && c.isReversePickup());
     }
 }

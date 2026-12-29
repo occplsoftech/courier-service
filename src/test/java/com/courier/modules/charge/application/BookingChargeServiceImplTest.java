@@ -101,10 +101,10 @@ class BookingChargeServiceImplTest {
     @DisplayName("the quote always lists the 8 booking charges (not set = inactive, 0, to type), the customer's override first")
     void quote() {
         customer.add(rate(CUSTOMER, BookingChargeCode.AWB, BookingChargeCalc.FIXED, "0", null, true));
-        var lines = service.quote(CUSTOMER, null, d("250"), d("4"), 1, null).lines();
+        var lines = service.quote(CUSTOMER, null, d("250"), d("4"), 1, null, true).lines();
         assertThat(lines).extracting(BookingChargeService.QuoteLine::code).containsExactly(BookingChargeCode.HANDLING,
                 BookingChargeCode.PICKUP, BookingChargeCode.DELIVERY, BookingChargeCode.AWB, BookingChargeCode.GREEN_TAX,
-                BookingChargeCode.REVERSE_PICKUP, BookingChargeCode.COD, BookingChargeCode.OTHER);
+                BookingChargeCode.REVERSE_PICKUP, BookingChargeCode.REVERSE_PACKING, BookingChargeCode.COD, BookingChargeCode.OTHER);
         assertThat(lines.get(3).amount()).isEqualByComparingTo("0");
         assertThat(lines.get(3).customerRate()).isTrue();
         assertThat(lines.get(0).amount()).isEqualByComparingTo("50");
@@ -253,7 +253,7 @@ class BookingChargeServiceImplTest {
         customer.add(rate(CUSTOMER, BookingChargeCode.TO_PAY, BookingChargeCalc.FIXED, "40", null, true));
 
         List<BookingChargeService.Picked> picks = service.withCustomerCharges(CUSTOMER, null,
-                List.of(new BookingChargeService.Picked(BookingChargeCode.HANDLING, d("120"))), null);
+                List.of(new BookingChargeService.Picked(BookingChargeCode.HANDLING, d("120"))), null, true);
 
         assertThat(picks).extracting(BookingChargeService.Picked::code)
                 .containsExactlyInAnyOrder(BookingChargeCode.HANDLING, BookingChargeCode.REVERSE_PICKUP);
@@ -264,15 +264,56 @@ class BookingChargeServiceImplTest {
     }
 
     @Test
+    @DisplayName("reverse pick up and packing: only on a Reverse Shipment or the Reverse Pick Up service (owner, 2026-12-29)")
+    void reverseChargesOnlyOnReversePickup() {
+        customer.add(rate(CUSTOMER, BookingChargeCode.REVERSE_PICKUP, BookingChargeCalc.FIXED, "300", null, true));
+        customer.add(rate(CUSTOMER, BookingChargeCode.REVERSE_PACKING, BookingChargeCalc.FIXED, "80", null, true));
+        customer.add(rate(CUSTOMER, BookingChargeCode.HANDLING, BookingChargeCalc.FIXED, "150", null, true));
+
+        assertThat(service.withCustomerCharges(CUSTOMER, null, List.of(), null, false)).extracting(BookingChargeService.Picked::code)
+                .containsExactly(BookingChargeCode.HANDLING);
+        // Sent by an older screen, or left on the booking from before: taken off.
+        assertThat(service.withCustomerCharges(CUSTOMER, null, List.of(new BookingChargeService.Picked(BookingChargeCode.REVERSE_PICKUP, d("300"))),
+                null, false)).extracting(BookingChargeService.Picked::code).containsExactly(BookingChargeCode.HANDLING);
+        List<BookingChargeService.Picked> back = service.withCustomerCharges(CUSTOMER, null, List.of(), null, true);
+        assertThat(service.resolve(CUSTOMER, null, back, d("1800"), d("5"), 1, null).othersTotal()).isEqualByComparingTo("530");
+
+        // The booking screen is offered the same.
+        assertThat(service.quote(CUSTOMER, null, d("1800"), d("5"), 1, null, false).lines()).extracting(BookingChargeService.QuoteLine::code)
+                .doesNotContain(BookingChargeCode.REVERSE_PICKUP, BookingChargeCode.REVERSE_PACKING);
+        assertThat(service.quote(CUSTOMER, null, d("1800"), d("5"), 1, null, true).lines()).extracting(BookingChargeService.QuoteLine::code)
+                .contains(BookingChargeCode.REVERSE_PICKUP, BookingChargeCode.REVERSE_PACKING);
+        assertThat(service.quote(null, null, d("1800"), d("5"), 1, null, false).lines()).extracting(BookingChargeService.QuoteLine::code)
+                .contains(BookingChargeCode.REVERSE_PICKUP).doesNotContain(BookingChargeCode.REVERSE_PACKING);
+
+        // The Reverse Pick Up service type is a reverse pickup by itself.
+        com.courier.modules.master.domain.ServiceTypeRepository types = mock(com.courier.modules.master.domain.ServiceTypeRepository.class);
+        com.courier.modules.master.domain.ServiceType rvsp = new com.courier.modules.master.domain.ServiceType();
+        rvsp.setCode("RVSP");
+        rvsp.setName("Reverse Pick Up");
+        com.courier.modules.master.domain.ServiceType air = new com.courier.modules.master.domain.ServiceType();
+        air.setCode("AIR");
+        air.setName("Air");
+        UUID rvspId = UUID.randomUUID();
+        UUID airId = UUID.randomUUID();
+        when(types.findByIdWithinCompany(rvspId, COMPANY)).thenReturn(java.util.Optional.of(rvsp));
+        when(types.findByIdWithinCompany(airId, COMPANY)).thenReturn(java.util.Optional.of(air));
+        service.setServiceTypes(types);
+        assertThat(service.isReversePickup(false, rvspId)).isTrue();
+        assertThat(service.isReversePickup(false, airId)).isFalse();
+        assertThat(service.isReversePickup(true, airId)).isTrue();
+    }
+
+    @Test
     @DisplayName("credit booking: the customer's Appointment rate is added only when the clerk ticks it")
     void appointmentOnlyWhenTicked() {
         customer.add(rate(CUSTOMER, BookingChargeCode.APPOINTMENT, BookingChargeCalc.FIXED, "500", null, true));
         customer.add(rate(CUSTOMER, BookingChargeCode.HANDLING, BookingChargeCalc.FIXED, "150", null, true));
 
-        assertThat(service.withCustomerCharges(CUSTOMER, null, List.of(), null)).extracting(BookingChargeService.Picked::code)
+        assertThat(service.withCustomerCharges(CUSTOMER, null, List.of(), null, false)).extracting(BookingChargeService.Picked::code)
                 .containsExactly(BookingChargeCode.HANDLING);
         assertThat(service.withCustomerCharges(CUSTOMER, null,
-                List.of(new BookingChargeService.Picked(BookingChargeCode.APPOINTMENT, null)), null))
+                List.of(new BookingChargeService.Picked(BookingChargeCode.APPOINTMENT, null)), null, false))
                 .extracting(BookingChargeService.Picked::code)
                 .containsExactlyInAnyOrder(BookingChargeCode.APPOINTMENT, BookingChargeCode.HANDLING);
     }
@@ -283,9 +324,9 @@ class BookingChargeServiceImplTest {
         company.add(rate(null, BookingChargeCode.COD, BookingChargeCalc.PERCENT_OF_COD, "2", "100", true));
         customer.add(rate(CUSTOMER, BookingChargeCode.PICKUP, BookingChargeCalc.FIXED, "1500", null, true));
 
-        assertThat(service.withCustomerCharges(CUSTOMER, null, null, d("5000"))).extracting(BookingChargeService.Picked::code)
+        assertThat(service.withCustomerCharges(CUSTOMER, null, null, d("5000"), false)).extracting(BookingChargeService.Picked::code)
                 .containsExactlyInAnyOrder(BookingChargeCode.COD, BookingChargeCode.PICKUP);
-        assertThat(service.withCustomerCharges(CUSTOMER, null, null, null)).extracting(BookingChargeService.Picked::code)
+        assertThat(service.withCustomerCharges(CUSTOMER, null, null, null, false)).extracting(BookingChargeService.Picked::code)
                 .containsExactly(BookingChargeCode.PICKUP);
     }
 

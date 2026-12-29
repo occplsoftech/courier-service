@@ -20,6 +20,9 @@ public interface ZoneTariffPort {
     /** True when the business customer's own card (V183) prices shipments from the pincode on the date (null = today). */
     boolean hasCustomerCard(String originPincode, LocalDate bookingDate, UUID businessCustomerId);
 
+    /** True when the customer's own card from the delivery pincode is marked to price reverse pickups like this one. */
+    boolean hasReverseCard(String originPincode, String destinationPincode, LocalDate bookingDate, UUID businessCustomerId);
+
     /**
      * @param label   "Zone tariff PUNE_CASH: PUNE → CENTRAL", shown where the freight came from
      * @param basis   how the freight was worked out, e.g. "200 up to 1 kg + 2 × 200 per extra kg"

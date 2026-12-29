@@ -1,5 +1,6 @@
 package com.courier.modules.districtfreight.application;
 
+import com.courier.modules.charge.application.BookingChargeService;
 import com.courier.modules.company.application.CompanySettingsService;
 import com.courier.modules.customerpricing.application.CustomerRateStructureService;
 import com.courier.modules.customerpricing.application.PricingZoneService;
@@ -57,7 +58,11 @@ public class AllRateCalculatorService {
     private final CompanySettingsService companySettings;
 
     public record Input(String fromPincode, String toPincode, BigDecimal weightKg, UUID packageTypeId, UUID customerId,
-                        BigDecimal declaredValue) {
+                        BigDecimal declaredValue, boolean reversePickup) {
+        public Input(String fromPincode, String toPincode, BigDecimal weightKg, UUID packageTypeId, UUID customerId,
+                     BigDecimal declaredValue) {
+            this(fromPincode, toPincode, weightKg, packageTypeId, customerId, declaredValue, false);
+        }
     }
 
     /**
@@ -66,7 +71,12 @@ public class AllRateCalculatorService {
      */
     public record Row(UUID serviceTypeId, String serviceTypeCode, String serviceTypeName, String source, String basis,
                       BigDecimal chargeableWeight, BigDecimal freight, BigDecimal otherCharges, BigDecimal gst,
-                      BigDecimal total, Integer deliveryDays, Integer tatHours, String error) {
+                      BigDecimal total, Integer deliveryDays, Integer tatHours, String error,
+                      /** The customer's own Charges Master lines inside {@code otherCharges} (pick up, delivery, fuel, FOV...). */
+                      List<ChargeAmount> customerCharges) {
+    }
+
+    public record ChargeAmount(String name, BigDecimal amount) {
     }
 
     public record Result(String fromPincode, String toPincode, BigDecimal weightKg, UUID packageTypeId, String packageTypeName,
@@ -79,6 +89,38 @@ public class AllRateCalculatorService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setDemand(com.courier.modules.master.application.PincodeDemandLog demand) {
         this.demand = demand;
+    }
+
+    /** The customer's own charges, FOV and fuel. Absent in tests built by hand. */
+    private BookingChargeService bookingCharges;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setBookingCharges(BookingChargeService bookingCharges) {
+        this.bookingCharges = bookingCharges;
+    }
+
+    /**
+     * What a booking for this customer adds on its own: the charges set for them (the reverse pick up ones only on a reverse pickup), their FOV rule on the declared value, then fuel — the same steps as a staff booking.
+     */
+    private List<ChargeAmount> customerCharges(UUID customerId, UUID serviceTypeId, BigDecimal freight, BigDecimal cardCharges,
+                                               BigDecimal kg, BigDecimal declaredValue, boolean reversePickup) {
+        if (customerId == null || bookingCharges == null) {
+            return List.of();
+        }
+        BookingChargeService.Resolved own = bookingCharges.resolve(customerId, serviceTypeId,
+                bookingCharges.withCustomerCharges(customerId, serviceTypeId, List.of(), null, reversePickup), freight, kg, 1, null);
+        List<ChargeAmount> out = new ArrayList<>();
+        own.lines().forEach(l -> out.add(new ChargeAmount(l.name(), l.amount())));
+        BigDecimal fov = bookingCharges.fov(customerId, serviceTypeId, declaredValue);
+        if (fov != null && fov.signum() > 0) {
+            out.add(new ChargeAmount("FOV", fov));
+        }
+        BigDecimal total = out.stream().map(ChargeAmount::amount).reduce(freight.add(cardCharges), BigDecimal::add);
+        BigDecimal fuel = bookingCharges.fuel(customerId, serviceTypeId, freight, total);
+        if (fuel != null && fuel.signum() > 0) {
+            out.add(new ChargeAmount("Fuel Surcharge", fuel));
+        }
+        return List.copyOf(out);
     }
 
     private void missed(String pincode, UUID customerId) {
@@ -142,7 +184,7 @@ public class AllRateCalculatorService {
                 if (structured.isPresent()) {
                     var q = structured.get();
                     return priced(service, "Customer rate structure", q.label(), q.chargeableWeight(), q.freight(),
-                            BigDecimal.ZERO, gstPercent, days, tat);
+                            BigDecimal.ZERO, gstPercent, days, tat, in);
                 }
                 PricingZoneView zone = zoneService.resolve(in.customerId(), dest.districtId(), dest.cityId()).orElse(null);
                 if (zone != null) {
@@ -151,7 +193,7 @@ public class AllRateCalculatorService {
                     BigDecimal charges = q.odaCharge().add(q.docketCharge()).add(q.mathadiCharge()).add(q.packCharge())
                             .add(q.fuelSurcharge()).add(q.fovCharge());
                     return priced(service, "Customer pricing zone", "Zone " + q.zoneName(), q.chargeableWeight(), q.freight(),
-                            charges, gstPercent, days, tat);
+                            charges, gstPercent, days, tat, in);
                 }
             }
             Optional<ZoneTariffPort.TariffPrice> tariff = zoneTariff.price(from, to, service.getId(), packageType.getId(),
@@ -159,7 +201,7 @@ public class AllRateCalculatorService {
             if (tariff.isPresent()) {
                 var t = tariff.get();
                 return priced(service, "Zone Tariff", t.label() + (t.basis() == null ? "" : " · " + t.basis()), weight,
-                        t.freight(), t.extras(), gstPercent, days, tat);
+                        t.freight(), t.extras(), gstPercent, days, tat, in);
             }
             return failed(service, "No rate for this route on this service.");
         } catch (BusinessRuleException e) {
@@ -167,17 +209,19 @@ public class AllRateCalculatorService {
         }
     }
 
-    private static Row priced(ServiceType s, String source, String basis, BigDecimal chargeable, BigDecimal freight,
-                              BigDecimal charges, BigDecimal gstPercent, Integer days, Integer tat) {
+    private Row priced(ServiceType s, String source, String basis, BigDecimal chargeable, BigDecimal freight,
+                              BigDecimal charges, BigDecimal gstPercent, Integer days, Integer tat, Input in) {
         BigDecimal f = freight.setScale(MONEY, RoundingMode.HALF_UP);
-        BigDecimal c = (charges == null ? BigDecimal.ZERO : charges).setScale(MONEY, RoundingMode.HALF_UP);
+        BigDecimal card = (charges == null ? BigDecimal.ZERO : charges).setScale(MONEY, RoundingMode.HALF_UP);
+        List<ChargeAmount> own = customerCharges(in.customerId(), s.getId(), f, card, chargeable, in.declaredValue(), in.reversePickup());
+        BigDecimal c = own.stream().map(ChargeAmount::amount).reduce(card, BigDecimal::add).setScale(MONEY, RoundingMode.HALF_UP);
         BigDecimal gst = f.add(c).multiply(gstPercent).divide(BigDecimal.valueOf(100), MONEY, RoundingMode.HALF_UP);
         return new Row(s.getId(), s.getCode(), s.getName(), source, basis, chargeable, f, c, gst, f.add(c).add(gst),
-                days, tat, null);
+                days, tat, null, own);
     }
 
     private static Row failed(ServiceType s, String error) {
-        return new Row(s.getId(), s.getCode(), s.getName(), null, null, null, null, null, null, null, null, null, error);
+        return new Row(s.getId(), s.getCode(), s.getName(), null, null, null, null, null, null, null, null, null, error, List.of());
     }
 
     private PackageType packageType(UUID companyId, UUID id) {

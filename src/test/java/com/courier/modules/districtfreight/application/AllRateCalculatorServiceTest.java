@@ -1,5 +1,7 @@
 package com.courier.modules.districtfreight.application;
 
+import com.courier.modules.charge.application.BookingChargeService;
+import com.courier.modules.charge.domain.BookingChargeCode;
 import com.courier.modules.company.application.CompanySettingsService;
 import com.courier.modules.company.domain.CompanySettings;
 import com.courier.modules.customerpricing.application.CustomerRateStructureService;
@@ -87,6 +89,38 @@ class AllRateCalculatorServiceTest {
     @AfterEach
     void tearDown() {
         CompanyContext.clear();
+    }
+
+    @Test
+    @DisplayName("a customer's own charges (pick up, delivery, FOV, fuel) are added, on a reverse pickup too; none without a customer")
+    void customerChargesAdded() {
+        BookingChargeService charges = org.mockito.Mockito.mock(BookingChargeService.class);
+        service.setBookingCharges(charges);
+        when(zoneTariff.price(any(), any(), eq(air.getId()), any(), any(), anyInt(), any(), any(), any()))
+                .thenReturn(Optional.of(new ZoneTariffPort.TariffPrice("Zone tariff CUST-PUNE", "Fixed", new BigDecimal("1800"), BigDecimal.ZERO, true)));
+        List<BookingChargeService.Picked> picked = List.of(new BookingChargeService.Picked(BookingChargeCode.PICKUP, null),
+                new BookingChargeService.Picked(BookingChargeCode.DELIVERY, null));
+        when(charges.withCustomerCharges(CUSTOMER, air.getId(), List.of(), null, true)).thenReturn(picked);
+        when(charges.resolve(eq(CUSTOMER), eq(air.getId()), eq(picked), any(), any(), eq(1), any())).thenReturn(
+                new BookingChargeService.Resolved(BigDecimal.ZERO, new BigDecimal("150"), List.of(
+                        new BookingChargeService.Line(BookingChargeCode.PICKUP, "Pick up Charges", new BigDecimal("50")),
+                        new BookingChargeService.Line(BookingChargeCode.DELIVERY, "Delivery Charges", new BigDecimal("100")))));
+        when(charges.fov(CUSTOMER, air.getId(), new BigDecimal("10000"))).thenReturn(new BigDecimal("50"));
+        // Fuel comes last, on everything before it: 1800 + 150 + 50.
+        when(charges.fuel(eq(CUSTOMER), eq(air.getId()), any(), org.mockito.ArgumentMatchers.argThat(t -> t != null && t.compareTo(new BigDecimal("2000")) == 0)))
+                .thenReturn(new BigDecimal("200"));
+
+        var row = service.calculate(new AllRateCalculatorService.Input("490006", "560052", new BigDecimal("5"), null, CUSTOMER,
+                new BigDecimal("10000"), true)).rows().get(1);
+        assertThat(row.customerCharges()).extracting(AllRateCalculatorService.ChargeAmount::name)
+                .containsExactly("Pick up Charges", "Delivery Charges", "FOV", "Fuel Surcharge");
+        assertThat(row.otherCharges()).isEqualByComparingTo("400");
+        assertThat(row.gst()).isEqualByComparingTo("396");
+        assertThat(row.total()).isEqualByComparingTo("2596");
+
+        var cash = service.calculate(new AllRateCalculatorService.Input("490006", "560052", new BigDecimal("5"), null, null, null)).rows().get(1);
+        assertThat(cash.customerCharges()).isEmpty();
+        assertThat(cash.otherCharges()).isEqualByComparingTo("0");
     }
 
     @Test

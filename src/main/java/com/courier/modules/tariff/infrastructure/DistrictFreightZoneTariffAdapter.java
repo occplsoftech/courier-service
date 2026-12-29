@@ -42,4 +42,9 @@ public class DistrictFreightZoneTariffAdapter implements ZoneTariffPort {
     public boolean hasCustomerCard(String originPincode, LocalDate bookingDate, UUID businessCustomerId) {
         return quotes.hasCustomerCard(originPincode, bookingDate, businessCustomerId);
     }
+
+    @Override
+    public boolean hasReverseCard(String originPincode, String destinationPincode, LocalDate bookingDate, UUID businessCustomerId) {
+        return quotes.hasReverseCard(originPincode, destinationPincode, bookingDate, businessCustomerId);
+    }
 }

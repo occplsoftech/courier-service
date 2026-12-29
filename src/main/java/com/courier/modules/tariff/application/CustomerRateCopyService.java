@@ -138,6 +138,7 @@ public class CustomerRateCopyService {
                 .effectiveFrom(card.getEffectiveFrom().isAfter(today) ? card.getEffectiveFrom() : start)
                 .effectiveTo(card.getEffectiveTo()).gstPercent(card.getGstPercent())
                 .volumetricDivisor(card.getVolumetricDivisor()).totalRounding(card.getTotalRounding())
+                .reversePickup(card.isReversePickup())
                 .description("Copied from " + card.getCode()).status(TariffStatus.ACTIVE).build();
         copy.applyInvariants();
         UUID id = cards.saveAndFlush(copy).getId();
