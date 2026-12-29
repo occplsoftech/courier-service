@@ -137,6 +137,8 @@ All notable changes to this project. Format based on
   lanes also price the way back. Order: the customer's direct card, their card backwards, then the company's cash card.
 - A service only the company's cash card has on the way out (Surface, Premium) is priced from that card backwards too, last in the
   order, so every service costs the same both ways. Not for cash bookings, nor when the customer's card is switched off for reverse.
+- The customer's PUNE rate also comes before their own general zone rate for the way back (WEST to WEST for Mumbai to Pune). A rate
+  they have to PUNE itself still comes first.
 - Rate calculator (`POST /rate-calculator`): with a customer picked, adds their own Charges Master charges, FOV and fuel, as a
   staff booking does in either direction; each is listed in `customerCharges` and is inside `otherCharges`.
 - Reverse Pick Up Charges go on a customer's booking only when it is a reverse pickup: booked as a Reverse Shipment

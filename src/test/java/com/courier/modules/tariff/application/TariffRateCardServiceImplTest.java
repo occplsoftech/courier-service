@@ -794,6 +794,53 @@ class TariffRateCardServiceImplTest {
     }
 
     @Test
+    @DisplayName("reverse pickup: the PUNE rate beats their WEST → WEST rate, not a rate that names PUNE (owner, 2026-12-29)")
+    void customerCardBackwardsBeforeWideZone() {
+        TariffZone maharashtra = zone("MAHARASHTRA", ZoneUsage.BOTH);
+        TariffZone west = zone("WEST", ZoneUsage.BOTH);
+        TariffRateCard own = customerCard("100");
+        service.saveLane(own.getId(), new LaneInput(maharashtra.getId(), surface.getId(), nondoc.getId(), List.of(
+                new SlabInput(new BigDecimal("0.001"), new BigDecimal("5"), SlabRateType.FIXED, new BigDecimal("850"), null))));
+        TariffRateCard general = TariffRateCard.builder().customerId(CUSTOMER).code("CUST-A-WEST").name("A rates")
+                .fromZoneId(west.getId()).effectiveFrom(LocalDate.of(2025, 4, 1)).status(TariffStatus.INACTIVE).build();
+        general.applyInvariants();
+        cards.save(general);
+        for (ServiceType s : List.of(surface, air)) {
+            service.saveLane(general.getId(), new LaneInput(west.getId(), s.getId(), nondoc.getId(), List.of(
+                    new SlabInput(new BigDecimal("0.001"), new BigDecimal("5"), SlabRateType.FIXED, new BigDecimal("1500"), null))));
+        }
+        service.activate(general.getId());
+        businessRates(true);
+        pincodes();
+        when(zones.findActiveByCode(COMPANY, "WEST")).thenReturn(List.of(west));
+        when(zoneService.resolve(eq("422001"), any())).thenReturn(Optional.of(resolution(maharashtra, MAHARASHTRA)));
+        when(zoneService.resolve(eq("411030"), any())).thenReturn(Optional.of(resolution(pune, MAHARASHTRA)));
+        for (String pin : List.of("422001", "411030")) {
+            when(pincodeService.location(pin)).thenReturn(Optional.of(new PincodeLocation(UUID.randomUUID(), null, null, null,
+                    true, true, false, null, null, null, null, "WEST")));
+        }
+        java.util.function.Function<UUID, TariffQuoteService.QuoteInput> back = serviceType -> new TariffQuoteService.QuoteInput(
+                "422001", "411030", serviceType, serviceType == null ? null : nondoc.getId(), new BigDecimal("2"), null, null, null,
+                null, null, false, LocalDate.of(2025, 6, 1), CUSTOMER);
+
+        assertThat(quotes.quote(back.apply(surface.getId())).price().freight().amount()).isEqualByComparingTo("850");
+        // A service the PUNE card does not have to Maharashtra keeps the general rate; one price per service.
+        assertThat(quotes.quote(back.apply(air.getId())).price().freight().amount()).isEqualByComparingTo("1500");
+        assertThat(quotes.quoteAll(back.apply(null)).quotes()).extracting(x -> x.serviceTypeCode() + "/" + x.card().getCode())
+                .containsExactlyInAnyOrder("SURFACE/CUST-A-PUNE", "AIR/CUST-A-WEST");
+
+        // Switched off for reverse pickup: the general rate, as before.
+        own.setReversePickup(false);
+        assertThat(quotes.quote(back.apply(surface.getId())).price().freight().amount()).isEqualByComparingTo("1500");
+        own.setReversePickup(true);
+
+        // A rate they set to PUNE itself wins.
+        service.saveLane(general.getId(), new LaneInput(pune.getId(), surface.getId(), nondoc.getId(), List.of(
+                new SlabInput(new BigDecimal("0.001"), new BigDecimal("5"), SlabRateType.FIXED, new BigDecimal("700"), null))));
+        assertThat(quotes.quote(back.apply(surface.getId())).price().freight().amount()).isEqualByComparingTo("700");
+    }
+
+    @Test
     @DisplayName("cash card: the pickup's Region card first; none → the card for its Zone (Andheri on the WEST card; owner, 2026-12-24)")
     void cashCardFromPickupRegionThenZone() {
         TariffZone maharashtra = zone("MAHARASHTRA", ZoneUsage.BOTH);
