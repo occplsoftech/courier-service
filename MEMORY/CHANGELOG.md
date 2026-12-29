@@ -94,6 +94,11 @@ All notable changes to this project. Format based on
 - `PincodePlanJob` (00:05 India time) switches planned PIN codes on and tells the branch. See `modules/partner-applications.md`.
 - Migration: V297. The log starts empty: earlier requests are only in the all-time list.
 
+## 2026-12-29 — One spelling per city in the MIS reports
+
+- MIS, Account MIS, Shipment Report and Razorpay list: a city saved as "PUNE CITY" or "pune city" shows as "Pune City", in the rows,
+  the Excel and the heading filters (`DestinationCity.spelled`). Saved bookings are not changed.
+
 ## 2026-12-28 — City name no longer doubled ("Chiplun, Chiplun")
 
 - A booking saves its destination as "area, city"; when both have the same name it is now saved once. MIS, reports, labels and tracking

@@ -211,6 +211,8 @@ public class StaffMisReportService {
               (SELECT d.name FROM master_pincodes p JOIN master_areas a ON a.id = p.area_id JOIN master_cities ci ON ci.id = a.city_id
                  JOIN master_districts d ON d.id = ci.district_id
                 WHERE p.code = s.delivery_pincode AND p.deleted = FALSE ORDER BY p.created_at LIMIT 1))""";
+    /** Columns holding a city as the booking saved it, shown in one spelling. */
+    static final java.util.Set<String> CITIES = java.util.Set.of("receiverCity", "origin", "destination", "pickupCity", "deliveryCity");
     private static final String TO_CITY = com.courier.modules.shipment.domain.DestinationCity.SQL;
     /** The receiver's whole address in one cell: street, city (unless the street is only its name), district (unless it is
      *  the city), state and pincode (once). */
@@ -603,7 +605,7 @@ public class StaffMisReportService {
         };
         List<ColumnValue> found = jdbc.query("SELECT cell, COUNT(*) AS n FROM (SELECT " + text(report, col) + " AS cell " + FROM + q.where
                         + ") x GROUP BY cell ORDER BY cell = '', " + order + " LIMIT :limit", q.params,
-                (rs, i) -> new ColumnValue(rs.getString("cell"), rs.getLong("n")));
+                (rs, i) -> new ColumnValue(cell(col, rs.getString("cell")), rs.getLong("n")));
         boolean more = found.size() > MAX_VALUES;
         return new ColumnValues(more ? found.subList(0, MAX_VALUES) : found, more);
     }
@@ -700,10 +702,14 @@ public class StaffMisReportService {
                     long v = rs.getLong(col.key());
                     yield rs.wasNull() ? null : v;
                 }
-                default -> rs.getString(col.key());
+                default -> cell(col, rs.getString(col.key()));
             });
         }
         return r;
+    }
+
+    private static String cell(Column col, String text) {
+        return CITIES.contains(col.key()) ? com.courier.modules.shipment.domain.DestinationCity.spelled(text) : text;
     }
 
     /** OUT_FOR_DELIVERY → Out For Delivery. */

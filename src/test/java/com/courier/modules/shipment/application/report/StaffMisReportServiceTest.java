@@ -305,6 +305,20 @@ class StaffMisReportServiceTest {
     }
 
     @Test
+    void aCityIsSpelledOneWayInEverySheet() throws Exception {
+        for (String saved : List.of("PUNE CITY", "pune city", "Pune City")) {
+            var rs = mock(java.sql.ResultSet.class);
+            when(rs.getString(anyString())).thenReturn(saved);
+            for (Report r : Report.values()) {
+                Map<String, Object> row = StaffMisReportService.row(rs, StaffMisReportService.columns(r), 1);
+                assertThat(row.entrySet()).filteredOn(e -> StaffMisReportService.CITIES.contains(e.getKey())).isNotEmpty()
+                        .allSatisfy(e -> assertThat(e.getValue()).isEqualTo("Pune City"));
+                assertThat(row.getOrDefault("consignee", row.get("consigneeName"))).isEqualTo(saved); // names stay as typed
+            }
+        }
+    }
+
+    @Test
     void statusReadsAsWords() {
         assertThat(StaffMisReportService.label("IN_SCAN")).isEqualTo("In Scan");
         assertThat(StaffMisReportService.label("OUT_FOR_DELIVERY")).isEqualTo("DRS");
