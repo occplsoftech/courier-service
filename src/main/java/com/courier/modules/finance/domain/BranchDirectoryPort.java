@@ -37,6 +37,11 @@ public interface BranchDirectoryPort {
     /** The user, if it exists within this company. Empty for a foreign, unknown or system id. */
     Optional<UserRef> findUser(UUID userId, UUID companyId);
 
+    /** {@link #findUser} for many users in one query; unknown ids are left out. */
+    default List<UserRef> findUsers(java.util.Collection<UUID> userIds, UUID companyId) {
+        return List.of();
+    }
+
     /** The branch this user is placed at ({@code users.branch_id}), if any. */
     Optional<UUID> branchOfUser(UUID userId, UUID companyId);
 

@@ -34,6 +34,15 @@ All notable changes to this project. Format based on
 - A bulk row's price can be booked for 4 hours (`CUSTOMER_PORTAL_BULK_QUOTE_VALIDITY`) instead of 30 minutes, so a long sheet does
   not expire half way. Single bookings keep 30 minutes.
 - No migration. Deploy before e-commerce-business `feat/bulk-upload-no-limit`.
+## 2026-12-29 — Faster report totals
+
+- `GET /shipments/summary`, `/commission-summary`, `/branch-performance` and `/vendor-audit` add up in the database
+  (`ShipmentTotalsQueries`, one row per booking branch, delivery branch, status and payment mode) instead of loading every
+  shipment and charge. `ShipmentReportTotals` turns those rows into each report. Figures are unchanged.
+- `GET /shipments` gives up to 500 rows a page (was 100), so a report that reads every page needs a fifth of the requests.
+- The Petty Cash report (`/branch-wallet/user-performance`) reads only the fields it uses, and all user names in one query.
+- No migration.
+
 ## 2026-12-28 — Charges use the higher weight, a parcel's rounded up to the next full kg
 
 - Chargeable weight = max(actual, volumetric). A parcel's is rounded up to the next kg: 0.1 kg is charged as 1 kg and 2.3 kg as 3 kg. A

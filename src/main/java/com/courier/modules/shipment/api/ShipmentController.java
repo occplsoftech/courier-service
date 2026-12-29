@@ -84,7 +84,7 @@ public class ShipmentController {
             Map.entry("createdDate", "createdAt"),
             Map.entry("createdAt", "createdAt"));
 
-    private static final int MAX_PAGE_SIZE = 100;
+    private static final int MAX_PAGE_SIZE = 500;
 
     private final ShipmentService shipmentService;
     private final ShipmentMapper mapper;
@@ -332,7 +332,7 @@ public class ShipmentController {
             description = """
                     Paged, sorted, filtered, searchable. Sort: `shipmentNumber`,
                     `trackingNumber`, `bookingDate`, `status`, `chargeableWeight`,
-                    `createdDate`. `size` capped at 100.
+                    `createdDate`. `size` capped at 500, for reports that read every page.
                     """)
     public ApiResponse<PageResponse<ShipmentSummaryResponse>> list(
             @Valid @ParameterObject ShipmentSearchRequest search,
@@ -340,7 +340,6 @@ public class ShipmentController {
             Pageable pageable) {
         Page<Shipment> page = shipmentService.search(mapper.toCriteria(search), sanitise(pageable));
         List<UUID> ids = page.getContent().stream().map(Shipment::getId).toList();
-        Map<UUID, BigDecimal> netAmounts = shipmentService.netAmountsFor(ids);
         Map<UUID, com.courier.modules.shipment.domain.ShipmentCharge> charges = shipmentService.chargesFor(ids);
         Map<UUID, java.time.Instant> deliveredAt = shipmentService.deliveredAtFor(ids);
         Map<UUID, String> invoiceNumbers = shipmentService.invoiceNumbersFor(ids);
@@ -351,7 +350,8 @@ public class ShipmentController {
         return ApiResponse.success(PageResponse.from(page,
                 s -> {
                     var place = places.get(s.getId());
-                    return mapper.toSummary(s, netAmounts.get(s.getId()), charges.get(s.getId()), deliveredAt.get(s.getId()),
+                    var charge = charges.get(s.getId());
+                    return mapper.toSummary(s, charge == null ? null : charge.getNetAmount(), charge, deliveredAt.get(s.getId()),
                             invoiceNumbers.get(s.getId()), receivedAt.get(s.getId()), ewayBillNumbers.get(s.getId()),
                             items.getOrDefault(s.getId(), List.of()), place == null ? null : place.district(),
                             place == null ? null : place.state());
