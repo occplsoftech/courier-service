@@ -46,11 +46,36 @@ public record FreightCalculationResult(
         CardCharges cardCharges,
         /** Why there is no price: no rate is set up and the company lets credit bookings go ahead without one (V302). The
          *  amounts are then zero. Null when the booking is priced. */
-        String ratePendingReason
+        String ratePendingReason,
+        /** How the ODA charge came about when the ODA rates (distance and weight) set it, or why an ODA pincode has none.
+         *  Null when they do not apply or the pincode is not ODA. */
+        String odaNote
 ) {
     /** No rate is set up: the booking may be saved, marked "rate pending" (credit bookings only). */
     public boolean ratePending() {
         return ratePendingReason != null;
+    }
+
+    public FreightCalculationResult(UUID matchedFreightId, UUID bookingBranchId, String bookingBranchCode,
+                                    String bookingBranchName, UUID districtId, String districtCode,
+                                    String districtName, UUID destinationPincodeId, String destinationPincode,
+                                    String destinationCityName, BigDecimal chargeableWeight, String weightSlabLabel,
+                                    BigDecimal ratePerKg, BigDecimal baseFreight, boolean odaApplicable,
+                                    BigDecimal odaCharge, BigDecimal totalFreight, String customerZoneName,
+                                    BigDecimal customerExtraCharges, Integer tatHours, boolean defaultRate,
+                                    CardCharges cardCharges, String ratePendingReason) {
+        this(matchedFreightId, bookingBranchId, bookingBranchCode, bookingBranchName, districtId, districtCode,
+                districtName, destinationPincodeId, destinationPincode, destinationCityName, chargeableWeight,
+                weightSlabLabel, ratePerKg, baseFreight, odaApplicable, odaCharge, totalFreight, customerZoneName,
+                customerExtraCharges, tatHours, defaultRate, cardCharges, ratePendingReason, null);
+    }
+
+    /** The same result with the ODA charge of the ODA rates in place of any on the rate card. */
+    public FreightCalculationResult withOda(boolean applicable, BigDecimal charge, String note) {
+        return new FreightCalculationResult(matchedFreightId, bookingBranchId, bookingBranchCode, bookingBranchName,
+                districtId, districtCode, districtName, destinationPincodeId, destinationPincode, destinationCityName,
+                chargeableWeight, weightSlabLabel, ratePerKg, baseFreight, applicable, charge, baseFreight.add(charge),
+                customerZoneName, customerExtraCharges, tatHours, defaultRate, cardCharges, ratePendingReason, note);
     }
 
     public FreightCalculationResult(UUID matchedFreightId, UUID bookingBranchId, String bookingBranchCode,
@@ -92,7 +117,7 @@ public record FreightCalculationResult(
         return new FreightCalculationResult(matchedFreightId, bookingBranchId, bookingBranchCode, bookingBranchName,
                 districtId, districtCode, districtName, destinationPincodeId, destinationPincode, destinationCityName,
                 chargeableWeight, weightSlabLabel, ratePerKg, baseFreight, odaApplicable, odaCharge, totalFreight,
-                customerZoneName, customerExtraCharges, tatHours, defaultRate, charges, ratePendingReason);
+                customerZoneName, customerExtraCharges, tatHours, defaultRate, charges, ratePendingReason, odaNote);
     }
 
     public FreightCalculationResult(UUID matchedFreightId, UUID bookingBranchId, String bookingBranchCode,
@@ -126,7 +151,7 @@ public record FreightCalculationResult(
         return new FreightCalculationResult(matchedFreightId, bookingBranchId, bookingBranchCode, bookingBranchName,
                 districtId, districtCode, districtName, destinationPincodeId, destinationPincode, destinationCityName,
                 chargeableWeight, weightSlabLabel, ratePerKg, baseFreight, odaApplicable, odaCharge, totalFreight,
-                customerZoneName, customerExtraCharges, hours, defaultRate, cardCharges, ratePendingReason);
+                customerZoneName, customerExtraCharges, hours, defaultRate, cardCharges, ratePendingReason, odaNote);
     }
 
     /** The same result, marked as (or not as) a credit customer's booking priced at the default rate. */
@@ -134,7 +159,7 @@ public record FreightCalculationResult(
         return new FreightCalculationResult(matchedFreightId, bookingBranchId, bookingBranchCode, bookingBranchName,
                 districtId, districtCode, districtName, destinationPincodeId, destinationPincode, destinationCityName,
                 chargeableWeight, weightSlabLabel, ratePerKg, baseFreight, odaApplicable, odaCharge, totalFreight,
-                customerZoneName, customerExtraCharges, tatHours, marked, cardCharges, ratePendingReason);
+                customerZoneName, customerExtraCharges, tatHours, marked, cardCharges, ratePendingReason, odaNote);
     }
 
     /** District Level Freight's shape — no customer zone involved. */

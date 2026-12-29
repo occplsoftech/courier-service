@@ -222,7 +222,7 @@ public class OccplNetworkAdapter implements CourierProviderAdapter,
         // One option per service type the customer has a card for (AIR, SURFACE...), or one "Standard" option for an
         // all-services card. Service types the customer has no card for are priced at the company's rates.
         List<ProviderRate> rates = new ArrayList<>(cards.stream()
-                .map(c -> businessRate(c, minWeight(r, c.serviceTypeId(), packageTypeId))).toList());
+                .map(c -> withOdaRates(businessRate(c, minWeight(r, c.serviceTypeId(), packageTypeId)), c, r)).toList());
         if (cards.stream().noneMatch(c -> c.serviceTypeId() == null)) {
             java.util.Set<String> covered = cards.stream().map(c -> c.serviceTypeCode() == null ? "" : c.serviceTypeCode().toUpperCase())
                     .collect(java.util.stream.Collectors.toSet());
@@ -230,6 +230,28 @@ public class OccplNetworkAdapter implements CourierProviderAdapter,
                     .map(OccplNetworkAdapter::tariffRate).forEach(rates::add);
         }
         return ProviderResult.available(CODE, displayName(), rates);
+    }
+
+    /** ODA rates by distance and weight. Absent in tests built by hand. */
+    private com.courier.modules.oda.application.OdaChargeService odaCharges;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setOdaCharges(com.courier.modules.oda.application.OdaChargeService odaCharges) {
+        this.odaCharges = odaCharges;
+    }
+
+    /** The option with the ODA rates' charge in place of the zone card's own; unchanged when none apply. */
+    private ProviderRate withOdaRates(ProviderRate rate, ZoneRateService.ServiceQuote c, RateRequest r) {
+        if (odaCharges == null) {
+            return rate;
+        }
+        return odaCharges.charge(new com.courier.modules.oda.application.OdaChargeService.Shipment(r.customerId(), c.serviceTypeId(),
+                        r.document(), r.pickupPincode(), r.deliveryPincode(), c.quote().chargeableWeight(), r.returnPickup()))
+                .map(o -> {
+                    List<ChargeLine> lines = new ArrayList<>(rate.charges().stream().filter(l -> !"ODA".equals(l.code())).toList());
+                    add(lines, "ODA", "Out-of-delivery-area charge", ChargeComponent.REMOTE_AREA, o.amount());
+                    return rate.withCharges(lines);
+                }).orElse(rate);
     }
 
     /** An option priced from the customer's own rate card; the {@code BUSINESS_RATE} reference marks it (the bulk upload prefers these). */

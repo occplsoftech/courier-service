@@ -119,6 +119,9 @@ public class Pincode extends MasterDataEntity {
     private Boolean premiumOda;
     @Column(name = "premium_tat_hours")
     private Integer premiumTatHours;
+    /** Kilometres from the delivery point to this pincode, for the ODA charge; null when not known. */
+    @Column(name = "distance_km")
+    private Integer distanceKm;
 
     /** How {@code network} covers this pincode. */
     public NetworkCoverage coverage(ServiceNetwork network) {

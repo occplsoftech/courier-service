@@ -114,6 +114,17 @@ All notable changes to this project. Format based on
   super admin's rename updates Company Settings.
 - `R__occpl_company_name.sql` sets OCCPL to "OCCPL Logistics Pvt Ltd" in both; its record still said "OCCPL COURIER".
 - Payment screen default, sample messages and the partner application e-mail use the same name.
+## 2026-12-29 — ODA charges by distance and weight
+
+- New `oda` module and `/api/v1/oda-rates` (company admin): ODA rates as a distance x weight table, for the company or one business
+  customer, for all services or one. A customer can also have the company's rate + or - %, the same as the company, or no ODA.
+  Excel both ways for all customers at once: the download lists every active one. See `modules/oda-charges.md`.
+- `master_pincodes.distance_km`, filled from the carrier's pincode file; editable and listed when missing on the Pincode Master Sheet.
+  The same file sets which pincodes are ODA for Surface and Air (old marks in `backup_20261229_pincode_oda`).
+- Until rates are entered nothing changes: a rate card's own ODA charge applies as before. Existing bookings are not repriced.
+- Recalculate Charges has a third choice, "ODA only" (`odaOnly` on `/charge-recalculations/preview` and on apply): the ODA charge
+  from today's ODA rates, its GST and the rounding. Freight, fuel, FOV, other charges, commission and the weight stay as booked.
+  The invoice rules are the same. Skipped: no ODA rates for the customer and service, or an ODA pincode without a distance.
 
 ## 2026-12-24 — Franchise module, part 4: monthly demand for PIN codes we do not serve
 

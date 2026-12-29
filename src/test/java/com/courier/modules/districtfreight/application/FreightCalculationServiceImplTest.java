@@ -821,4 +821,24 @@ class FreightCalculationServiceImplTest {
             assertThat(noRate.getMessage()).contains("Durg");
         }
     }
+
+    @Test
+    @DisplayName("ODA rates by distance and weight set the ODA charge; the reverse flag and pickup pincode are passed on")
+    void odaRates() {
+        var oda = org.mockito.Mockito.mock(com.courier.modules.oda.application.OdaChargeService.class);
+        service.setOdaCharges(oda);
+        UUID serviceType = UUID.randomUUID();
+        when(coverageLookup.findByPincode(DESTINATION_PINCODE)).thenReturn(Optional.of(SERVICEABLE_NON_ODA));
+        when(repository.findByCompanyIdAndBranchIdAndDistrictId(COMPANY, BRANCH, DISTRICT)).thenReturn(Optional.of(row()));
+        when(oda.charge(any())).thenReturn(Optional.of(new com.courier.modules.oda.application.OdaChargeService.OdaCharge(true, DESTINATION_PINCODE, 60,
+                new BigDecimal("300.00"), "60 km")));
+        FreightCalculationResult r = service.calculate(BRANCH, DESTINATION_PINCODE, null, new BigDecimal("20"), null, null,
+                new FreightCalculationService.TariffInput(serviceType, null, 1, null, "411045", true));
+        assertThat(r.odaApplicable()).isTrue();
+        assertThat(r.odaCharge()).isEqualByComparingTo("300");
+        assertThat(r.odaNote()).isEqualTo("60 km");
+        assertThat(r.totalFreight()).isEqualByComparingTo(r.baseFreight().add(new BigDecimal("300")));
+        org.mockito.Mockito.verify(oda).charge(org.mockito.ArgumentMatchers.argThat(s -> s.returnPickup() && "411045".equals(s.fromPincode())
+                && serviceType.equals(s.serviceTypeId())));
+    }
 }

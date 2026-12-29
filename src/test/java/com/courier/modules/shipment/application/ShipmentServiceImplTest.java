@@ -5859,6 +5859,102 @@ class ShipmentServiceImplTest {
         verify(chargeRepository, never()).save(any());
     }
 
+    private com.courier.modules.oda.application.OdaChargeService odaIs(com.courier.modules.oda.application.OdaChargeService.OdaCharge oda) {
+        var odaCharges = mock(com.courier.modules.oda.application.OdaChargeService.class);
+        when(odaCharges.charge(any())).thenReturn(Optional.ofNullable(oda));
+        service.setOdaCharges(odaCharges);
+        return odaCharges;
+    }
+
+    private static com.courier.modules.oda.application.OdaChargeService.OdaCharge oda(String amount) {
+        return new com.courier.modules.oda.application.OdaChargeService.OdaCharge(true, "413130", 121, new BigDecimal(amount), "121 km, 8 kg, company ODA rates");
+    }
+
+    @Test
+    @DisplayName("ODA only: the ODA charge and its GST are added, corrected or left; freight, other charges, commission and weight stay")
+    void odaOnlyChangesNothingElse() {
+        var stored = com.courier.modules.shipment.domain.ShipmentCharge.builder().freight(new BigDecimal("490"))
+                .otherCharges(new BigDecimal("10")).codCharge(new BigDecimal("100")).docketCharge(new BigDecimal("10"))
+                .gstAmount(new BigDecimal("108")).netAmount(new BigDecimal("708"))
+                .commissionOnBasicFreight(new BigDecimal("49")).totalCommission(new BigDecimal("49")).build();
+        Shipment s = creditBooking(UUID.randomUUID(), stored);
+        s.setActualWeight(new BigDecimal("7.500"));
+        s.setChargeableWeight(new BigDecimal("7.500"));
+        BigDecimal gst = companySettingsService.get().getGstPercentage();
+        BigDecimal rate = gst == null ? BigDecimal.ZERO : gst;
+        var odaCharges = odaIs(oda("300.00"));
+
+        var preview = service.recalculateForOda(s.getId(), false, null);
+        assertThat(preview.outcome()).isEqualTo(ShipmentService.ChargeRecalculation.CHANGES);
+        assertThat(preview.notes()).containsExactly("ODA: 121 km, 8 kg, company ODA rates");
+        assertThat(stored.getOdaCharge()).isEqualByComparingTo("0");   // a preview changes nothing
+        assertThat(stored.getNetAmount()).isEqualByComparingTo("708");
+        verify(chargeRepository, never()).save(any());
+
+        assertThat(service.recalculateForOda(s.getId(), true, "ODA charge").outcome()).isEqualTo(ShipmentService.ChargeRecalculation.CHANGED);
+        BigDecimal odaGst = new BigDecimal("300").multiply(rate).movePointLeft(2);
+        assertThat(stored.getOdaCharge()).isEqualByComparingTo("300");
+        assertThat(stored.getGstAmount()).isEqualByComparingTo(new BigDecimal("108").add(odaGst));
+        assertThat(stored.getNetAmount()).isEqualByComparingTo(preview.newNet());
+        assertThat(stored.getNetAmount().subtract(stored.getRoundOff())).isEqualByComparingTo(new BigDecimal("1008").add(odaGst));
+        assertThat(stored.getFreight()).isEqualByComparingTo("490");
+        assertThat(stored.getOtherCharges()).isEqualByComparingTo("10");
+        assertThat(stored.getDocketCharge()).isEqualByComparingTo("10");
+        assertThat(stored.getCodCharge()).isEqualByComparingTo("100");
+        assertThat(stored.getTotalCommission()).isEqualByComparingTo("49");
+        assertThat(s.getChargeableWeight()).isEqualByComparingTo("7.5");
+        org.mockito.ArgumentCaptor<com.courier.modules.oda.application.OdaChargeService.Shipment> asked =
+                org.mockito.ArgumentCaptor.forClass(com.courier.modules.oda.application.OdaChargeService.Shipment.class);
+        verify(odaCharges, org.mockito.Mockito.atLeastOnce()).charge(asked.capture());
+        assertThat(asked.getValue().chargeableKg()).isEqualByComparingTo("8");   // charged on the next full kg, as a booking
+        verify(freightCalculationService, never()).calculate(any(), any(), any(), any(), any(), any(), any());   // no rate card needed
+
+        // Run again: already right. Lower ODA rates bring it down.
+        assertThat(service.recalculateForOda(s.getId(), true, "ODA charge").outcome()).isEqualTo(ShipmentService.ChargeRecalculation.UNCHANGED);
+        odaIs(oda("0.00"));
+        assertThat(service.recalculateForOda(s.getId(), true, "ODA charge").notes()).contains("Lower than before.");
+        assertThat(stored.getOdaCharge()).isEqualByComparingTo("0");
+        assertThat(stored.getGstAmount()).isEqualByComparingTo("108");
+        assertThat(stored.getNetAmount().subtract(stored.getRoundOff())).isEqualByComparingTo("708");
+    }
+
+    @Test
+    @DisplayName("ODA only: its GST is the customer's own percentage, as at booking")
+    void odaOnlyTakesTheCustomersGst() {
+        var stored = com.courier.modules.shipment.domain.ShipmentCharge.builder().freight(new BigDecimal("500"))
+                .gstAmount(new BigDecimal("60")).netAmount(new BigDecimal("560")).build();
+        Shipment s = creditBooking(UUID.randomUUID(), stored);
+        var customerGst = mock(com.courier.modules.customerbilling.application.CustomerGst.class);
+        when(customerGst.percent(s.getBusinessCustomerId())).thenReturn(new BigDecimal("12.00"));
+        service.setCustomerGst(customerGst);
+        odaIs(oda("300.00"));
+
+        service.recalculateForOda(s.getId(), true, "ODA charge");
+        assertThat(stored.getGstAmount()).isEqualByComparingTo("96");
+        assertThat(stored.getNetAmount().subtract(stored.getRoundOff())).isEqualByComparingTo("896");
+    }
+
+    @Test
+    @DisplayName("ODA only: skipped without ODA rates, without a distance, while the rate is pending and for a typed final amount")
+    void odaOnlySkips() {
+        var stored = com.courier.modules.shipment.domain.ShipmentCharge.builder().odaCharge(new BigDecimal("50")).netAmount(new BigDecimal("500")).build();
+        Shipment s = creditBooking(UUID.randomUUID(), stored);
+
+        assertThat(service.recalculateForOda(s.getId(), true, "x").message()).contains("No ODA rates");
+        odaIs(null);
+        assertThat(service.recalculateForOda(s.getId(), true, "x").message()).contains("No ODA rates");
+        odaIs(new com.courier.modules.oda.application.OdaChargeService.OdaCharge(true, "413130", null, new BigDecimal("0.00"), "no distance", true));
+        assertThat(service.recalculateForOda(s.getId(), true, "x").message()).contains("413130").contains("no distance");
+        odaIs(oda("300.00"));
+        s.setRatePending(true);
+        assertThat(service.recalculateForOda(s.getId(), true, "x").message()).contains("rate is not set up");
+        s.setRatePending(false);
+        stored.setFinalAmountReason("Agreed on call");
+        assertThat(service.recalculateForOda(s.getId(), true, "x").message()).contains("typed by hand");
+        verify(chargeRepository, never()).save(any());
+        assertThat(stored.getOdaCharge()).isEqualByComparingTo("50");
+    }
+
     @Test
     @DisplayName("Recalculate charges: the customer's minimum weight raises it, and lowering or removing the minimum brings it back")
     void recalculateFollowsTheCustomersMinimum() {

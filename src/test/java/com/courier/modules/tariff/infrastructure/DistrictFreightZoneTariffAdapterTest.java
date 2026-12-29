@@ -47,4 +47,18 @@ class DistrictFreightZoneTariffAdapterTest {
         assertThat(pricedFrom(TariffRateCard.builder().code("PUNE_CASH").build()))
                 .get().extracting(ZoneTariffPort.TariffPrice::customerCard).isEqualTo(false);
     }
+
+    @Test
+    void odaRatesLineLeftOut() {
+        TariffPriceCalculator.Price price = new TariffPriceCalculator.Price(new BigDecimal("5"), null, new BigDecimal("5"),
+                new TariffPriceCalculator.Freight(new BigDecimal("115.00"), null, null, 0, "Fixed"),
+                List.of(new TariffPriceCalculator.ChargeLine("DOCKET", "Docket", new BigDecimal("50"), true, "Fixed", UUID.randomUUID()),
+                        TariffPriceCalculator.ChargeLine.odaRates(new BigDecimal("300"), "60 km")),
+                new BigDecimal("465.00"), List.of(), BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, new BigDecimal("465.00"));
+        TariffZoneService.Resolution where = new TariffZoneService.Resolution(TariffZone.builder().code("PUNE").name("Pune").build(), null, null);
+        when(quotes.quoteIfApplies(any())).thenReturn(Optional.of(new TariffQuoteService.Quote(TariffRateCard.builder().code("C").build(),
+                where, where, UUID.randomUUID(), "SURFACE", "Surface", 4, UUID.randomUUID(), "NONDOC", false, price)));
+        assertThat(adapter.price("411030", "411001", UUID.randomUUID(), UUID.randomUUID(), new BigDecimal("5"), 1, null, null, UUID.randomUUID()))
+                .get().satisfies(p -> assertThat(p.extras()).isEqualByComparingTo("50"));
+    }
 }

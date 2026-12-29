@@ -263,4 +263,24 @@ class TariffPriceCalculatorTest {
         assertThat(envelope.chargeableWeightKg()).isEqualByComparingTo("0.3");
         assertThat(envelope.freight().amount()).isEqualByComparingTo(freight(AIR_DOC, "0.3"));
     }
+
+    @Test
+    @DisplayName("the ODA rates' charge replaces the card's own ODA charge, is taxed, and at zero leaves none")
+    void odaRates() {
+        TariffChargeRule own = TariffChargeRule.builder().chargeCode("REMOTE").chargeName("Remote").calcMethod(ChargeCalcMethod.FLAT)
+                .chargeValue(new BigDecimal("75")).appliesWhen(ChargeAppliesWhen.ODA_ONLY).build();
+        Shipment s = new Shipment(new BigDecimal("1"), null, null, null, 1, null, false, true, true, CENTRAL, AIR, DOC, true);
+        var card = card(null, TotalRounding.NONE);
+        assertThat(TariffPriceCalculator.price(card, AIR_DOC, List.of(own), s).charges()).singleElement()
+                .satisfies(c -> assertThat(c.amount()).isEqualByComparingTo("75"));
+        var slab = TariffPriceCalculator.price(card, AIR_DOC, List.of(own), s,
+                kg -> java.util.Optional.of(TariffPriceCalculator.ChargeLine.odaRates(new BigDecimal("300"), "382 km")));
+        assertThat(slab.charges()).singleElement().satisfies(c -> {
+            assertThat(c.fromOdaRates()).isTrue();
+            assertThat(c.amount()).isEqualByComparingTo("300");
+        });
+        assertThat(slab.total()).isEqualByComparingTo("590");
+        assertThat(TariffPriceCalculator.price(card, AIR_DOC, List.of(own), s,
+                kg -> java.util.Optional.of(TariffPriceCalculator.ChargeLine.odaRates(BigDecimal.ZERO, null))).charges()).isEmpty();
+    }
 }
