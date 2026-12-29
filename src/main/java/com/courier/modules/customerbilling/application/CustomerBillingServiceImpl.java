@@ -143,6 +143,36 @@ public class CustomerBillingServiceImpl implements CustomerBillingService {
     }
 
     @Override
+    @Transactional
+    @PreAuthorize(ADMIN)
+    public InvoiceView generate(UUID customerId, LocalDate from, LocalDate asOf, java.util.Set<UUID> shipmentIds) {
+        if (shipmentIds == null) {
+            return generate(customerId, from, asOf);
+        }
+        if (shipmentIds.isEmpty()) {
+            throw new BusinessRuleException("Choose at least one shipment to bill.");
+        }
+        UUID company = requireCompany();
+        CustomerInvoice invoice = generator.generate(customerId, from, asOf == null ? today() : asOf, InvoiceSource.MANUAL,
+                shipmentIds, null).orElse(null);
+        int billed = invoice == null ? 0 : invoice.getShipmentsCount();
+        if (billed != shipmentIds.size()) {
+            // Thrown inside the transaction: the proforma for the others is not kept.
+            throw new BusinessRuleException(("%d of the %d chosen shipments can no longer be billed (already on an invoice, "
+                    + "cancelled or without a rate). Refresh the list and choose again.")
+                    .formatted(shipmentIds.size() - billed, shipmentIds.size()));
+        }
+        return view(company, invoice);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    @PreAuthorize(ADMIN)
+    public List<CustomerInvoiceGenerator.UnbilledShipment> unbilledShipments(LocalDate from, LocalDate to) {
+        return generator.unbilledShipments(from, to == null ? today() : to);
+    }
+
+    @Override
     @PreAuthorize(ADMIN)
     public int runCycleNow() {
         requireCompany();

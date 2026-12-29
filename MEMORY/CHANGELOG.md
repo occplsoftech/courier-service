@@ -95,6 +95,12 @@ All notable changes to this project. Format based on
   invoices. Blank = the company profile's, as for the PAN. The state code on the invoice, and so CGST + SGST or IGST,
   follows it.
 
+## 2026-12-29 — Unbilled shipments report
+
+- `GET /customer-invoices/unbilled-shipments?from=&to=`: every business customer's bookings not on a live invoice, with those
+  still waiting for a rate marked (`ratePending`). Old-software imports are left out, as in billing.
+- `POST /customer-invoices/generate` takes optional `shipmentIds`: the proforma holds exactly those, or nothing is saved.
+
 ## 2026-12-29 — MIS reports: three weights, SrNo first
 
 - `StaffMisReportService.ACCOUNT_COLUMNS`: SrNo is the first column, before Booking Date, on screen and in the Excel file.
