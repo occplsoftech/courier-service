@@ -41,9 +41,6 @@ public interface CustomerBillingService {
      */
     InvoiceView generate(UUID customerId, LocalDate from, LocalDate asOf, java.util.Set<UUID> shipmentIds);
 
-    /** Every business customer's shipments not on an invoice yet, booked from {@code from} (null = no start) to {@code to} (default today). */
-    List<CustomerInvoiceGenerator.UnbilledShipment> unbilledShipments(LocalDate from, LocalDate to);
-
     /** Runs the billing cycle for the caller's company now — what the daily job does for every company. */
     int runCycleNow();
 

@@ -175,20 +175,6 @@ public class CustomerBillingController {
         return ApiResponse.success(new UnbilledResponse(u.customerId(), u.shipments(), u.quantity(), u.weight(), u.amount(), u.prepaid(), u.olderUnbilled(), u.ratePending()));
     }
 
-    @GetMapping("/unbilled-shipments")
-    @Operation(summary = "Unbilled shipments report", description = "Every business customer's non-cancelled bookings from `from` "
-            + "(optional) to `to` (default today) not on a live invoice. `ratePending` ones cannot be billed yet.")
-    public ApiResponse<List<CustomerBillingDtos.UnbilledShipmentResponse>> unbilledShipments(
-            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
-            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
-        return ApiResponse.success(service.unbilledShipments(from, to).stream().map(s -> {
-            var b = s.booking();
-            return new CustomerBillingDtos.UnbilledShipmentResponse(b.shipmentId(), b.shipmentNumber(), b.bookingDate(),
-                    s.customerId(), s.customerCode(), s.customerName(), b.consignee(), b.destinationPincode(), b.destinationCity(),
-                    b.mode(), b.paymentMode(), b.quantity(), b.weight(), b.taxable(), b.gst(), b.expense(), b.amount(), s.ratePending());
-        }).toList());
-    }
-
     @PostMapping("/generate")
     @Operation(summary = "Generate an invoice now", description = "Bills every unbilled booking of the customer from `from` "
             + "(optional) to `asOf` (default today), or only `shipmentIds`. 422 when there is nothing to bill.")

@@ -175,43 +175,6 @@ public class CustomerInvoiceGenerator {
         return read(query.getResultList());
     }
 
-    /** One row of the unbilled shipments report. {@code ratePending}: it cannot be billed until it has a price. */
-    public record UnbilledShipment(UUID customerId, String customerCode, String customerName, boolean ratePending, Unbilled booking) {
-    }
-
-    /**
-     * Every business customer's bookings not on a live invoice, booked from {@code from} (null = no start) to {@code upTo}:
-     * what {@link #unbilled(UUID, LocalDate, LocalDate)} would bill, plus the ones still waiting for a rate, marked.
-     */
-    @Transactional(readOnly = true)
-    public List<UnbilledShipment> unbilledShipments(LocalDate from, LocalDate upTo) {
-        if (from != null && from.isAfter(upTo)) {
-            throw new BusinessRuleException("The start date is after the end date.");
-        }
-        var query = em.createNativeQuery(COLUMNS + ", s.business_customer_id, cu.customer_code, "
-                        + "COALESCE(NULLIF(TRIM(cu.company_name), ''), TRIM(CONCAT_WS(' ', cu.first_name, cu.last_name))), s.rate_pending "
-                        + FROM + "JOIN customers cu ON cu.id = s.business_customer_id AND cu.company_id = s.company_id AND cu.deleted = 0 "
-                        + "WHERE s.company_id = :c AND s.deleted = 0 AND s.status <> 'CANCELLED' AND s.legacy_order_id IS NULL "
-                        + "AND s.created_at < :before " + (from == null ? "" : "AND s.created_at >= :after ")
-                        + "AND NOT EXISTS (SELECT 1 FROM customer_invoice_lines l WHERE l.shipment_id = s.id AND l.deleted = 0) "
-                        + "ORDER BY s.created_at, s.shipment_number")
-                .setParameter("c", TimeOrderedUuid.toBytes(requireCompany()))
-                .setParameter("before", Timestamp.from(upTo.plusDays(1).atStartOfDay(BILLING_ZONE).toInstant()));
-        if (from != null) {
-            query.setParameter("after", Timestamp.from(from.atStartOfDay(BILLING_ZONE).toInstant()));
-        }
-        List<?> rows = query.getResultList();
-        List<Unbilled> bookings = read(rows);
-        List<UnbilledShipment> out = new ArrayList<>(bookings.size());
-        for (int i = 0; i < bookings.size(); i++) {
-            Object[] r = (Object[]) rows.get(i);
-            boolean pending = r[25] instanceof Boolean b ? b : r[25] != null && ((Number) r[25]).intValue() != 0;
-            out.add(new UnbilledShipment(uuid(r[22]), r[23] == null ? null : r[23].toString(),
-                    r[24] == null ? null : r[24].toString(), pending, bookings.get(i)));
-        }
-        return out;
-    }
-
     /** How many of the customer's bookings in that period (null {@code from} = no start) still wait for a rate. */
     @Transactional(readOnly = true)
     public int ratePending(UUID customerId, LocalDate from, LocalDate upTo) {
@@ -243,7 +206,7 @@ public class CustomerInvoiceGenerator {
     }
 
     /** A booking's invoice columns. TO = the destination city (else the delivery pincode's district); MODE = service type, prefixed LAPTOP- for laptop bookings. */
-    private static final String COLUMNS =
+    private static final String SELECT =
             "SELECT s.id, s.shipment_number, s.created_at, s.receiver_name, s.delivery_pincode, "
                     + "s.number_of_packages, s.actual_weight, pm.name, pm.code, sc.gst_amount, sc.net_amount, "
                     + "(SELECT COALESCE(SUM(e.amount), 0) FROM shipment_expenses e WHERE e.shipment_id = s.id AND e.deleted = 0), "
@@ -253,15 +216,11 @@ public class CustomerInvoiceGenerator {
                     + "   JOIN master_cities ci ON ci.id = a.city_id JOIN master_districts d ON d.id = ci.district_id "
                     + "   WHERE p.code = s.delivery_pincode AND p.deleted = 0 ORDER BY p.created_at LIMIT 1)), "
                     + "CONCAT_WS('-', CASE WHEN UPPER(pt.code) = 'LAPTOP' THEN 'LAPTOP' END, UPPER(COALESCE(st.name, st.code))), "
-                    + "sc.freight, sc.docket_charge, sc.mathadi_charge, sc.packing_charge, sc.fuel_charge + COALESCE(sc.card_fuel_charge, 0), sc.insurance_charge + COALESCE(sc.card_fov_charge, 0), sc.oda_charge ";
-
-    private static final String FROM =
-            "FROM shipments s LEFT JOIN shipment_charges sc ON sc.shipment_id = s.id AND sc.deleted = 0 "
+                    + "sc.freight, sc.docket_charge, sc.mathadi_charge, sc.packing_charge, sc.fuel_charge + COALESCE(sc.card_fuel_charge, 0), sc.insurance_charge + COALESCE(sc.card_fov_charge, 0), sc.oda_charge "
+                    + "FROM shipments s LEFT JOIN shipment_charges sc ON sc.shipment_id = s.id AND sc.deleted = 0 "
                     + "LEFT JOIN master_payment_modes pm ON pm.id = s.payment_mode_id "
                     + "LEFT JOIN master_service_types st ON st.id = s.service_type_id "
                     + "LEFT JOIN master_package_types pt ON pt.id = s.package_type_id ";
-
-    private static final String SELECT = COLUMNS + FROM;
 
     private static List<Unbilled> read(List<?> result) {
         List<Unbilled> out = new ArrayList<>();

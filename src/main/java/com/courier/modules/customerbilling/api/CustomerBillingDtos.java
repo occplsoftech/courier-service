@@ -170,14 +170,6 @@ public final class CustomerBillingDtos {
                                    BigDecimal amount, BigDecimal prepaid, int olderUnbilled, int ratePending) {
     }
 
-    /** A shipment of a business customer that is not on an invoice. {@code amount} = taxable + GST + other charges. */
-    public record UnbilledShipmentResponse(UUID shipmentId, String shipmentNumber, LocalDate bookingDate, UUID customerId,
-                                           String customerCode, String customerName, String consignee, String destinationPincode,
-                                           String destinationCity, String mode, String paymentMode, int quantity, BigDecimal weight,
-                                           BigDecimal taxable, BigDecimal gst, BigDecimal expense, BigDecimal amount,
-                                           boolean ratePending) {
-    }
-
     public record CycleResult(int invoicesIssued) {
     }
 }

@@ -10,7 +10,6 @@ import com.courier.modules.shipment.application.storage.FileStoragePort;
 import com.courier.shared.audit.application.AuditService;
 import com.courier.shared.company.CompanyContext;
 import com.courier.shared.exception.BusinessRuleException;
-import com.courier.shared.domain.TimeOrderedUuid;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.Query;
 import org.junit.jupiter.api.AfterEach;
@@ -19,10 +18,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.math.BigDecimal;
-import java.sql.Timestamp;
-import java.time.Instant;
 import java.time.LocalDate;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -36,8 +32,8 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-/** The unbilled shipments report, and billing only the shipments ticked on it. */
-class UnbilledShipmentsReportTest {
+/** Billing only the shipments ticked on the Unbilled Shipments report. */
+class BillChosenShipmentsTest {
 
     private static final UUID COMPANY = UUID.randomUUID();
     private static final UUID CUSTOMER = UUID.randomUUID();
@@ -46,14 +42,10 @@ class UnbilledShipmentsReportTest {
 
     private final EntityManager em = mock(EntityManager.class);
     private final Query query = mock(Query.class);
-    private final List<String> sql = new ArrayList<>();
 
     @BeforeEach
     void setUp() {
-        when(em.createNativeQuery(anyString())).thenAnswer(a -> {
-            sql.add(a.getArgument(0));
-            return query;
-        });
+        when(em.createNativeQuery(anyString())).thenReturn(query);
         when(query.setParameter(anyString(), any())).thenReturn(query);
         when(query.getResultList()).thenReturn(List.of());
         CompanyContext.setCompanyId(COMPANY);
@@ -62,46 +54,6 @@ class UnbilledShipmentsReportTest {
     @AfterEach
     void tearDown() {
         CompanyContext.clear();
-    }
-
-    private static Object[] row(String number, boolean ratePending) {
-        return new Object[]{TimeOrderedUuid.toBytes(UUID.randomUUID()), number, Timestamp.from(Instant.parse("2026-12-10T20:00:00Z")),
-                "Consignee", "781001", 2, new BigDecimal("3.5"), "To be billed", "TBB", new BigDecimal("18"), new BigDecimal("118"),
-                new BigDecimal("20"), "Loading", "Guwahati", "AIR", new BigDecimal("100"), null, null, null, BigDecimal.ZERO,
-                BigDecimal.ZERO, BigDecimal.ZERO, TimeOrderedUuid.toBytes(CUSTOMER), "OCCPL0001", "TACO", ratePending};
-    }
-
-    private CustomerInvoiceGenerator generator() {
-        CustomerInvoiceGenerator g = new CustomerInvoiceGenerator(mock(CustomerInvoiceRepository.class),
-                mock(CustomerInvoiceLineRepository.class), mock(AuditService.class), mock(CustomerInvoiceSettingsRepository.class));
-        ReflectionTestUtils.setField(g, "em", em);
-        return g;
-    }
-
-    @Test
-    void listsEachShipmentWithItsCustomerAndMarksThoseWithoutARate() {
-        when(query.getResultList()).thenReturn(List.of(row("1001", false), row("1002", true)));
-
-        List<CustomerInvoiceGenerator.UnbilledShipment> rows = generator().unbilledShipments(DEC_1, DEC_29);
-
-        assertThat(rows).extracting(r -> r.booking().shipmentNumber()).containsExactly("1001", "1002");
-        assertThat(rows).extracting(CustomerInvoiceGenerator.UnbilledShipment::ratePending).containsExactly(false, true);
-        CustomerInvoiceGenerator.UnbilledShipment first = rows.get(0);
-        assertThat(first.customerId()).isEqualTo(CUSTOMER);
-        assertThat(first.customerCode()).isEqualTo("OCCPL0001");
-        assertThat(first.customerName()).isEqualTo("TACO");
-        assertThat(first.booking().bookingDate()).isEqualTo(LocalDate.of(2026, 12, 11)); // India day
-        assertThat(first.booking().taxable()).isEqualByComparingTo("100");
-        assertThat(first.booking().amount()).isEqualByComparingTo("138");
-        assertThat(sql.get(0)).contains("NOT EXISTS (SELECT 1 FROM customer_invoice_lines l", "s.created_at >= :after")
-                .contains("s.status <> 'CANCELLED'").doesNotContain("s.rate_pending = FALSE");
-    }
-
-    @Test
-    void noStartDateListsEverythingAndReversedDatesAreRefused() {
-        generator().unbilledShipments(null, DEC_29);
-        assertThat(sql.get(0)).doesNotContain(":after");
-        assertThatThrownBy(() -> generator().unbilledShipments(DEC_29, DEC_1)).isInstanceOf(BusinessRuleException.class);
     }
 
     @Test

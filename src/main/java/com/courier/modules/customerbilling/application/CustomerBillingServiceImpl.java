@@ -166,13 +166,6 @@ public class CustomerBillingServiceImpl implements CustomerBillingService {
     }
 
     @Override
-    @Transactional(readOnly = true)
-    @PreAuthorize(ADMIN)
-    public List<CustomerInvoiceGenerator.UnbilledShipment> unbilledShipments(LocalDate from, LocalDate to) {
-        return generator.unbilledShipments(from, to == null ? today() : to);
-    }
-
-    @Override
     @PreAuthorize(ADMIN)
     public int runCycleNow() {
         requireCompany();

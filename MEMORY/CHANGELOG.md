@@ -97,8 +97,9 @@ All notable changes to this project. Format based on
 
 ## 2026-12-29 — Unbilled shipments report
 
-- `GET /customer-invoices/unbilled-shipments?from=&to=`: every business customer's bookings not on a live invoice, with those
-  still waiting for a rate marked (`ratePending`). Old-software imports are left out, as in billing.
+- `/mis-reports/unbilled`: the Account MIS (same columns, filters, Excel) of only the business customers' shipments on no live
+  invoice; company admin only. Rows carry `shipmentId` and `ratePending`; `POST /mis-reports/unbilled/billable` lists every one
+  that can be billed. Old-software imports are left out, as in billing.
 - `POST /customer-invoices/generate` takes optional `shipmentIds`: the proforma holds exactly those, or nothing is saved.
 
 ## 2026-12-29 — MIS reports: three weights, SrNo first
