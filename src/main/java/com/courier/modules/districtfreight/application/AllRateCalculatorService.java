@@ -178,26 +178,34 @@ public class AllRateCalculatorService {
             Integer days = tat != null ? Integer.valueOf((tat + 23) / 24) : service.getDeliveryDays();
             BigDecimal weight = com.courier.modules.pricing.domain.ChargeableWeightCalculator.charged(in.weightKg(), packageType.isDocumentType());
 
+            // A reverse pickup is priced the other way, whatever the rate comes from; null when it is not one.
+            PincodeCoverageLookupPort.CoverageRef pickup = in.customerId() == null || !(bookingCharges == null ? in.reversePickup()
+                    : bookingCharges.isReversePickup(in.reversePickup(), service.getId())) ? null
+                    : coverageLookup.findByPincode(from).orElse(null);
+            PincodeCoverageLookupPort.CoverageRef rateTo = pickup == null ? dest : pickup;
             if (in.customerId() != null) {
                 Optional<CustomerRateStructureService.Quote> structured =
-                        rateStructure.quote(in.customerId(), service.getId(), from, to, weight);
+                        rateStructure.quote(in.customerId(), service.getId(), pickup == null ? from : to, pickup == null ? to : from, weight);
                 if (structured.isPresent()) {
                     var q = structured.get();
                     return priced(service, "Customer rate structure", q.label(), q.chargeableWeight(), q.freight(),
                             BigDecimal.ZERO, gstPercent, days, tat, in);
                 }
-                PricingZoneView zone = zoneService.resolve(in.customerId(), dest.districtId(), dest.cityId()).orElse(null);
+                PricingZoneView zone = zoneService.resolve(in.customerId(), rateTo.districtId(), rateTo.cityId()).orElse(null);
                 if (zone != null) {
                     ZoneRateService.Quote q = zoneRateService.calculate(new ZoneRateService.QuoteCommand(in.customerId(),
-                            dest.districtId(), dest.cityId(), weight, in.declaredValue(), dest.odaApplicable(), null, service.getId()));
+                            rateTo.districtId(), rateTo.cityId(), weight, in.declaredValue(), dest.odaApplicable(), null, service.getId()));
                     BigDecimal charges = q.odaCharge().add(q.docketCharge()).add(q.mathadiCharge()).add(q.packCharge())
                             .add(q.fuelSurcharge()).add(q.fovCharge());
                     return priced(service, "Customer pricing zone", "Zone " + q.zoneName(), q.chargeableWeight(), q.freight(),
                             charges, gstPercent, days, tat, in);
                 }
             }
-            Optional<ZoneTariffPort.TariffPrice> tariff = zoneTariff.price(from, to, service.getId(), packageType.getId(),
-                    weight, 1, in.declaredValue(), LocalDate.now(INDIA), in.customerId());
+            Optional<ZoneTariffPort.TariffPrice> tariff = pickup == null
+                    ? zoneTariff.price(from, to, service.getId(), packageType.getId(), weight, 1, in.declaredValue(),
+                            LocalDate.now(INDIA), in.customerId())
+                    : zoneTariff.priceReversePickup(from, to, service.getId(), packageType.getId(), weight, 1, in.declaredValue(),
+                            LocalDate.now(INDIA), in.customerId());
             if (tariff.isPresent()) {
                 var t = tariff.get();
                 return priced(service, "Zone Tariff", t.label() + (t.basis() == null ? "" : " · " + t.basis()), weight,

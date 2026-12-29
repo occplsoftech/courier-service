@@ -769,4 +769,56 @@ class FreightCalculationServiceImplTest {
         assertThat(back.baseFreight()).isEqualByComparingTo("1800.00");
         assertThat(back.defaultRate()).isFalse();
     }
+
+    private static final PincodeCoverageLookupPort.CoverageRef DURG = new PincodeCoverageLookupPort.CoverageRef(UUID.randomUUID(),
+            "490006", true, false, UUID.randomUUID(), "DRG", "Durg", true, "Durg", UUID.randomUUID());
+
+    private FreightCalculationResult reverseFromDurg(UUID customer) {
+        return service.calculate(BRANCH, DESTINATION_PINCODE, null, new BigDecimal("5"), customer, null,
+                new FreightCalculationService.TariffInput(SERVICE, PACKAGE, 1, null, "490006", true));
+    }
+
+    @Test
+    @DisplayName("Reverse Shipment: asks the tariff for the way back, for a customer with or without a card of their own")
+    void reverseShipmentOnTheTariff() {
+        when(coverageLookup.findByPincode(DESTINATION_PINCODE)).thenReturn(Optional.of(SERVICEABLE_NON_ODA));
+        when(coverageLookup.findByPincode("490006")).thenReturn(Optional.of(DURG));
+        when(branchLookup.findPostalCode(BRANCH, COMPANY)).thenReturn(Optional.of("411030"));
+        when(zoneTariff.priceReversePickup("490006", DESTINATION_PINCODE, SERVICE, PACKAGE, new BigDecimal("5"), 1, null, null, CUSTOMER))
+                .thenReturn(Optional.of(new ZoneTariffPort.TariffPrice("Zone tariff PUNE_CASH", "y", new BigDecimal("550"), BigDecimal.ZERO)));
+
+        FreightCalculationResult back = reverseFromDurg(CUSTOMER);
+        assertThat(back.baseFreight()).isEqualByComparingTo("550.00");
+        assertThat(back.defaultRate()).isTrue();
+        assertThat(back.destinationPincode()).isEqualTo(DESTINATION_PINCODE);
+
+        // Only the booking branch is where their card starts, as on the way out: that card, backwards.
+        when(zoneTariff.hasReverseCard("490006", "411030", null, CUSTOMER)).thenReturn(true);
+        when(zoneTariff.priceReversePickup("490006", "411030", SERVICE, PACKAGE, new BigDecimal("5"), 1, null, null, CUSTOMER))
+                .thenReturn(Optional.of(new ZoneTariffPort.TariffPrice("Zone tariff CUST-PUNE", "y", new BigDecimal("1800"), BigDecimal.ZERO, true)));
+        assertThat(reverseFromDurg(CUSTOMER).baseFreight()).isEqualByComparingTo("1800.00");
+    }
+
+    @Test
+    @DisplayName("Reverse Shipment: the customer's rate structure and pricing zone are read for the pickup place")
+    void reverseShipmentOnTheCustomersOtherRates() {
+        when(coverageLookup.findByPincode(DESTINATION_PINCODE)).thenReturn(Optional.of(SERVICEABLE_NON_ODA));
+        when(coverageLookup.findByPincode("490006")).thenReturn(Optional.of(DURG));
+        var structure = org.mockito.Mockito.mock(com.courier.modules.customerpricing.application.CustomerRateStructureService.class);
+        service.setRateStructure(structure);
+        when(structure.quote(any(), any(), any(), any(), any())).thenReturn(Optional.empty());
+
+        reverseOrRefused();
+        verify(structure).quote(CUSTOMER, SERVICE, DESTINATION_PINCODE, "490006", new BigDecimal("5"));
+        verify(zoneService).resolve(CUSTOMER, DURG.districtId(), DURG.cityId());
+        verify(repository).findByCompanyIdAndBranchIdAndDistrictId(COMPANY, BRANCH, DURG.districtId());
+    }
+
+    private void reverseOrRefused() {
+        try {
+            reverseFromDurg(CUSTOMER);
+        } catch (BusinessRuleException noRate) {
+            assertThat(noRate.getMessage()).contains("Durg");
+        }
+    }
 }

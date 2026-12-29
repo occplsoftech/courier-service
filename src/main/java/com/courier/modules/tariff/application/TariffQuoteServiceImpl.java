@@ -87,12 +87,12 @@ public class TariffQuoteServiceImpl implements TariffQuoteService {
     /**
      * Where shipments start on the date and the cards that price them: the business customer's own card ({@code
      * customerCard}, may be null) first, lane by lane, then their card used backwards ({@code reverse}, may be null), then
-     * the company's used backwards ({@code companyReverse}, set only with {@code reverse}), then the company's
-     * ({@code card}, may be null). At least one is set.
+     * the company's ({@code card}, may be null), then the company's used backwards ({@code companyReverse}, business customers
+     * only). At least one is set. {@code reversePickup}: see {@link #sourcesInOrder}.
      */
     private record Origin(UUID companyId, TariffZoneService.Resolution companyFrom, TariffRateCard card,
                           TariffZoneService.Resolution customerFrom, TariffRateCard customerCard, Source reverse,
-                          Source companyReverse) {
+                          Source companyReverse, boolean reversePickup) {
     }
 
     /**
@@ -301,19 +301,20 @@ public class TariffQuoteServiceImpl implements TariffQuoteService {
             }
         }
         Source reverse = reverse(companyId, in, customer, date);
-        return company == null && customer == null && reverse == null ? Optional.empty()
-                : Optional.of(new Origin(companyId, companyFrom, company, customerFrom, customer, reverse,
-                        reverse == null ? null : companyReverse(companyId, in, company, reverse, date)));
+        Source companyReverse = companyReverse(companyId, in, company, date);
+        return company == null && customer == null && reverse == null && companyReverse == null ? Optional.empty()
+                : Optional.of(new Origin(companyId, companyFrom, company, customerFrom, customer, reverse, companyReverse,
+                        in.reversePickup()));
     }
 
     /**
-     * The company's cash card from the delivery pincode's Region (else its Zone), used backwards. The way out takes a
-     * service the customer's card leaves out from this card, so the way back does too, at the same rate (owner,
-     * 2026-12-29). Null when there is none, or it already prices this pickup directly.
+     * The company's cash card from the delivery pincode's Region (else its Zone), used backwards for any business customer:
+     * what the way out takes from it, the way back does too, at the same rate (owner, 2026-12-29). Null when there is none,
+     * it already prices this pickup directly, or the customer's own card there is switched off for reverse pickup.
      */
-    private Source companyReverse(UUID companyId, QuoteInput in, TariffRateCard direct, Source reverse, LocalDate date) {
-        TariffZoneService.Resolution start = zoneService.resolve(in.destinationPincode(), ZoneUsage.FROM).orElse(null);
-        if (start == null) {
+    private Source companyReverse(UUID companyId, QuoteInput in, TariffRateCard direct, LocalDate date) {
+        TariffZoneService.Resolution start = deliveryStart(in);
+        if (start == null || customerCardAt(companyId, in, start, date).filter(c -> !c.card().isReversePickup()).isPresent()) {
             return null;
         }
         TariffRateCard card = activeCard(companyId, start, date).orElse(null);
@@ -321,8 +322,7 @@ public class TariffQuoteServiceImpl implements TariffQuoteService {
             start = originZone(companyId, start, in.destinationPincode());
             card = start == null ? null : activeCard(companyId, start, date).orElse(null);
         }
-        return card == null || (direct != null && direct.getId().equals(card.getId())) ? null
-                : new Source(card, start, reverse.lanesTo(), true);
+        return card == null ? null : backwards(card, start, direct, in);
     }
 
     /**
@@ -330,22 +330,37 @@ public class TariffQuoteServiceImpl implements TariffQuoteService {
      * the pickup pincode as the place its lanes go to. Null when there is none, or it already prices this pickup directly.
      */
     private Source reverse(UUID companyId, QuoteInput in, TariffRateCard direct, LocalDate date) {
+        TariffZoneService.Resolution start = deliveryStart(in);
+        return start == null ? null : customerCardAt(companyId, in, start, date).filter(c -> c.card().isReversePickup())
+                .map(c -> backwards(c.card(), c.from(), direct, in)).orElse(null);
+    }
+
+    /** The from zone of the delivery pincode, for a business customer's shipment only; null when there is none. */
+    private TariffZoneService.Resolution deliveryStart(QuoteInput in) {
         if (in.customerId() == null || in.destinationPincode() == null
                 || pincodeService.location(in.destinationPincode().trim()).isEmpty()) {
             return null; // a delivery pincode not on file is refused, and logged, by destination()
         }
-        TariffZoneService.Resolution start = zoneService.resolve(in.destinationPincode(), ZoneUsage.FROM).orElse(null);
-        if (start == null) {
-            return null;
+        return zoneService.resolve(in.destinationPincode(), ZoneUsage.FROM).orElse(null);
+    }
+
+    private record CardAt(TariffRateCard card, TariffZoneService.Resolution from) {
+    }
+
+    /** The customer's own card from the delivery pincode's Region, else from its Zone. */
+    private Optional<CardAt> customerCardAt(UUID companyId, QuoteInput in, TariffZoneService.Resolution start, LocalDate date) {
+        Optional<CardAt> region = customerCard(companyId, in.customerId(), start, date).map(c -> new CardAt(c, start));
+        if (region.isPresent()) {
+            return region;
         }
-        TariffRateCard card = customerCard(companyId, in.customerId(), start, date).filter(TariffRateCard::isReversePickup).orElse(null);
-        if (card == null) {
-            TariffZoneService.Resolution zone = originZone(companyId, start, in.destinationPincode());
-            card = zone == null ? null
-                    : customerCard(companyId, in.customerId(), zone, date).filter(TariffRateCard::isReversePickup).orElse(null);
-            start = zone;
-        }
-        if (card == null || (direct != null && direct.getId().equals(card.getId()))) {
+        TariffZoneService.Resolution zone = originZone(companyId, start, in.destinationPincode());
+        return zone == null ? Optional.empty()
+                : customerCard(companyId, in.customerId(), zone, date).map(c -> new CardAt(c, zone));
+    }
+
+    /** {@code card} with the pickup pincode as the place its lanes go to; null when it is the {@code direct} card too. */
+    private Source backwards(TariffRateCard card, TariffZoneService.Resolution start, TariffRateCard direct, QuoteInput in) {
+        if (direct != null && direct.getId().equals(card.getId())) {
             return null;
         }
         PincodeLocation pickup = pincodeService.location(in.originPincode().trim()).orElse(null);
@@ -370,24 +385,29 @@ public class TariffQuoteServiceImpl implements TariffQuoteService {
 
     /**
      * The cards a quote is priced from, in order. A customer on business rates with their own card is priced from it
-     * first, then from their card marked for reverse pickup and the company's card used backwards: together what the way out
-     * costs, so every service offered from PUNE costs the same back to PUNE (owner, 2026-12-29). Only then their direct
-     * card's rate to a wide Zone (WEST → WEST for Mumbai to Pune), and the company's cash card for what their card has no
-     * rate for (owner, 2026-12-17, replacing "their card alone" of 2026-11-30). A booking on a company card is marked as
-     * default rate (V276).
-     * Anyone else: the company's card.
+     * first, then from their card marked for reverse pickup. Their direct card's rate to a wide Zone only (WEST → WEST for
+     * Mumbai to Pune) comes after that: the rate they have from PUNE to Maharashtra is the closer one (owner, 2026-12-29).
+     * A service or destination their card has no rate for is priced from the company's cash card (owner,
+     * 2026-12-17, replacing "their card alone" of 2026-11-30), and last from the company's card used backwards. A booking
+     * on a company card is marked as default rate (V276).
+     * <p>A booking marked as a reverse pickup costs what the way out costs, service by service: the company's card used
+     * backwards then comes before the customer's wide Zone rate and the company's card at the pickup (Mumbai's cash card).
+     * Only the customer's own rate that names the delivery Region is before both. Not for other bookings: from PUNE to
+     * Mumbai it would put Mumbai's cash card before PUNE's.
+     * <p>Anyone else: the company's card.
      */
     private static List<Source> sourcesInOrder(Origin origin, Destination destination) {
         List<Source> out = new ArrayList<>(5);
         boolean direct = origin.customerCard() != null;
-        boolean split = direct && origin.reverse() != null && destination.fallback() != null;
+        boolean mirrored = origin.reversePickup() && origin.companyReverse() != null;
+        boolean split = direct && destination.fallback() != null && (origin.reverse() != null || mirrored);
         if (direct) {
             out.add(new Source(origin.customerCard(), origin.customerFrom(), destination, false, split ? Lanes.NAMED : Lanes.ALL));
         }
         if (origin.reverse() != null) {
             out.add(origin.reverse());
         }
-        if (origin.companyReverse() != null) {
+        if (mirrored) {
             out.add(origin.companyReverse());
         }
         if (split) {
@@ -395,6 +415,9 @@ public class TariffQuoteServiceImpl implements TariffQuoteService {
         }
         if (origin.card() != null && origin.card() != origin.customerCard()) {
             out.add(new Source(origin.card(), origin.companyFrom(), destination, false));
+        }
+        if (origin.companyReverse() != null && !mirrored) {
+            out.add(origin.companyReverse());
         }
         return out;
     }
@@ -486,9 +509,10 @@ public class TariffQuoteServiceImpl implements TariffQuoteService {
         }
         TariffRateCard shown = origin.customerCard() != null ? origin.customerCard() : origin.card();
         if (shown == null) {
-            Destination pickup = origin.reverse().lanesTo();
+            Source back = origin.reverse() != null ? origin.reverse() : origin.companyReverse();
+            Destination pickup = back.lanesTo();
             throw new RateNotFoundException("Rate card %s has no %s %s rate for a reverse pickup from zone %s.".formatted(
-                    origin.reverse().card().getCode(), serviceType.getCode(), packageType.getCode(), pickup.to().zone().getCode()
+                    back.card().getCode(), serviceType.getCode(), packageType.getCode(), pickup.to().zone().getCode()
                             + (pickup.fallback() == null ? "" : " or " + pickup.fallback().zone().getCode())));
         }
         // Name every zone looked up on that card: the Region, then the pincode master's Zone when the card has no rate
