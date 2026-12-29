@@ -95,7 +95,7 @@ public class DistrictLevelFreightController {
                 request.businessCustomerId(), request.declaredValue(),
                 new FreightCalculationService.TariffInput(request.serviceTypeId(), request.packageTypeId(),
                         request.numberOfPackages(), request.bookingDate(), request.originPincode(),
-                        Boolean.TRUE.equals(request.returnPickup())))));
+                        Boolean.TRUE.equals(request.reversePickup())))));
     }
 
     @PostMapping

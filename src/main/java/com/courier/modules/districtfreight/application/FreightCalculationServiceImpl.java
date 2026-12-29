@@ -105,7 +105,7 @@ public class FreightCalculationServiceImpl implements FreightCalculationService 
         }
         return odaCharges.charge(new com.courier.modules.oda.application.OdaChargeService.Shipment(customerId, tariff.serviceTypeId(),
                         odaCharges.isDocument(tariff.packageTypeId()), tariff.originPincode(), priced.destinationPincode(),
-                        priced.chargeableWeight(), tariff.returnPickup()))
+                        priced.chargeableWeight(), tariff.reversePickup()))
                 .map(o -> priced.withOda(o.oda(), o.amount(), o.note()))
                 .orElse(priced);
     }
