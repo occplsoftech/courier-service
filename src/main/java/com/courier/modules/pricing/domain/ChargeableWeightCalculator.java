@@ -16,6 +16,9 @@ import java.math.RoundingMode;
  */
 public final class ChargeableWeightCalculator {
 
+    /** The weight before the round-off, while {@link #beforeRoundOff} prices a booking on it; null otherwise. */
+    private static final ThreadLocal<BigDecimal> BEFORE_ROUND_OFF = new ThreadLocal<>();
+
     private ChargeableWeightCalculator() {
     }
 
@@ -29,7 +32,34 @@ public final class ChargeableWeightCalculator {
 
     /** The weight a document (as it is) or a parcel (the next full kg) is charged on. */
     public static BigDecimal charged(BigDecimal weight, boolean document) {
-        return document ? weight : roundUp(weight);
+        if (document) {
+            return weight;
+        }
+        BigDecimal rounded = roundUp(weight);
+        BigDecimal before = BEFORE_ROUND_OFF.get();
+        return before != null && rounded != null && rounded.compareTo(roundUp(before)) == 0 ? before : rounded;
+    }
+
+    /**
+     * Runs {@code pricing} as before weights were rounded up: a parcel of {@code weight} is charged on that weight itself. Every
+     * step that rounds (the shipment, a rate card, a rate structure) goes through {@link #charged}, so all of them price alike.
+     * Used to tell what the round-off alone does to a saved booking's price; nothing else prices this way.
+     */
+    public static <T> T beforeRoundOff(BigDecimal weight, java.util.function.Supplier<T> pricing) {
+        BEFORE_ROUND_OFF.set(weight);
+        try {
+            return pricing.get();
+        } finally {
+            BEFORE_ROUND_OFF.remove();
+        }
+    }
+
+    /**
+     * At least {@code minimum} kg for a parcel: a business customer's own minimum chargeable weight for the service type
+     * (null: none). A document keeps its grams.
+     */
+    public static BigDecimal atLeast(BigDecimal weight, BigDecimal minimum, boolean document) {
+        return document || weight == null || minimum == null || minimum.compareTo(weight) <= 0 ? weight : roundUp(minimum);
     }
 
     /** The next full kg: 0.1 is 1, 2 stays 2, 2.001 is 3. Null and zero are left as they are. */

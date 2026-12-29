@@ -35,6 +35,12 @@ public interface CustomerBillingService {
     /** Bills everything unbilled booked from {@code from} (inclusive; null = no start) to {@code asOf} (default today). */
     InvoiceView generate(UUID customerId, LocalDate from, LocalDate asOf);
 
+    /**
+     * Bills only {@code shipmentIds} (ticked on the unbilled shipments report), all of this customer. Refused as a whole when
+     * any of them cannot be billed: already on an invoice, cancelled, without a rate, or outside the dates.
+     */
+    InvoiceView generate(UUID customerId, LocalDate from, LocalDate asOf, java.util.Set<UUID> shipmentIds);
+
     /** Runs the billing cycle for the caller's company now — what the daily job does for every company. */
     int runCycleNow();
 

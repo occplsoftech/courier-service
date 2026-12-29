@@ -414,7 +414,7 @@ public class RateComparisonService {
             com.courier.modules.shipment.domain.CollectionAmount.requireReasonable(codAmount, c.delivery().phone(), c.pickup().phone());
         }
         return new RateRequest(acting.companyId(), acting.customerId(), from, to, weight, l, b, h,
-                p.packageCount(), value, mode, codAmount, document);
+                p.packageCount(), value, mode, codAmount, document, c.returnOf() != null);
     }
 
     /** DOCUMENT -> true; NON_DOCUMENT, empty or null -> false (a parcel); anything else is refused. */

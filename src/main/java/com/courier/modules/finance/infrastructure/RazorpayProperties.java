@@ -44,7 +44,7 @@ public class RazorpayProperties {
     private String apiBaseUrl = "https://api.razorpay.com/v1";
 
     /** Shown on the checkout dialog. */
-    private String merchantName = "Courier SaaS";
+    private String merchantName = "OCCPL Logistics Pvt Ltd";
 
     private Duration connectTimeout = Duration.ofSeconds(5);
 

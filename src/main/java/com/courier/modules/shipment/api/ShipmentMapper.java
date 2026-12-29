@@ -197,7 +197,7 @@ public class ShipmentMapper {
                 s.getReceiverName(), s.getReceiverAddress(), s.getReceiverContact(),
                 s.getServiceTypeId(), s.getPackageTypeId(), s.getPaymentModeId(),
                 s.getShipmentType(), s.getExpectedDeliveryDate(),
-                s.getActualWeight(), s.getVolumetricWeight(), s.getChargeableWeight(),
+                s.getActualWeight(), s.getVolumetricWeight(), s.getChargeableWeight(), s.getMinWeightApplied(),
                 s.getDeclaredValue(), s.getNumberOfPackages(), s.getStatus(), s.getRemarks(),
                 s.isAppointmentDelivery(), s.getAppointmentDate(), s.getAppointmentTimeSlot(),
                 s.isInsuranceApplicable(), s.getDeliveryType(),
@@ -333,6 +333,15 @@ public class ShipmentMapper {
                                              Instant deliveredAt, String invoiceNumber, Instant receivedAt,
                                              String ewayBillNumber, List<ShipmentItem> items, String deliveryDistrict,
                                              String deliveryState) {
+        return toSummary(s, netAmount, charge, deliveredAt, invoiceNumber, receivedAt, ewayBillNumber, items, deliveryDistrict,
+                deliveryState, null);
+    }
+
+    /** As above, with who delivered it (the Shipment Booking report's Delivery Operator). */
+    public ShipmentSummaryResponse toSummary(Shipment s, BigDecimal netAmount, ShipmentCharge charge,
+                                             Instant deliveredAt, String invoiceNumber, Instant receivedAt,
+                                             String ewayBillNumber, List<ShipmentItem> items, String deliveryDistrict,
+                                             String deliveryState, String deliveredBy) {
         List<ShipmentSummaryResponse.BoxSize> boxes = items.stream()
                 .filter(i -> i.getLengthCm() != null || i.getWidthCm() != null || i.getHeightCm() != null)
                 .map(i -> new ShipmentSummaryResponse.BoxSize(i.getQuantity(), i.getLengthCm(), i.getWidthCm(), i.getHeightCm()))
@@ -357,7 +366,7 @@ public class ShipmentMapper {
                 s.getActualWeight(), s.getReceiverAddress(), s.getForwarderNumber(),
                 s.getServiceTypeId(), s.getDeliveryPincode(), s.getDestinationAreaId(),
                 s.getPickupPincode(), s.getForwardProvider(), s.getForwardAwb(), boxes.isEmpty() ? null : boxes,
-                deliveryDistrict, deliveryState, s.getCarrierServiceName());
+                deliveryDistrict, deliveryState, s.getCarrierServiceName(), deliveredBy);
     }
 
     public ShipmentItemResponse toResponse(ShipmentItem i) {

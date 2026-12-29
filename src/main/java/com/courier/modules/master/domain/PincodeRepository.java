@@ -81,4 +81,13 @@ public interface PincodeRepository extends MasterDataRepository<Pincode> {
 
     @Query("select p.id as id, p.code as code from Pincode p where p.companyId = :companyId and p.id in :ids")
     List<Code> findCodes(@Param("companyId") UUID companyId, @Param("ids") java.util.Collection<UUID> ids);
+
+    /** ODA for a parcel service, serviceable, and no distance on file. */
+    @Query("""
+            select p.code from Pincode p
+            where p.companyId = :companyId and p.serviceable = true and p.distanceKm is null
+              and (p.surfaceOda = true or p.airOda = true or p.airCargoOda = true or p.surfaceCargoOda = true or p.premiumOda = true)
+            order by p.code
+            """)
+    List<String> findOdaWithoutDistance(@Param("companyId") UUID companyId);
 }

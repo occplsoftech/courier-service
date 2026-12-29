@@ -23,9 +23,11 @@ public final class CustomerBillingDtos {
     }
 
     /** {@code from} (optional) = first booking day billed; {@code asOf} = last booking day billed (default today). */
-    public record GenerateRequest(@NotNull UUID customerId, LocalDate asOf, LocalDate from) {
+    public record GenerateRequest(@NotNull UUID customerId, LocalDate asOf, LocalDate from,
+                                  /** Only these shipments; absent = everything unbilled in the period. */
+                                  java.util.Set<UUID> shipmentIds) {
         public GenerateRequest(UUID customerId, LocalDate asOf) {
-            this(customerId, asOf, null);
+            this(customerId, asOf, null, null);
         }
     }
 

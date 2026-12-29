@@ -10,7 +10,6 @@ import com.courier.modules.shipment.domain.DeliveryAssignment;
 import com.courier.modules.shipment.domain.DeliveryAssignmentRepository;
 import com.courier.modules.shipment.domain.DeliveryAssignmentStatus;
 import com.courier.modules.shipment.domain.Shipment;
-import com.courier.modules.shipment.domain.ShipmentCharge;
 import com.courier.modules.shipment.domain.ShipmentChargeRepository;
 import com.courier.modules.shipment.domain.ShipmentPayment;
 import com.courier.modules.shipment.domain.ShipmentPaymentRepository;
@@ -62,12 +61,11 @@ public class ShipmentUserActivityDirectory implements BranchUserActivityPort {
     }
 
     private List<Booking> domesticBookings(UUID companyId, UUID branchId, LocalDate from, LocalDate to) {
-        List<Shipment> shipments = shipmentRepository
-                .findAllByCompanyIdAndBookingBranchIdAndBookingDateBetween(companyId, branchId, from, to);
+        List<ShipmentRepository.BookingRow> shipments = shipmentRepository.findBookingsOfBranch(companyId, branchId, from, to);
         if (shipments.isEmpty()) {
             return List.of();
         }
-        List<UUID> ids = shipments.stream().map(Shipment::getId).toList();
+        List<UUID> ids = shipments.stream().map(ShipmentRepository.BookingRow::getId).toList();
         Map<UUID, BigDecimal> net = netAmounts(ids);
         Map<UUID, ShipmentPayment> payments = paymentRepository.findAllByShipmentIdIn(ids).stream()
                 .collect(Collectors.toMap(ShipmentPayment::getShipmentId, Function.identity(), (a, b) -> a));
@@ -114,8 +112,8 @@ public class ShipmentUserActivityDirectory implements BranchUserActivityPort {
             return List.of();
         }
         List<UUID> ids = runs.stream().map(DeliveryAssignment::getShipmentId).distinct().toList();
-        Map<UUID, Shipment> shipments = shipmentRepository.findAllByCompanyIdAndIdIn(companyId, ids).stream()
-                .collect(Collectors.toMap(Shipment::getId, Function.identity()));
+        Map<UUID, ShipmentRepository.CollectionRow> shipments = shipmentRepository.findCollections(companyId, ids).stream()
+                .collect(Collectors.toMap(ShipmentRepository.CollectionRow::getId, Function.identity()));
         Map<UUID, BigDecimal> net = netAmounts(ids);
         Map<UUID, PaymentMode> modes = new HashMap<>();
         // Paid online = an ONLINE collection that is PAID; no row (deliveries before this feature) or CASH is cash.
@@ -127,10 +125,10 @@ public class ShipmentUserActivityDirectory implements BranchUserActivityPort {
         return runs.stream()
                 .filter(d -> d.getDeliveryUserId() != null && shipments.containsKey(d.getShipmentId()))
                 .map(d -> {
-                    Shipment s = shipments.get(d.getShipmentId());
+                    ShipmentRepository.CollectionRow s = shipments.get(d.getShipmentId());
                     PaymentMode mode = modes.computeIfAbsent(s.getPaymentModeId(), paymentModeService::getById);
-                    PaymentKind kind = DeliveryCollectionService.kindOf(s, mode);
-                    BigDecimal collect = DeliveryCollectionService.amountToCollect(s, kind,
+                    PaymentKind kind = DeliveryCollectionService.kindOf(s.getCodAmount(), mode);
+                    BigDecimal collect = DeliveryCollectionService.amountToCollect(s.getCodAmount(), kind,
                             net.getOrDefault(s.getId(), BigDecimal.ZERO));
                     Instant deliveredAt = d.getStatus() == DeliveryAssignmentStatus.DELIVERED ? d.getDeliveredAt() : null;
                     return new Delivery(s.getId(), s.getShipmentNumber(), d.getDeliveryUserId(), d.getDrsNumber(),
@@ -232,8 +230,8 @@ public class ShipmentUserActivityDirectory implements BranchUserActivityPort {
     }
 
     private Map<UUID, BigDecimal> netAmounts(Collection<UUID> shipmentIds) {
-        return chargeRepository.findByShipmentIdIn(shipmentIds).stream()
-                .collect(Collectors.toMap(ShipmentCharge::getShipmentId,
+        return chargeRepository.findNetAmounts(shipmentIds).stream()
+                .collect(Collectors.toMap(ShipmentChargeRepository.NetAmountRow::getShipmentId,
                         c -> c.getNetAmount() == null ? BigDecimal.ZERO : c.getNetAmount(), (a, b) -> a));
     }
 }

@@ -9,7 +9,6 @@ import com.courier.modules.shipment.domain.DeliveryAssignment;
 import com.courier.modules.shipment.domain.DeliveryAssignmentRepository;
 import com.courier.modules.shipment.domain.DeliveryAssignmentStatus;
 import com.courier.modules.shipment.domain.Shipment;
-import com.courier.modules.shipment.domain.ShipmentCharge;
 import com.courier.modules.shipment.domain.ShipmentChargeRepository;
 import com.courier.modules.shipment.domain.ShipmentPayment;
 import com.courier.modules.shipment.domain.ShipmentPaymentRepository;
@@ -83,9 +82,9 @@ class ShipmentUserActivityDirectoryTest {
         Shipment upi = shipment("S1", paid, null);
         Shipment legacy = shipment("S2", paid, null);
         Shipment pending = shipment("S3", paid, null);
-        when(shipments.findAllByCompanyIdAndBookingBranchIdAndBookingDateBetween(COMPANY, BRANCH, DAY, DAY))
-                .thenReturn(List.of(upi, legacy, pending));
-        when(charges.findByShipmentIdIn(anyCollection())).thenReturn(List.of(
+        when(shipments.findBookingsOfBranch(COMPANY, BRANCH, DAY, DAY))
+                .thenReturn(List.of(row(upi), row(legacy), row(pending)));
+        when(charges.findNetAmounts(anyCollection())).thenReturn(List.of(
                 charge(upi, "300"), charge(legacy, "450"), charge(pending, "200")));
         when(payments.findAllByShipmentIdIn(anyCollection())).thenReturn(List.of(
                 payment(upi, ShipmentPayment.Method.UPI_QR, ShipmentPayment.Status.PAID, "300"),
@@ -114,8 +113,8 @@ class ShipmentUserActivityDirectoryTest {
         List<Shipment> all = List.of(topay, counterCod, portalCod, billed);
         when(runs.findForBranchAssignedOrDeliveredBetween(any(), any(), any(), any()))
                 .thenReturn(all.stream().map(s -> run(s, s != billed)).toList());
-        when(shipments.findAllByCompanyIdAndIdIn(any(), anyCollection())).thenReturn(all);
-        when(charges.findByShipmentIdIn(anyCollection())).thenReturn(List.of(
+        when(shipments.findCollections(any(), anyCollection())).thenReturn(collections(all));
+        when(charges.findNetAmounts(anyCollection())).thenReturn(List.of(
                 charge(topay, "250"), charge(counterCod, "320"), charge(portalCod, "90"), charge(billed, "600")));
 
         Map<String, Delivery> byNumber = directory.deliveries(COMPANY, BRANCH, Instant.EPOCH, Instant.now()).stream()
@@ -140,8 +139,8 @@ class ShipmentUserActivityDirectoryTest {
         List<Shipment> all = List.of(online, onlinePending, cash, legacy);
         when(runs.findForBranchAssignedOrDeliveredBetween(any(), any(), any(), any()))
                 .thenReturn(all.stream().map(s -> run(s, true)).toList());
-        when(shipments.findAllByCompanyIdAndIdIn(any(), anyCollection())).thenReturn(all);
-        when(charges.findByShipmentIdIn(anyCollection())).thenReturn(List.of(
+        when(shipments.findCollections(any(), anyCollection())).thenReturn(collections(all));
+        when(charges.findNetAmounts(anyCollection())).thenReturn(List.of(
                 charge(online, "380"), charge(onlinePending, "100"), charge(cash, "420"), charge(legacy, "50")));
         when(collections.findAllByShipmentIdIn(anyCollection())).thenReturn(List.of(
                 collection(online, com.courier.modules.shipment.domain.DeliveryCollection.Method.ONLINE,
@@ -267,10 +266,31 @@ class ShipmentUserActivityDirectoryTest {
         return s;
     }
 
-    private static ShipmentCharge charge(Shipment s, String net) {
-        ShipmentCharge c = ShipmentCharge.builder().shipmentId(s.getId()).build();
-        c.setNetAmount(new BigDecimal(net));
-        return c;
+    private record Net(UUID getShipmentId, BigDecimal getNetAmount) implements ShipmentChargeRepository.NetAmountRow {
+    }
+
+    private static ShipmentChargeRepository.NetAmountRow charge(Shipment s, String net) {
+        return new Net(s.getId(), new BigDecimal(net));
+    }
+
+    private record Collected(UUID getId, String getShipmentNumber, UUID getPaymentModeId, Integer getFailedAttempts,
+                             BigDecimal getCodAmount) implements ShipmentRepository.CollectionRow {
+    }
+
+    private static List<ShipmentRepository.CollectionRow> collections(List<Shipment> all) {
+        return all.stream().<ShipmentRepository.CollectionRow>map(s -> new Collected(s.getId(), s.getShipmentNumber(),
+                s.getPaymentModeId(), s.getFailedAttempts(), s.getCodAmount())).toList();
+    }
+
+    private record BookingOf(UUID getId, String getShipmentNumber, LocalDate getBookingDate, Instant getCreatedAt,
+                             UUID getCreatedBy, com.courier.modules.shipment.domain.ShipmentStatus getStatus,
+                             UUID getPaymentModeId, BigDecimal getChargeableWeight, String getIntlPayBy)
+            implements ShipmentRepository.BookingRow {
+    }
+
+    private static ShipmentRepository.BookingRow row(Shipment s) {
+        return new BookingOf(s.getId(), s.getShipmentNumber(), s.getBookingDate(), s.getCreatedAt(), s.getCreatedBy(),
+                s.getStatus(), s.getPaymentModeId(), s.getChargeableWeight(), s.getIntlPayBy());
     }
 
     private static ShipmentPayment payment(Shipment s, ShipmentPayment.Method method, ShipmentPayment.Status status,
@@ -297,9 +317,9 @@ class ShipmentUserActivityDirectoryTest {
         Shipment cash = intl("AWB100", paid, "CASH");
         Shipment upi = intl("AWB101", paid, "UPI");
         Shipment billed = intl("AWB102", credit, "CREDIT");
-        when(shipments.findAllByCompanyIdAndBookingBranchIdAndBookingDateBetween(COMPANY, BRANCH, DAY, DAY))
-                .thenReturn(List.of(cash, upi, billed));
-        when(charges.findByShipmentIdIn(anyCollection())).thenReturn(List.of(
+        when(shipments.findBookingsOfBranch(COMPANY, BRANCH, DAY, DAY))
+                .thenReturn(List.of(row(cash), row(upi), row(billed)));
+        when(charges.findNetAmounts(anyCollection())).thenReturn(List.of(
                 charge(cash, "1180.00"), charge(upi, "500.00"), charge(billed, "900.00")));
         when(payments.findAllByShipmentIdIn(anyCollection())).thenReturn(List.of());
 

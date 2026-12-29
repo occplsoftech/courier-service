@@ -8,6 +8,11 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-29 — Shipment Booking report: delivery operator and current branch
+
+- `GET /shipments` rows carry `deliveredBy` (delivery boy, co-loader, vendor or courier partner; null until delivered), as Bulk
+  Tracking does. The report shows it, then the branch the shipment is at; once delivered, the last branch that had it.
+
 ## 2026-12-24 — Partner carrier for PIN codes we do not serve
 
 - `POST /api/v1/carrier-quotes`: for a delivery PIN code none of our services delivers to, the connected couriers' services with
@@ -18,6 +23,14 @@ All notable changes to this project. Format based on
   demand for the PIN code. No To Pay and no return pickups.
 - Migration: V304. See `modules/forwarding.md`.
 
+## 2026-12-29 — Finance Report: the company wallet summary is fast
+
+- `GET /branch-wallet/company-summary` took 12.6 s on dev. It loaded every open shipment with its charges to add up pending
+  commission, and Hibernate then re-checked all of those rows before each of the 600 queries that followed.
+- The database now adds up the commission and the ledger, one query per figure for all branches. Every figure is unchanged.
+  `GET /branch-wallet/summary` uses the same code.
+- No migration.
+
 ## 2026-12-24 — Delivery partner and business client applications
 
 - The website's "Join with us" now takes delivery partner and business client applications as well as franchises:
@@ -25,6 +38,17 @@ All notable changes to this project. Format based on
 - Partner Applications lists each kind on its own (`kind`), counts what is new per kind and adds their answers to the Excel file.
 - They are approved by a status change; the three departments, onboarding and branch creation stay for franchises only.
 - Migration: V303. See `modules/partner-applications.md`.
+
+## 2026-12-29 — GST by customer at booking, and in the Account MIS
+
+- A business customer's booking is charged at the customer's own GST %, else the company's Credit customer GST %. The company's
+  booking GST % is now for bookings without a business customer.
+- An invoice bills the GST of its bookings as it is. Only bookings made without GST (before this change) are taxed on the invoice.
+- Account MIS: CGST + SGST or IGST by the invoice's own rule; a business customer's booking without GST shows the GST its invoice
+  will add. Shipments from the old software show none. The other MIS sheets are unchanged.
+- `GET /api/v1/customer-gst/{customerId}`: the rate and whether it is CGST + SGST or IGST, for the booking screens.
+- No migration; saved bookings and invoices are not changed.
+- Recalculate charges, round-off only: a booking made without GST stays without it (its invoice adds it). "Everything" adds it.
 
 ## 2026-12-26 — Customer portal: no limit on the rows of a bulk booking sheet
 
@@ -34,6 +58,13 @@ All notable changes to this project. Format based on
 - A bulk row's price can be booked for 4 hours (`CUSTOMER_PORTAL_BULK_QUOTE_VALIDITY`) instead of 30 minutes, so a long sheet does
   not expire half way. Single bookings keep 30 minutes.
 - No migration. Deploy before e-commerce-business `feat/bulk-upload-no-limit`.
+## 2026-12-29 — Old bookings: chargeable weight rounded up to the next full kg
+
+- Parcels booked before the rounding of 2026-12-28 still showed 2.3 kg in the MIS reports. `R__shipments_chargeable_weight_full_kg.sql`
+  rounds them up once, as new bookings are; documents keep their grams.
+- Weight only: charges, invoices, payments and commission already credited stay as they were. "Recalculate charges" prices a booking again.
+- A booking imported from the old software, and a portal booking sent with another courier, are now saved at the next full kg too.
+
 ## 2026-12-28 — Charges use the higher weight, a parcel's rounded up to the next full kg
 
 - Chargeable weight = max(actual, volumetric). A parcel's is rounded up to the next kg: 0.1 kg is charged as 1 kg and 2.3 kg as 3 kg. A
@@ -47,6 +78,13 @@ All notable changes to this project. Format based on
   the stored weight up and says so. What other couriers and vendors charge us is unchanged.
 - No migration.
 
+## 2026-12-29 — Recalculate charges for the weight round-off only
+
+- `roundOffOnly` on `GET /charge-recalculations/preview` and `POST /charge-recalculations` (default false = everything on file now).
+- A booking changes only when today's rates on its weight before the round-off still give its booked amount, so the whole
+  difference is the round-off. When rates, charges or GST changed too it is skipped and says so.
+- The preview echoes `roundOffOnly`, so the website can tell a server that does not know it. No migration.
+
 ## 2026-12-28 — Failed deliveries and returns shown step by step in tracking
 
 - A failed attempt is stored as IN_SCAN and a return reuses the ordinary statuses, so both looked like normal movement.
@@ -56,6 +94,13 @@ All notable changes to this project. Format based on
   `currentReason`. Only the fixed reasons go out: a staff note or return reason can name a person or the outside courier.
 - `GET /shipments/{id}/history`: each entry has `step` and `title`.
 
+## 2026-12-29 — A cancelled invoice's number is used again
+
+- Cancel final invoice 001 and the next final invoice is 001. The cancelled one stays on record as `2026-27/DEC/001 (cancelled)`
+  (`(cancelled 2)` if that number is cancelled again) and leaves the series. The lowest cancelled number goes first; numbers below a
+  jump in the series (next number set to 105) are not filled. Proforma numbers (PF/...) are still never reused.
+- `R__customer_invoices_release_cancelled_numbers.sql` does the same for invoices cancelled earlier.
+
 ## 2026-12-24 — Co-loader lanes
 
 - `/api/v1/co-loader-lanes`: hub-to-hub lanes with a primary and a backup co-loader, rate, transit days, departure and liability.
@@ -63,6 +108,24 @@ All notable changes to this project. Format based on
 - Scorecard per co-loader from real manifests: left on time, arrived on time, short, damaged, claims.
 - The franchise go-live step shows the lanes into its hub, and the PIN code demand report shows the hub and whether a lane is live.
 - Migration: V299, which also indexes `shipment_status_history` by manifest. See `modules/partner-applications.md`.
+
+## 2026-12-29 — One company name everywhere
+
+- A name saved in Company Settings also updates the company record (sign-in, bilties, DRS, manifests, tracking, messages), and a
+  super admin's rename updates Company Settings.
+- `R__occpl_company_name.sql` sets OCCPL to "OCCPL Logistics Pvt Ltd" in both; its record still said "OCCPL COURIER".
+- Payment screen default, sample messages and the partner application e-mail use the same name.
+## 2026-12-29 — ODA charges by distance and weight
+
+- New `oda` module and `/api/v1/oda-rates` (company admin): ODA rates as a distance x weight table, for the company or one business
+  customer, for all services or one. A customer can also have the company's rate + or - %, the same as the company, or no ODA.
+  Excel both ways for all customers at once: the download lists every active one. See `modules/oda-charges.md`.
+- `master_pincodes.distance_km`, filled from the carrier's pincode file; editable and listed when missing on the Pincode Master Sheet.
+  The same file sets which pincodes are ODA for Surface and Air (old marks in `backup_20261229_pincode_oda`).
+- Until rates are entered nothing changes: a rate card's own ODA charge applies as before. Existing bookings are not repriced.
+- Recalculate Charges has a third choice, "ODA only" (`odaOnly` on `/charge-recalculations/preview` and on apply): the ODA charge
+  from today's ODA rates, its GST and the rounding. Freight, fuel, FOV, other charges, commission and the weight stay as booked.
+  The invoice rules are the same. Skipped: no ODA rates for the customer and service, or an ODA pincode without a distance.
 
 ## 2026-12-24 — Franchise module, part 4: monthly demand for PIN codes we do not serve
 
@@ -73,6 +136,11 @@ All notable changes to this project. Format based on
 - `PincodePlanJob` (00:05 India time) switches planned PIN codes on and tells the branch. See `modules/partner-applications.md`.
 - Migration: V297. The log starts empty: earlier requests are only in the all-time list.
 
+## 2026-12-29 — One spelling per city in the MIS reports
+
+- MIS, Account MIS, Shipment Report and Razorpay list: a city saved as "PUNE CITY" or "pune city" shows as "Pune City", in the rows,
+  the Excel and the heading filters (`DestinationCity.spelled`). Saved bookings are not changed.
+
 ## 2026-12-28 — City name no longer doubled ("Chiplun, Chiplun")
 
 - A booking saves its destination as "area, city"; when both have the same name it is now saved once. MIS, reports, labels and tracking
@@ -81,6 +149,26 @@ All notable changes to this project. Format based on
 - Every report shows only the city as the destination ("Pune City", not "Bibvewadi, Pune City"), also in filters and Excel
   (`DestinationCity`): MIS, Account MIS, Shipment Report, Razorpay Payments, vendor billing margins (its lanes are now city to city),
   the platform's All Bookings and the customer's booking summary email. The full address, labels, tracking and invoices keep the area.
+
+## 2026-12-29 — Faster report totals
+
+- `GET /shipments/summary`, `/commission-summary`, `/branch-performance` and `/vendor-audit` add up in the database
+  (`ShipmentTotalsQueries`, one row per booking branch, delivery branch, status and payment mode) instead of loading every
+  shipment and charge. `ShipmentReportTotals` turns those rows into each report. Figures are unchanged.
+- `GET /shipments` gives up to 500 rows a page (was 100), so a report that reads every page needs a fifth of the requests.
+- The Petty Cash report (`/branch-wallet/user-performance`) reads only the fields it uses, and all user names in one query.
+- No migration.
+## 2026-12-29 — Customer charges per package type and service type
+
+- A business customer's own charges (AWB, pick up, delivery…) and automatic settings (fuel, FOV, CFT, COD slabs, minimum weight)
+  can be set for one package type, one service type, or one of each together: `packageTypeId` beside `serviceTypeId` on
+  `/api/v1/booking-charges/customers/**` and on `POST /booking-charges/quote`.
+- A booking takes each value from the most specific place it is set: service + package type, service type, package type, All Modes,
+  then the company's own charge. What is set today is for every package type, so no price changes until something is added.
+- Used by staff, bulk, portal and partner bookings, edits, Recalculate charges and the rate calculators; Copy rates copies it too.
+- Charges Master shows one customer as a sheet (service types across the top): `GET /booking-charges/customers?customerId=` gives that
+  customer's rows, `POST /booking-charges/sheet` writes the sheet as Excel and `/sheet/read` reads it back (saves nothing).
+- Migration: V306 (after V305, the minimum chargeable weight).
 
 ## 2026-12-24 — Franchise module, part 3: the franchise keeps its own PIN codes
 
@@ -94,6 +182,13 @@ All notable changes to this project. Format based on
 - `customer_invoice_settings.gst_number` (`R__invoice_settings_gst.sql`, guarded): the GSTIN printed on proformas and tax
   invoices. Blank = the company profile's, as for the PAN. The state code on the invoice, and so CGST + SGST or IGST,
   follows it.
+
+## 2026-12-29 — Unbilled shipments report
+
+- `/mis-reports/unbilled`: the Account MIS (same columns, filters, Excel) of only the business customers' shipments on no live
+  invoice; company admin only. Rows carry `shipmentId` and `ratePending`; `POST /mis-reports/unbilled/billable` lists every one
+  that can be billed. Old-software imports are left out, as in billing.
+- `POST /customer-invoices/generate` takes optional `shipmentIds`: the proforma holds exactly those, or nothing is saved.
 
 ## 2026-12-29 — MIS reports: three weights, SrNo first
 
@@ -139,6 +234,11 @@ All notable changes to this project. Format based on
   order, so every service costs the same both ways. Not for cash bookings, nor when the customer's card is switched off for reverse.
 - The customer's PUNE rate also comes before their own general zone rate for the way back (WEST to WEST for Mumbai to Pune). A rate
   they have to PUNE itself still comes first.
+- A booking marked as a reverse pickup (Reverse Shipment, or the Reverse Pick Up service) for any business customer is priced as the
+  same parcel the other way, from the delivery pincode to the pickup, for every service and wherever the rate comes from: own card,
+  company card, rate structure, pricing zone, District Level Freight. Only a rate the customer has to the delivery Region itself comes
+  first. `reversePickup` on `POST /district-level-freight/calculate`; a
+  return pickup booked on the customer portal follows the same rule. Bookings that are not marked keep the rate of their own direction.
 - Rate calculator (`POST /rate-calculator`): with a customer picked, adds their own Charges Master charges, FOV and fuel, as a
   staff booking does in either direction; each is listed in `customerCharges` and is inside `otherCharges`.
 - Reverse Pick Up Charges go on a customer's booking only when it is a reverse pickup: booked as a Reverse Shipment

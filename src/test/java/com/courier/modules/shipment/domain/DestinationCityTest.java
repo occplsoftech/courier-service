@@ -19,4 +19,13 @@ class DestinationCityTest {
         assertThat(shown("TOKYO, Japan", BookedVia.INTERNATIONAL)).isEqualTo("TOKYO, Japan");
         assertThat(shown(null, null)).isNull();
     }
+
+    @Test
+    void oneSpellingForOneCity() {
+        assertThat(DestinationCity.spelled("PUNE CITY")).isEqualTo("Pune City").isEqualTo(DestinationCity.spelled("pune city"));
+        assertThat(DestinationCity.spelled("INFOTECH PARK (HINJAWADI)")).isEqualTo("Infotech Park (Hinjawadi)");
+        assertThat(DestinationCity.spelled("Vip Nagar")).isEqualTo("Vip Nagar");
+        assertThat(DestinationCity.spelled("")).isEmpty();
+        assertThat(DestinationCity.spelled(null)).isNull();
+    }
 }

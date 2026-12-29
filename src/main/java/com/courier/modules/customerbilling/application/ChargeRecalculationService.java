@@ -109,18 +109,27 @@ public class ChargeRecalculationService {
     }
 
     /**
+     * What a run may change. {@code EVERYTHING}: today's rate card, charges and GST. {@code ROUND_OFF}: only what rounding the
+     * weight up changes ({@link ShipmentService#recalculateForRoundOff}). {@code ODA}: only the ODA charge and its GST
+     * ({@link ShipmentService#recalculateForOda}).
+     */
+    public enum Scope {
+        EVERYTHING, ROUND_OFF, ODA
+    }
+
+    /**
      * What a run would do, written nowhere: each credit booking of the customer in the booking period, its amount now
      * and after, and the invoice it is on. Not one transaction: a booking that cannot be priced (no rate) is reported
-     * on its own row and the others still show.
+     * on its own row and the others still show. {@code scope}: what may change.
      */
     @PreAuthorize(ADMIN)
-    public Preview preview(UUID customerId, LocalDate from, LocalDate to) {
+    public Preview preview(UUID customerId, LocalDate from, LocalDate to, Scope scope) {
         UUID company = requireCompany();
         List<UUID> ids = shipmentsOf(company, customerId, from, to);
         Map<UUID, InvoiceRef> onInvoice = invoicesOf(company, ids);
         List<Row> rows = new ArrayList<>();
         for (UUID id : ids) {
-            rows.add(new Row(priceSafely(id), onInvoice.get(id)).withInvoiceRule());
+            rows.add(new Row(priceSafely(id, scope), onInvoice.get(id)).withInvoiceRule());
         }
         Set<String> pending = new LinkedHashSet<>();
         for (Row r : rows) {
@@ -137,7 +146,7 @@ public class ChargeRecalculationService {
      */
     @Transactional
     @PreAuthorize(ADMIN)
-    public RunView apply(UUID customerId, LocalDate from, LocalDate to, Collection<UUID> shipmentIds, String reason) {
+    public RunView apply(UUID customerId, LocalDate from, LocalDate to, Collection<UUID> shipmentIds, String reason, Scope scope) {
         UUID company = requireCompany();
         String why = reason == null ? "" : reason.trim().replaceAll("\\s+", " ");
         if (why.length() < 5) {
@@ -159,7 +168,7 @@ public class ChargeRecalculationService {
         for (UUID id : ids) {
             ChargeRecalculation r;
             try {
-                r = shipmentService.recalculateCreditCharges(id, false, why);
+                r = price(id, false, why, scope);
             } catch (BusinessRuleException e) {
                 throw new BusinessRuleException("Shipment %s cannot be priced: %s Fix it, or untick it, and preview again."
                         .formatted(numberOf(id), e.getMessage()));
@@ -198,7 +207,7 @@ public class ChargeRecalculationService {
         for (Map.Entry<UUID, Row> e : planned.entrySet()) {
             ChargeRecalculation r = e.getValue().shipment();
             done.put(e.getKey(), ChargeRecalculation.CHANGES.equals(r.outcome())
-                    ? shipmentService.recalculateCreditCharges(e.getKey(), true, why) : r);
+                    ? price(e.getKey(), true, why, scope) : r);
         }
 
         // 4. Raise each cancelled invoice again with the same shipments, at their new amounts. The generator reads
@@ -311,9 +320,17 @@ public class ChargeRecalculationService {
 
     // ------------------------------------------------------------------ helpers
 
-    private ChargeRecalculation priceSafely(UUID id) {
+    private ChargeRecalculation price(UUID id, boolean apply, String why, Scope scope) {
+        return switch (scope) {
+            case EVERYTHING -> shipmentService.recalculateCreditCharges(id, apply, why);
+            case ROUND_OFF -> shipmentService.recalculateForRoundOff(id, apply, why);
+            case ODA -> shipmentService.recalculateForOda(id, apply, why);
+        };
+    }
+
+    private ChargeRecalculation priceSafely(UUID id, Scope scope) {
         try {
-            return shipmentService.recalculateCreditCharges(id, false, null);
+            return price(id, false, null, scope);
         } catch (BusinessRuleException e) {
             return new ChargeRecalculation(id, numberOf(id), null, null, null, null, ChargeRecalculation.SKIPPED,
                     "Cannot be priced: " + e.getMessage(), List.of());

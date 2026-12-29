@@ -14,7 +14,7 @@ import java.util.regex.Pattern;
  * The tax invoice's arithmetic and numbering, kept free of persistence so it can be tested on its own.
  *
  * <ul>
- *   <li>GST is worked out on the invoice: taxable value × GST %. When the customer (place of supply) is in the company's
+ *   <li>GST is what the bookings were charged; bookings without GST are taxed here: taxable value × GST %. When the customer (place of supply) is in the company's
  *       state it is CGST + SGST, half the rate each; otherwise IGST at the full rate. Additional charges carry no GST.
  *       The grand total is rounded to the rupee; the difference is the round-off.</li>
  *   <li>Final invoice numbers are {@code <FY>/<MON>/<nnn>}, e.g. {@code 2026-27/DEC/004}: one running number per financial
@@ -27,6 +27,7 @@ public final class InvoiceTax {
     private static final BigDecimal HUNDRED = new BigDecimal("100");
     private static final BigDecimal TWO = new BigDecimal("2");
     private static final Pattern SERIES = Pattern.compile("^(\\d{4})-(\\d{2})/([A-Za-z]{3})/(\\d{1,6})$");
+    private static final String CANCELLED_MARK = " (cancelled";
     private static final Pattern GSTIN = Pattern.compile("^(\\d{2})[A-Z0-9]{13}$");
 
     private InvoiceTax() {
@@ -38,17 +39,28 @@ public final class InvoiceTax {
                          BigDecimal grandTotal) {
     }
 
+    /** GST on the whole taxable value: no booking on the invoice was charged GST. */
     public static Totals compute(BigDecimal taxable, BigDecimal expenses, BigDecimal gstPercent, boolean intraState) {
+        return compute(taxable, BigDecimal.ZERO, taxable, expenses, gstPercent, intraState);
+    }
+
+    /**
+     * {@code bookedGst} is the GST the bookings already carry, taken as it is; {@code untaxed} is the part of the taxable
+     * value booked without GST, taxed here at {@code gstPercent}.
+     */
+    public static Totals compute(BigDecimal taxable, BigDecimal bookedGst, BigDecimal untaxed, BigDecimal expenses,
+                                 BigDecimal gstPercent, boolean intraState) {
         BigDecimal base = money(taxable);
         BigDecimal extra = money(expenses);
         BigDecimal pct = gstPercent == null ? BigDecimal.ZERO : gstPercent.setScale(2, RoundingMode.HALF_UP);
         BigDecimal cgst = BigDecimal.ZERO.setScale(2), sgst = BigDecimal.ZERO.setScale(2), igst = BigDecimal.ZERO.setScale(2);
+        BigDecimal due = (bookedGst == null ? BigDecimal.ZERO : bookedGst)
+                .add(money(untaxed).multiply(pct).divide(HUNDRED, 4, RoundingMode.HALF_UP));
         if (intraState) {
-            BigDecimal half = pct.divide(TWO, 4, RoundingMode.HALF_UP);
-            cgst = money(base.multiply(half).divide(HUNDRED, 4, RoundingMode.HALF_UP));
+            cgst = money(due.divide(TWO, 4, RoundingMode.HALF_UP));
             sgst = cgst;
         } else {
-            igst = money(base.multiply(pct).divide(HUNDRED, 4, RoundingMode.HALF_UP));
+            igst = money(due);
         }
         BigDecimal gst = cgst.add(sgst).add(igst);
         BigDecimal gross = base.add(gst).add(extra);
@@ -69,6 +81,40 @@ public final class InvoiceTax {
 
     public static String proformaNumber(String fy, long runningNo) {
         return "PF/%s/%04d".formatted(fy, runningNo);
+    }
+
+    /** How a cancelled final invoice is numbered once its own number is free again; {@code nth} time that number is cancelled. */
+    public static String cancelledNumber(String number, int nth) {
+        return number + (nth <= 1 ? CANCELLED_MARK + ")" : CANCELLED_MARK + " " + nth + ")");
+    }
+
+    /** The running number a cancelled invoice gave back; empty when the text is not a marked series number. */
+    public static Optional<Integer> releasedNo(String marked) {
+        int at = marked == null ? -1 : marked.indexOf(CANCELLED_MARK);
+        return at < 0 ? Optional.empty() : parse(marked.substring(0, at)).map(Series::no);
+    }
+
+    /**
+     * The next running number. A number given back by a cancelled invoice is taken again, the lowest first, but only within
+     * the unbroken run up to the highest number: numbers below a jump (a series moved on to 105) stay unused.
+     *
+     * @param from the settings' next number, or 1
+     */
+    public static int nextNo(java.util.Collection<Integer> used, java.util.Collection<Integer> released, int from) {
+        java.util.Set<Integer> held = new java.util.HashSet<>(used);
+        java.util.Set<Integer> known = new java.util.HashSet<>(held);
+        known.addAll(released);
+        int highest = known.stream().mapToInt(Integer::intValue).max().orElse(0);
+        if (from > highest + 1) {
+            return from;
+        }
+        int next = highest + 1;
+        for (int n = highest; n > 0 && known.contains(n); n--) {
+            if (!held.contains(n)) {
+                next = n;
+            }
+        }
+        return next;
     }
 
     /** A final number typed on the proforma: its financial year and running number. */
@@ -107,6 +153,20 @@ public final class InvoiceTax {
             return null;
         }
         return CODES.get(normalise(stateName));
+    }
+
+    /**
+     * {@link #stateCode} as a MySQL expression over a GSTIN and a state name column, for reports that split the GST in SQL.
+     */
+    public static String stateCodeSql(String gstinColumn, String stateColumn) {
+        // The columns differ in collation; MySQL refuses to match them until they share one.
+        String gstin = "(CONVERT(" + gstinColumn + " USING utf8mb4) COLLATE utf8mb4_0900_ai_ci)";
+        String stateName = "(CONVERT(" + stateColumn + " USING utf8mb4) COLLATE utf8mb4_0900_ai_ci)";
+        StringBuilder names = new StringBuilder("CASE UPPER(REGEXP_REPLACE(REPLACE(" + stateName + ", '&', 'AND'), '[^A-Za-z]', ''))");
+        new java.util.TreeMap<>(CODES).forEach((name, code) ->
+                names.append(" WHEN '").append(name).append("' THEN '").append(code).append("'"));
+        return "(CASE WHEN UPPER(TRIM(" + gstin + ")) REGEXP '^[0-9]{2}[A-Z0-9]{13}$' THEN LEFT(TRIM(" + gstin + "), 2) ELSE "
+                + names + " END END)";
     }
 
     /** The state's name for a GST code (for "Place of supply"), or null. */

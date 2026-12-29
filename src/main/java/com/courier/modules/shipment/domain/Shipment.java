@@ -213,6 +213,10 @@ public class Shipment extends CompanyOwnedEntity {
     @Column(name = "chargeable_weight", nullable = false, precision = 12, scale = 3)
     private BigDecimal chargeableWeight;
 
+    /** The customer's minimum chargeable weight that raised {@link #chargeableWeight} (V305); null when none did. */
+    @Column(name = "min_weight_applied", precision = 12, scale = 3)
+    private BigDecimal minWeightApplied;
+
     @Column(name = "declared_value", precision = 19, scale = 4)
     private BigDecimal declaredValue;
 

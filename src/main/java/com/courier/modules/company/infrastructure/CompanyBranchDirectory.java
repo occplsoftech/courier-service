@@ -53,7 +53,21 @@ public class CompanyBranchDirectory implements BranchDirectoryPort {
             return Optional.empty();
         }
         return userRepository.findByIdWithinCompany(userId, companyId)
-                .map(u -> new UserRef(u.getId(), u.getCompanyId(), u.effectiveDisplayName()));
+                .map(CompanyBranchDirectory::toUserRef);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<UserRef> findUsers(java.util.Collection<UUID> userIds, UUID companyId) {
+        if (userIds == null || userIds.isEmpty() || companyId == null) {
+            return List.of();
+        }
+        return userRepository.findAllByIdInWithinCompany(userIds, companyId).stream()
+                .map(CompanyBranchDirectory::toUserRef).toList();
+    }
+
+    private static UserRef toUserRef(User u) {
+        return new UserRef(u.getId(), u.getCompanyId(), u.effectiveDisplayName());
     }
 
     @Override

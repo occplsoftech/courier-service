@@ -1,5 +1,6 @@
 package com.courier.modules.shipment.application.report;
 
+import com.courier.modules.company.domain.DefaultRoleCatalog;
 import com.courier.modules.shipment.application.report.StaffMisReportService.Column;
 import com.courier.modules.shipment.application.report.StaffMisReportService.ColumnFilter;
 import com.courier.modules.shipment.application.report.StaffMisReportService.Filter;
@@ -256,6 +257,24 @@ class StaffMisReportServiceTest {
     }
 
     @Test
+    void unbilledIsTheAccountMisOfShipmentsOnNoInvoice() {
+        signIn(Roles.COMPANY_ADMIN);
+        assertThat(StaffMisReportService.columns(Report.UNBILLED)).isEqualTo(StaffMisReportService.ACCOUNT_COLUMNS);
+        ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
+        service.billable(new Filter(day, day, null, null, true)); // asking for cancelled ones changes nothing
+        verify(jdbc).query(sql.capture(), any(SqlParameterSource.class), org.mockito.ArgumentMatchers.<RowMapper<Object>>any());
+        assertThat(sql.getValue()).contains("NOT EXISTS (SELECT 1 FROM customer_invoice_lines l", "s.business_customer_id IS NOT NULL",
+                "s.legacy_order_id IS NULL", "s.status <> 'CANCELLED'", "s.rate_pending = FALSE");
+    }
+
+    @Test
+    void onlyTheCompanyAdminOpensUnbilled() {
+        signIn(DefaultRoleCatalog.FINANCE_USER);
+        assertThatThrownBy(() -> service.page(Report.UNBILLED, new Filter(day, day, null, null, false), 0, 50))
+                .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+    }
+
+    @Test
     void exportRefusesTooManyRows() {
         signIn(Roles.COMPANY_ADMIN);
         when(jdbc.queryForObject(anyString(), any(SqlParameterSource.class), eq(Long.class)))
@@ -283,6 +302,20 @@ class StaffMisReportServiceTest {
 
     private static StaffMisReportService.Summary summary(long n) {
         return new StaffMisReportService.Summary(n, java.math.BigDecimal.ONE, new java.math.BigDecimal("500"), java.math.BigDecimal.TEN);
+    }
+
+    @Test
+    void aCityIsSpelledOneWayInEverySheet() throws Exception {
+        for (String saved : List.of("PUNE CITY", "pune city", "Pune City")) {
+            var rs = mock(java.sql.ResultSet.class);
+            when(rs.getString(anyString())).thenReturn(saved);
+            for (Report r : Report.values()) {
+                Map<String, Object> row = StaffMisReportService.row(rs, StaffMisReportService.columns(r), 1);
+                assertThat(row.entrySet()).filteredOn(e -> StaffMisReportService.CITIES.contains(e.getKey())).isNotEmpty()
+                        .allSatisfy(e -> assertThat(e.getValue()).isEqualTo("Pune City"));
+                assertThat(row.getOrDefault("consignee", row.get("consigneeName"))).isEqualTo(saved); // names stay as typed
+            }
+        }
     }
 
     @Test

@@ -26,14 +26,30 @@ public class DistrictFreightZoneTariffAdapter implements ZoneTariffPort {
     public Optional<TariffPrice> price(String originPincode, String destinationPincode, UUID serviceTypeId,
                                        UUID packageTypeId, BigDecimal chargeableWeight, Integer pieces,
                                        BigDecimal declaredValue, LocalDate bookingDate, UUID businessCustomerId) {
+        return price(originPincode, destinationPincode, serviceTypeId, packageTypeId, chargeableWeight, pieces, declaredValue,
+                bookingDate, businessCustomerId, false);
+    }
+
+    @Override
+    public Optional<TariffPrice> priceReversePickup(String originPincode, String destinationPincode, UUID serviceTypeId,
+                                                    UUID packageTypeId, BigDecimal chargeableWeight, Integer pieces,
+                                                    BigDecimal declaredValue, LocalDate bookingDate, UUID businessCustomerId) {
+        return price(originPincode, destinationPincode, serviceTypeId, packageTypeId, chargeableWeight, pieces, declaredValue,
+                bookingDate, businessCustomerId, true);
+    }
+
+    private Optional<TariffPrice> price(String originPincode, String destinationPincode, UUID serviceTypeId, UUID packageTypeId,
+                                        BigDecimal chargeableWeight, Integer pieces, BigDecimal declaredValue,
+                                        LocalDate bookingDate, UUID businessCustomerId, boolean reversePickup) {
         return quotes.quoteIfApplies(new TariffQuoteService.QuoteInput(originPincode, destinationPincode, serviceTypeId,
                         packageTypeId, chargeableWeight, null, null, null, pieces, declaredValue, false, bookingDate,
-                        businessCustomerId))
+                        businessCustomerId, reversePickup))
                 .map(q -> new TariffPrice(
                         "Zone tariff %s: %s → %s".formatted(q.card().getCode(), q.from().zone().getCode(), q.to().zone().getCode()),
                         q.price().freight().basis(),
                         q.price().freight().amount(),
-                        q.price().charges().stream().map(TariffPriceCalculator.ChargeLine::amount)
+                        // Without the ODA rates' line: whoever asks adds the ODA charge itself, in its own column.
+                        q.price().charges().stream().filter(c -> !c.fromOdaRates()).map(TariffPriceCalculator.ChargeLine::amount)
                                 .reduce(BigDecimal.ZERO, BigDecimal::add),
                         q.card().isCustomerCard()));
     }

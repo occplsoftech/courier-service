@@ -73,4 +73,10 @@ public interface PincodeService extends MasterDataService<Pincode, PincodeComman
 
     /** The 6-digit code of a pincode id, without the company check {@link #getById} applies. Empty when unknown. */
     java.util.Optional<String> codeOf(java.util.UUID pincodeId);
+
+    /** Sets how far the pincode is, in km, for the ODA charge; null clears it. Audited like any pincode edit. */
+    com.courier.modules.master.domain.Pincode setDistance(String code, Integer km);
+
+    /** Serviceable pincodes that are ODA for a parcel service but have no distance: no ODA charge can be worked out there. */
+    java.util.List<String> odaWithoutDistance();
 }

@@ -91,7 +91,7 @@ class BookingChargeServiceImplTest {
     @Test
     @DisplayName("a company without a COD row keeps today's COD: 2% of the COD amount, at least 100")
     void codDefault() {
-        Resolved r = service.resolve(null, null, null, d("250"), d("4"), 1, d("8000"));
+        Resolved r = service.resolve(null, null, null, null, d("250"), d("4"), 1, d("8000"));
         assertThat(r.codCharge()).isEqualByComparingTo("160");
         assertThat(r.othersTotal()).isEqualByComparingTo("0");
         assertThat(r.lines()).isEmpty();
@@ -101,7 +101,7 @@ class BookingChargeServiceImplTest {
     @DisplayName("the quote always lists the 8 booking charges (not set = inactive, 0, to type), the customer's override first")
     void quote() {
         customer.add(rate(CUSTOMER, BookingChargeCode.AWB, BookingChargeCalc.FIXED, "0", null, true));
-        var lines = service.quote(CUSTOMER, null, d("250"), d("4"), 1, null, true).lines();
+        var lines = service.quote(CUSTOMER, null, null, d("250"), d("4"), 1, null, true).lines();
         assertThat(lines).extracting(BookingChargeService.QuoteLine::code).containsExactly(BookingChargeCode.HANDLING,
                 BookingChargeCode.PICKUP, BookingChargeCode.DELIVERY, BookingChargeCode.AWB, BookingChargeCode.GREEN_TAX,
                 BookingChargeCode.REVERSE_PICKUP, BookingChargeCode.REVERSE_PACKING, BookingChargeCode.COD, BookingChargeCode.OTHER);
@@ -117,31 +117,31 @@ class BookingChargeServiceImplTest {
     @Test
     @DisplayName("picked charges: amounts as calculated or as typed; COD only when picked and only on COD")
     void picked() {
-        Resolved r = service.resolve(null, null, List.of(new Picked(BookingChargeCode.HANDLING, null),
+        Resolved r = service.resolve(null, null, null, List.of(new Picked(BookingChargeCode.HANDLING, null),
                 new Picked(BookingChargeCode.PICKUP, d("80")), new Picked(BookingChargeCode.COD, d("1"))), d("250"), d("4"), 1, d("8000"));
         assertThat(r.othersTotal()).isEqualByComparingTo("130");
         assertThat(r.codCharge()).isEqualByComparingTo("160");
         assertThat(r.lines()).extracting(BookingChargeService.Line::amount).map(BigDecimal::toPlainString)
                 .containsExactly("50.00", "80.00", "160.00");
 
-        Resolved unticked = service.resolve(null, null, List.of(new Picked(BookingChargeCode.PICKUP, null)), d("250"), d("4"), 1, d("8000"));
+        Resolved unticked = service.resolve(null, null, null, List.of(new Picked(BookingChargeCode.PICKUP, null)), d("250"), d("4"), 1, d("8000"));
         assertThat(unticked.codCharge()).isEqualByComparingTo("0");
     }
 
     @Test
     @DisplayName("an untyped charge not set in the master, one outside the 8, a repeat or COD-without-COD is refused; typed is kept")
     void refused() {
-        assertThatThrownBy(() -> service.resolve(null, null, List.of(new Picked(BookingChargeCode.GREEN_TAX, null)), d("1"), d("1"), 1, null))
+        assertThatThrownBy(() -> service.resolve(null, null, null, List.of(new Picked(BookingChargeCode.GREEN_TAX, null)), d("1"), d("1"), 1, null))
                 .isInstanceOf(BusinessRuleException.class).hasMessageContaining("Type the amount for Green Tax");
-        assertThatThrownBy(() -> service.resolve(null, null, List.of(new Picked(BookingChargeCode.INSURANCE, d("10"))), d("1"), d("1"), 1, null))
+        assertThatThrownBy(() -> service.resolve(null, null, null, List.of(new Picked(BookingChargeCode.INSURANCE, d("10"))), d("1"), d("1"), 1, null))
                 .isInstanceOf(BusinessRuleException.class).hasMessageContaining("not active");
-        Resolved typed = service.resolve(null, null, List.of(new Picked(BookingChargeCode.GREEN_TAX, d("30")),
+        Resolved typed = service.resolve(null, null, null, List.of(new Picked(BookingChargeCode.GREEN_TAX, d("30")),
                 new Picked(BookingChargeCode.DELIVERY, d("45.5"))), d("1"), d("1"), 1, null);
         assertThat(typed.othersTotal()).isEqualByComparingTo("75.5");
-        assertThatThrownBy(() -> service.resolve(null, null, List.of(new Picked(BookingChargeCode.AWB, null),
+        assertThatThrownBy(() -> service.resolve(null, null, null, List.of(new Picked(BookingChargeCode.AWB, null),
                 new Picked(BookingChargeCode.AWB, null)), d("1"), d("1"), 1, null))
                 .isInstanceOf(BusinessRuleException.class).hasMessageContaining("twice");
-        assertThatThrownBy(() -> service.resolve(null, null, List.of(new Picked(BookingChargeCode.COD, null)), d("1"), d("1"), 1, null))
+        assertThatThrownBy(() -> service.resolve(null, null, null, List.of(new Picked(BookingChargeCode.COD, null)), d("1"), d("1"), 1, null))
                 .isInstanceOf(BusinessRuleException.class).hasMessageContaining("Cash on Delivery");
     }
 
@@ -157,7 +157,7 @@ class BookingChargeServiceImplTest {
     }
 
     private com.courier.modules.charge.domain.CustomerBookingSetting setting(UUID serviceTypeId) {
-        var row = com.courier.modules.charge.domain.CustomerBookingSetting.of(CUSTOMER, serviceTypeId);
+        var row = com.courier.modules.charge.domain.CustomerBookingSetting.of(CUSTOMER, serviceTypeId, null);
         settingList.add(row);
         return row;
     }
@@ -165,22 +165,59 @@ class BookingChargeServiceImplTest {
     @Test
     @DisplayName("FOV is tiered: % up to the limit, the other % above it, at least the minimum; no rule = none (0.2%/100 applies)")
     void fovTiered() {
-        var s = new BookingChargeService.Settings(null, null, d("0.2"), d("50000"), d("0.1"), d("100"), null, null, null);
+        var s = new BookingChargeService.Settings(null, null, d("0.2"), d("50000"), d("0.1"), d("100"), null, null, null, null);
         assertThat(BookingChargeServiceImpl.fovAmount(s, d("60000"))).isEqualByComparingTo("110");  // 100 + 10
         assertThat(BookingChargeServiceImpl.fovAmount(s, d("20000"))).isEqualByComparingTo("100");  // 40, minimum 100
-        var flat = new BookingChargeService.Settings(null, null, d("2"), null, null, null, null, null, null);
+        var flat = new BookingChargeService.Settings(null, null, d("2"), null, null, null, null, null, null, null);
         assertThat(BookingChargeServiceImpl.fovAmount(flat, d("1000"))).isEqualByComparingTo("20");
-        assertThat(service.fov(CUSTOMER, null, d("60000"))).isNull();
+        assertThat(service.fov(CUSTOMER, null, null, d("60000"))).isNull();
     }
 
     @Test
     @DisplayName("Fuel: % of the total by default, or of freight only; none without a %")
     void fuel() {
         setting(null).setFuelPercent(d("20"));
-        assertThat(service.fuel(CUSTOMER, null, d("1000"), d("2710"))).isEqualByComparingTo("542");
+        assertThat(service.fuel(CUSTOMER, null, null, d("1000"), d("2710"))).isEqualByComparingTo("542");
         settingList.get(0).setFuelOn("FREIGHT");
-        assertThat(service.fuel(CUSTOMER, null, d("1000"), d("2710"))).isEqualByComparingTo("200");
-        assertThat(service.fuel(null, null, d("1000"), d("2710"))).isEqualByComparingTo("0");
+        assertThat(service.fuel(CUSTOMER, null, null, d("1000"), d("2710"))).isEqualByComparingTo("200");
+        assertThat(service.fuel(null, null, null, d("1000"), d("2710"))).isEqualByComparingTo("0");
+    }
+
+    @Test
+    @DisplayName("minimum chargeable weight: the service type's own, else All Modes; 0 there = no minimum; none for another customer")
+    void minimumWeight() {
+        UUID cargo = UUID.randomUUID();
+        UUID document = UUID.randomUUID();
+        assertThat(service.minWeight(CUSTOMER, cargo, null)).isNull();
+        setting(null).setMinChargeableWeight(d("5"));
+        setting(cargo).setMinChargeableWeight(d("20"));
+        setting(document).setMinChargeableWeight(d("0"));
+
+        assertThat(service.minWeight(CUSTOMER, cargo, null)).isEqualByComparingTo("20");
+        assertThat(service.minWeight(CUSTOMER, UUID.randomUUID(), null)).isEqualByComparingTo("5");
+        assertThat(service.minWeight(CUSTOMER, null, null)).isEqualByComparingTo("5");
+        assertThat(service.minWeight(CUSTOMER, document, null)).isNull();
+        assertThat(service.minWeight(null, cargo, null)).isNull();
+    }
+
+    @Test
+    @DisplayName("minimum chargeable weight: saved alone keeps the row, read back, and refused below 0 or above 10000 kg")
+    void minimumWeightSaved() throws Exception {
+        var alpha = business(CUSTOMER, "C1", "Alpha");
+        when(customers.findActiveBusinessCustomer(COMPANY, CUSTOMER)).thenReturn(java.util.Optional.of(alpha));
+        // As the web sends it.
+        var in = new com.fasterxml.jackson.databind.ObjectMapper()
+                .readValue("{\"settings\":{\"minChargeableWeight\":10}}", BookingChargeService.ChargeRowInput.class);
+        service.saveCustomerChargeRow(CUSTOMER, null, null, in);
+        var saved = org.mockito.ArgumentCaptor.forClass(com.courier.modules.charge.domain.CustomerBookingSetting.class);
+        org.mockito.Mockito.verify(settingRows).save(saved.capture());
+        assertThat(saved.getValue().isDeleted()).isFalse();
+        assertThat(saved.getValue().getMinChargeableWeight()).isEqualByComparingTo("10");
+
+        for (String bad : new String[]{"-1", "10001"}) {
+            assertThatThrownBy(() -> BookingChargeServiceImpl.check(new BookingChargeService.Settings(null, null, null, null, null,
+                    null, null, null, null, d(bad)))).isInstanceOf(BusinessRuleException.class).hasMessageContaining("minimum chargeable weight");
+        }
     }
 
     @Test
@@ -195,12 +232,12 @@ class BookingChargeServiceImplTest {
         var own = setting(premium);
         own.setFuelPercent(d("20"));
         own.setCftAir(4500);
-        var eff = service.effectiveSettings(CUSTOMER, premium);
+        var eff = service.effectiveSettings(CUSTOMER, premium, null);
         assertThat(eff.fuelPercent()).isEqualByComparingTo("20");
         assertThat(eff.cftSurface()).isEqualTo(2700);
         assertThat(eff.cftAir()).isEqualTo(4500);
-        assertThat(service.cft(CUSTOMER, null, true)).isEqualTo(5000);
-        assertThat(service.cft(CUSTOMER, UUID.randomUUID(), false)).isEqualTo(2700);
+        assertThat(service.cft(CUSTOMER, null, null, true)).isEqualTo(5000);
+        assertThat(service.cft(CUSTOMER, UUID.randomUUID(), null, false)).isEqualTo(2700);
     }
 
     @Test
@@ -208,13 +245,13 @@ class BookingChargeServiceImplTest {
     void chargePerServiceType() {
         UUID premium = UUID.randomUUID();
         customer.add(rate(CUSTOMER, BookingChargeCode.AWB, BookingChargeCalc.FIXED, "100", null, true));
-        BookingChargeRate p = BookingChargeRate.of(CUSTOMER, premium, BookingChargeCode.AWB);
+        BookingChargeRate p = BookingChargeRate.of(CUSTOMER, premium, null, BookingChargeCode.AWB);
         p.set(BookingChargeCalc.FIXED, d("150"), null, true);
         customer.add(p);
         var picks = List.of(new Picked(BookingChargeCode.AWB, null));
-        assertThat(service.resolve(CUSTOMER, premium, picks, d("1"), d("1"), 1, null).othersTotal()).isEqualByComparingTo("150");
-        assertThat(service.resolve(CUSTOMER, UUID.randomUUID(), picks, d("1"), d("1"), 1, null).othersTotal()).isEqualByComparingTo("100");
-        assertThat(service.resolve(null, premium, picks, d("1"), d("1"), 1, null).othersTotal()).isEqualByComparingTo("50");
+        assertThat(service.resolve(CUSTOMER, premium, null, picks, d("1"), d("1"), 1, null).othersTotal()).isEqualByComparingTo("150");
+        assertThat(service.resolve(CUSTOMER, UUID.randomUUID(), null, picks, d("1"), d("1"), 1, null).othersTotal()).isEqualByComparingTo("100");
+        assertThat(service.resolve(null, premium, null, picks, d("1"), d("1"), 1, null).othersTotal()).isEqualByComparingTo("50");
     }
 
     @Test
@@ -224,23 +261,23 @@ class BookingChargeServiceImplTest {
                 + "{\"from\":200,\"to\":9999,\"percent\":30}]");
         company.add(rate(null, BookingChargeCode.COD, BookingChargeCalc.PERCENT_OF_COD, "2", "10", true));
         var cod = List.of(new Picked(BookingChargeCode.COD, null));
-        assertThat(service.resolve(CUSTOMER, null, cod, d("1"), d("1"), 1, d("150")).codCharge()).isEqualByComparingTo("30");
-        assertThat(service.resolve(CUSTOMER, null, cod, d("1"), d("1"), 1, d("50")).codCharge()).isEqualByComparingTo("10"); // 5, min 10
-        assertThat(service.resolve(CUSTOMER, null, cod, d("1"), d("1"), 1, d("20000")).codCharge()).isEqualByComparingTo("6000");
-        assertThat(service.resolve(null, null, cod, d("1"), d("1"), 1, d("150")).codCharge()).isEqualByComparingTo("10"); // 2% = 3, min 10
+        assertThat(service.resolve(CUSTOMER, null, null, cod, d("1"), d("1"), 1, d("150")).codCharge()).isEqualByComparingTo("30");
+        assertThat(service.resolve(CUSTOMER, null, null, cod, d("1"), d("1"), 1, d("50")).codCharge()).isEqualByComparingTo("10"); // 5, min 10
+        assertThat(service.resolve(CUSTOMER, null, null, cod, d("1"), d("1"), 1, d("20000")).codCharge()).isEqualByComparingTo("6000");
+        assertThat(service.resolve(null, null, null, cod, d("1"), d("1"), 1, d("150")).codCharge()).isEqualByComparingTo("10"); // 2% = 3, min 10
     }
 
     @Test
     @DisplayName("settings that cannot be applied are refused")
     void settingsChecked() {
-        assertThatThrownBy(() -> BookingChargeServiceImpl.check(new BookingChargeService.Settings(d("120"), null, null, null, null, null, null, null, null)))
+        assertThatThrownBy(() -> BookingChargeServiceImpl.check(new BookingChargeService.Settings(d("120"), null, null, null, null, null, null, null, null, null)))
                 .isInstanceOf(BusinessRuleException.class);
-        assertThatThrownBy(() -> BookingChargeServiceImpl.check(new BookingChargeService.Settings(null, null, null, null, null, d("100"), null, null, null)))
+        assertThatThrownBy(() -> BookingChargeServiceImpl.check(new BookingChargeService.Settings(null, null, null, null, null, d("100"), null, null, null, null)))
                 .isInstanceOf(BusinessRuleException.class).hasMessageContaining("FOV %");
-        assertThatThrownBy(() -> BookingChargeServiceImpl.check(new BookingChargeService.Settings(null, null, null, null, null, null, 0, null, null)))
+        assertThatThrownBy(() -> BookingChargeServiceImpl.check(new BookingChargeService.Settings(null, null, null, null, null, null, 0, null, null, null)))
                 .isInstanceOf(BusinessRuleException.class).hasMessageContaining("CFT");
         assertThatThrownBy(() -> BookingChargeServiceImpl.check(new BookingChargeService.Settings(null, null, null, null, null, null, null, null,
-                List.of(new BookingChargeService.CodSlab(d("1"), d("200"), d("10")), new BookingChargeService.CodSlab(d("100"), d("300"), d("20"))))))
+                List.of(new BookingChargeService.CodSlab(d("1"), d("200"), d("10")), new BookingChargeService.CodSlab(d("100"), d("300"), d("20"))), null)))
                 .isInstanceOf(BusinessRuleException.class).hasMessageContaining("overlap");
     }
 
@@ -252,14 +289,14 @@ class BookingChargeServiceImplTest {
         customer.add(rate(CUSTOMER, BookingChargeCode.GREEN_TAX, BookingChargeCalc.FIXED, "20", null, false));
         customer.add(rate(CUSTOMER, BookingChargeCode.TO_PAY, BookingChargeCalc.FIXED, "40", null, true));
 
-        List<BookingChargeService.Picked> picks = service.withCustomerCharges(CUSTOMER, null,
+        List<BookingChargeService.Picked> picks = service.withCustomerCharges(CUSTOMER, null, null,
                 List.of(new BookingChargeService.Picked(BookingChargeCode.HANDLING, d("120"))), null, true);
 
         assertThat(picks).extracting(BookingChargeService.Picked::code)
                 .containsExactlyInAnyOrder(BookingChargeCode.HANDLING, BookingChargeCode.REVERSE_PICKUP);
         assertThat(picks.stream().filter(p -> p.code() == BookingChargeCode.HANDLING).findFirst().orElseThrow().amount())
                 .isEqualByComparingTo("120");   // the clerk's typed amount stays
-        BookingChargeService.Resolved r = service.resolve(CUSTOMER, null, picks, d("1000"), d("10"), 1, null);
+        BookingChargeService.Resolved r = service.resolve(CUSTOMER, null, null, picks, d("1000"), d("10"), 1, null);
         assertThat(r.othersTotal()).isEqualByComparingTo("420");
     }
 
@@ -270,20 +307,20 @@ class BookingChargeServiceImplTest {
         customer.add(rate(CUSTOMER, BookingChargeCode.REVERSE_PACKING, BookingChargeCalc.FIXED, "80", null, true));
         customer.add(rate(CUSTOMER, BookingChargeCode.HANDLING, BookingChargeCalc.FIXED, "150", null, true));
 
-        assertThat(service.withCustomerCharges(CUSTOMER, null, List.of(), null, false)).extracting(BookingChargeService.Picked::code)
+        assertThat(service.withCustomerCharges(CUSTOMER, null, null, List.of(), null, false)).extracting(BookingChargeService.Picked::code)
                 .containsExactly(BookingChargeCode.HANDLING);
         // Sent by an older screen, or left on the booking from before: taken off.
-        assertThat(service.withCustomerCharges(CUSTOMER, null, List.of(new BookingChargeService.Picked(BookingChargeCode.REVERSE_PICKUP, d("300"))),
+        assertThat(service.withCustomerCharges(CUSTOMER, null, null, List.of(new BookingChargeService.Picked(BookingChargeCode.REVERSE_PICKUP, d("300"))),
                 null, false)).extracting(BookingChargeService.Picked::code).containsExactly(BookingChargeCode.HANDLING);
-        List<BookingChargeService.Picked> back = service.withCustomerCharges(CUSTOMER, null, List.of(), null, true);
-        assertThat(service.resolve(CUSTOMER, null, back, d("1800"), d("5"), 1, null).othersTotal()).isEqualByComparingTo("530");
+        List<BookingChargeService.Picked> back = service.withCustomerCharges(CUSTOMER, null, null, List.of(), null, true);
+        assertThat(service.resolve(CUSTOMER, null, null, back, d("1800"), d("5"), 1, null).othersTotal()).isEqualByComparingTo("530");
 
         // The booking screen is offered the same.
-        assertThat(service.quote(CUSTOMER, null, d("1800"), d("5"), 1, null, false).lines()).extracting(BookingChargeService.QuoteLine::code)
+        assertThat(service.quote(CUSTOMER, null, null, d("1800"), d("5"), 1, null, false).lines()).extracting(BookingChargeService.QuoteLine::code)
                 .doesNotContain(BookingChargeCode.REVERSE_PICKUP, BookingChargeCode.REVERSE_PACKING);
-        assertThat(service.quote(CUSTOMER, null, d("1800"), d("5"), 1, null, true).lines()).extracting(BookingChargeService.QuoteLine::code)
+        assertThat(service.quote(CUSTOMER, null, null, d("1800"), d("5"), 1, null, true).lines()).extracting(BookingChargeService.QuoteLine::code)
                 .contains(BookingChargeCode.REVERSE_PICKUP, BookingChargeCode.REVERSE_PACKING);
-        assertThat(service.quote(null, null, d("1800"), d("5"), 1, null, false).lines()).extracting(BookingChargeService.QuoteLine::code)
+        assertThat(service.quote(null, null, null, d("1800"), d("5"), 1, null, false).lines()).extracting(BookingChargeService.QuoteLine::code)
                 .contains(BookingChargeCode.REVERSE_PICKUP).doesNotContain(BookingChargeCode.REVERSE_PACKING);
 
         // The Reverse Pick Up service type is a reverse pickup by itself.
@@ -310,9 +347,9 @@ class BookingChargeServiceImplTest {
         customer.add(rate(CUSTOMER, BookingChargeCode.APPOINTMENT, BookingChargeCalc.FIXED, "500", null, true));
         customer.add(rate(CUSTOMER, BookingChargeCode.HANDLING, BookingChargeCalc.FIXED, "150", null, true));
 
-        assertThat(service.withCustomerCharges(CUSTOMER, null, List.of(), null, false)).extracting(BookingChargeService.Picked::code)
+        assertThat(service.withCustomerCharges(CUSTOMER, null, null, List.of(), null, false)).extracting(BookingChargeService.Picked::code)
                 .containsExactly(BookingChargeCode.HANDLING);
-        assertThat(service.withCustomerCharges(CUSTOMER, null,
+        assertThat(service.withCustomerCharges(CUSTOMER, null, null,
                 List.of(new BookingChargeService.Picked(BookingChargeCode.APPOINTMENT, null)), null, false))
                 .extracting(BookingChargeService.Picked::code)
                 .containsExactlyInAnyOrder(BookingChargeCode.APPOINTMENT, BookingChargeCode.HANDLING);
@@ -324,21 +361,21 @@ class BookingChargeServiceImplTest {
         company.add(rate(null, BookingChargeCode.COD, BookingChargeCalc.PERCENT_OF_COD, "2", "100", true));
         customer.add(rate(CUSTOMER, BookingChargeCode.PICKUP, BookingChargeCalc.FIXED, "1500", null, true));
 
-        assertThat(service.withCustomerCharges(CUSTOMER, null, null, d("5000"), false)).extracting(BookingChargeService.Picked::code)
+        assertThat(service.withCustomerCharges(CUSTOMER, null, null, null, d("5000"), false)).extracting(BookingChargeService.Picked::code)
                 .containsExactlyInAnyOrder(BookingChargeCode.COD, BookingChargeCode.PICKUP);
-        assertThat(service.withCustomerCharges(CUSTOMER, null, null, null, false)).extracting(BookingChargeService.Picked::code)
+        assertThat(service.withCustomerCharges(CUSTOMER, null, null, null, null, false)).extracting(BookingChargeService.Picked::code)
                 .containsExactly(BookingChargeCode.PICKUP);
     }
 
     @Test
     @DisplayName("customer FOV rule: found for All Modes, none without one")
     void customerFov() {
-        assertThat(service.hasCustomerFov(CUSTOMER, null)).isFalse();
-        var row = com.courier.modules.charge.domain.CustomerBookingSetting.of(CUSTOMER, null);
+        assertThat(service.hasCustomerFov(CUSTOMER, null, null)).isFalse();
+        var row = com.courier.modules.charge.domain.CustomerBookingSetting.of(CUSTOMER, null, null);
         row.setFovPercent(d("0.2"));
         settingList.add(row);
-        assertThat(service.hasCustomerFov(CUSTOMER, UUID.randomUUID())).isTrue();
-        assertThat(service.hasCustomerFov(null, null)).isFalse();
+        assertThat(service.hasCustomerFov(CUSTOMER, UUID.randomUUID(), null)).isTrue();
+        assertThat(service.hasCustomerFov(null, null, null)).isFalse();
     }
 
     private static com.courier.modules.customer.domain.Customer business(UUID id, String code, String name) {
@@ -357,10 +394,10 @@ class BookingChargeServiceImplTest {
         var a = business(CUSTOMER, "C1", "Alpha");
         var b = business(other, "C2", "Beta");
         when(customers.activeBusinessCustomers(COMPANY)).thenReturn(List.of(a, b));
-        BookingChargeRate pickup = BookingChargeRate.of(CUSTOMER, train, BookingChargeCode.PICKUP);
+        BookingChargeRate pickup = BookingChargeRate.of(CUSTOMER, train, null, BookingChargeCode.PICKUP);
         pickup.set(BookingChargeCalc.FIXED, d("1500"), null, true);
         when(rates.findAllCustomerRates(COMPANY)).thenReturn(List.of(pickup));
-        var fuel = com.courier.modules.charge.domain.CustomerBookingSetting.of(CUSTOMER, null);
+        var fuel = com.courier.modules.charge.domain.CustomerBookingSetting.of(CUSTOMER, null, null);
         fuel.setFuelPercent(d("20"));
         when(settingRows.findAllOfCompany(COMPANY)).thenReturn(List.of(fuel));
 
@@ -388,9 +425,9 @@ class BookingChargeServiceImplTest {
         var charges = new java.util.EnumMap<BookingChargeCode, RateInput>(BookingChargeCode.class);
         charges.put(BookingChargeCode.AWB, null);
         charges.put(BookingChargeCode.PICKUP, new RateInput(BookingChargeCalc.FIXED, d("1500"), null, true));
-        var in = new BookingChargeService.Settings(d("10"), null, null, null, null, null, 2700, 5000, null);
+        var in = new BookingChargeService.Settings(d("10"), null, null, null, null, null, 2700, 5000, null, null);
 
-        service.saveCustomerChargeRow(CUSTOMER, null, new BookingChargeService.ChargeRowInput(in, charges));
+        service.saveCustomerChargeRow(CUSTOMER, null, null, new BookingChargeService.ChargeRowInput(in, charges));
 
         assertThat(awb.isDeleted()).isTrue();
         assertThat(handling.isDeleted()).isFalse();
@@ -407,18 +444,115 @@ class BookingChargeServiceImplTest {
     @DisplayName("saving a row: emptied settings remove the row; nothing sent and a customer not active are refused")
     void saveCustomerChargeRowEdges() {
         var in = new BookingChargeService.ChargeRowInput(BookingChargeService.Settings.NONE, null);
-        assertThatThrownBy(() -> service.saveCustomerChargeRow(CUSTOMER, null, in))
+        assertThatThrownBy(() -> service.saveCustomerChargeRow(CUSTOMER, null, null, in))
                 .isInstanceOf(BusinessRuleException.class).hasMessageContaining("active business customer");
 
         var alpha = business(CUSTOMER, "C1", "Alpha");
         when(customers.findActiveBusinessCustomer(COMPANY, CUSTOMER)).thenReturn(java.util.Optional.of(alpha));
-        assertThatThrownBy(() -> service.saveCustomerChargeRow(CUSTOMER, null, new BookingChargeService.ChargeRowInput(null, null)))
+        assertThatThrownBy(() -> service.saveCustomerChargeRow(CUSTOMER, null, null, new BookingChargeService.ChargeRowInput(null, null)))
                 .isInstanceOf(BusinessRuleException.class).hasMessageContaining("Nothing to save");
 
-        var row = com.courier.modules.charge.domain.CustomerBookingSetting.of(CUSTOMER, null);
+        var row = com.courier.modules.charge.domain.CustomerBookingSetting.of(CUSTOMER, null, null);
         row.setFuelPercent(d("20"));
         settingList.add(row);
-        service.saveCustomerChargeRow(CUSTOMER, null, in);
+        service.saveCustomerChargeRow(CUSTOMER, null, null, in);
         assertThat(row.isDeleted()).isTrue();
+    }
+
+    private BookingChargeRate own(UUID serviceTypeId, UUID packageTypeId, BookingChargeCode code, String value) {
+        BookingChargeRate r = BookingChargeRate.of(CUSTOMER, serviceTypeId, packageTypeId, code);
+        r.set(BookingChargeCalc.FIXED, d(value), null, true);
+        customer.add(r);
+        return r;
+    }
+
+    private String awb(UUID serviceTypeId, UUID packageTypeId) {
+        return service.quote(CUSTOMER, serviceTypeId, packageTypeId, d("250"), d("4"), 1, null, false).lines().stream()
+                .filter(l -> l.code() == BookingChargeCode.AWB).findFirst().orElseThrow().amount().toPlainString();
+    }
+
+    @Test
+    @DisplayName("V306: a charge comes from service + package type, else the service type, else the package type, else All Modes, else the company")
+    void chargePerPackageType() {
+        UUID air = UUID.randomUUID();
+        UUID document = UUID.randomUUID();
+        UUID parcel = UUID.randomUUID();
+        assertThat(awb(air, document)).isEqualTo("50.00");   // the company's
+        own(null, null, BookingChargeCode.AWB, "40");
+        assertThat(awb(air, document)).isEqualTo("40.00");
+        own(null, document, BookingChargeCode.AWB, "30");
+        assertThat(awb(air, document)).isEqualTo("30.00");
+        assertThat(awb(air, parcel)).isEqualTo("40.00");
+        own(air, null, BookingChargeCode.AWB, "20");
+        assertThat(awb(air, document)).isEqualTo("20.00");
+        assertThat(awb(UUID.randomUUID(), document)).isEqualTo("30.00");
+        own(air, document, BookingChargeCode.AWB, "10");
+        assertThat(awb(air, document)).isEqualTo("10.00");
+        assertThat(awb(air, parcel)).isEqualTo("20.00");
+        assertThat(awb(air, null)).isEqualTo("20.00");       // a booking without a package type
+
+        // The clerk does not tick it: a credit booking takes it at the same amount.
+        var picked = service.withCustomerCharges(CUSTOMER, air, document, List.of(), null, false);
+        assertThat(service.resolve(CUSTOMER, air, document, picked, d("250"), d("4"), 1, null).othersTotal()).isEqualByComparingTo("10");
+    }
+
+    @Test
+    @DisplayName("V306: settings of several scopes are put together field by field; fuel and FOV each from one scope")
+    void settingsPerPackageType() {
+        UUID air = UUID.randomUUID();
+        UUID document = UUID.randomUUID();
+        var all = com.courier.modules.charge.domain.CustomerBookingSetting.of(CUSTOMER, null, null);
+        all.setFuelPercent(d("10"));
+        all.setFuelOn("TOTAL");
+        all.setCftSurface(2700);
+        all.setFovPercent(d("0.5"));
+        all.setFovMin(d("100"));
+        var papers = com.courier.modules.charge.domain.CustomerBookingSetting.of(CUSTOMER, null, document);
+        papers.setFovPercent(d("0"));
+        papers.setMinChargeableWeight(d("2"));
+        var airPapers = com.courier.modules.charge.domain.CustomerBookingSetting.of(CUSTOMER, air, document);
+        airPapers.setFuelPercent(d("25"));
+        airPapers.setFuelOn("FREIGHT");
+        settingList.addAll(List.of(airPapers, papers, all));
+
+        var s = service.effectiveSettings(CUSTOMER, air, document);
+        assertThat(s.fuelPercent()).isEqualByComparingTo("25");
+        assertThat(s.fuelOn()).isEqualTo("FREIGHT");
+        assertThat(s.fovPercent()).isEqualByComparingTo("0");
+        assertThat(s.fovMin()).isNull();
+        assertThat(s.minChargeableWeight()).isEqualByComparingTo("2");
+        assertThat(s.cftSurface()).isEqualTo(2700);
+        assertThat(service.effectiveSettings(CUSTOMER, air, UUID.randomUUID()).fuelPercent()).isEqualByComparingTo("10");
+    }
+
+    @Test
+    @DisplayName("V306: saving, resetting and listing one package type leaves the other rows alone")
+    void savePerPackageType() {
+        UUID air = UUID.randomUUID();
+        UUID document = UUID.randomUUID();
+        var alpha = business(CUSTOMER, "C1", "Alpha");
+        when(customers.findActiveBusinessCustomer(COMPANY, CUSTOMER)).thenReturn(java.util.Optional.of(alpha));
+        when(customers.activeBusinessCustomers(COMPANY)).thenReturn(List.of(alpha));
+        BookingChargeRate airAll = own(air, null, BookingChargeCode.AWB, "20");
+
+        service.saveCustomerRate(CUSTOMER, air, document, BookingChargeCode.AWB, new RateInput(BookingChargeCalc.FIXED, d("10"), null, true));
+        var saved = org.mockito.ArgumentCaptor.forClass(BookingChargeRate.class);
+        org.mockito.Mockito.verify(rates).save(saved.capture());
+        assertThat(saved.getValue()).isNotSameAs(airAll);
+        assertThat(saved.getValue().getPackageTypeId()).isEqualTo(document);
+        assertThat(airAll.getValue()).isEqualByComparingTo("20");
+        customer.add(saved.getValue());
+
+        // The setup screen: what applies without this package type's own value is the service type's.
+        var row = service.customerRates(CUSTOMER, air, document).stream().filter(r -> r.code() == BookingChargeCode.AWB).findFirst().orElseThrow();
+        assertThat(row.company().value()).isEqualByComparingTo("20");
+        assertThat(row.override().value()).isEqualByComparingTo("10");
+
+        when(rates.findAllCustomerRates(COMPANY)).thenReturn(customer);
+        assertThat(service.customerChargeRows()).extracting(BookingChargeService.ChargeRow::packageTypeId).containsExactly(null, null, document);
+
+        service.resetCustomerRate(CUSTOMER, air, document, BookingChargeCode.AWB);
+        assertThat(saved.getValue().isDeleted()).isTrue();
+        assertThat(airAll.isDeleted()).isFalse();
     }
 }

@@ -17,6 +17,11 @@ public interface ZoneTariffPort {
                                 BigDecimal chargeableWeight, Integer pieces, BigDecimal declaredValue, LocalDate bookingDate,
                                 UUID businessCustomerId);
 
+    /** The same for a reverse pickup of the business customer: what the parcel costs from the delivery pincode to the pickup. */
+    Optional<TariffPrice> priceReversePickup(String originPincode, String destinationPincode, UUID serviceTypeId, UUID packageTypeId,
+                                             BigDecimal chargeableWeight, Integer pieces, BigDecimal declaredValue,
+                                             LocalDate bookingDate, UUID businessCustomerId);
+
     /** True when the business customer's own card (V183) prices shipments from the pincode on the date (null = today). */
     boolean hasCustomerCard(String originPincode, LocalDate bookingDate, UUID businessCustomerId);
 

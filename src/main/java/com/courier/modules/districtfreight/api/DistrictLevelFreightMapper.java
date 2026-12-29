@@ -96,6 +96,6 @@ public class DistrictLevelFreightMapper {
                 r.chargeableWeight(), r.weightSlabLabel(), r.ratePerKg(), r.baseFreight(),
                 r.odaApplicable(), r.odaCharge(), r.totalFreight(),
                 r.customerZoneName(), r.customerExtraCharges(), r.tatHours(), r.defaultRate(),
-                r.ratePending(), r.ratePendingReason());
+                r.ratePending(), r.ratePendingReason(), r.odaNote());
     }
 }

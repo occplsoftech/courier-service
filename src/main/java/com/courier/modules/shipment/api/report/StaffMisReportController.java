@@ -38,7 +38,7 @@ public class StaffMisReportController {
 
     @GetMapping("/{report}")
     @Operation(summary = "One page of an MIS report",
-            description = "report: MIS, ACCOUNT or SHIPMENT. from/to are booking dates, inclusive, at most a year apart. "
+            description = "report: MIS, ACCOUNT, SHIPMENT or UNBILLED (company admin). from/to are booking dates, inclusive, at most a year apart. "
                     + "A branch user only sees their own branch's shipments.")
     public ApiResponse<StaffMisReportService.Table> page(@PathVariable String report,
                                                         @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
@@ -94,6 +94,13 @@ public class StaffMisReportController {
         return ApiResponse.success(service.values(report(report), search.filter(), column, q));
     }
 
+    @PostMapping("/unbilled/billable")
+    @Operation(summary = "Every shipment of the unbilled report that can be billed", description = "All pages, within the dates and "
+            + "filters; those without a rate are left out. Bill them with POST /customer-invoices/generate and `shipmentIds`.")
+    public ApiResponse<java.util.List<StaffMisReportService.Billable>> billable(@RequestBody Search search) {
+        return ApiResponse.success(service.billable(search.filter()));
+    }
+
     private ResponseEntity<byte[]> file(Report r, Filter filter) {
         byte[] file = service.export(r, filter);
         String name = r.name().toLowerCase(Locale.ROOT) + "-mis-" + filter.from() + "-to-" + filter.to() + ".xlsx";
@@ -107,7 +114,7 @@ public class StaffMisReportController {
         try {
             return Report.valueOf(name.toUpperCase(Locale.ROOT));
         } catch (IllegalArgumentException e) {
-            throw new com.courier.shared.exception.BusinessRuleException("Unknown report: choose MIS, ACCOUNT or SHIPMENT.");
+            throw new com.courier.shared.exception.BusinessRuleException("Unknown report: choose MIS, ACCOUNT, SHIPMENT or UNBILLED.");
         }
     }
 }

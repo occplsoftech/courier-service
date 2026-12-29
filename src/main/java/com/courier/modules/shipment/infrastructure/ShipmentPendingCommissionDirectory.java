@@ -4,9 +4,7 @@ import com.courier.modules.company.application.BranchService;
 import com.courier.modules.finance.domain.PendingCommissionPort;
 import com.courier.modules.master.application.PaymentModeService;
 import com.courier.modules.master.domain.PaymentMode;
-import com.courier.modules.shipment.domain.Shipment;
-import com.courier.modules.shipment.domain.ShipmentCharge;
-import com.courier.modules.shipment.domain.ShipmentChargeRepository;
+import com.courier.modules.shipment.domain.OpenCommission;
 import com.courier.modules.shipment.domain.ShipmentRepository;
 import com.courier.modules.shipment.domain.ShipmentStatus;
 import lombok.RequiredArgsConstructor;
@@ -14,17 +12,17 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.util.Collection;
 import java.util.EnumSet;
-import java.util.List;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import java.util.stream.Collectors;
 
 /**
  * Answers Finance's pending-commission question, backed by {@code shipments} and {@code
  * shipment_charges}. Same seam as {@code CompanyBranchDirectory}: Finance owns {@link
- * PendingCommissionPort}, this module supplies the adapter — direct repository reads, no
+ * PendingCommissionPort}, this module supplies the adapter — a direct repository read, no
  * {@code @PreAuthorize}, because the caller's own endpoint already authorised the read this
  * composes into.
  *
@@ -45,58 +43,35 @@ public class ShipmentPendingCommissionDirectory implements PendingCommissionPort
 
     /** Every status short of {@code DELIVERED} — where a collect-at-delivery shipment's
      *  commission fires. Superset of {@link #PRE_INSCAN}, queried once and filtered
-     *  twice below rather than two separate repository calls. */
+     *  below rather than two separate repository calls. */
     private static final Set<ShipmentStatus> PRE_DELIVERY =
             EnumSet.of(ShipmentStatus.BOOKED, ShipmentStatus.READY_FOR_MANIFEST, ShipmentStatus.MANIFEST_CREATED,
                     ShipmentStatus.DISPATCHED, ShipmentStatus.IN_SCAN, ShipmentStatus.OUT_FOR_DELIVERY);
 
     private final ShipmentRepository shipmentRepository;
-    private final ShipmentChargeRepository chargeRepository;
     private final BranchService branchService;
     private final PaymentModeService paymentModeService;
 
     @Override
     @Transactional(readOnly = true)
-    public PendingCommission pendingCommissionFor(UUID bookingBranchId, UUID companyId) {
-        if (bookingBranchId == null || companyId == null
-                || !branchService.instantCommissionOf(bookingBranchId)) {
-            return PendingCommission.ZERO;
+    public Map<UUID, PendingCommission> pendingCommissionFor(Collection<UUID> bookingBranchIds, UUID companyId) {
+        if (bookingBranchIds == null || bookingBranchIds.isEmpty() || companyId == null) {
+            return Map.of();
         }
-
-        List<Shipment> open = shipmentRepository.findAllByCompanyIdAndBookingBranchIdAndStatusIn(
-                companyId, bookingBranchId, PRE_DELIVERY);
-        if (open.isEmpty()) {
-            return PendingCommission.ZERO;
+        Map<UUID, Boolean> instant = new HashMap<>();
+        Map<UUID, PaymentMode> paymentModes = new HashMap<>();
+        Map<UUID, PendingCommission> pending = new HashMap<>();
+        for (OpenCommission open : shipmentRepository.sumCommissionByBookingBranch(companyId, bookingBranchIds, PRE_DELIVERY)) {
+            UUID branchId = open.bookingBranchId();
+            if (!instant.computeIfAbsent(branchId, branchService::instantCommissionOf)) {
+                continue;
+            }
+            PaymentMode mode = paymentModes.computeIfAbsent(open.paymentModeId(), paymentModeService::getById);
+            boolean booking = mode.isCollectAtBooking() && PRE_INSCAN.contains(open.status());
+            pending.put(branchId, pending.getOrDefault(branchId, PendingCommission.ZERO).plus(
+                    booking ? open.total() : BigDecimal.ZERO,
+                    mode.isCollectAtDelivery() ? open.total() : BigDecimal.ZERO));
         }
-
-        Map<UUID, ShipmentCharge> charges = chargeRepository
-                .findByShipmentIdIn(open.stream().map(Shipment::getId).toList()).stream()
-                .collect(Collectors.toMap(ShipmentCharge::getShipmentId, c -> c));
-        Map<UUID, PaymentMode> paymentModes = open.stream()
-                .map(Shipment::getPaymentModeId).distinct()
-                .collect(Collectors.toMap(id -> id, paymentModeService::getById));
-
-        BigDecimal bookingPending = open.stream()
-                .filter(s -> PRE_INSCAN.contains(s.getStatus()))
-                .filter(s -> paymentModes.get(s.getPaymentModeId()).isCollectAtBooking())
-                .map(s -> commissionOf(charges.get(s.getId())))
-                .reduce(BigDecimal.ZERO, BigDecimal::add);
-
-        BigDecimal deliveryPending = open.stream()
-                .filter(s -> paymentModes.get(s.getPaymentModeId()).isCollectAtDelivery())
-                .map(s -> commissionOf(charges.get(s.getId())))
-                .reduce(BigDecimal.ZERO, BigDecimal::add);
-
-        return new PendingCommission(bookingPending, deliveryPending);
-    }
-
-    private static BigDecimal commissionOf(ShipmentCharge charge) {
-        if (charge == null) {
-            return BigDecimal.ZERO;
-        }
-        BigDecimal onFreight = charge.getCommissionOnBasicFreight();
-        BigDecimal onOther = charge.getBranchCommissionOnOtherAmount();
-        return (onFreight == null ? BigDecimal.ZERO : onFreight)
-                .add(onOther == null ? BigDecimal.ZERO : onOther);
+        return pending;
     }
 }
