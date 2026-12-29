@@ -16,6 +16,7 @@ import com.courier.modules.shipment.api.dto.PublicTrackProofPhotoResponse;
 import com.courier.modules.shipment.api.dto.PublicTrackResponse;
 import com.courier.modules.shipment.api.dto.PublicTrackTicketResponse;
 import com.courier.modules.shipment.application.storage.FileStoragePort;
+import com.courier.modules.shipment.domain.DeliveryJourney;
 import com.courier.modules.shipment.domain.Shipment;
 import com.courier.modules.shipment.domain.ShipmentStatus;
 import com.courier.modules.shipment.domain.ShipmentAsset;
@@ -108,11 +109,14 @@ public class PublicTrackingServiceImpl implements PublicTrackingService {
             return fromCourier(courier.get());
         }
 
-        var timeline = shipmentStatusHistoryRepository.findAllByShipmentIdOrderByChangedAtAsc(shipment.getId())
-                .stream()
+        List<com.courier.modules.shipment.domain.ShipmentStatusHistory> history =
+                shipmentStatusHistoryRepository.findAllByShipmentIdOrderByChangedAtAsc(shipment.getId());
+        List<DeliveryJourney.Step> journeySteps = DeliveryJourney.of(history);
+        List<PublicTrackEventResponse> timeline = java.util.stream.IntStream.range(0, history.size())
                 // A note on a booked shipment (a self drop received at the branch) is not a second booking.
-                .filter(h -> !(h.getStatus() == ShipmentStatus.BOOKED && h.getPreviousStatus() == ShipmentStatus.BOOKED))
-                .map(h -> new PublicTrackEventResponse(h.getStatus(), h.getChangedAt()))
+                .filter(i -> !(history.get(i).getStatus() == ShipmentStatus.BOOKED
+                        && history.get(i).getPreviousStatus() == ShipmentStatus.BOOKED))
+                .mapToObj(i -> PublicTrackEventResponse.of(history.get(i).getStatus(), history.get(i).getChangedAt(), journeySteps.get(i)))
                 .toList();
 
         // The website shows an expected delivery date only once the shipment has been outscanned (owner, 2026-12-19):
@@ -125,6 +129,7 @@ public class PublicTrackingServiceImpl implements PublicTrackingService {
                 shipment.getBookingDate(), outscanned ? shipment.getExpectedDeliveryDate() : null,
                 shipment.getFromCity(), shipment.getToCity(), timeline), shipment.getCompanyId())
                 .withCurrentLocation(resolveCurrentLocation(shipment, shipment.getCompanyId()))
+                .withCurrentStep(DeliveryJourney.current(shipment))
                 // A delivery user can stand for an outside courier too: the parcel is then on its way there, not at the door.
                 .inTransitWithPartnerIf(withPartner(shipment)
                         || journey.map(com.courier.modules.shipment.domain.PartnerTracking::withCourier).orElse(false));

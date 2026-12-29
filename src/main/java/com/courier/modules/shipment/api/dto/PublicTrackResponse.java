@@ -38,13 +38,19 @@ public record PublicTrackResponse(
         @io.swagger.v3.oas.annotations.media.Schema(description = "The branch the shipment is at now (name, city), or null when not known or for an outside courier's booking")
         String currentLocation,
         @io.swagger.v3.oas.annotations.media.Schema(description = "An OCCPL shipment handed to an outside courier: that courier's status, place and scans, without its name or tracking number; else null")
-        com.courier.modules.shipment.domain.PartnerTracking partner
+        com.courier.modules.shipment.domain.PartnerTracking partner,
+        @io.swagger.v3.oas.annotations.media.Schema(description = "What the status reads as now when a delivery attempt failed or it is going back: UNDELIVERED or RTO_MOVING; else null")
+        com.courier.modules.shipment.domain.DeliveryJourney.Kind currentStep,
+        @io.swagger.v3.oas.annotations.media.Schema(description = "currentStep in words, e.g. \"Undelivered (attempt 2)\"")
+        String currentTitle,
+        @io.swagger.v3.oas.annotations.media.Schema(description = "Why the last delivery attempt failed (one of the fixed reasons), while currentStep is UNDELIVERED")
+        String currentReason
 ) {
     /** An OCCPL shipment: no outside courier. */
     public PublicTrackResponse(String trackingNumber, String shipmentNumber, ShipmentStatus status, LocalDate bookingDate,
                                LocalDate expectedDeliveryDate, String fromCity, String toCity, List<PublicTrackEventResponse> timeline) {
         this(trackingNumber, shipmentNumber, status, bookingDate, expectedDeliveryDate, fromCity, toCity, timeline, null, null, null,
-                null, null, null, null);
+                null, null, null, null, null, null, null);
     }
 
     /** Without the company brand (added by {@link #withCompany}). */
@@ -52,13 +58,14 @@ public record PublicTrackResponse(
                                LocalDate expectedDeliveryDate, String fromCity, String toCity, List<PublicTrackEventResponse> timeline,
                                String carrier, String latestStatus, String latestLocation) {
         this(trackingNumber, shipmentNumber, status, bookingDate, expectedDeliveryDate, fromCity, toCity, timeline, carrier,
-                latestStatus, latestLocation, null, null, null, null);
+                latestStatus, latestLocation, null, null, null, null, null, null, null);
     }
 
     /** The same answer with the owning company's brand. */
     public PublicTrackResponse withCompany(String name, String logo) {
         return new PublicTrackResponse(trackingNumber, shipmentNumber, status, bookingDate, expectedDeliveryDate, fromCity, toCity,
-                timeline, carrier, latestStatus, latestLocation, name, logo, currentLocation, partner);
+                timeline, carrier, latestStatus, latestLocation, name, logo, currentLocation, partner,
+                currentStep, currentTitle, currentReason);
     }
 
     /**
@@ -69,11 +76,11 @@ public record PublicTrackResponse(
     public PublicTrackResponse inTransitWithPartner() {
         ShipmentStatus shown = status == ShipmentStatus.OUT_FOR_DELIVERY ? ShipmentStatus.DISPATCHED : status;
         List<PublicTrackEventResponse> events = timeline == null ? null : timeline.stream()
-                .map(e -> e.status() == ShipmentStatus.OUT_FOR_DELIVERY
-                        ? new PublicTrackEventResponse(ShipmentStatus.DISPATCHED, e.changedAt()) : e)
+                .map(e -> e.status() == ShipmentStatus.OUT_FOR_DELIVERY ? e.inTransit() : e)
                 .toList();
         return new PublicTrackResponse(trackingNumber, shipmentNumber, shown, bookingDate, expectedDeliveryDate, fromCity, toCity,
-                events, carrier, latestStatus, latestLocation, companyName, companyLogo, currentLocation, partner);
+                events, carrier, latestStatus, latestLocation, companyName, companyLogo, currentLocation, partner,
+                currentStep, currentTitle, currentReason);
     }
 
     /** {@link #inTransitWithPartner()} when {@code withPartner}, else this answer unchanged. */
@@ -84,13 +91,22 @@ public record PublicTrackResponse(
     /** The same answer with the branch the shipment is at now. */
     public PublicTrackResponse withCurrentLocation(String location) {
         return new PublicTrackResponse(trackingNumber, shipmentNumber, status, bookingDate, expectedDeliveryDate, fromCity, toCity,
-                timeline, carrier, latestStatus, latestLocation, companyName, companyLogo, location, partner);
+                timeline, carrier, latestStatus, latestLocation, companyName, companyLogo, location, partner,
+                currentStep, currentTitle, currentReason);
     }
 
     /** The same answer with the outside courier's journey; while the courier has the parcel, it is where the courier says. */
     public PublicTrackResponse withPartner(com.courier.modules.shipment.domain.PartnerTracking journey) {
         String place = journey.withCourier() && journey.location() != null ? journey.location() : currentLocation;
         return new PublicTrackResponse(trackingNumber, shipmentNumber, status, bookingDate, expectedDeliveryDate, fromCity, toCity,
-                timeline, carrier, latestStatus, latestLocation, companyName, companyLogo, place, journey);
+                timeline, carrier, latestStatus, latestLocation, companyName, companyLogo, place, journey,
+                currentStep, currentTitle, currentReason);
+    }
+
+    /** The same answer saying "Undelivered" or "Returning to sender" now; unchanged for null. */
+    public PublicTrackResponse withCurrentStep(com.courier.modules.shipment.domain.DeliveryJourney.Step now) {
+        return now == null ? this : new PublicTrackResponse(trackingNumber, shipmentNumber, status, bookingDate, expectedDeliveryDate,
+                fromCity, toCity, timeline, carrier, latestStatus, latestLocation, companyName, companyLogo, currentLocation, partner,
+                now.kind(), now.title(), now.reason());
     }
 }
