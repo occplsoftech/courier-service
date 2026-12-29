@@ -309,7 +309,10 @@ public class LegacyShipmentImportService {
         UUID branchId = p.branch.getId();
         BigDecimal actual = grams(r.weight());
         BigDecimal cw = LegacySheet.number(r.chargeableWeight());
-        BigDecimal chargeable = cw != null && cw.compareTo(actual) > 0 ? cw.setScale(3, RoundingMode.HALF_UP) : actual;
+        // A parcel's is kept at the next full kg, as for every booking; a document keeps its grams.
+        BigDecimal chargeable = com.courier.modules.pricing.domain.ChargeableWeightCalculator.charged(
+                cw != null && cw.compareTo(actual) > 0 ? cw.setScale(3, RoundingMode.HALF_UP) : actual,
+                p.shipmentType == ShipmentType.DOCUMENT);
         BigDecimal invoiceValue = positive(LegacySheet.number(r.invoiceValue()));
         Integer pieces = LegacySheet.number(r.noOfParcels()) == null ? 1
                 : Math.max(1, LegacySheet.number(r.noOfParcels()).intValue());
