@@ -70,6 +70,13 @@ All notable changes to this project. Format based on
   `currentReason`. Only the fixed reasons go out: a staff note or return reason can name a person or the outside courier.
 - `GET /shipments/{id}/history`: each entry has `step` and `title`.
 
+## 2026-12-29 — A cancelled invoice's number is used again
+
+- Cancel final invoice 001 and the next final invoice is 001. The cancelled one stays on record as `2026-27/DEC/001 (cancelled)`
+  (`(cancelled 2)` if that number is cancelled again) and leaves the series. The lowest cancelled number goes first; numbers below a
+  jump in the series (next number set to 105) are not filled. Proforma numbers (PF/...) are still never reused.
+- `R__customer_invoices_release_cancelled_numbers.sql` does the same for invoices cancelled earlier.
+
 ## 2026-12-24 — Co-loader lanes
 
 - `/api/v1/co-loader-lanes`: hub-to-hub lanes with a primary and a backup co-loader, rate, transit days, departure and liability.

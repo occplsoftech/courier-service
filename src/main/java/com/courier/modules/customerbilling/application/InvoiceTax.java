@@ -27,6 +27,7 @@ public final class InvoiceTax {
     private static final BigDecimal HUNDRED = new BigDecimal("100");
     private static final BigDecimal TWO = new BigDecimal("2");
     private static final Pattern SERIES = Pattern.compile("^(\\d{4})-(\\d{2})/([A-Za-z]{3})/(\\d{1,6})$");
+    private static final String CANCELLED_MARK = " (cancelled";
     private static final Pattern GSTIN = Pattern.compile("^(\\d{2})[A-Z0-9]{13}$");
 
     private InvoiceTax() {
@@ -69,6 +70,40 @@ public final class InvoiceTax {
 
     public static String proformaNumber(String fy, long runningNo) {
         return "PF/%s/%04d".formatted(fy, runningNo);
+    }
+
+    /** How a cancelled final invoice is numbered once its own number is free again; {@code nth} time that number is cancelled. */
+    public static String cancelledNumber(String number, int nth) {
+        return number + (nth <= 1 ? CANCELLED_MARK + ")" : CANCELLED_MARK + " " + nth + ")");
+    }
+
+    /** The running number a cancelled invoice gave back; empty when the text is not a marked series number. */
+    public static Optional<Integer> releasedNo(String marked) {
+        int at = marked == null ? -1 : marked.indexOf(CANCELLED_MARK);
+        return at < 0 ? Optional.empty() : parse(marked.substring(0, at)).map(Series::no);
+    }
+
+    /**
+     * The next running number. A number given back by a cancelled invoice is taken again, the lowest first, but only within
+     * the unbroken run up to the highest number: numbers below a jump (a series moved on to 105) stay unused.
+     *
+     * @param from the settings' next number, or 1
+     */
+    public static int nextNo(java.util.Collection<Integer> used, java.util.Collection<Integer> released, int from) {
+        java.util.Set<Integer> held = new java.util.HashSet<>(used);
+        java.util.Set<Integer> known = new java.util.HashSet<>(held);
+        known.addAll(released);
+        int highest = known.stream().mapToInt(Integer::intValue).max().orElse(0);
+        if (from > highest + 1) {
+            return from;
+        }
+        int next = highest + 1;
+        for (int n = highest; n > 0 && known.contains(n); n--) {
+            if (!held.contains(n)) {
+                next = n;
+            }
+        }
+        return next;
     }
 
     /** A final number typed on the proforma: its financial year and running number. */
