@@ -906,8 +906,7 @@ public class ShipmentServiceImpl implements ShipmentService {
                         packageType.getId()))
                 .actualWeight(weight.actualWeight())
                 .volumetricWeight(weight.volumetricWeight())
-                .chargeableWeight(c.chargeableWeight() == null ? weight.chargeableWeight()
-                        : ChargeableWeightCalculator.charged(c.chargeableWeight(), c.document()))
+                .chargeableWeight(c.chargeableWeight() == null ? weight.chargeableWeight() : c.chargeableWeight())
                 .declaredValue(c.declaredValue())
                 .codAmount(c.codAmount() != null && c.codAmount().signum() > 0 ? c.codAmount() : null)
                 .returnPickup(c.returnPickup())
@@ -919,6 +918,8 @@ public class ShipmentServiceImpl implements ShipmentService {
                 .deliveryType(DeliveryType.DOOR)
                 .bookedVia(com.courier.modules.shipment.domain.BookedVia.PORTAL)
                 .build();
+        // Another courier may quote on grams: a parcel is kept at the next full kg, as every booking is.
+        shipment.setChargeableWeight(ChargeableWeightCalculator.charged(shipment.getChargeableWeight(), c.document()));
         shipment.applyInvariants();
         Shipment saved = shipmentRepository.save(shipment);
         persistItems(saved, companyId, items);
