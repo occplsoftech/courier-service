@@ -67,7 +67,7 @@ public class AllRateCalculatorService {
 
     /**
      * One service's price. {@code error} set (and the amounts null) when the service cannot carry it or has no rate.
-     * {@code total} = freight + other charges + GST at the company's GST % (Settings → Finance), as a booking works it out.
+     * {@code total} = freight + other charges + GST (the customer's GST %, else the company's: Settings → Finance), as a booking works it out.
      */
     public record Row(UUID serviceTypeId, String serviceTypeCode, String serviceTypeName, String source, String basis,
                       BigDecimal chargeableWeight, BigDecimal freight, BigDecimal otherCharges, BigDecimal gst,
@@ -89,6 +89,14 @@ public class AllRateCalculatorService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setDemand(com.courier.modules.master.application.PincodeDemandLog demand) {
         this.demand = demand;
+    }
+
+    /** The customer's GST %, as a booking for them charges it. Absent in tests built by hand. */
+    private com.courier.modules.customerbilling.application.CustomerGst customerGst;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setCustomerGst(com.courier.modules.customerbilling.application.CustomerGst customerGst) {
+        this.customerGst = customerGst;
     }
 
     /** The customer's own charges, FOV and fuel. Absent in tests built by hand. */
@@ -148,7 +156,9 @@ public class AllRateCalculatorService {
             missed(to, in.customerId());
             throw new BusinessRuleException("Pincode " + to + " is not serviceable.");
         }
-        BigDecimal gstPercent = Optional.ofNullable(companySettings.get().getGstPercentage()).orElse(BigDecimal.ZERO);
+        BigDecimal ownGst = customerGst == null ? null : customerGst.percent(in.customerId());
+        BigDecimal gstPercent = ownGst != null ? ownGst
+                : Optional.ofNullable(companySettings.get().getGstPercentage()).orElse(BigDecimal.ZERO);
 
         List<ServiceType> services = serviceTypes.findAll(MasterDataSpecifications.matching(
                         MasterDataCriteria.none().withCompanyId(companyId))).stream()

@@ -75,6 +75,7 @@ public class StandardPricingStrategy implements PricingStrategy {
                 context.charge(ChargeType.DISCOUNT),
                 context.charge(ChargeType.ROUND_OFF),
                 context.netAmount(),
-                null);
+                null,
+                context.gstPercentage());
     }
 }
