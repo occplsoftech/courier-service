@@ -18,7 +18,7 @@ class MetaTemplateConverterTest {
 
         assertThat(c.bodyText()).isEqualTo("Hi {{1}}, {{2}} for {{1}} via {{3}}.");
         assertThat(c.variables()).containsExactly("customerName", "trackingNumber", "companyName");
-        assertThat(c.examples()).containsExactly("Rahul Sharma", "AWB123456789", "Amazing Logistics");
+        assertThat(c.examples()).containsExactly("Rahul Sharma", "AWB123456789", "OCCPL Logistics Pvt Ltd");
     }
 
     @Test

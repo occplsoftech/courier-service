@@ -121,6 +121,40 @@ class CompanySettingsServiceImplTest {
                 any(), any(), any());
     }
 
+    private static CompanySettingsCommand named(String name, String display) {
+        CompanySettingsCommand c = org.mockito.Mockito.mock(CompanySettingsCommand.class);
+        when(c.companyName()).thenReturn(name);
+        when(c.displayName()).thenReturn(display);
+        return c;
+    }
+
+    @Test
+    @DisplayName("a name saved in Settings also becomes the company record's name and legal name")
+    void nameSavedInSettingsRenamesTheCompany() {
+        Company company = company();
+        company.setLegalName("Legacy Company Private Limited");
+        when(repository.findByCompanyId(TENANT)).thenReturn(Optional.of(existing()));
+        when(companyRepository.findByCompanyId(TENANT)).thenReturn(Optional.of(company));
+
+        service.patchGeneral(named("Legacy Co", null));   // not changed: the legal name stays
+        assertThat(company.getLegalName()).isEqualTo("Legacy Company Private Limited");
+
+        CompanySettings saved = service.patchGeneral(named(" OCCPL Logistics Pvt Ltd ", "OCCPL Logistics Pvt Ltd"));
+
+        assertThat(saved.getCompanyName().trim()).isEqualTo("OCCPL Logistics Pvt Ltd");
+        assertThat(company.getCompanyName()).isEqualTo("OCCPL Logistics Pvt Ltd");
+        assertThat(company.getLegalName()).isEqualTo("OCCPL Logistics Pvt Ltd");
+        assertThat(company.effectiveDisplayName()).isEqualTo("OCCPL Logistics Pvt Ltd");
+    }
+
+    @Test
+    @DisplayName("saving other settings leaves the company record alone")
+    void otherSettingsLeaveTheCompanyAlone() {
+        when(repository.findByCompanyId(TENANT)).thenReturn(Optional.of(existing()));
+        service.patchGeneral(empty());
+        verify(companyRepository, never()).save(any());
+    }
+
     @Test
     @DisplayName("with no company bound, settings are refused")
     void refusedWithoutCompany() {

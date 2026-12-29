@@ -37,7 +37,7 @@ public final class TemplateSampleValues {
         Map<String, String> m = new LinkedHashMap<>();
         // shipment events
         m.put("customerName", "Rahul Sharma");
-        m.put("companyName", "Amazing Logistics");
+        m.put("companyName", "OCCPL Logistics Pvt Ltd");
         m.put("shipmentNumber", "SHP-000123");
         m.put("trackingNumber", "AWB123456789");
         m.put("pickupLocation", "Pune Hub");

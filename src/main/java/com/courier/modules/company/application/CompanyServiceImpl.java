@@ -12,6 +12,7 @@ import com.courier.modules.company.domain.CompanyRole;
 import com.courier.modules.company.domain.CompanyRoleRepository;
 import com.courier.modules.company.domain.CompanySetting;
 import com.courier.modules.company.domain.CompanySettingRepository;
+import com.courier.modules.company.domain.CompanySettingsRepository;
 import com.courier.modules.company.domain.CompanySpecifications;
 import com.courier.modules.company.domain.CompanyStatus;
 import com.courier.modules.shipment.application.storage.FileStoragePort;
@@ -70,6 +71,7 @@ public class CompanyServiceImpl implements CompanyService {
     private final CompanyRepository repository;
     private final CompanyRoleRepository roleRepository;
     private final CompanySettingRepository settingRepository;
+    private final CompanySettingsRepository companySettingsRepository;
     private final CompanyProvisioningService provisioningService;
     private final SubscriptionPlanService subscriptionPlanService;
     private final AuditService auditService;
@@ -214,6 +216,13 @@ public class CompanyServiceImpl implements CompanyService {
 
         company.applyInvariants();
         Company saved = repository.save(company);
+
+        // Company Settings shows and prints the same name (see CompanySettingsServiceImpl#renameCompany).
+        companySettingsRepository.findByCompanyId(saved.getCompanyId()).ifPresent(s -> {
+            s.setCompanyName(saved.getCompanyName());
+            s.setDisplayName(saved.getDisplayName());
+            companySettingsRepository.save(s);
+        });
 
         Map<String, Object> changes = changeDetails(before, snapshot(saved));
 

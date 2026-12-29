@@ -66,6 +66,7 @@ class CompanyServiceImplTest {
     @Mock private CompanyRepository repository;
     @Mock private CompanyRoleRepository roleRepository;
     @Mock private CompanySettingRepository settingRepository;
+    @Mock private com.courier.modules.company.domain.CompanySettingsRepository companySettingsRepository;
     @Mock private CompanyProvisioningService provisioningService;
     @Mock private SubscriptionPlanService subscriptionPlanService;
     @Mock private AuditService auditService;
@@ -78,7 +79,7 @@ class CompanyServiceImplTest {
 
     @BeforeEach
     void setUp() {
-        service = new CompanyServiceImpl(repository, roleRepository, settingRepository,
+        service = new CompanyServiceImpl(repository, roleRepository, settingRepository, companySettingsRepository,
                 provisioningService, subscriptionPlanService, auditService, eventPublisher, fileStoragePort);
 
         plan = SubscriptionPlan.builder()
@@ -317,6 +318,20 @@ class CompanyServiceImplTest {
                 null, null, null, null, null, null, null, null, null,
                 "India", "MH", "Mumbai", "400001", null, null, null, null, null, null,
                 null, null, null, version);
+    }
+
+    @Test
+    @DisplayName("a super admin's rename also shows in Company Settings")
+    void updateRenamesCompanySettings() {
+        Company company = existing();
+        when(repository.findById(company.getId())).thenReturn(Optional.of(company));
+        var settings = com.courier.modules.company.domain.CompanySettings.builder().companyName("Old name").build();
+        when(companySettingsRepository.findByCompanyId(company.getCompanyId())).thenReturn(Optional.of(settings));
+
+        Company saved = service.update(company.getId(), updateCommand("New Name Pvt Ltd", company.getVersion()));
+
+        assertThat(settings.getCompanyName()).isEqualTo(saved.getCompanyName());
+        verify(companySettingsRepository).save(settings);
     }
 
     @Test

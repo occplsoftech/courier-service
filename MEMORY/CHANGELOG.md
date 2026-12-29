@@ -47,6 +47,13 @@ All notable changes to this project. Format based on
   the stored weight up and says so. What other couriers and vendors charge us is unchanged.
 - No migration.
 
+## 2026-12-29 — One company name everywhere
+
+- A name saved in Company Settings also updates the company record (sign-in, bilties, DRS, manifests, tracking, messages), and a
+  super admin's rename updates Company Settings.
+- `R__occpl_company_name.sql` sets OCCPL to "OCCPL Logistics Pvt Ltd" in both; its record still said "OCCPL COURIER".
+- Payment screen default, sample messages and the partner application e-mail use the same name.
+
 ## 2026-12-28 — Failed deliveries and returns shown step by step in tracking
 
 - A failed attempt is stored as IN_SCAN and a return reuses the ordinary statuses, so both looked like normal movement.
