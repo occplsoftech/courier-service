@@ -90,6 +90,26 @@ public class FreightCalculationServiceImpl implements FreightCalculationService 
         this.companySettings = companySettings;
     }
 
+    /** ODA rates by distance and weight; optional for hand-built instances (tests). */
+    private com.courier.modules.oda.application.OdaChargeService odaCharges;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setOdaCharges(com.courier.modules.oda.application.OdaChargeService odaCharges) {
+        this.odaCharges = odaCharges;
+    }
+
+    /** The ODA rates set the ODA charge when there are any for this booking; else the rate card's own stays. */
+    private FreightCalculationResult withOdaRates(FreightCalculationResult priced, UUID customerId, TariffInput tariff) {
+        if (odaCharges == null || tariff == null || tariff.serviceTypeId() == null) {
+            return priced;
+        }
+        return odaCharges.charge(new com.courier.modules.oda.application.OdaChargeService.Shipment(customerId, tariff.serviceTypeId(),
+                        odaCharges.isDocument(tariff.packageTypeId()), tariff.originPincode(), priced.destinationPincode(),
+                        priced.chargeableWeight(), tariff.returnPickup()))
+                .map(o -> priced.withOda(o.oda(), o.amount(), o.note()))
+                .orElse(priced);
+    }
+
     @Override
     @Transactional(readOnly = true)
     @PreAuthorize(READ)
@@ -157,7 +177,7 @@ public class FreightCalculationServiceImpl implements FreightCalculationService 
             FreightCalculationResult priced = price(companyId, branch, coverage, chargeableWeight, businessCustomerId,
                     declaredValue, tariff, pincodeOda, tatHours);
             if (businessCustomerId == null || priced.totalFreight().signum() > 0 || !bookingWithoutRateAllowed()) {
-                return priced;
+                return withOdaRates(priced, businessCustomerId, tariff);
             }
             noRate = "The rate for this destination and weight is zero.";
         } catch (RateNotFoundException e) {

@@ -33,7 +33,8 @@ public class DistrictFreightZoneTariffAdapter implements ZoneTariffPort {
                         "Zone tariff %s: %s → %s".formatted(q.card().getCode(), q.from().zone().getCode(), q.to().zone().getCode()),
                         q.price().freight().basis(),
                         q.price().freight().amount(),
-                        q.price().charges().stream().map(TariffPriceCalculator.ChargeLine::amount)
+                        // Without the ODA rates' line: whoever asks adds the ODA charge itself, in its own column.
+                        q.price().charges().stream().filter(c -> !c.fromOdaRates()).map(TariffPriceCalculator.ChargeLine::amount)
                                 .reduce(BigDecimal.ZERO, BigDecimal::add),
                         q.card().isCustomerCard()));
     }

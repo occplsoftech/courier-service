@@ -64,6 +64,15 @@ All notable changes to this project. Format based on
 - The franchise go-live step shows the lanes into its hub, and the PIN code demand report shows the hub and whether a lane is live.
 - Migration: V299, which also indexes `shipment_status_history` by manifest. See `modules/partner-applications.md`.
 
+## 2026-12-29 — ODA charges by distance and weight
+
+- New `oda` module and `/api/v1/oda-rates` (company admin): ODA rates as a distance x weight table, for the company or one business
+  customer, for all services or one. A customer can also have the company's rate + or - %, the same as the company, or no ODA.
+  Excel both ways for many customers at once. See `modules/oda-charges.md`.
+- `master_pincodes.distance_km`, filled from the carrier's pincode file; editable and listed when missing on the Pincode Master Sheet.
+  The same file sets which pincodes are ODA for Surface and Air (old marks in `backup_20261229_pincode_oda`).
+- Until rates are entered nothing changes: a rate card's own ODA charge applies as before. Existing bookings are not repriced.
+
 ## 2026-12-24 — Franchise module, part 4: monthly demand for PIN codes we do not serve
 
 - Every time someone asks for a delivery PIN code, area or service that is off, it is logged with the day, who asked and where

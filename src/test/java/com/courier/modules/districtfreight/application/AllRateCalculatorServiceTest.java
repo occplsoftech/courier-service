@@ -176,4 +176,20 @@ class AllRateCalculatorServiceTest {
         s.setDisplayOrder(order);
         return s;
     }
+
+    @Test
+    @DisplayName("the ODA rates' charge is one of the other charges, taxed, on the calculator too")
+    void odaRates() {
+        var oda = org.mockito.Mockito.mock(com.courier.modules.oda.application.OdaChargeService.class);
+        service.setOdaCharges(oda);
+        when(oda.charge(any())).thenReturn(Optional.of(new com.courier.modules.oda.application.OdaChargeService.OdaCharge(true, "560052", 60,
+                new BigDecimal("300"), "60 km")));
+        when(zoneTariff.price(any(), any(), eq(air.getId()), any(), any(), anyInt(), any(), any(), any()))
+                .thenReturn(Optional.of(new ZoneTariffPort.TariffPrice("Zone tariff", "Fixed", new BigDecimal("200"), new BigDecimal("20"))));
+        var row = service.calculate(new AllRateCalculatorService.Input("411001", "560052", new BigDecimal("12"), null, null, null)).rows().get(1);
+        assertThat(row.customerCharges()).extracting(AllRateCalculatorService.ChargeAmount::name).containsExactly("ODA Charge");
+        assertThat(row.otherCharges()).isEqualByComparingTo("320");
+        assertThat(row.gst()).isEqualByComparingTo("93.60");
+        assertThat(row.total()).isEqualByComparingTo("613.60");
+    }
 }

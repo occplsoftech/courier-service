@@ -73,6 +73,14 @@ public class TariffQuoteServiceImpl implements TariffQuoteService {
     /** Logs a delivery PIN code we do not serve for the demand report. Absent in tests built by hand. */
     private com.courier.modules.master.application.PincodeDemandLog demand;
 
+    /** ODA rates by distance and weight. Absent in tests built by hand. */
+    private com.courier.modules.oda.application.OdaChargeService odaCharges;
+
+    @Autowired(required = false)
+    void setOdaCharges(com.courier.modules.oda.application.OdaChargeService odaCharges) {
+        this.odaCharges = odaCharges;
+    }
+
     @Autowired(required = false)
     void setDemand(com.courier.modules.master.application.PincodeDemandLog demand) {
         this.demand = demand;
@@ -536,7 +544,11 @@ public class TariffQuoteServiceImpl implements TariffQuoteService {
                 oda, packageType.isDocumentType(), laneZone.zone().getId(), serviceType.getId(),
                 packageType.getId(), fromState != null && Objects.equals(fromState, toState),
                 serviceDivisor(serviceType)); // used only when the card has no divisor of its own
-        TariffPriceCalculator.Price price = TariffPriceCalculator.price(card, lane, rules, shipment);
+        TariffPriceCalculator.Price price = TariffPriceCalculator.price(card, lane, rules, shipment,
+                kg -> odaCharges == null ? Optional.empty() : odaCharges.charge(new com.courier.modules.oda.application.OdaChargeService.Shipment(
+                                in.customerId(), serviceType.getId(), packageType.isDocumentType(), in.originPincode(),
+                                in.destinationPincode(), kg, false))
+                        .map(o -> TariffPriceCalculator.ChargeLine.odaRates(o.amount(), o.note())));
         return new Quote(card, from, to, serviceType.getId(), serviceType.getCode(),
                 serviceType.getName(), deliveryDays, packageType.getId(), packageType.getCode(), oda, price, tatHours);
     }

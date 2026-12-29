@@ -72,7 +72,7 @@ public class AllRateCalculatorService {
     public record Row(UUID serviceTypeId, String serviceTypeCode, String serviceTypeName, String source, String basis,
                       BigDecimal chargeableWeight, BigDecimal freight, BigDecimal otherCharges, BigDecimal gst,
                       BigDecimal total, Integer deliveryDays, Integer tatHours, String error,
-                      /** The customer's own Charges Master lines inside {@code otherCharges} (pick up, delivery, fuel, FOV...). */
+                      /** The ODA charge and the customer's own Charges Master lines inside {@code otherCharges} (pick up, delivery, fuel, FOV...). */
                       List<ChargeAmount> customerCharges) {
     }
 
@@ -99,17 +99,35 @@ public class AllRateCalculatorService {
         this.bookingCharges = bookingCharges;
     }
 
+    /** ODA rates by distance and weight. Absent in tests built by hand. */
+    private com.courier.modules.oda.application.OdaChargeService odaCharges;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setOdaCharges(com.courier.modules.oda.application.OdaChargeService odaCharges) {
+        this.odaCharges = odaCharges;
+    }
+
+    /** The ODA rates' charge; empty when none apply (the rate card's own ODA charge then stays). */
+    private Optional<BigDecimal> oda(Input in, UUID serviceTypeId, boolean document, BigDecimal kg) {
+        return odaCharges == null ? Optional.empty() : odaCharges.charge(new com.courier.modules.oda.application.OdaChargeService.Shipment(
+                        in.customerId(), serviceTypeId, document, in.fromPincode(), in.toPincode(), kg, in.reversePickup()))
+                .map(com.courier.modules.oda.application.OdaChargeService.OdaCharge::amount);
+    }
+
     /**
      * What a booking for this customer adds on its own: the charges set for them (the reverse pick up ones only on a reverse pickup), their FOV rule on the declared value, then fuel — the same steps as a staff booking.
      */
     private List<ChargeAmount> customerCharges(UUID customerId, UUID serviceTypeId, BigDecimal freight, BigDecimal cardCharges,
-                                               BigDecimal kg, BigDecimal declaredValue, boolean reversePickup) {
+                                               BigDecimal kg, BigDecimal declaredValue, boolean reversePickup, BigDecimal oda) {
+        List<ChargeAmount> out = new ArrayList<>();
+        if (oda.signum() > 0) {
+            out.add(new ChargeAmount("ODA Charge", oda));
+        }
         if (customerId == null || bookingCharges == null) {
-            return List.of();
+            return List.copyOf(out);
         }
         BookingChargeService.Resolved own = bookingCharges.resolve(customerId, serviceTypeId,
                 bookingCharges.withCustomerCharges(customerId, serviceTypeId, List.of(), null, reversePickup), freight, kg, 1, null);
-        List<ChargeAmount> out = new ArrayList<>();
         own.lines().forEach(l -> out.add(new ChargeAmount(l.name(), l.amount())));
         BigDecimal fov = bookingCharges.fov(customerId, serviceTypeId, declaredValue);
         if (fov != null && fov.signum() > 0) {
@@ -183,25 +201,29 @@ public class AllRateCalculatorService {
                         rateStructure.quote(in.customerId(), service.getId(), from, to, weight);
                 if (structured.isPresent()) {
                     var q = structured.get();
+                    BigDecimal oda = oda(in, service.getId(), packageType.isDocumentType(), q.chargeableWeight()).orElse(BigDecimal.ZERO);
                     return priced(service, "Customer rate structure", q.label(), q.chargeableWeight(), q.freight(),
-                            BigDecimal.ZERO, gstPercent, days, tat, in);
+                            BigDecimal.ZERO, gstPercent, days, tat, in, oda);
                 }
                 PricingZoneView zone = zoneService.resolve(in.customerId(), dest.districtId(), dest.cityId()).orElse(null);
                 if (zone != null) {
                     ZoneRateService.Quote q = zoneRateService.calculate(new ZoneRateService.QuoteCommand(in.customerId(),
                             dest.districtId(), dest.cityId(), weight, in.declaredValue(), dest.odaApplicable(), null, service.getId()));
-                    BigDecimal charges = q.odaCharge().add(q.docketCharge()).add(q.mathadiCharge()).add(q.packCharge())
+                    Optional<BigDecimal> odaRates = oda(in, service.getId(), packageType.isDocumentType(), q.chargeableWeight());
+                    BigDecimal oda = odaRates.orElse(BigDecimal.ZERO);
+                    BigDecimal charges = (odaRates.isPresent() ? BigDecimal.ZERO : q.odaCharge()).add(q.docketCharge()).add(q.mathadiCharge()).add(q.packCharge())
                             .add(q.fuelSurcharge()).add(q.fovCharge());
                     return priced(service, "Customer pricing zone", "Zone " + q.zoneName(), q.chargeableWeight(), q.freight(),
-                            charges, gstPercent, days, tat, in);
+                            charges, gstPercent, days, tat, in, oda);
                 }
             }
             Optional<ZoneTariffPort.TariffPrice> tariff = zoneTariff.price(from, to, service.getId(), packageType.getId(),
                     weight, 1, in.declaredValue(), LocalDate.now(INDIA), in.customerId());
             if (tariff.isPresent()) {
                 var t = tariff.get();
+                BigDecimal oda = oda(in, service.getId(), packageType.isDocumentType(), weight).orElse(BigDecimal.ZERO);
                 return priced(service, "Zone Tariff", t.label() + (t.basis() == null ? "" : " · " + t.basis()), weight,
-                        t.freight(), t.extras(), gstPercent, days, tat, in);
+                        t.freight(), t.extras(), gstPercent, days, tat, in, oda);
             }
             return failed(service, "No rate for this route on this service.");
         } catch (BusinessRuleException e) {
@@ -210,10 +232,10 @@ public class AllRateCalculatorService {
     }
 
     private Row priced(ServiceType s, String source, String basis, BigDecimal chargeable, BigDecimal freight,
-                              BigDecimal charges, BigDecimal gstPercent, Integer days, Integer tat, Input in) {
+                              BigDecimal charges, BigDecimal gstPercent, Integer days, Integer tat, Input in, BigDecimal oda) {
         BigDecimal f = freight.setScale(MONEY, RoundingMode.HALF_UP);
         BigDecimal card = (charges == null ? BigDecimal.ZERO : charges).setScale(MONEY, RoundingMode.HALF_UP);
-        List<ChargeAmount> own = customerCharges(in.customerId(), s.getId(), f, card, chargeable, in.declaredValue(), in.reversePickup());
+        List<ChargeAmount> own = customerCharges(in.customerId(), s.getId(), f, card, chargeable, in.declaredValue(), in.reversePickup(), oda);
         BigDecimal c = own.stream().map(ChargeAmount::amount).reduce(card, BigDecimal::add).setScale(MONEY, RoundingMode.HALF_UP);
         BigDecimal gst = f.add(c).multiply(gstPercent).divide(BigDecimal.valueOf(100), MONEY, RoundingMode.HALF_UP);
         return new Row(s.getId(), s.getCode(), s.getName(), source, basis, chargeable, f, c, gst, f.add(c).add(gst),

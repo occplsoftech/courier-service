@@ -203,6 +203,30 @@ public class PincodeServiceImpl extends AbstractMasterDataService<Pincode> imple
         });
     }
 
+    @Override
+    @Transactional
+    @PreAuthorize(WRITE)
+    public Pincode setDistance(String code, Integer km) {
+        if (km != null && (km < 1 || km > MAX_DISTANCE_KM)) {
+            throw new BusinessRuleException("The distance must be from 1 to %d km.".formatted(MAX_DISTANCE_KM));
+        }
+        String pin = code == null ? "" : code.trim();
+        Pincode pincode = CompanyContext.runAs(GlobalMasters.PLATFORM_COMPANY_ID,
+                        () -> repository.findByCodeWithinCompany(pin, GlobalMasters.PLATFORM_COMPANY_ID))
+                .orElseThrow(() -> new com.courier.shared.exception.ResourceNotFoundException("Pincode", pin));
+        return updateEntity(pincode.getId(), null, p -> p.setDistanceKm(km));
+    }
+
+    private static final int MAX_DISTANCE_KM = 5000;
+
+    @Override
+    @Transactional(readOnly = true)
+    @PreAuthorize(READ)
+    public java.util.List<String> odaWithoutDistance() {
+        return CompanyContext.runAs(GlobalMasters.PLATFORM_COMPANY_ID,
+                () -> ((PincodeRepository) repository).findOdaWithoutDistance(GlobalMasters.PLATFORM_COMPANY_ID));
+    }
+
     /**
      * A network switched on at a pincode that is itself off would still refuse every booking ("Pincode X is not
      * serviceable."), so the pincode is switched on too. Switching it off had folded COD, prepaid and pickup down;
@@ -355,6 +379,7 @@ public class PincodeServiceImpl extends AbstractMasterDataService<Pincode> imple
         values.put("pickupAvailable", pincode.isPickupAvailable());
         values.put("zone", pincode.getZone());
         values.put("odaApplicable", pincode.isOdaApplicable());
+        values.put("distanceKm", String.valueOf(pincode.getDistanceKm()));
         values.put("regionalZoneId", String.valueOf(pincode.getRegionalZoneId()));
         for (ServiceNetwork network : ServiceNetwork.values()) {
             values.put(network.name().toLowerCase(java.util.Locale.ROOT), String.valueOf(pincode.coverage(network)));

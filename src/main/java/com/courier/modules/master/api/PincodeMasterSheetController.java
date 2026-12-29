@@ -76,8 +76,10 @@ public class PincodeMasterSheetController {
                                    /** The pincode's own on/off in the pincode master; null when not on file. */
                                    Boolean livePincodeServiceable,
                                    /** True when the pincode is in the pincode master (so it can be switched). */
-                                   boolean inMaster) {
-        static SheetRowResponse of(PincodeMasterSheetRow r, LiveCoverage live) {
+                                   boolean inMaster,
+                                   /** Kilometres, from the pincode master, for the ODA charge; null when not known. */
+                                   Integer distanceKm) {
+        static SheetRowResponse of(PincodeMasterSheetRow r, LiveCoverage live, Integer distanceKm) {
             return new SheetRowResponse(r.getRowNo(), r.getPincode(), r.getCity(), r.getState(), r.getRegion(),
                     r.getZone(), r.getDocIsOda(), r.getDocServ(), r.getDocTat(), r.getSurfaceServ(), r.getSurfaceTat(),
                     r.getAirService(), r.getAirTat(), r.getAirCargoTat(), r.getSurfaceCargoTat(), r.getAirCargoOda(),
@@ -95,7 +97,7 @@ public class PincodeMasterSheetController {
                     live == null ? null : live.document().tatHours(), live == null ? null : live.surface().tatHours(),
                     live == null ? null : live.air().tatHours(),
                     live == null ? null : live.pincodeServiceable(),
-                    live != null);
+                    live != null, distanceKm);
         }
     }
 
@@ -104,19 +106,37 @@ public class PincodeMasterSheetController {
     @PreAuthorize("isAuthenticated()")
     @Operation(summary = "The pincode master sheet, page by page",
             description = "Sheet order. `search` matches pincode, city or state; `region` and `zone` filter exactly. "
-                    + "`size` up to 500 (default 50).")
+                    + "`missingDistance` keeps only ODA pincodes without a distance. `size` up to 500 (default 50).")
     public ApiResponse<PageResponse<SheetRowResponse>> list(@RequestParam(required = false) String search,
                                                             @RequestParam(required = false) String region,
                                                             @RequestParam(required = false) String zone,
+                                                            @RequestParam(defaultValue = "false") boolean missingDistance,
                                                             @RequestParam(defaultValue = "0") int page,
                                                             @RequestParam(defaultValue = "50") int size) {
         String q = search == null || search.isBlank() ? null : "%" + search.trim().toLowerCase(Locale.ROOT) + "%";
         var pageable = PageRequest.of(Math.max(0, page), Math.min(Math.max(1, size), 500));
-        var found = rows.search(q, blankToNull(region), blankToNull(zone), pageable);
+        java.util.List<String> only = missingDistance ? pincodes.odaWithoutDistance() : java.util.List.of();
+        var found = rows.search(q, blankToNull(region), blankToNull(zone), missingDistance, only.isEmpty() ? java.util.List.of("") : only, pageable);
         var live = pincodes.findByCodes(found.getContent().stream().map(PincodeMasterSheetRow::getPincode)
                 .filter(java.util.Objects::nonNull).collect(java.util.stream.Collectors.toSet()));
         return ApiResponse.success(PageResponse.from(found,
-                r -> SheetRowResponse.of(r, LiveCoverage.of(live.get(r.getPincode())))));
+                r -> {
+            var p = live.get(r.getPincode());
+            return SheetRowResponse.of(r, LiveCoverage.of(p), p == null ? null : p.getDistanceKm());
+        }));
+    }
+
+    /** What to set; null clears it. */
+    public record DistanceRequest(Integer distanceKm) {
+    }
+
+    @org.springframework.web.bind.annotation.PutMapping("/{pincode}/distance")
+    @Operation(summary = "Set a pincode's distance in km", description = "Used by the ODA charge. Null clears it. Super admin or company "
+            + "admin; audited like any pincode edit.")
+    public ApiResponse<DistanceRequest> setDistance(@org.springframework.web.bind.annotation.PathVariable String pincode,
+                                                    @org.springframework.web.bind.annotation.RequestBody DistanceRequest request) {
+        return ApiResponse.success(new DistanceRequest(pincodes.setDistance(pincode, request.distanceKm()).getDistanceKm()),
+                "Distance updated at %s".formatted(pincode));
     }
 
     @org.springframework.web.bind.annotation.PutMapping("/{pincode}/coverage")

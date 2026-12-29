@@ -94,7 +94,8 @@ public class DistrictLevelFreightController {
                 com.courier.modules.pricing.domain.ChargeableWeightCalculator.charged(request.chargeableWeight(), document),
                 request.businessCustomerId(), request.declaredValue(),
                 new FreightCalculationService.TariffInput(request.serviceTypeId(), request.packageTypeId(),
-                        request.numberOfPackages(), request.bookingDate(), request.originPincode()))));
+                        request.numberOfPackages(), request.bookingDate(), request.originPincode(),
+                        Boolean.TRUE.equals(request.returnPickup())))));
     }
 
     @PostMapping

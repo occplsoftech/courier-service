@@ -66,10 +66,16 @@ public interface FreightCalculationService {
     /**
      * The shipment details only the zone tariff prices by. {@code originPincode}: the consignor (sender) pincode. A
      * Business Customer's rates are priced from it, so a credit client's card applies wherever the booking is made;
-     * null (or not 6 digits) prices from the booking branch's pincode, as before.
+     * null (or not 6 digits) prices from the booking branch's pincode, as before. {@code returnPickup}: booked as a
+     * Reverse Shipment, so the ODA charge goes by the pickup pincode.
      */
     record TariffInput(UUID serviceTypeId, UUID packageTypeId, Integer pieces, LocalDate bookingDate,
-                       String originPincode) {
+                       String originPincode, boolean returnPickup) {
+        public TariffInput(UUID serviceTypeId, UUID packageTypeId, Integer pieces, LocalDate bookingDate,
+                           String originPincode) {
+            this(serviceTypeId, packageTypeId, pieces, bookingDate, originPincode, false);
+        }
+
         public TariffInput(UUID serviceTypeId, UUID packageTypeId, Integer pieces, LocalDate bookingDate) {
             this(serviceTypeId, packageTypeId, pieces, bookingDate, null);
         }

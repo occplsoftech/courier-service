@@ -10,7 +10,9 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Function;
 
 /**
  * Prices one shipment against a rate card's slabs and charge rules. Pure: no repositories, no clock, so the arithmetic
@@ -58,6 +60,14 @@ public final class TariffPriceCalculator {
     }
 
     public record ChargeLine(String code, String name, BigDecimal amount, boolean taxable, String basis, UUID ruleId) {
+        /** The ODA charge of the ODA rates (distance and weight); it is on no rate card. */
+        public static ChargeLine odaRates(BigDecimal amount, String basis) {
+            return new ChargeLine("ODA", "ODA Charge", amount, true, basis, null);
+        }
+
+        public boolean fromOdaRates() {
+            return ruleId == null && "ODA".equals(code);
+        }
     }
 
     public record TaxLine(String code, BigDecimal percent, BigDecimal amount) {
@@ -69,6 +79,15 @@ public final class TariffPriceCalculator {
     }
 
     public static Price price(TariffRateCard card, List<TariffRateSlab> laneSlabs, List<TariffChargeRule> rules, Shipment s) {
+        return price(card, laneSlabs, rules, s, kg -> Optional.empty());
+    }
+
+    /**
+     * {@code odaRates}: the ODA charge of the ODA rates for a chargeable weight, empty when none apply. When there is one,
+     * also at zero, the card's own "only for ODA pincodes" charges are left out, so ODA is never charged twice.
+     */
+    public static Price price(TariffRateCard card, List<TariffRateSlab> laneSlabs, List<TariffChargeRule> rules, Shipment s,
+                              Function<BigDecimal, Optional<ChargeLine>> odaRates) {
         if (s.actualWeightKg() == null || s.actualWeightKg().signum() <= 0) {
             throw new BusinessRuleException("Enter the weight in kg, above 0.");
         }
@@ -79,7 +98,12 @@ public final class TariffPriceCalculator {
         BigDecimal chargeable = com.courier.modules.pricing.domain.ChargeableWeightCalculator.charged(higher, s.document());
 
         Freight freight = freight(laneSlabs, withinLane(laneSlabs, higher, chargeable), pieces);
-        List<ChargeLine> charges = charges(rules, s, pieces, chargeable, freight.amount());
+        ChargeLine oda = odaRates.apply(chargeable).orElse(null);
+        List<ChargeLine> charges = charges(oda == null ? rules
+                : rules.stream().filter(r -> r.getAppliesWhen() != ChargeAppliesWhen.ODA_ONLY).toList(), s, pieces, chargeable, freight.amount());
+        if (oda != null && oda.amount().signum() > 0) {
+            charges.add(oda);
+        }
 
         BigDecimal taxable = freight.amount();
         BigDecimal nonTaxable = BigDecimal.ZERO.setScale(2);
