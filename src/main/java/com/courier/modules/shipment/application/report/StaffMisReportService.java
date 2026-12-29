@@ -186,14 +186,13 @@ public class StaffMisReportService {
             (SELECT v.%s FROM customer_invoice_lines l JOIN customer_invoices v ON v.id = l.invoice_id AND v.deleted = FALSE
               WHERE l.shipment_id = s.id AND l.deleted = FALSE ORDER BY v.invoice_date DESC LIMIT 1)""";
     private static final String DELIVERED_AT = "(SELECT MAX(da.delivered_at) FROM delivery_assignment da WHERE da.shipment_id = s.id AND da.deleted = FALSE)";
-    /** CGST + SGST when the company and the customer are in one state (GSTIN state codes, else the booking branch's and the
-     *  customer's billing state), IGST otherwise; a walk-in booking (no business customer) is taxed within the state. */
-    private static final String SAME_STATE = """
-            (CASE WHEN COALESCE(cu.gst_number, '') <> '' AND COALESCE(co.gst_number, '') <> ''
-                       THEN LEFT(cu.gst_number, 2) = LEFT(co.gst_number, 2)
-                  WHEN COALESCE(cu.billing_state, '') <> '' AND COALESCE(NULLIF(b.state, ''), co.state, '') <> ''
-                       THEN LOWER(TRIM(cu.billing_state)) = LOWER(TRIM(COALESCE(NULLIF(b.state, ''), co.state)))
-                  ELSE TRUE END)""";
+    /** CGST + SGST when the company and the customer are in one state, IGST otherwise, by the invoice's own rule: the GSTIN's
+     *  state code, else the state's name (the company's GSTIN is the one the invoice prints). An unknown state, or a walk-in
+     *  booking (no business customer), is taxed within the state. */
+    private static final String SAME_STATE = "COALESCE("
+            + com.courier.modules.customerbilling.application.InvoiceTax.stateCodeSql("cu.gst_number", "cu.billing_state") + " = "
+            + com.courier.modules.customerbilling.application.InvoiceTax.stateCodeSql(
+                    "COALESCE(NULLIF(TRIM(cis.gst_number), ''), co.gst_number)", "co.state") + ", TRUE)";
 
     /** The delivery pincode's state, from the pincode master sheet. */
     private static final String STATE = "(SELECT ps.state FROM pincode_master_sheet ps WHERE ps.pincode = s.delivery_pincode ORDER BY ps.row_no LIMIT 1)";
@@ -212,7 +211,16 @@ public class StaffMisReportService {
             + "NULLIF(" + DISTRICT + ", s.to_city), " + STATE + ", CASE WHEN COALESCE(s.receiver_address, '') LIKE CONCAT('%', s.delivery_pincode, '%') "
             + "THEN NULL ELSE s.delivery_pincode END)";
     private static final String USER = "COALESCE(NULLIF(TRIM(u.display_name), ''), NULLIF(TRIM(CONCAT_WS(' ', u.first_name, u.last_name)), ''), u.username)";
-    private static final String GST = "COALESCE(c.gst_amount, 0)";
+    /**
+     * The GST of a shipment: what the booking was charged. A business customer's booking without any (made before bookings
+     * carried the customer's GST) shows what its invoice adds: the invoice's own GST %, else the customer's, else the
+     * company's Credit customer GST %. Not for shipments of the old software, which are not billed here.
+     */
+    private static final String GST = "(CASE WHEN COALESCE(c.gst_amount, 0) <> 0 OR s.business_customer_id IS NULL"
+            + " OR s.legacy_order_id IS NOT NULL THEN COALESCE(c.gst_amount, 0) ELSE ROUND(GREATEST(COALESCE(c.net_amount, 0), 0)"
+            + " * COALESCE(" + INVOICE.formatted("gst_percent") + ", cu.gst_percentage, csc.customer_gst_percentage, 18) / 100, 2) END)";
+    /** The booking's net amount, with the GST above when the booking did not have it yet. */
+    private static final String GRAND_TOTAL = "(c.net_amount + " + GST + " - COALESCE(c.gst_amount, 0))";
 
     /**
      * The clerk's Charges Master lines of a shipment ({@code shipment_booking_charges}), one sum per code, joined as {@code bl}.
@@ -325,7 +333,7 @@ public class StaffMisReportService {
             Map.entry("cgst", "ROUND(" + GST + " * IF(" + SAME_STATE + ", 1, 0) / 2, 2)"),
             Map.entry("sgst", "ROUND(" + GST + " * IF(" + SAME_STATE + ", 1, 0) / 2, 2)"),
             Map.entry("igst", "ROUND(" + GST + " * IF(" + SAME_STATE + ", 0, 1), 2)"),
-            Map.entry("grandTotal", "c.net_amount"),
+            Map.entry("grandTotal", GRAND_TOTAL),
             Map.entry("branch", "b.branch_name"));
 
     /** What each Shipment report column shows; its heading's filter works on the same expression. */
@@ -405,6 +413,8 @@ public class StaffMisReportService {
             LEFT JOIN shipment_charges c ON c.shipment_id = s.id AND c.deleted = FALSE
             LEFT JOIN customers cu ON cu.id = s.business_customer_id
             LEFT JOIN companies co ON co.id = s.company_id
+            LEFT JOIN customer_invoice_settings cis ON cis.company_id = s.company_id AND cis.deleted = FALSE
+            LEFT JOIN company_settings_config csc ON csc.company_id = s.company_id
             LEFT JOIN master_service_types st ON st.id = s.service_type_id
             LEFT JOIN master_payment_modes pm ON pm.id = s.payment_mode_id
             LEFT JOIN master_package_types pt ON pt.id = s.package_type_id
@@ -449,7 +459,7 @@ public class StaffMisReportService {
         int p = Math.max(0, page);
         Query q = query(report, filter);
         boolean hide = hideCredit();
-        Summary summary = summary(q, hide);
+        Summary summary = summary(report, q, hide);
         long total = summary.shipments();
         q.params.addValue("limit", s).addValue("offset", (long) p * s);
         List<Column> cols = columns(report);
@@ -476,12 +486,13 @@ public class StaffMisReportService {
     }
 
     /** {@code hideCredit}: the amount and GST totals leave out credit shipments, whose amounts this user does not see. */
-    private Summary summary(Query q, boolean hideCredit) {
+    private Summary summary(Report report, Query q, boolean hideCredit) {
+        boolean account = report == Report.ACCOUNT;
         String charge = hideCredit ? "CASE WHEN COALESCE(pm.requires_credit_account, FALSE) THEN NULL ELSE %s END" : "%s";
         Summary sum = jdbc.queryForObject("SELECT COUNT(*) AS n, SUM(COALESCE(s.chargeable_weight, s.actual_weight)) AS w, SUM("
-                + charge.formatted("c.net_amount") + ") AS a, SUM(" + charge.formatted("c.gst_amount") + ") AS g "
-                + q.from("FROM shipments s LEFT JOIN shipment_charges c ON c.shipment_id = s.id AND c.deleted = FALSE"
-                + " LEFT JOIN master_payment_modes pm ON pm.id = s.payment_mode_id") + q.where, q.params,
+                + charge.formatted(account ? GRAND_TOTAL : "c.net_amount") + ") AS a, SUM(" + charge.formatted(account ? GST : "c.gst_amount") + ") AS g "
+                + (account ? FROM : q.from("FROM shipments s LEFT JOIN shipment_charges c ON c.shipment_id = s.id AND c.deleted = FALSE"
+                + " LEFT JOIN master_payment_modes pm ON pm.id = s.payment_mode_id")) + q.where, q.params,
                 (rs, i) -> new Summary(rs.getLong("n"), zero(rs.getBigDecimal("w")).stripTrailingZeros(),
                         money(zero(rs.getBigDecimal("a"))), money(zero(rs.getBigDecimal("g")))));
         return sum == null ? new Summary(0, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO) : sum;

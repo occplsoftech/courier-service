@@ -13,7 +13,8 @@ import org.springframework.stereotype.Component;
 @Component
 public class PricingMapper {
 
-    public PricingCommand toCommand(PricingRequest request) {
+    /** {@code gstPercentage}: the business customer's GST %, null for the company's booking GST %. */
+    public PricingCommand toCommand(PricingRequest request, java.math.BigDecimal gstPercentage) {
         return new PricingCommand(
                 request.bookingBranchId(),
                 request.deliveryBranchId(),
@@ -32,7 +33,8 @@ public class PricingMapper {
                 request.discountAmount(),
                 request.freightFactorOverride(),
                 request.totalActualWeight() == null ? request.actualWeight() : request.totalActualWeight(),
-                request.numberOfPackages() == null ? 1 : request.numberOfPackages());
+                request.numberOfPackages() == null ? 1 : request.numberOfPackages(),
+                gstPercentage);
     }
 
     /**

@@ -90,6 +90,10 @@ public record PricingRequest(
                 + "computed. Must be greater than or equal to the matched factor — a smaller "
                 + "value is refused.")
         @DecimalMin(value = "0.0", inclusive = false, message = "must be greater than zero")
-        BigDecimal freightFactorOverride
+        BigDecimal freightFactorOverride,
+
+        @Schema(description = "The business customer the shipment is for: GST is then worked out at that customer's GST %, "
+                + "as the booking and the invoice do. Optional.")
+        UUID businessCustomerId
 ) {
 }

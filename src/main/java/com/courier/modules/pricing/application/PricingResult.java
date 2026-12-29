@@ -40,6 +40,17 @@ public record PricingResult(
          *  was supplied and accepted — null except on the Freight Factor fallback path (see
          *  {@code PricingEngineImpl.priceByDistanceAndWeight}), since the normal Route/Rate
          *  path never uses a freight factor at all. */
-        BigDecimal appliedFreightFactor
+        BigDecimal appliedFreightFactor,
+        /** The GST % {@code gstAmount} was worked out at. Null when not known: the company's booking GST %. */
+        BigDecimal gstPercentage
 ) {
+    public PricingResult(Route matchedRoute, Rate matchedRate, BigDecimal actualWeight, BigDecimal volumetricWeight,
+                         BigDecimal chargeableWeight, BigDecimal freight, BigDecimal fuelCharge, BigDecimal handlingCharge,
+                         BigDecimal odaCharge, BigDecimal insuranceCharge, BigDecimal applicableCharges,
+                         List<ApplicableChargesCalculator.Line> applicableChargeLines, BigDecimal gstAmount,
+                         BigDecimal discountAmount, BigDecimal roundOff, BigDecimal netAmount, BigDecimal appliedFreightFactor) {
+        this(matchedRoute, matchedRate, actualWeight, volumetricWeight, chargeableWeight, freight, fuelCharge, handlingCharge,
+                odaCharge, insuranceCharge, applicableCharges, applicableChargeLines, gstAmount, discountAmount, roundOff,
+                netAmount, appliedFreightFactor, null);
+    }
 }

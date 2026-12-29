@@ -378,16 +378,24 @@ public class CustomerInvoiceGenerator {
     }
 
     /**
-     * Totals from the lines: counts, weight, what was prepaid, and GST on the taxable total ({@link InvoiceTax}) —
-     * CGST + SGST or IGST by the place of supply. {@code totalAmount} is the rounded grand total.
+     * Totals from the lines: counts, weight, what was prepaid, and GST ({@link InvoiceTax}) — CGST + SGST or IGST by the
+     * place of supply. A booking that was charged GST brings exactly that GST: nothing is added to it here. Only bookings
+     * without GST (made before bookings carried the customer's GST) are taxed on the invoice. {@code totalAmount} is the rounded grand total.
      */
     static void applyTotals(CustomerInvoice invoice, List<CustomerInvoiceLine> lines, TaxContext tax) {
+        BigDecimal booked = BigDecimal.ZERO, untaxed = BigDecimal.ZERO;
         BigDecimal taxable = BigDecimal.ZERO, expenses = BigDecimal.ZERO, prepaid = BigDecimal.ZERO, weight = BigDecimal.ZERO;
         int qty = 0;
         for (CustomerInvoiceLine l : lines) {
             BigDecimal expense = l.getExpenseAmount() == null ? BigDecimal.ZERO : l.getExpenseAmount();
-            taxable = taxable.add(l.getTaxableAmount() != null ? l.getTaxableAmount()
-                    : l.getAmount().subtract(expense).subtract(l.getGstAmount()).max(BigDecimal.ZERO));
+            BigDecimal value = l.getTaxableAmount() != null ? l.getTaxableAmount()
+                    : l.getAmount().subtract(expense).subtract(l.getGstAmount()).max(BigDecimal.ZERO);
+            taxable = taxable.add(value);
+            if (nz(l.getGstAmount()).signum() > 0) {
+                booked = booked.add(l.getGstAmount());
+            } else {
+                untaxed = untaxed.add(value);
+            }
             expenses = expenses.add(expense);
             weight = weight.add(l.getActualWeight());
             qty += l.getQuantity();
@@ -395,7 +403,7 @@ public class CustomerInvoiceGenerator {
                 prepaid = prepaid.add(l.getAmount().subtract(expense));
             }
         }
-        InvoiceTax.Totals t = InvoiceTax.compute(taxable, expenses, tax.gstPercent(), tax.intraState());
+        InvoiceTax.Totals t = InvoiceTax.compute(taxable, booked, untaxed, expenses, tax.gstPercent(), tax.intraState());
         invoice.setShipmentsCount(lines.size());
         invoice.setTotalQuantity(qty);
         invoice.setTotalWeight(weight);

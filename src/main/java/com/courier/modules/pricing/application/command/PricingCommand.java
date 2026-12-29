@@ -37,6 +37,8 @@ import java.util.UUID;
  * @param numberOfPackages      piece count; paired with {@code totalActualWeight} for the
  *                              same qty-level charge use — the average per-piece weight's
  *                              matched slab value is multiplied by this
+ * @param gstPercentage         the GST % to charge instead of the company's booking GST %: a business customer's own.
+ *                              Null: the company's
  */
 public record PricingCommand(
         UUID bookingBranchId,
@@ -56,6 +58,16 @@ public record PricingCommand(
         BigDecimal discountAmount,
         BigDecimal freightFactorOverride,
         BigDecimal totalActualWeight,
-        Integer numberOfPackages
+        Integer numberOfPackages,
+        BigDecimal gstPercentage
 ) {
+    public PricingCommand(UUID bookingBranchId, UUID deliveryBranchId, String pickupPincode, String deliveryPincode,
+                          UUID serviceTypeId, UUID packageTypeId, UUID paymentModeId, BigDecimal actualWeight,
+                          BigDecimal length, BigDecimal width, BigDecimal height, BigDecimal declaredValue,
+                          LocalDate bookingDate, BigDecimal discountPercentage, BigDecimal discountAmount,
+                          BigDecimal freightFactorOverride, BigDecimal totalActualWeight, Integer numberOfPackages) {
+        this(bookingBranchId, deliveryBranchId, pickupPincode, deliveryPincode, serviceTypeId, packageTypeId, paymentModeId,
+                actualWeight, length, width, height, declaredValue, bookingDate, discountPercentage, discountAmount,
+                freightFactorOverride, totalActualWeight, numberOfPackages, null);
+    }
 }

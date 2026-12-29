@@ -59,7 +59,7 @@ public record CompanySettingsResponse(
 
     @Schema(name = "FinanceSettings")
     public record Finance(
-            @Schema(description = "GST % charged on bookings") BigDecimal gstPercentage,
+            @Schema(description = "GST % charged on bookings without a business customer") BigDecimal gstPercentage,
             @Schema(description = "Credit customer GST %: the GST rate on customer (credit) invoices; booking "
                     + "prices are unchanged by it") BigDecimal customerGstPercentage,
             String invoicePrefix, BigDecimal creditLimit,

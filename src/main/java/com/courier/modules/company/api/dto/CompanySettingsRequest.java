@@ -73,7 +73,7 @@ public record CompanySettingsRequest(
 
         // --- finance
         @DecimalMin("0.0") @DecimalMax("100.0") @Digits(integer = 3, fraction = 2)
-        @Schema(description = "GST percentage, 0–100, charged on bookings") BigDecimal gstPercentage,
+        @Schema(description = "GST percentage, 0–100, charged on bookings without a business customer") BigDecimal gstPercentage,
         @DecimalMin("0.0") @DecimalMax("100.0") @Digits(integer = 3, fraction = 2)
         @Schema(description = "Credit customer GST %, 0–100: the GST rate on customer (credit) invoices; booking "
                 + "prices are unchanged by it. Omit to keep the stored value", example = "18.00")

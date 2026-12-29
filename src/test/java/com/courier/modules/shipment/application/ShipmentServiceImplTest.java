@@ -1844,6 +1844,34 @@ class ShipmentServiceImplTest {
         assertThat(captor.getValue().getGstAmount()).isEqualByComparingTo("20.70");
     }
 
+    @Test
+    @DisplayName("a business customer's booking is priced at the customer's GST %, also on the charges added on top")
+    void bookingGstFollowsTheBusinessCustomer() {
+        UUID customer = UUID.randomUUID();
+        var customerGst = mock(com.courier.modules.customerbilling.application.CustomerGst.class);
+        when(customerGst.percent(customer)).thenReturn(new BigDecimal("12.00"));
+        service.setCustomerGst(customerGst);
+        when(freightCalculationService.calculate(any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(freightCalculationResult(new BigDecimal("125.00"), BigDecimal.ZERO));
+        when(companySettingsService.get()).thenReturn(com.courier.modules.company.domain.CompanySettings.builder()
+                .toPayCharge(BigDecimal.ZERO).gstPercentage(BigDecimal.ZERO).build());
+        // The engine answers with the rate it was asked for: 100.00 freight + 12.00 GST.
+        when(pricingEngine.calculate(any())).thenAnswer(call -> {
+            BigDecimal gst = call.<com.courier.modules.pricing.application.command.PricingCommand>getArgument(0).gstPercentage();
+            BigDecimal z = BigDecimal.ZERO;
+            return new PricingResult(null, null, z, z, z, new BigDecimal("100.00"), z, z, z, z, z, List.of(), gst, z, z,
+                    new BigDecimal("100.00").add(gst), null, gst);
+        });
+
+        service.create(withCod(command(), "0", customer));
+
+        org.mockito.ArgumentCaptor<com.courier.modules.shipment.domain.ShipmentCharge> captor =
+                org.mockito.ArgumentCaptor.forClass(com.courier.modules.shipment.domain.ShipmentCharge.class);
+        verify(chargeRepository).save(captor.capture());
+        assertThat(captor.getValue().getFreight()).isEqualByComparingTo("125.00");
+        assertThat(captor.getValue().getGstAmount()).isEqualByComparingTo("15.00"); // 12% of 125, company rate 0
+    }
+
     private com.courier.modules.shipment.domain.ShipmentCharge bookAndCaptureCharge() {
         service.create(command());
         org.mockito.ArgumentCaptor<com.courier.modules.shipment.domain.ShipmentCharge> captor =
@@ -5537,7 +5565,7 @@ class ShipmentServiceImplTest {
         Branch branch = Branch.builder().branchCode("PUNE").commissionOnBasicFreight(new BigDecimal("20.00"))
                 .companyServiceChargePercentage(new BigDecimal("10.00")).build();
 
-        service.applyFinalAmount(charge, new BigDecimal("441.00"), " regular customer ", branch);
+        service.applyFinalAmount(charge, new BigDecimal("441.00"), " regular customer ", branch, new BigDecimal("18"));
 
         // -59 = -50 freight (59 × 100 / 118) and -9 GST.
         assertThat(charge.getNetAmount()).isEqualByComparingTo("441");

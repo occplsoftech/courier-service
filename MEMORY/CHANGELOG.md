@@ -26,6 +26,16 @@ All notable changes to this project. Format based on
 - They are approved by a status change; the three departments, onboarding and branch creation stay for franchises only.
 - Migration: V303. See `modules/partner-applications.md`.
 
+## 2026-12-29 — GST by customer at booking, and in the Account MIS
+
+- A business customer's booking is charged at the customer's own GST %, else the company's Credit customer GST %. The company's
+  booking GST % is now for bookings without a business customer.
+- An invoice bills the GST of its bookings as it is. Only bookings made without GST (before this change) are taxed on the invoice.
+- Account MIS: CGST + SGST or IGST by the invoice's own rule; a business customer's booking without GST shows the GST its invoice
+  will add. Shipments from the old software show none. The other MIS sheets are unchanged.
+- `GET /api/v1/customer-gst/{customerId}`: the rate and whether it is CGST + SGST or IGST, for the booking screens.
+- No migration; saved bookings and invoices are not changed.
+
 ## 2026-12-26 — Customer portal: no limit on the rows of a bulk booking sheet
 
 - `POST /customer-portal/bulk-bookings/read` returns every row of the sheet without pricing it. The portal then checks each with
