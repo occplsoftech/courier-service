@@ -332,6 +332,9 @@ class ShipmentServiceImplTest {
         assertThat(parcel.getShipmentType()).isEqualTo(com.courier.modules.shipment.domain.ShipmentType.NON_DOCUMENT);
         assertThat(papers.getPackageTypeId()).isEqualTo(doc.getId());
         assertThat(papers.getShipmentType()).isEqualTo(com.courier.modules.shipment.domain.ShipmentType.DOCUMENT);
+        // quoted at 0.5 kg: a parcel is kept at the next full kg, a document at its grams
+        assertThat(parcel.getChargeableWeight()).isEqualByComparingTo("1");
+        assertThat(papers.getChargeableWeight()).isEqualByComparingTo("0.5");
     }
 
     @Test

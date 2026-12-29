@@ -233,6 +233,7 @@ class LegacyShipmentImportServiceTest {
         assertThat(booked.getBookingBranchId()).isEqualTo(shaniwar.getId());
         assertThat(booked.getDeliveryBranchId()).isNull();
         assertThat(booked.getActualWeight()).isEqualByComparingTo("0.1");
+        assertThat(booked.getChargeableWeight()).isEqualByComparingTo("1");   // a parcel: the next full kg
         assertThat(booked.getNumberOfPackages()).isEqualTo(2);
         assertThat(booked.isCommissionCredited()).isTrue();
         assertThat(booked.getSenderContact()).isEqualTo("-");

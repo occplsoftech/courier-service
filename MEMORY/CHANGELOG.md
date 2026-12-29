@@ -34,6 +34,13 @@ All notable changes to this project. Format based on
 - A bulk row's price can be booked for 4 hours (`CUSTOMER_PORTAL_BULK_QUOTE_VALIDITY`) instead of 30 minutes, so a long sheet does
   not expire half way. Single bookings keep 30 minutes.
 - No migration. Deploy before e-commerce-business `feat/bulk-upload-no-limit`.
+## 2026-12-29 — Old bookings: chargeable weight rounded up to the next full kg
+
+- Parcels booked before the rounding of 2026-12-28 still showed 2.3 kg in the MIS reports. `R__shipments_chargeable_weight_full_kg.sql`
+  rounds them up once, as new bookings are; documents keep their grams.
+- Weight only: charges, invoices, payments and commission already credited stay as they were. "Recalculate charges" prices a booking again.
+- A booking imported from the old software, and a portal booking sent with another courier, are now saved at the next full kg too.
+
 ## 2026-12-28 — Charges use the higher weight, a parcel's rounded up to the next full kg
 
 - Chargeable weight = max(actual, volumetric). A parcel's is rounded up to the next kg: 0.1 kg is charged as 1 kg and 2.3 kg as 3 kg. A
