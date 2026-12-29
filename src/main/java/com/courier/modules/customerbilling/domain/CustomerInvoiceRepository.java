@@ -52,7 +52,7 @@ public interface CustomerInvoiceRepository extends JpaRepository<CustomerInvoice
             nativeQuery = true)
     long countProformas(@Param("companyId") byte[] companyId, @Param("prefix") String prefix);
 
-    /** The highest running number used in a financial year's final series (cancelled invoices keep theirs). */
+    /** The highest running number used in a financial year's final series (a cancelled invoice gives its number back). */
     @Query(value = "SELECT MAX(series_no) FROM customer_invoices WHERE company_id = :companyId AND series_fy = :fy",
             nativeQuery = true)
     Integer maxSeriesNo(@Param("companyId") byte[] companyId, @Param("fy") String fy);
@@ -60,4 +60,14 @@ public interface CustomerInvoiceRepository extends JpaRepository<CustomerInvoice
     @Query(value = "SELECT COUNT(*) FROM customer_invoices WHERE company_id = :companyId AND series_fy = :fy AND series_no = :no",
             nativeQuery = true)
     long countSeries(@Param("companyId") byte[] companyId, @Param("fy") String fy, @Param("no") int no);
+
+    /** Every running number held in a financial year's final series. */
+    @Query(value = "SELECT series_no FROM customer_invoices WHERE company_id = :companyId AND series_fy = :fy AND series_no IS NOT NULL",
+            nativeQuery = true)
+    List<Integer> seriesNumbers(@Param("companyId") byte[] companyId, @Param("fy") String fy);
+
+    /** The marked numbers ("2026-27/DEC/001 (cancelled)") of a financial year's cancelled final invoices. */
+    @Query(value = "SELECT invoice_number FROM customer_invoices WHERE company_id = :companyId AND status = 'CANCELLED'"
+            + " AND invoice_number LIKE :prefix", nativeQuery = true)
+    List<String> cancelledNumbers(@Param("companyId") byte[] companyId, @Param("prefix") String prefix);
 }
