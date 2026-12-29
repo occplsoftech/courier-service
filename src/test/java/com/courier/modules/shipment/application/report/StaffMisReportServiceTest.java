@@ -69,14 +69,21 @@ class StaffMisReportServiceTest {
         assertThat(StaffMisReportService.MIS_COLUMNS).extracting(Column::header).containsExactly(
                 "Booking Date", "Shipment No", "Customer", "Consigner", "Pincode", "Consignee", "Full Address", "Receiver City", "District",
                 "Receiver Pincode",
-                "State", "Mode", "Pay Mode", "Bill Generated", "Amount", "Weight", "NOP", "Branch Name", "User", "Eway No",
+                "State", "Mode", "Pay Mode", "Bill Generated", "Amount", "Actual Weight",
+                "Volumetric Weight", "Chargeable Weight", "NOP", "Branch Name", "User", "Eway No",
                 "Forwarding No", "Forwarder Name");
-        assertThat(StaffMisReportService.ACCOUNT_COLUMNS).hasSize(49).extracting(Column::header).doesNotContain("Network")
+        assertThat(StaffMisReportService.ACCOUNT_COLUMNS).hasSize(51).extracting(Column::header).doesNotContain("Network")
                 .startsWith("SrNo", "Booking Date").contains("State", "District", "Receiver Full Address");
-        assertThat(StaffMisReportService.ACCOUNT_COLUMNS.get(48).header()).isEqualTo("Branch");
-        assertThat(StaffMisReportService.SHIPMENT_COLUMNS).hasSize(35).extracting(Column::header)
+        assertThat(StaffMisReportService.ACCOUNT_COLUMNS.get(50).header()).isEqualTo("Branch");
+        assertThat(StaffMisReportService.SHIPMENT_COLUMNS).hasSize(36).extracting(Column::header)
                 .startsWith("Booking Date").contains("Shipment No", "LxWxH", "State", "District", "Delivery Full Address").doesNotContain("Order ID", "Dimension")
                 .endsWith("Updation Date");
+        // The three weights stand together in every sheet.
+        for (List<StaffMisReportService.Column> sheet : List.of(StaffMisReportService.MIS_COLUMNS, StaffMisReportService.ACCOUNT_COLUMNS,
+                StaffMisReportService.SHIPMENT_COLUMNS)) {
+            assertThat(sheet).extracting(StaffMisReportService.Column::header)
+                    .containsSubsequence("Actual Weight", "Volumetric Weight", "Chargeable Weight").doesNotContain("Weight");
+        }
         // Every column but SrNo can be filtered on its heading, in all three sheets.
         for (Report r : Report.values()) {
             assertThat(StaffMisReportService.columns(r)).allSatisfy(col ->
@@ -133,7 +140,7 @@ class StaffMisReportServiceTest {
         assertThat(t.totalElements()).isEqualTo(3);
         assertThat(t.summary().amount()).isEqualByComparingTo("500");
         assertThat(sql.getValue()).contains("s.status <> 'CANCELLED'").doesNotContain(":own");
-        assertThat(t.columns()).hasSize(49);
+        assertThat(t.columns()).hasSize(51);
         verify(jdbc, never()).query(contains("FROM users WHERE id"), any(SqlParameterSource.class), any(RowMapper.class));
     }
 

@@ -86,9 +86,11 @@ All notable changes to this project. Format based on
   invoices. Blank = the company profile's, as for the PAN. The state code on the invoice, and so CGST + SGST or IGST,
   follows it.
 
-## 2026-12-29 — Account MIS starts with SrNo
+## 2026-12-29 — MIS reports: three weights, SrNo first
 
 - `StaffMisReportService.ACCOUNT_COLUMNS`: SrNo is the first column, before Booking Date, on screen and in the Excel file.
+- MIS, Account MIS and Shipment Report each show Actual, Volumetric and Chargeable Weight. MIS and Account MIS had one
+  "Weight", which was the chargeable one.
 
 ## 2026-12-26 — Credit bookings without a rate ("Rate pending")
 
