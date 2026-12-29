@@ -8,6 +8,11 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-29 — Shipment Booking report: delivery operator and current branch
+
+- `GET /shipments` rows carry `deliveredBy` (delivery boy, co-loader, vendor or courier partner; null until delivered), as Bulk
+  Tracking does. The report shows it, then the branch the shipment is at; once delivered, the last branch that had it.
+
 ## 2026-12-24 — Partner carrier for PIN codes we do not serve
 
 - `POST /api/v1/carrier-quotes`: for a delivery PIN code none of our services delivers to, the connected couriers' services with
@@ -55,11 +60,6 @@ All notable changes to this project. Format based on
 - `GET /track/{n}`: each timeline entry has `step`, `title`, `reason`; the answer has `currentStep`, `currentTitle`,
   `currentReason`. Only the fixed reasons go out: a staff note or return reason can name a person or the outside courier.
 - `GET /shipments/{id}/history`: each entry has `step` and `title`.
-
-## 2026-12-29 — Shipment Booking report: delivery operator and current branch
-
-- `GET /shipments` rows carry `deliveredBy` (delivery boy, co-loader, vendor or courier partner; null until delivered), as Bulk
-  Tracking does. The report shows it, then the branch the shipment is at; once delivered, the last branch that had it.
 
 ## 2026-12-24 — Co-loader lanes
 
