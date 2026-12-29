@@ -47,6 +47,13 @@ All notable changes to this project. Format based on
   the stored weight up and says so. What other couriers and vendors charge us is unchanged.
 - No migration.
 
+## 2026-12-29 — Recalculate charges for the weight round-off only
+
+- `roundOffOnly` on `GET /charge-recalculations/preview` and `POST /charge-recalculations` (default false = everything on file now).
+- A booking changes only when today's rates on its weight before the round-off still give its booked amount, so the whole
+  difference is the round-off. When rates, charges or GST changed too it is skipped and says so.
+- The preview echoes `roundOffOnly`, so the website can tell a server that does not know it. No migration.
+
 ## 2026-12-28 — Failed deliveries and returns shown step by step in tracking
 
 - A failed attempt is stored as IN_SCAN and a return reuses the ordinary statuses, so both looked like normal movement.

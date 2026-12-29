@@ -104,7 +104,7 @@ class ChargeRecalculationServiceTest {
     @Test
     @DisplayName("preview: an approved invoice's shipment is skipped (debit/credit note), a pending one is listed to be raised again")
     void previewAppliesTheInvoiceRule() {
-        var p = service.preview(CUSTOMER, FROM, TO);
+        var p = service.preview(CUSTOMER, FROM, TO, false);
 
         assertThat(p.rows()).extracting(r -> r.shipment().outcome()).containsExactly(
                 ChargeRecalculation.CHANGES, ChargeRecalculation.CHANGES, ChargeRecalculation.SKIPPED, ChargeRecalculation.UNCHANGED);
@@ -120,13 +120,31 @@ class ChargeRecalculationServiceTest {
     }
 
     @Test
+    @DisplayName("round-off only: every booking is priced for the round-off alone, in the preview and on apply")
+    void roundOffOnly() {
+        for (UUID id : List.of(pending, approved, alsoOnPending)) {
+            when(shipments.recalculateForRoundOff(eq(id), anyBoolean(), any())).thenReturn(new ChargeRecalculation(id, "S", FROM, "BOOKED",
+                    new BigDecimal("100"), new BigDecimal("100"), ChargeRecalculation.SKIPPED, "Rates also changed", List.of()));
+        }
+        when(shipments.recalculateForRoundOff(eq(free), anyBoolean(), any())).thenAnswer(i -> new ChargeRecalculation(free, "S1", FROM, "BOOKED",
+                new BigDecimal("100"), new BigDecimal("110"), i.getArgument(1) ? ChargeRecalculation.CHANGED : ChargeRecalculation.CHANGES, null, List.of()));
+
+        assertThat(service.preview(CUSTOMER, FROM, TO, true).totals().difference()).isEqualByComparingTo("10");
+        service.apply(CUSTOMER, FROM, TO, List.of(), "Weight round-off", true);
+
+        verify(shipments).recalculateForRoundOff(free, true, "Weight round-off");
+        verify(shipments, never()).recalculateCreditCharges(any(), anyBoolean(), any());
+        verify(billing, never()).cancel(any());
+    }
+
+    @Test
     @DisplayName("preview: a booking that cannot be priced shows on its own row; the others still show")
     void previewReportsUnpriceable() {
         when(shipments.recalculateCreditCharges(eq(free), anyBoolean(), any()))
                 .thenThrow(new BusinessRuleException("No freight rate for pincode 400001."));
         query("SELECT shipment_number", List.of("S1"));
 
-        var p = service.preview(CUSTOMER, FROM, TO);
+        var p = service.preview(CUSTOMER, FROM, TO, false);
 
         assertThat(p.rows().get(0).shipment().outcome()).isEqualTo(ChargeRecalculation.SKIPPED);
         assertThat(p.rows().get(0).shipment().message()).isEqualTo("Cannot be priced: No freight rate for pincode 400001.");
@@ -136,7 +154,7 @@ class ChargeRecalculationServiceTest {
     @Test
     @DisplayName("apply: re-prices, cancels the pending invoice and raises it again with exactly its shipments; approved one untouched")
     void applyCancelsAndRaisesPendingInvoice() {
-        var v = service.apply(CUSTOMER, FROM, TO, List.of(), "Rate card set up late");
+        var v = service.apply(CUSTOMER, FROM, TO, List.of(), "Rate card set up late", false);
 
         verify(shipments).recalculateCreditCharges(free, true, "Rate card set up late");
         verify(shipments).recalculateCreditCharges(pending, true, "Rate card set up late");
@@ -166,7 +184,7 @@ class ChargeRecalculationServiceTest {
     @Test
     @DisplayName("apply: only the ticked shipments; an invoice whose shipments do not change stays")
     void applyOnlyTicked() {
-        service.apply(CUSTOMER, FROM, TO, List.of(free), "Rate card set up late");
+        service.apply(CUSTOMER, FROM, TO, List.of(free), "Rate card set up late", false);
 
         verify(shipments).recalculateCreditCharges(free, true, "Rate card set up late");
         verify(shipments, never()).recalculateCreditCharges(pending, true, "Rate card set up late");
@@ -182,7 +200,7 @@ class ChargeRecalculationServiceTest {
         when(invoiceLines.findByInvoice(COMPANY, pendingInvoice)).thenReturn(List.of(
                 CustomerInvoiceLine.builder().invoiceId(pendingInvoice).shipmentId(pending).build(), carried));
 
-        var v = service.apply(CUSTOMER, FROM, TO, List.of(pending), "Rate card set up late");
+        var v = service.apply(CUSTOMER, FROM, TO, List.of(pending), "Rate card set up late", false);
 
         assertThat(v.lines()).extracting(ChargeRecalculationRunLine::getShipmentNumber).contains("S4");
         ChargeRecalculationRunLine s4 = v.lines().stream().filter(l -> "S4".equals(l.getShipmentNumber())).findFirst().orElseThrow();
@@ -196,14 +214,14 @@ class ChargeRecalculationServiceTest {
     @Test
     @DisplayName("apply: a reason is required; a shipment outside the period is refused; an unpriceable one stops the run")
     void applyRefusals() {
-        assertThatThrownBy(() -> service.apply(CUSTOMER, FROM, TO, List.of(), " "))
+        assertThatThrownBy(() -> service.apply(CUSTOMER, FROM, TO, List.of(), " ", false))
                 .hasMessageContaining("reason");
-        assertThatThrownBy(() -> service.apply(CUSTOMER, FROM, TO, List.of(UUID.randomUUID()), "Rate card set up late"))
+        assertThatThrownBy(() -> service.apply(CUSTOMER, FROM, TO, List.of(UUID.randomUUID()), "Rate card set up late", false))
                 .hasMessageContaining("not this customer's bookings");
         when(shipments.recalculateCreditCharges(eq(free), anyBoolean(), any()))
                 .thenThrow(new BusinessRuleException("No freight rate."));
         query("SELECT shipment_number", List.of("S1"));
-        assertThatThrownBy(() -> service.apply(CUSTOMER, FROM, TO, List.of(), "Rate card set up late"))
+        assertThatThrownBy(() -> service.apply(CUSTOMER, FROM, TO, List.of(), "Rate card set up late", false))
                 .hasMessageContaining("Shipment S1 cannot be priced: No freight rate.");
         verify(shipments, never()).recalculateCreditCharges(any(), eq(true), any());
         verify(billing, never()).cancel(any());
@@ -212,9 +230,9 @@ class ChargeRecalculationServiceTest {
     @Test
     @DisplayName("the period must make sense and be at most a year")
     void periodChecks() {
-        assertThatThrownBy(() -> service.preview(CUSTOMER, TO, FROM)).hasMessageContaining("before");
-        assertThatThrownBy(() -> service.preview(CUSTOMER, FROM, FROM.plusDays(400))).hasMessageContaining("one year");
-        assertThatThrownBy(() -> service.preview(CUSTOMER, null, TO)).hasMessageContaining("period");
+        assertThatThrownBy(() -> service.preview(CUSTOMER, TO, FROM, false)).hasMessageContaining("before");
+        assertThatThrownBy(() -> service.preview(CUSTOMER, FROM, FROM.plusDays(400), false)).hasMessageContaining("one year");
+        assertThatThrownBy(() -> service.preview(CUSTOMER, null, TO, false)).hasMessageContaining("period");
     }
 
     // ------------------------------------------------------------------ helpers
