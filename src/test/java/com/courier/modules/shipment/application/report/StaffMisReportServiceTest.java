@@ -69,8 +69,8 @@ class StaffMisReportServiceTest {
         assertThat(StaffMisReportService.MIS_COLUMNS).extracting(Column::header).containsExactly(
                 "Booking Date", "Shipment No", "Customer", "Consigner", "Pincode", "Consignee", "Full Address", "Receiver City", "District",
                 "Receiver Pincode",
-                "State", "Mode", "Pay Mode", "Bill Generated", "Amount", "Actual Weight",
-                "Volumetric Weight", "Chargeable Weight", "NOP", "Branch Name", "User", "Eway No",
+                "State", "Mode", "Pay Mode", "Bill Generated", "Amount", "NOP", "Actual Weight",
+                "Volumetric Weight", "Chargeable Weight", "Branch Name", "User", "Eway No",
                 "Forwarding No", "Forwarder Name");
         assertThat(StaffMisReportService.ACCOUNT_COLUMNS).hasSize(51).extracting(Column::header).doesNotContain("Network")
                 .startsWith("SrNo", "Booking Date").contains("State", "District", "Receiver Full Address");
@@ -78,11 +78,11 @@ class StaffMisReportServiceTest {
         assertThat(StaffMisReportService.SHIPMENT_COLUMNS).hasSize(36).extracting(Column::header)
                 .startsWith("Booking Date").contains("Shipment No", "LxWxH", "State", "District", "Delivery Full Address").doesNotContain("Order ID", "Dimension")
                 .endsWith("Updation Date");
-        // The three weights stand together in every sheet.
+        // The number of pieces, then the three weights, stand together in every sheet.
         for (List<StaffMisReportService.Column> sheet : List.of(StaffMisReportService.MIS_COLUMNS, StaffMisReportService.ACCOUNT_COLUMNS,
                 StaffMisReportService.SHIPMENT_COLUMNS)) {
             assertThat(sheet).extracting(StaffMisReportService.Column::header)
-                    .containsSubsequence("Actual Weight", "Volumetric Weight", "Chargeable Weight").doesNotContain("Weight");
+                    .containsSequence(sheet == StaffMisReportService.SHIPMENT_COLUMNS ? "No of Parcels" : "NOP", "Actual Weight", "Volumetric Weight", "Chargeable Weight").doesNotContain("Weight");
         }
         // Every column but SrNo can be filtered on its heading, in all three sheets.
         for (Report r : Report.values()) {
