@@ -34,13 +34,6 @@ All notable changes to this project. Format based on
 - A bulk row's price can be booked for 4 hours (`CUSTOMER_PORTAL_BULK_QUOTE_VALIDITY`) instead of 30 minutes, so a long sheet does
   not expire half way. Single bookings keep 30 minutes.
 - No migration. Deploy before e-commerce-business `feat/bulk-upload-no-limit`.
-## 2026-12-29 — A cancelled invoice's number is used again
-
-- Cancel final invoice 001 and the next final invoice is 001. The cancelled one stays on record as `2026-27/DEC/001 (cancelled)`
-  (`(cancelled 2)` if that number is cancelled again) and leaves the series. The lowest cancelled number goes first; numbers below a
-  jump in the series (next number set to 105) are not filled. Proforma numbers (PF/...) are still never reused.
-- `R__customer_invoices_release_cancelled_numbers.sql` does the same for invoices cancelled earlier.
-
 ## 2026-12-28 — Charges use the higher weight, a parcel's rounded up to the next full kg
 
 - Chargeable weight = max(actual, volumetric). A parcel's is rounded up to the next kg: 0.1 kg is charged as 1 kg and 2.3 kg as 3 kg. A
@@ -53,6 +46,13 @@ All notable changes to this project. Format based on
 - Saved bookings keep their price until they are edited or recalculated. "Recalculate charges" on a credit customer's parcels also rounds
   the stored weight up and says so. What other couriers and vendors charge us is unchanged.
 - No migration.
+
+## 2026-12-29 — A cancelled invoice's number is used again
+
+- Cancel final invoice 001 and the next final invoice is 001. The cancelled one stays on record as `2026-27/DEC/001 (cancelled)`
+  (`(cancelled 2)` if that number is cancelled again) and leaves the series. The lowest cancelled number goes first; numbers below a
+  jump in the series (next number set to 105) are not filled. Proforma numbers (PF/...) are still never reused.
+- `R__customer_invoices_release_cancelled_numbers.sql` does the same for invoices cancelled earlier.
 
 ## 2026-12-28 — Failed deliveries and returns shown step by step in tracking
 
