@@ -64,15 +64,6 @@ All notable changes to this project. Format based on
 - The franchise go-live step shows the lanes into its hub, and the PIN code demand report shows the hub and whether a lane is live.
 - Migration: V299, which also indexes `shipment_status_history` by manifest. See `modules/partner-applications.md`.
 
-## 2026-12-29 — Faster report totals
-
-- `GET /shipments/summary`, `/commission-summary`, `/branch-performance` and `/vendor-audit` add up in the database
-  (`ShipmentTotalsQueries`, one row per booking branch, delivery branch, status and payment mode) instead of loading every
-  shipment and charge. `ShipmentReportTotals` turns those rows into each report. Figures are unchanged.
-- `GET /shipments` gives up to 500 rows a page (was 100), so a report that reads every page needs a fifth of the requests.
-- The Petty Cash report (`/branch-wallet/user-performance`) reads only the fields it uses, and all user names in one query.
-- No migration.
-
 ## 2026-12-24 — Franchise module, part 4: monthly demand for PIN codes we do not serve
 
 - Every time someone asks for a delivery PIN code, area or service that is off, it is logged with the day, who asked and where
@@ -90,6 +81,15 @@ All notable changes to this project. Format based on
 - Every report shows only the city as the destination ("Pune City", not "Bibvewadi, Pune City"), also in filters and Excel
   (`DestinationCity`): MIS, Account MIS, Shipment Report, Razorpay Payments, vendor billing margins (its lanes are now city to city),
   the platform's All Bookings and the customer's booking summary email. The full address, labels, tracking and invoices keep the area.
+
+## 2026-12-29 — Faster report totals
+
+- `GET /shipments/summary`, `/commission-summary`, `/branch-performance` and `/vendor-audit` add up in the database
+  (`ShipmentTotalsQueries`, one row per booking branch, delivery branch, status and payment mode) instead of loading every
+  shipment and charge. `ShipmentReportTotals` turns those rows into each report. Figures are unchanged.
+- `GET /shipments` gives up to 500 rows a page (was 100), so a report that reads every page needs a fifth of the requests.
+- The Petty Cash report (`/branch-wallet/user-performance`) reads only the fields it uses, and all user names in one query.
+- No migration.
 
 ## 2026-12-24 — Franchise module, part 3: the franchise keeps its own PIN codes
 
