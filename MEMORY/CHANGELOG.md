@@ -90,6 +90,8 @@ All notable changes to this project. Format based on
 - A booking takes each value from the most specific place it is set: service + package type, service type, package type, All Modes,
   then the company's own charge. What is set today is for every package type, so no price changes until something is added.
 - Used by staff, bulk, portal and partner bookings, edits, Recalculate charges and the rate calculators; Copy rates copies it too.
+- Charges Master shows one customer as a sheet (service types across the top): `GET /booking-charges/customers?customerId=` gives that
+  customer's rows, `POST /booking-charges/sheet` writes the sheet as Excel and `/sheet/read` reads it back (saves nothing).
 - Migration: V306 (after V305, the minimum chargeable weight).
 
 ## 2026-12-24 — Franchise module, part 3: the franchise keeps its own PIN codes

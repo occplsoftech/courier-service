@@ -287,15 +287,27 @@ public class BookingChargeServiceImpl implements BookingChargeService {
                 .collect(Collectors.groupingBy(CustomerBookingSetting::getCustomerId));
         List<ChargeRow> out = new ArrayList<>();
         for (Customer c : customers.activeBusinessCustomers(companyId)) {
-            List<BookingChargeRate> own = ratesOf.getOrDefault(c.getId(), List.of());
-            List<CustomerBookingSetting> ownSettings = settingsOf.getOrDefault(c.getId(), List.of());
-            Set<Scope> scopes = new LinkedHashSet<>();
-            scopes.add(new Scope(null, null));   // All Modes first, even with nothing set
-            ownSettings.forEach(s -> scopes.add(Scope.of(s)));
-            own.forEach(r -> scopes.add(Scope.of(r)));
-            scopes.forEach(scope -> out.add(chargeRow(c, scope, own, ownSettings)));
+            out.addAll(chargeRows(c, ratesOf.getOrDefault(c.getId(), List.of()), settingsOf.getOrDefault(c.getId(), List.of())));
         }
         return out;
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    @PreAuthorize(ADMIN)
+    public List<ChargeRow> customerChargeRows(UUID customerId) {
+        UUID companyId = requireCompany();
+        requireCustomer(companyId, customerId);
+        Customer c = customers.findActiveBusinessCustomer(companyId, customerId).orElseThrow();
+        return chargeRows(c, rates.findCustomerRates(companyId, customerId), settings.findForCustomer(companyId, customerId));
+    }
+
+    private List<ChargeRow> chargeRows(Customer c, List<BookingChargeRate> own, List<CustomerBookingSetting> ownSettings) {
+        Set<Scope> scopes = new LinkedHashSet<>();
+        scopes.add(new Scope(null, null));   // All Modes first, even with nothing set
+        ownSettings.forEach(s -> scopes.add(Scope.of(s)));
+        own.forEach(r -> scopes.add(Scope.of(r)));
+        return scopes.stream().map(scope -> chargeRow(c, scope, own, ownSettings)).toList();
     }
 
     private ChargeRow chargeRow(Customer c, Scope scope, List<BookingChargeRate> own, List<CustomerBookingSetting> ownSettings) {

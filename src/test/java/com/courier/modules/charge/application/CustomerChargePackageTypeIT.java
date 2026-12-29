@@ -77,6 +77,7 @@ class CustomerChargePackageTypeIT {
             assertThat(charges.effectiveSettings(c, air, null).fuelPercent()).isEqualByComparingTo("10");
         }
         assertThat(charges.customerChargeRows()).hasSize(6);
+        assertThat(charges.customerChargeRows(from)).hasSize(3).allMatch(r -> from.equals(r.customerId()));
 
         charges.saveCustomerChargeRow(from, air, document, new ChargeRowInput(Settings.NONE,
                 java.util.Collections.singletonMap(BookingChargeCode.AWB, null)));

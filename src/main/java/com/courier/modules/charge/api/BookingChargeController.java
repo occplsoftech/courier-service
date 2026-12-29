@@ -9,12 +9,17 @@ import com.courier.modules.charge.application.BookingChargeService.Quote;
 import com.courier.modules.charge.application.BookingChargeService.Settings;
 import com.courier.modules.charge.application.BookingChargeService.Rate;
 import com.courier.modules.charge.application.BookingChargeService.RateInput;
+import com.courier.modules.charge.application.ChargeSheetService;
 import com.courier.modules.charge.domain.BookingChargeCode;
 import com.courier.shared.api.ApiResponse;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.ContentDisposition;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -24,7 +29,9 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
 
+import java.io.IOException;
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.UUID;
@@ -38,6 +45,7 @@ import java.util.UUID;
 public class BookingChargeController {
 
     private final BookingChargeService service;
+    private final ChargeSheetService sheets;
 
     public record QuoteRequest(UUID customerId, UUID serviceTypeId, UUID packageTypeId, BigDecimal freight, BigDecimal chargeableWeight,
                                Integer pieces, BigDecimal codAmount,
@@ -62,9 +70,30 @@ public class BookingChargeController {
     @GetMapping("/customers")
     @Operation(summary = "Every business customer's own charges", description = "COMPANY_ADMIN. One row per active business "
             + "customer for All Modes (`serviceTypeId` null) and one per service type / package type they have something of their own for. "
-            + "A null setting or a missing charge is not set there: what applies without it applies.")
-    public ApiResponse<List<ChargeRow>> customerRows() {
-        return ApiResponse.success(service.customerChargeRows());
+            + "A null setting or a missing charge is not set there: what applies without it applies. "
+            + "`customerId`: only that customer's rows.")
+    public ApiResponse<List<ChargeRow>> customerRows(@RequestParam(required = false) UUID customerId) {
+        return ApiResponse.success(customerId == null ? service.customerChargeRows() : service.customerChargeRows(customerId));
+    }
+
+    public record SheetRequest(List<List<String>> rows, List<String> notes) {
+    }
+
+    @PostMapping("/sheet")
+    @Operation(summary = "The charge sheet on screen as an Excel file", description = "COMPANY_ADMIN. `rows`: cell text, top to "
+            + "bottom; the first three are the headings. `notes` go on a second sheet.")
+    public ResponseEntity<byte[]> writeSheet(@RequestBody SheetRequest r) {
+        return ResponseEntity.ok()
+                .contentType(MediaType.parseMediaType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
+                .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment().filename("customer-charges.xlsx").build().toString())
+                .body(sheets.write(r.rows(), r.notes()));
+    }
+
+    @PostMapping(value = "/sheet/read", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @Operation(summary = "The cell text of a filled-in charge sheet", description = "COMPANY_ADMIN. Reads the first sheet; saves "
+            + "nothing. The screen shows the changes and saves them row by row.")
+    public ApiResponse<List<List<String>>> readSheet(@RequestParam("file") MultipartFile file) throws IOException {
+        return ApiResponse.success(sheets.read(file.getInputStream()));
     }
 
     @PutMapping("/customers/{customerId}/row")

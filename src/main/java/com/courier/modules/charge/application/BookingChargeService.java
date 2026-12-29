@@ -100,6 +100,9 @@ public interface BookingChargeService {
     /** Every active business customer's All Modes line, and a line for each service / package type they have something of their own for. */
     List<ChargeRow> customerChargeRows();
 
+    /** The same lines for one active business customer. */
+    List<ChargeRow> customerChargeRows(UUID customerId);
+
     /** Saves one line, all or nothing; returns it as saved. */
     ChargeRow saveCustomerChargeRow(UUID customerId, UUID serviceTypeId, UUID packageTypeId, ChargeRowInput input);
 
