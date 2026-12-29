@@ -2538,6 +2538,24 @@ public class ShipmentServiceImpl implements ShipmentService {
     @Transactional
     @PreAuthorize("hasRole('" + Roles.COMPANY_ADMIN + "')")
     public ChargeRecalculation recalculateForRoundOff(UUID id, boolean apply, String reason) {
+        // A booking from before bookings carried the customer's GST has none: its invoice adds it. That stays as it is here.
+        boolean withoutGst = chargeRepository.findByShipmentIdWithinCompany(id, requireCompany())
+                .map(c -> nz(c.getGstAmount()).signum() == 0).orElse(false);
+        if (!withoutGst) {
+            return roundOffOnly(id, apply, reason);
+        }
+        WITHOUT_GST.set(Boolean.TRUE);
+        try {
+            return roundOffOnly(id, apply, reason);
+        } finally {
+            WITHOUT_GST.remove();
+        }
+    }
+
+    /** Set while {@link #recalculateForRoundOff} prices a booking that was charged no GST; null otherwise. */
+    private static final ThreadLocal<Boolean> WITHOUT_GST = new ThreadLocal<>();
+
+    private ChargeRecalculation roundOffOnly(UUID id, boolean apply, String reason) {
         ChargeRecalculation now = recalculateCreditCharges(id, false, null);
         if (!ChargeRecalculation.CHANGES.equals(now.outcome())) {
             return now;
@@ -7051,6 +7069,9 @@ public class ShipmentServiceImpl implements ShipmentService {
     }
 
     private BigDecimal customerGstPercentage(UUID customerId) {
+        if (WITHOUT_GST.get() != null) {
+            return BigDecimal.ZERO;
+        }
         return customerId == null || customerGst == null ? null : customerGst.percent(customerId);
     }
 

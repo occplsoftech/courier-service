@@ -48,6 +48,7 @@ All notable changes to this project. Format based on
   will add. Shipments from the old software show none. The other MIS sheets are unchanged.
 - `GET /api/v1/customer-gst/{customerId}`: the rate and whether it is CGST + SGST or IGST, for the booking screens.
 - No migration; saved bookings and invoices are not changed.
+- Recalculate charges, round-off only: a booking made without GST stays without it (its invoice adds it). "Everything" adds it.
 
 ## 2026-12-26 — Customer portal: no limit on the rows of a bulk booking sheet
 

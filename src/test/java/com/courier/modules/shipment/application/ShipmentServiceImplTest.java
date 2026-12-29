@@ -5840,6 +5840,32 @@ class ShipmentServiceImplTest {
     }
 
     @Test
+    @DisplayName("Round-off only: a booking made without GST stays without it, though the customer's bookings carry GST today")
+    void roundOffOnlyKeepsABookingWithoutGst() {
+        freightPerKg("100");
+        var customerGst = mock(com.courier.modules.customerbilling.application.CustomerGst.class);
+        when(customerGst.percent(any())).thenReturn(new BigDecimal("18.00"));
+        service.setCustomerGst(customerGst);
+        // The engine answers with the rate it was asked for, on a freight of 100.00.
+        when(pricingEngine.calculate(any())).thenAnswer(call -> {
+            BigDecimal gst = call.<com.courier.modules.pricing.application.command.PricingCommand>getArgument(0).gstPercentage();
+            BigDecimal z = BigDecimal.ZERO;
+            return new PricingResult(null, null, z, z, z, new BigDecimal("100.00"), z, z, z, z, z, List.of(), gst, z, z,
+                    new BigDecimal("100.00").add(gst), null, gst);
+        });
+        var stored = com.courier.modules.shipment.domain.ShipmentCharge.builder().freight(new BigDecimal("250"))
+                .gstAmount(BigDecimal.ZERO).netAmount(new BigDecimal("250")).build();
+        Shipment s = creditBooking(UUID.randomUUID(), stored);
+        s.setActualWeight(new BigDecimal("2.500"));
+        s.setChargeableWeight(new BigDecimal("3.000"));
+
+        var done = service.recalculateForRoundOff(s.getId(), true, "Weight round-off");
+        assertThat(done.outcome()).as(done.message()).isEqualTo(ShipmentService.ChargeRecalculation.CHANGED);
+        assertThat(done.newNet()).isEqualByComparingTo("300");
+        assertThat(service.recalculateCreditCharges(s.getId(), false, null).newNet()).isEqualByComparingTo("355");   // Everything adds it
+    }
+
+    @Test
     @DisplayName("Round-off only: left alone when the rates changed too, or when the weight was never rounded")
     void roundOffOnlyLeavesOtherChangesAlone() {
         freightPerKg("100");
