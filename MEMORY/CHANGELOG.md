@@ -135,8 +135,8 @@ All notable changes to this project. Format based on
 - `tariff_rate_cards.reverse_pickup` (`R__tariff_card_reverse_pickup.sql`, guarded; on by default for every customer, can be switched
   off per card): the customer card's
   lanes also price the way back. Order: the customer's direct card, their card backwards, then the company's cash card.
-- A service only the company's cash card has on the way out (Surface, Premium) is priced from that card backwards too, last in the
-  order, so every service costs the same both ways. Not for cash bookings, nor when the customer's card is switched off for reverse.
+- A service only the company's cash card has on the way out (Surface, Premium) is priced from that card backwards too, before
+  the company's card at the pickup (Mumbai's), so every service costs the same both ways. Not for cash bookings, nor when the customer's card is switched off for reverse.
 - The customer's PUNE rate also comes before their own general zone rate for the way back (WEST to WEST for Mumbai to Pune). A rate
   they have to PUNE itself still comes first.
 - Rate calculator (`POST /rate-calculator`): with a customer picked, adds their own Charges Master charges, FOV and fuel, as a

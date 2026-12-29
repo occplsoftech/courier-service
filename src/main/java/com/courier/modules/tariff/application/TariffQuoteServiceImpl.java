@@ -87,8 +87,8 @@ public class TariffQuoteServiceImpl implements TariffQuoteService {
     /**
      * Where shipments start on the date and the cards that price them: the business customer's own card ({@code
      * customerCard}, may be null) first, lane by lane, then their card used backwards ({@code reverse}, may be null), then
-     * the company's ({@code card}, may be null), then the company's used backwards ({@code companyReverse}, set only with
-     * {@code reverse}). At least one is set.
+     * the company's used backwards ({@code companyReverse}, set only with {@code reverse}), then the company's
+     * ({@code card}, may be null). At least one is set.
      */
     private record Origin(UUID companyId, TariffZoneService.Resolution companyFrom, TariffRateCard card,
                           TariffZoneService.Resolution customerFrom, TariffRateCard customerCard, Source reverse,
@@ -370,11 +370,11 @@ public class TariffQuoteServiceImpl implements TariffQuoteService {
 
     /**
      * The cards a quote is priced from, in order. A customer on business rates with their own card is priced from it
-     * first, then from their card marked for reverse pickup. Their direct card's rate to a wide Zone only (WEST → WEST for
-     * Mumbai to Pune) comes after that: the rate they have from PUNE to Maharashtra is the closer one (owner, 2026-12-29).
-     * A service or destination their card has no rate for is priced from the company's cash card (owner,
-     * 2026-12-17, replacing "their card alone" of 2026-11-30), and last from the company's card used backwards. A booking
-     * on a company card is marked as default rate (V276).
+     * first, then from their card marked for reverse pickup and the company's card used backwards: together what the way out
+     * costs, so every service offered from PUNE costs the same back to PUNE (owner, 2026-12-29). Only then their direct
+     * card's rate to a wide Zone (WEST → WEST for Mumbai to Pune), and the company's cash card for what their card has no
+     * rate for (owner, 2026-12-17, replacing "their card alone" of 2026-11-30). A booking on a company card is marked as
+     * default rate (V276).
      * Anyone else: the company's card.
      */
     private static List<Source> sourcesInOrder(Origin origin, Destination destination) {
@@ -387,14 +387,14 @@ public class TariffQuoteServiceImpl implements TariffQuoteService {
         if (origin.reverse() != null) {
             out.add(origin.reverse());
         }
+        if (origin.companyReverse() != null) {
+            out.add(origin.companyReverse());
+        }
         if (split) {
             out.add(new Source(origin.customerCard(), origin.customerFrom(), destination, false, Lanes.WIDE_ZONE));
         }
         if (origin.card() != null && origin.card() != origin.customerCard()) {
             out.add(new Source(origin.card(), origin.companyFrom(), destination, false));
-        }
-        if (origin.companyReverse() != null) {
-            out.add(origin.companyReverse());
         }
         return out;
     }

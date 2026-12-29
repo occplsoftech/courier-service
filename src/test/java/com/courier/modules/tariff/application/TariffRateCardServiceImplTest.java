@@ -785,11 +785,18 @@ class TariffRateCardServiceImplTest {
         assertThatThrownBy(() -> quotes.quote(back.apply(surface.getId(), CUSTOMER))).isInstanceOf(BusinessRuleException.class);
         own.setReversePickup(true);
 
-        // A direct cash rate from the pickup's zone wins.
+        // Also when the company has a cash rate from the pickup's zone (Mumbai's card): same as the way out.
         TariffRateCard direct = service.create(cardInput("CENTRAL_CASH", centralFrom, LocalDate.of(2025, 4, 1), null)).card();
         service.saveLane(direct.getId(), new LaneInput(pune.getId(), surface.getId(), nondoc.getId(), List.of(
                 new SlabInput(new BigDecimal("0.001"), new BigDecimal("5"), SlabRateType.FIXED, new BigDecimal("90"), null))));
         service.activate(direct.getId());
+        assertThat(quotes.quote(back.apply(surface.getId(), CUSTOMER)).price().freight().amount()).isEqualByComparingTo("150");
+        assertThat(quotes.quoteAll(back.apply(null, CUSTOMER)).quotes())
+                .extracting(x -> x.serviceTypeCode() + "/" + x.card().getCode())
+                .containsExactlyInAnyOrder("AIR/CUST-A-PUNE", "SURFACE/PUNE_CASH");
+        // A cash booking, and a customer switched off for reverse pickup, take that cash rate.
+        assertThat(quotes.quote(back.apply(surface.getId(), null)).price().freight().amount()).isEqualByComparingTo("90");
+        own.setReversePickup(false);
         assertThat(quotes.quote(back.apply(surface.getId(), CUSTOMER)).price().freight().amount()).isEqualByComparingTo("90");
     }
 
