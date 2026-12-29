@@ -28,6 +28,7 @@ import com.courier.modules.finance.domain.SubTransactionType;
 import com.courier.modules.finance.domain.TransactionType;
 import com.courier.modules.finance.domain.Wallet;
 import com.courier.modules.finance.domain.WalletNumberGenerator;
+import com.courier.modules.finance.domain.WalletPeriodTotal;
 import com.courier.modules.finance.domain.WalletRepository;
 import com.courier.modules.finance.domain.WalletTransaction;
 import com.courier.modules.finance.domain.WalletTransactionCriteria;
@@ -47,7 +48,6 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
@@ -62,6 +62,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 /**
  * Branch wallet use cases.
@@ -227,7 +228,8 @@ public class WalletServiceImpl implements WalletService {
         denyDeliveryPerson();
         UUID companyId = requireCompany();
         UUID resolved = resolveBranchForRead(branchId, companyId);
-        return summariseResolved(resolved, companyId);
+        Wallet wallet = getOrCreateForBranch(resolved);
+        return summaries(List.of(wallet), branchDirectory.findBranch(resolved, companyId).stream().toList(), companyId).get(0);
     }
 
     @Override
@@ -236,49 +238,85 @@ public class WalletServiceImpl implements WalletService {
     public List<WalletSummary> companySummary() {
         denyDeliveryPerson();
         UUID companyId = requireCompany();
-        return branchDirectory.listBranches(companyId).stream()
-                .map(b -> summariseResolved(b.branchId(), companyId))
+        List<BranchDirectoryPort.BranchRef> branches = branchDirectory.listBranches(companyId);
+        if (branches.isEmpty()) {
+            return List.of();
+        }
+        Map<UUID, Wallet> existing = walletRepository.findAllByBranchIdInWithinCompany(
+                        branches.stream().map(BranchDirectoryPort.BranchRef::branchId).toList(), companyId).stream()
+                .collect(Collectors.toMap(Wallet::getBranchId, w -> w));
+        List<Wallet> wallets = branches.stream()
+                .map(b -> existing.containsKey(b.branchId()) ? existing.get(b.branchId()) : getOrCreateForBranch(b.branchId()))
                 .toList();
+        return summaries(wallets, branches, companyId);
     }
 
-    /** Shared by {@link #summarise} and {@link #companySummary} — one branch's wallet
-     *  summary, given an already-resolved/authorised branch id. */
-    private WalletSummary summariseResolved(UUID resolved, UUID companyId) {
-        Wallet wallet = getOrCreateForBranch(resolved);
-
+    /** Shared by {@link #summarise} and {@link #companySummary}: the summaries of these branch wallets, in the same order.
+     *  Every figure is one query for all the wallets, so the number of branches does not add queries. */
+    private List<WalletSummary> summaries(List<Wallet> wallets, List<BranchDirectoryPort.BranchRef> branches, UUID companyId) {
         Instant startOfDay = LocalDate.now(ZoneOffset.UTC).atStartOfDay(ZoneOffset.UTC).toInstant();
         Instant startOfMonth = LocalDate.now(ZoneOffset.UTC).withDayOfMonth(1)
                 .atStartOfDay(ZoneOffset.UTC).toInstant();
+        List<UUID> walletIds = wallets.stream().map(Wallet::getId).toList();
 
-        BranchDirectoryPort.BranchRef branch =
-                branchDirectory.findBranch(resolved, companyId).orElse(null);
+        Map<UUID, BranchDirectoryPort.BranchRef> refs = branches.stream()
+                .collect(Collectors.toMap(BranchDirectoryPort.BranchRef::branchId, b -> b));
+        Totals today = new Totals(transactionRepository.totalsSince(walletIds, companyId, startOfDay));
+        Totals month = new Totals(transactionRepository.totalsSince(walletIds, companyId, startOfMonth));
+        Totals all = new Totals(transactionRepository.totalsSince(walletIds, companyId, Instant.EPOCH));
+        Totals commission = new Totals(transactionRepository.totalsSinceForSubTypes(
+                walletIds, companyId, COMMISSION_REASONS, startOfDay));
+        Map<UUID, WalletTransaction> recharges = transactionRepository
+                .findLatestOfType(walletIds, companyId, SubTransactionType.WRC).stream()
+                .collect(Collectors.toMap(WalletTransaction::getWalletId, t -> t, (first, second) -> first));
+        Map<UUID, PendingCommissionPort.PendingCommission> pendings = pendingCommission.pendingCommissionFor(
+                wallets.stream().map(Wallet::getBranchId).toList(), companyId);
 
-        WalletTransaction lastTransaction = firstOf(
-                transactionRepository.findRecent(wallet.getId(), companyId, PageRequest.of(0, 1)));
-        WalletTransaction lastRecharge = firstOf(
-                transactionRepository.findLatestSettledOfType(wallet.getId(), companyId,
-                        SubTransactionType.WRC, PageRequest.of(0, 1)));
+        return wallets.stream().map(wallet -> {
+            UUID id = wallet.getId();
+            BranchDirectoryPort.BranchRef branch = refs.get(wallet.getBranchId());
+            WalletTransaction lastRecharge = recharges.get(id);
+            PendingCommissionPort.PendingCommission pending = pendings.getOrDefault(
+                    wallet.getBranchId(), PendingCommissionPort.PendingCommission.ZERO);
+            return new WalletSummary(
+                    wallet,
+                    branch == null ? null : branch.branchCode(),
+                    branch == null ? null : branch.branchName(),
+                    today.amount(id, TransactionType.CR),
+                    today.amount(id, TransactionType.DR),
+                    month.amount(id, TransactionType.CR),
+                    month.amount(id, TransactionType.DR),
+                    all.amount(id, TransactionType.CR),
+                    all.amount(id, TransactionType.DR),
+                    commission.amount(id, TransactionType.CR),
+                    pending.bookingPending(),
+                    pending.deliveryPending(),
+                    all.entries(id),
+                    all.lastAt(id),
+                    lastRecharge == null ? null : lastRecharge.getAmount(),
+                    lastRecharge == null ? null : lastRecharge.getCreatedAt());
+        }).toList();
+    }
 
-        PendingCommissionPort.PendingCommission pending =
-                pendingCommission.pendingCommissionFor(resolved, companyId);
+    /** The rows of one {@code totalsSince} query, read per wallet; nothing recorded is zero. */
+    private record Totals(List<WalletPeriodTotal> rows) {
 
-        return new WalletSummary(
-                wallet,
-                branch == null ? null : branch.branchCode(),
-                branch == null ? null : branch.branchName(),
-                sum(wallet, companyId, TransactionType.CR, startOfDay),
-                sum(wallet, companyId, TransactionType.DR, startOfDay),
-                sum(wallet, companyId, TransactionType.CR, startOfMonth),
-                sum(wallet, companyId, TransactionType.DR, startOfMonth),
-                sum(wallet, companyId, TransactionType.CR, Instant.EPOCH),
-                sum(wallet, companyId, TransactionType.DR, Instant.EPOCH),
-                sumCommission(wallet, companyId, startOfDay),
-                pending.bookingPending(),
-                pending.deliveryPending(),
-                transactionRepository.countByWallet(wallet.getId(), companyId),
-                lastTransaction == null ? null : lastTransaction.getCreatedAt(),
-                lastRecharge == null ? null : lastRecharge.getAmount(),
-                lastRecharge == null ? null : lastRecharge.getCreatedAt());
+        private java.util.stream.Stream<WalletPeriodTotal> of(UUID walletId) {
+            return rows.stream().filter(r -> r.walletId().equals(walletId));
+        }
+
+        BigDecimal amount(UUID walletId, TransactionType type) {
+            return Wallet.normalise(of(walletId).filter(r -> r.type() == type)
+                    .map(WalletPeriodTotal::amount).findFirst().orElse(null));
+        }
+
+        long entries(UUID walletId) {
+            return of(walletId).mapToLong(WalletPeriodTotal::entries).sum();
+        }
+
+        Instant lastAt(UUID walletId) {
+            return of(walletId).map(WalletPeriodTotal::lastAt).max(java.util.Comparator.naturalOrder()).orElse(null);
+        }
     }
 
     @Override
@@ -1626,25 +1664,9 @@ public class WalletServiceImpl implements WalletService {
         return value.trim();
     }
 
-    /** Null (no matching rows) normalises to zero — a wallet with no history has no total. */
-    private BigDecimal sum(Wallet wallet, UUID companyId, TransactionType type, Instant from) {
-        return Wallet.normalise(transactionRepository.sumSettledSince(
-                wallet.getId(), companyId, type, from));
-    }
-
+    /** The credit reasons that are commission. */
     private static final List<SubTransactionType> COMMISSION_REASONS =
             List.of(SubTransactionType.COM, SubTransactionType.DRS);
-
-    /** The commission slice of {@link #sum} — same settled-credit rule, narrowed to
-     *  {@code COM}/{@code DRS}. */
-    private BigDecimal sumCommission(Wallet wallet, UUID companyId, Instant from) {
-        return Wallet.normalise(transactionRepository.sumSettledSinceForSubTypes(
-                wallet.getId(), companyId, TransactionType.CR, COMMISSION_REASONS, from));
-    }
-
-    private static WalletTransaction firstOf(List<WalletTransaction> rows) {
-        return rows == null || rows.isEmpty() ? null : rows.get(0);
-    }
 
     private String nextWalletNumber() {
         for (int attempt = 0; attempt < NUMBER_ATTEMPTS; attempt++) {

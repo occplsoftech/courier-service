@@ -1,6 +1,8 @@
 package com.courier.modules.finance.domain;
 
 import java.math.BigDecimal;
+import java.util.Collection;
+import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -22,16 +24,24 @@ public interface PendingCommissionPort {
 
     record PendingCommission(BigDecimal bookingPending, BigDecimal deliveryPending) {
         public static final PendingCommission ZERO = new PendingCommission(BigDecimal.ZERO, BigDecimal.ZERO);
+
+        public PendingCommission plus(BigDecimal booking, BigDecimal delivery) {
+            return new PendingCommission(bookingPending.add(booking), deliveryPending.add(delivery));
+        }
     }
 
     /**
-     * @param bookingPending commission on collect-at-booking shipments still short of
-     *                       in-scan at their own final delivery branch (statuses before
-     *                       that branch's {@code IN_SCAN})
-     * @param deliveryPending commission on collect-at-delivery (TO_PAY/COD) shipments still
-     *                        short of delivery (every status before {@code DELIVERED})
-     * @return {@link PendingCommission#ZERO} for a branch with {@code instantCommission} off,
+     * Each branch's pending commission, asked for all the branches at once.
+     *
+     * <ul>
+     *   <li>{@code bookingPending}: commission on collect-at-booking shipments still short of in-scan at their own
+     *       final delivery branch (statuses before that branch's {@code IN_SCAN})
+     *   <li>{@code deliveryPending}: commission on collect-at-delivery (TO_PAY/COD) shipments still short of delivery
+     *       (every status before {@code DELIVERED})
+     * </ul>
+     *
+     * @return no entry (read it as {@link PendingCommission#ZERO}) for a branch with {@code instantCommission} off,
      *         or with nothing open
      */
-    PendingCommission pendingCommissionFor(UUID bookingBranchId, UUID companyId);
+    Map<UUID, PendingCommission> pendingCommissionFor(Collection<UUID> bookingBranchIds, UUID companyId);
 }
