@@ -484,7 +484,9 @@ public class CustomerInvoiceGenerator {
         if (!rate.isEmpty() && rate.get(0) != null) {
             pct = new BigDecimal(rate.get(0).toString());
         }
-        List<Object[]> co = em.createNativeQuery("SELECT gst_number, state FROM companies WHERE company_id = :c")
+        // The GSTIN the invoice prints (Invoice settings, else the company profile's) decides CGST + SGST or IGST.
+        List<Object[]> co = em.createNativeQuery("SELECT COALESCE(NULLIF(TRIM(s.gst_number), ''), c.gst_number), c.state FROM companies c "
+                        + "LEFT JOIN customer_invoice_settings s ON s.company_id = c.company_id AND s.deleted = false WHERE c.company_id = :c")
                 .setParameter("c", c).getResultList();
         String companyCode = co.isEmpty() ? null : InvoiceTax.stateCode(str(co.get(0)[0]), str(co.get(0)[1]));
         List<Object[]> cu = em.createNativeQuery("SELECT gst_number, billing_state, gst_percentage FROM customers WHERE id = :id AND company_id = :c")

@@ -341,6 +341,10 @@ class InvoiceQaFixesTest {
 
         assertThat(issuer.phone()).isEqualTo("8000000000");
         assertThat(issuer.panNumber()).isEqualTo("BBBBB1111B");
+        assertThat(issuer.gstNumber()).isEqualTo("27AAAAA0000A1Z5");
+        s.setGstNumber("29BBBBB1111B1Z5");
+        assertThat(service.get(invoice.getId()).issuer().gstNumber()).isEqualTo("29BBBBB1111B1Z5");
+        assertThat(service.get(invoice.getId()).issuer().stateCode()).isEqualTo("29");
         s.setPanNumber(null);
         assertThat(service.get(invoice.getId()).issuer().panNumber()).isEqualTo("AAAAA0000A");
         assertThat(issuer.email()).isEqualTo("accounts@company.test");
@@ -353,12 +357,13 @@ class InvoiceQaFixesTest {
     void settingsSaveContact() {
         when(invoices.maxSeriesNo(any(), anyString())).thenReturn(null);
         var in = new CustomerBillingService.InvoiceSettingsView(1, null, 0, null, null, null, null, null, null, null, null, null,
-                " 8000000000 ", "accounts@company.test", "  ", null, " aaaaa0000a ");
+                " 8000000000 ", "accounts@company.test", "  ", null, " aaaaa0000a ", " 27aaaaa0000a1z5 ");
         var out = service.updateSettings(in);
         assertThat(out.invoicePhone()).isEqualTo("8000000000");
         assertThat(out.invoiceEmail()).isEqualTo("accounts@company.test");
         assertThat(out.invoiceWebsite()).isNull();
         assertThat(out.panNumber()).isEqualTo("AAAAA0000A");
+        assertThat(out.gstNumber()).isEqualTo("27AAAAA0000A1Z5");
         verify(audit).record(eq(AuditAction.CUSTOMER_INVOICE_SETTINGS_UPDATED), anyString(), any(), anyMap());
     }
 

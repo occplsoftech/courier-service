@@ -133,12 +133,15 @@ public final class CustomerBillingDtos {
                                      String stampDataUrl,
                                      /** Blank = the company profile's PAN. */
                                      @Pattern(regexp = "^\\s*$|^\\s*[A-Za-z]{5}[0-9]{4}[A-Za-z]\\s*$",
-                                             message = "PAN must be 10 characters, like AAAAA0000A") String panNumber) {
+                                             message = "PAN must be 10 characters, like AAAAA0000A") String panNumber,
+                                     /** Blank = the company profile's GSTIN. */
+                                     @Pattern(regexp = "^\\s*$|^\\s*[0-9]{2}[A-Za-z]{5}[0-9]{4}[A-Za-z][1-9A-Za-z][Zz][0-9A-Za-z]\\s*$",
+                                             message = "GST no. must be 15 characters, like 27AAAAA0000A1Z5") String gstNumber) {
         public InvoiceSettingsDto(int nextInvoiceNo, String nextInvoiceFy, int defaultCreditDays, String msmeRegNo,
                                   String bankAccountNo, String bankIfsc, String bankName, String bankBranch, String sacCode,
                                   String serviceDescription, String terms, String nextInvoiceNumber) {
             this(nextInvoiceNo, nextInvoiceFy, defaultCreditDays, msmeRegNo, bankAccountNo, bankIfsc, bankName, bankBranch,
-                    sacCode, serviceDescription, terms, nextInvoiceNumber, null, null, null, null, null);
+                    sacCode, serviceDescription, terms, nextInvoiceNumber, null, null, null, null, null, null);
         }
     }
 

@@ -379,6 +379,7 @@ public class CustomerBillingServiceImpl implements CustomerBillingService {
         s.setDefaultCreditDays(in.defaultCreditDays());
         s.setMsmeRegNo(cut(blankToNull(in.msmeRegNo()), 50));
         s.setPanNumber(blankToNull(in.panNumber()) == null ? null : cut(in.panNumber().trim().toUpperCase(java.util.Locale.ROOT), 10));
+        s.setGstNumber(blankToNull(in.gstNumber()) == null ? null : cut(in.gstNumber().trim().toUpperCase(java.util.Locale.ROOT), 15));
         s.setBankAccountNo(cut(blankToNull(in.bankAccountNo()), 40));
         s.setBankIfsc(cut(blankToNull(in.bankIfsc()) == null ? null : in.bankIfsc().trim().toUpperCase(java.util.Locale.ROOT), 20));
         s.setBankName(cut(blankToNull(in.bankName()), 100));
@@ -519,7 +520,7 @@ public class CustomerBillingServiceImpl implements CustomerBillingService {
                 s.getSacCode() == null ? CustomerInvoiceSettings.DEFAULT_SAC : s.getSacCode(),
                 s.getServiceDescription() == null ? CustomerInvoiceSettings.DEFAULT_DESCRIPTION : s.getServiceDescription(),
                 s.getTerms(), nextNumber, s.getInvoicePhone(), s.getInvoiceEmail(), s.getInvoiceWebsite(), s.getStampDataUrl(),
-                s.getPanNumber());
+                s.getPanNumber(), s.getGstNumber());
     }
 
     private static String cut(String s, int max) {
@@ -625,13 +626,13 @@ public class CustomerBillingServiceImpl implements CustomerBillingService {
                 .setParameter("c", TimeOrderedUuid.toBytes(company)).getResultList();
         Object[] r = rows.isEmpty() ? new Object[8] : rows.get(0);
         CustomerInvoiceSettings s = settingsRepository.findForCompany(company).orElseGet(CustomerInvoiceSettings::new);
-        String gstin = str(r[2]);
+        String gstin = firstSet(s.getGstNumber(), str(r[2]));
         String code = InvoiceTax.stateCode(gstin, str(r[4]));
         String state = str(r[4]) != null ? str(r[4]) : InvoiceTax.stateName(code);
         List<String> terms = s.getTerms() == null ? DEFAULT_TERMS
                 : java.util.Arrays.stream(s.getTerms().split("\\R")).map(String::trim).filter(t -> !t.isEmpty()).toList();
         String name = str(r[0]);
-        // The invoice's own PAN and contact (Invoice settings) wins over the company profile's, field by field.
+        // The invoice's own GSTIN, PAN and contact (Invoice settings) wins over the company profile's, field by field.
         return new Issuer(name, str(r[1]), gstin, firstSet(s.getPanNumber(), str(r[3])), state, code, firstSet(s.getInvoicePhone(), str(r[5])),
                 firstSet(s.getInvoiceEmail(), str(r[6])), firstSet(s.getInvoiceWebsite(), str(r[7])),
                 s.getMsmeRegNo(), s.getBankAccountNo(), s.getBankIfsc(), s.getBankName(), s.getBankBranch(),
