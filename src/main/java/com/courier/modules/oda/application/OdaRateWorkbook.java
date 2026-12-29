@@ -43,7 +43,7 @@ public class OdaRateWorkbook {
     private static final int MAX_ROWS = 20000;
     private static final String HELP = "How to fill";
     private static final String ABOVE = "Above";
-    private static final OdaRateTable SAMPLE = new OdaRateTable(open(50, 100, 150, 200, 300), open(20, 50, 100, 250), null);
+    static final OdaRateTable SAMPLE = new OdaRateTable(open(50, 100, 150, 200, 300), open(20, 50, 100, 250), null);
 
     /** One customer and service of the file; {@code where} names its first row for messages. */
     record Entry(String where, String customerCode, String service, OdaRateMode mode, BigDecimal percent, OdaRateTable table) {
@@ -149,9 +149,12 @@ public class OdaRateWorkbook {
                 "Customer code: empty for the company's own rates. Customer name is only for reading.",
                 "Service: the service code or name, such as SRF or Surface. Empty = all services.",
                 "Option: Own table, Company rate + or - %, Same as company, or No ODA. The company itself always has Own table.",
+                "All your active business customers are listed as Same as company. Change the Option only for those with other ODA rates.",
+                "Own table for a customer: copy the company's distance rows, put the customer code and name on each, and change the amounts.",
                 "Percent: only with Company rate + or - %. -20 is 20% less, 10 is 10% more.",
                 "Distance up to km: 50, 100 and so on, rising; the last row must say Above.",
                 "Amounts: 300 = ₹300 per shipment. 7/kg = ₹7 for each kg. 7/kg min 500 = ₹7 for each kg, at least ₹500. 0 = no charge.",
+                "Rows left without any amount are skipped, so in the template fill only the customers you need. A table needs all its amounts.",
                 "A customer and service in this file get exactly what the file says. Those not in the file stay as they are."};
         for (int i = 0; i < lines.length; i++) {
             s.createRow(i).createCell(0).setCellValue(lines[i]);
@@ -165,6 +168,7 @@ public class OdaRateWorkbook {
         String where;
         String customer;
         String service;
+        /** Null while every row so far is an own table without amounts: a template left empty, which is skipped. */
         OdaRateMode mode;
         BigDecimal percent;
         final List<Integer> distances = new ArrayList<>();
@@ -227,7 +231,7 @@ public class OdaRateWorkbook {
             readRow(row, "Sheet %s, row %d".formatted(name, r + 1), weights, groups, text, errors);
         }
         for (Group g : groups.values()) {
-            if (!g.bad) {
+            if (!g.bad && g.mode != null) {
                 entries.add(new Entry(g.where, g.customer, g.service, g.mode, g.percent, g.mode == OdaRateMode.TABLE
                         ? new OdaRateTable(g.distances, g.weights, g.rates) : null));
             }
@@ -253,6 +257,15 @@ public class OdaRateWorkbook {
             }
             OdaRateMode mode = mode(at(row, 3, text));
             BigDecimal percent = percent(at(row, 4, text));
+            List<String> rates = new ArrayList<>();
+            for (int w = 0; mode == OdaRateMode.TABLE && w < weights.size(); w++) {
+                rates.add(at(row, FIRST_WEIGHT + w, text));
+            }
+            if (mode == OdaRateMode.TABLE && rates.stream().allMatch(String::isEmpty)) {
+                g.distances.add(limit(at(row, 5, text)));
+                g.rates.add(Collections.unmodifiableList(rates));
+                return;
+            }
             if (g.mode != null && (g.mode != mode || mode != OdaRateMode.TABLE)) {
                 throw new BusinessRuleException("this customer and service already have the option \"%s\" on another row.".formatted(g.mode.label()));
             }
@@ -260,10 +273,6 @@ public class OdaRateWorkbook {
             g.percent = percent;
             if (mode == OdaRateMode.TABLE) {
                 g.distances.add(limit(at(row, 5, text)));
-                List<String> rates = new ArrayList<>();
-                for (int w = 0; w < weights.size(); w++) {
-                    rates.add(at(row, FIRST_WEIGHT + w, text));
-                }
                 g.rates.add(Collections.unmodifiableList(rates));
             }
         } catch (BusinessRuleException e) {

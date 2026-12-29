@@ -16,6 +16,9 @@ chargeable weight. Module `com.courier.modules.oda`; staff app page **ODA Charge
 
 Order: customer + service, customer all services, company + service, company all services. The company only has TABLE.
 
+Excel (`GET /excel`, `?template=true` for the same sheet without amounts; tables without any amount are skipped on upload): the download lists every active business customer, those without a card as "Same as company". An upload counts and saves only what
+differs; "Same as company" for all services removes the customer's card. Customers not in the file stay as they are.
+
 ## Charging
 
 `OdaChargeService.charge` is the one place; booking, edit, recalculation, both calculators, the portal and the website call it.

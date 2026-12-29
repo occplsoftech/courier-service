@@ -107,12 +107,13 @@ public class OdaRateController {
     }
 
     @GetMapping("/excel")
-    @Operation(summary = "The ODA rates as Excel", description = "In the upload's layout; without any rates, an empty sheet to fill.")
-    public ResponseEntity<byte[]> export() {
+    @Operation(summary = "The ODA rates as Excel", description = "In the upload's layout, with every active business customer. "
+            + "`template` true gives the same sheet with no amounts, to fill.")
+    public ResponseEntity<byte[]> export(@RequestParam(defaultValue = "false") boolean template) {
         return ResponseEntity.ok().contentType(XLSX)
                 .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment()
-                        .filename("oda-charges-" + LocalDate.now() + ".xlsx").build().toString())
-                .body(service.export());
+                        .filename((template ? "oda-charges-template" : "oda-charges-" + LocalDate.now()) + ".xlsx").build().toString())
+                .body(template ? service.template() : service.export());
     }
 
     @PostMapping(value = "/excel", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)

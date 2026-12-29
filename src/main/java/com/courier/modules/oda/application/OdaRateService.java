@@ -33,6 +33,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -127,15 +128,45 @@ public class OdaRateService {
 
     // ---- Excel ---------------------------------------------------------------------------------------------------------
 
-    /** Every card in the upload's own layout; with none, the layout with sample slabs and empty amounts. */
+    /**
+     * Every card in the upload's own layout, and a "Same as company" row for each active business customer with no all-services
+     * card, so the file lists all of them. With no table at all, sample slabs with empty amounts for the company.
+     */
     @Transactional(readOnly = true)
     public byte[] export() {
-        return workbook.write(list());
+        List<Card> all = new ArrayList<>(list());
+        Set<UUID> set = all.stream().filter(c -> c.customerId() != null && c.serviceTypeId() == null).map(Card::customerId)
+                .collect(Collectors.toSet());
+        byName().stream().filter(c -> !set.contains(c.getId()))
+                .forEach(c -> all.add(new Card(c.getId(), c.getCustomerCode(), c.displayName(), null, null, null, OdaRateMode.COMPANY,
+                        null, null, null)));
+        return workbook.write(all);
+    }
+
+    /** An empty sheet to fill: the company and every active business customer, each with the company's slabs and no amounts. */
+    @Transactional(readOnly = true)
+    public byte[] template() {
+        OdaRateTable slabs = list().stream().filter(c -> c.customerId() == null && c.table() != null).map(Card::table).findFirst()
+                .orElse(OdaRateWorkbook.SAMPLE);
+        OdaRateTable empty = new OdaRateTable(slabs.distances(), slabs.weights(), null);
+        List<Card> all = new ArrayList<>();
+        all.add(new Card(null, null, null, null, null, null, OdaRateMode.TABLE, null, empty, null));
+        byName().forEach(c -> all.add(new Card(c.getId(), c.getCustomerCode(), c.displayName(), null, null, null, OdaRateMode.TABLE,
+                null, empty, null)));
+        return workbook.write(all);
+    }
+
+    /** The active business customers an Excel row can name. */
+    private List<Customer> byName() {
+        return customers.activeBusinessCustomers(requireCompany()).stream().filter(c -> !key(c.getCustomerCode()).isEmpty())
+                .sorted(Comparator.comparing((Customer c) -> c.displayName() == null ? "" : c.displayName().toLowerCase(Locale.ROOT)))
+                .toList();
     }
 
     /**
      * Reads a sheet in the export's layout. A customer and service named in it get exactly what it says; the rest stays.
-     * All or nothing: with any error, or {@code apply} false, nothing is saved.
+     * Rows that say what is already so are left alone and not counted. All or nothing: with any error, or {@code apply} false,
+     * nothing is saved.
      */
     @Transactional
     public ImportResult importSheet(byte[] file, boolean apply) {
@@ -174,8 +205,7 @@ public class OdaRateService {
                 continue;
             }
             try {
-                check(in);
-                inputs.add(in);
+                inputs.add(check(in));
             } catch (BusinessRuleException x) {
                 errors.add(e.where() + ": " + x.getMessage());
             }
@@ -183,10 +213,17 @@ public class OdaRateService {
         if (inputs.isEmpty() && errors.isEmpty()) {
             errors.add("The file has no ODA rates.");
         }
+        List<OdaRateCard> existing = cards.findAllOfCompany(companyId);
+        inputs.removeIf(in -> unchanged(existing, in));
         boolean save = apply && errors.isEmpty();
         if (save) {
-            List<OdaRateCard> existing = cards.findAllOfCompany(companyId);
-            inputs.forEach(in -> store(companyId, existing, in, "Excel"));
+            for (CardInput in : inputs) {
+                if (isDefault(in)) {
+                    existing.stream().filter(c -> isFor(c, in.customerId(), null)).forEach(this::delete);
+                } else {
+                    store(companyId, existing, in, "Excel");
+                }
+            }
         }
         return new ImportResult(save, (int) inputs.stream().filter(i -> i.customerId() == null).count(),
                 inputs.stream().map(CardInput::customerId).filter(Objects::nonNull).collect(Collectors.toCollection(LinkedHashSet::new)).size(),
@@ -196,6 +233,18 @@ public class OdaRateService {
     }
 
     // ---- shared --------------------------------------------------------------------------------------------------------
+
+    /** A customer the same as the company for all services: what applies with no card. */
+    private static boolean isDefault(CardInput in) {
+        return in.customerId() != null && in.serviceTypeId() == null && in.mode() == OdaRateMode.COMPANY;
+    }
+
+    private boolean unchanged(List<OdaRateCard> existing, CardInput in) {
+        return existing.stream().filter(c -> isFor(c, in.customerId(), in.serviceTypeId())).findFirst()
+                .map(c -> c.getMode() == in.mode() && Objects.equals(table(c), in.table())
+                        && (in.mode() != OdaRateMode.PERCENT || c.getPercent().compareTo(in.percent()) == 0))
+                .orElseGet(() -> isDefault(in));
+    }
 
     /** The input checked and in its stored form. */
     private static CardInput check(CardInput in) {

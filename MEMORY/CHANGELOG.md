@@ -68,7 +68,7 @@ All notable changes to this project. Format based on
 
 - New `oda` module and `/api/v1/oda-rates` (company admin): ODA rates as a distance x weight table, for the company or one business
   customer, for all services or one. A customer can also have the company's rate + or - %, the same as the company, or no ODA.
-  Excel both ways for many customers at once. See `modules/oda-charges.md`.
+  Excel both ways for all customers at once: the download lists every active one. See `modules/oda-charges.md`.
 - `master_pincodes.distance_km`, filled from the carrier's pincode file; editable and listed when missing on the Pincode Master Sheet.
   The same file sets which pincodes are ODA for Surface and Air (old marks in `backup_20261229_pincode_oda`).
 - Until rates are entered nothing changes: a rate card's own ODA charge applies as before. Existing bookings are not repriced.

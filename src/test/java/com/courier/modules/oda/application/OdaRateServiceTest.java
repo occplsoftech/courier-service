@@ -166,10 +166,11 @@ class OdaRateServiceTest {
     }
 
     @Test
-    @DisplayName("the empty sheet has no amounts, so uploading it untouched is refused; one error saves nothing")
+    @DisplayName("the empty sheet uploaded untouched changes nothing; one error saves nothing")
     void excelErrors() throws Exception {
         byte[] empty = service.export();
-        assertThat(service.importSheet(empty, true).errors()).isNotEmpty();
+        var untouched = service.importSheet(empty, true);
+        assertThat(untouched.companyCards() + untouched.customerCards()).isZero();
         assertThat(rows).isEmpty();
 
         save(null, null, OdaRateMode.TABLE, null);
@@ -183,5 +184,70 @@ class OdaRateServiceTest {
         assertThat(noCode.errors()).anyMatch(e -> e.contains("customer code of Acme"));
         assertThat(rows).isEmpty();
         assertThatThrownBy(() -> service.importSheet("not excel".getBytes(), true)).hasMessageContaining("not an Excel file");
+    }
+
+    @Test
+    @DisplayName("the sheet lists every customer; what is already so is not counted, and Same as company takes a customer's card away")
+    void excelAllCustomers() throws Exception {
+        save(null, null, OdaRateMode.TABLE, null);
+        save(acme, null, OdaRateMode.PERCENT, "-20");
+        byte[] file = service.export();
+
+        var same = service.importSheet(file, false);
+        assertThat(same.errors()).isEmpty();
+        assertThat(same.companyCards() + same.customerCards()).isZero();
+
+        var done = service.importSheet(edit(file, s -> s.forEach(r -> {
+            String code = r.getCell(0) == null ? "" : r.getCell(0).getStringCellValue();
+            if (code.equals("0118")) {
+                assertThat(r.getCell(3).getStringCellValue()).isEqualTo("Same as company");
+                r.getCell(3).setCellValue("No ODA");
+            } else if (code.equals("0008")) {
+                r.getCell(3).setCellValue("Same as company");
+                r.removeCell(r.getCell(4));
+            }
+        })), true);
+        assertThat(done.saved()).isTrue();
+        assertThat(done.customers()).isEqualTo(2);
+        assertThat(service.list()).filteredOn(c -> c.customerId() != null).singleElement().satisfies(c -> {
+            assertThat(c.customerCode()).isEqualTo("0118");
+            assertThat(c.mode()).isEqualTo(OdaRateMode.NONE);
+        });
+    }
+
+    @Test
+    @DisplayName("the template lists the company and every customer without amounts; only filled ones are saved, a half filled one is an error")
+    void template() throws Exception {
+        save(null, null, OdaRateMode.TABLE, null);
+        byte[] file = service.template();
+        assertThat(service.importSheet(file, true).errors()).containsExactly("The file has no ODA rates.");
+
+        var done = service.importSheet(edit(file, s -> s.forEach(r -> {
+            if (r.getCell(0) != null && r.getCell(0).getStringCellValue().equals("0118")) {
+                for (int w = 0; w < TABLE.weights().size(); w++) {
+                    r.createCell(6 + w).setCellValue(250);
+                }
+            }
+        })), true);
+        assertThat(done.errors()).isEmpty();
+        assertThat(done.companyCards()).isZero();
+        assertThat(done.customers()).isEqualTo(1);
+        assertThat(service.list()).filteredOn(c -> c.customerId() != null).singleElement()
+                .satisfies(c -> assertThat(c.customerCode()).isEqualTo("0118"));
+
+        var option = service.importSheet(edit(file, s -> {
+            for (var r : s) {
+                if (r.getCell(0) != null && r.getCell(0).getStringCellValue().equals("0008")) {
+                    r.getCell(3).setCellValue("No ODA");
+                    return;
+                }
+            }
+        }), false);
+        assertThat(option.errors()).isEmpty();
+        assertThat(option.customerCards()).isEqualTo(1);
+
+        var half = service.importSheet(edit(file, s -> s.getRow(1).createCell(6).setCellValue(100)), true);
+        assertThat(half.saved()).isFalse();
+        assertThat(half.errors()).isNotEmpty();
     }
 }
