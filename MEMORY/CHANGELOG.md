@@ -34,6 +34,13 @@ All notable changes to this project. Format based on
 - A bulk row's price can be booked for 4 hours (`CUSTOMER_PORTAL_BULK_QUOTE_VALIDITY`) instead of 30 minutes, so a long sheet does
   not expire half way. Single bookings keep 30 minutes.
 - No migration. Deploy before e-commerce-business `feat/bulk-upload-no-limit`.
+## 2026-12-29 — Recalculate charges for the weight round-off only
+
+- `roundOffOnly` on `GET /charge-recalculations/preview` and `POST /charge-recalculations` (default false = everything on file now).
+- A booking changes only when today's rates on its weight before the round-off still give its booked amount, so the whole
+  difference is the round-off. When rates, charges or GST changed too it is skipped and says so.
+- The preview echoes `roundOffOnly`, so the website can tell a server that does not know it. No migration.
+
 ## 2026-12-28 — Charges use the higher weight, a parcel's rounded up to the next full kg
 
 - Chargeable weight = max(actual, volumetric). A parcel's is rounded up to the next kg: 0.1 kg is charged as 1 kg and 2.3 kg as 3 kg. A

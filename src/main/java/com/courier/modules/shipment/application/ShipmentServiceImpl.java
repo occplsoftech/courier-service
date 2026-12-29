@@ -2380,6 +2380,54 @@ public class ShipmentServiceImpl implements ShipmentService {
                 written.getNetAmount(), ChargeRecalculation.CHANGED, null, List.copyOf(notes), parts);
     }
 
+    @Override
+    @Transactional
+    @PreAuthorize("hasRole('" + Roles.COMPANY_ADMIN + "')")
+    public ChargeRecalculation recalculateForRoundOff(UUID id, boolean apply, String reason) {
+        ChargeRecalculation now = recalculateCreditCharges(id, false, null);
+        if (!ChargeRecalculation.CHANGES.equals(now.outcome())) {
+            return now;
+        }
+        BigDecimal before = weightBeforeRoundOff(loadOrThrow(id, requireCompany()));
+        if (before == null) {
+            return leftAlone(now, "Its weight was not rounded off. Its price differs for another reason: choose Everything to change it.");
+        }
+        ChargeRecalculation unrounded = ChargeableWeightCalculator.beforeRoundOff(before, () -> recalculateCreditCharges(id, false, null));
+        if (!sameAmount(unrounded.newNet(), now.previousNet())) {
+            return leftAlone(now, ("Rates or charges also changed since it was booked: today they give %s on its old weight of %s kg, "
+                    + "booked at %s. Choose Everything to change it.").formatted(unrounded.newNet() == null ? "no price" : plain(unrounded.newNet()),
+                    plain(before), now.previousNet() == null ? "no amount" : plain(now.previousNet())));
+        }
+        ChargeRecalculation result = apply ? recalculateCreditCharges(id, true, reason) : now;
+        List<String> notes = new java.util.ArrayList<>(result.notes());
+        if (notes.stream().noneMatch(n -> n.startsWith("Chargeable weight rounded up"))) {   // already rounded on the shipment
+            notes.add(0, "Chargeable weight rounded up from %s to %s kg.".formatted(plain(before), plain(ChargeableWeightCalculator.roundUp(before))));
+        }
+        return new ChargeRecalculation(id, result.shipmentNumber(), result.bookingDate(), result.status(), result.previousNet(),
+                result.newNet(), result.outcome(), result.message(), List.copyOf(notes), result.parts());
+    }
+
+    private static ChargeRecalculation leftAlone(ChargeRecalculation r, String why) {
+        return new ChargeRecalculation(r.shipmentId(), r.shipmentNumber(), r.bookingDate(), r.status(), r.previousNet(),
+                r.previousNet(), ChargeRecalculation.SKIPPED, why, List.of(), List.of());
+    }
+
+    /**
+     * A parcel's chargeable weight as it was before the round-off: still on the shipment, or the higher of its actual and
+     * volumetric weight once the shipment's own was rounded. Null for a document, and when the round-off did not change it.
+     */
+    private BigDecimal weightBeforeRoundOff(Shipment s) {
+        BigDecimal saved = s.getChargeableWeight();
+        if (saved == null || isDocument(s.getPackageTypeId(), s.getShipmentType())) {
+            return null;
+        }
+        if (ChargeableWeightCalculator.roundUp(saved).compareTo(saved) != 0) {
+            return saved;
+        }
+        BigDecimal own = ChargeableWeightCalculator.calculate(nz(s.getActualWeight()), nz(s.getVolumetricWeight()));
+        return own.compareTo(saved) != 0 && ChargeableWeightCalculator.roundUp(own).compareTo(saved) == 0 ? own : null;
+    }
+
     /**
      * The charges side by side, as the Account MIS splits them: the Charges Master lines out of Other Charges, the
      * customer's fuel line with the fuel. A charge that is 0 on both sides is left out; Freight, GST and Net always show.

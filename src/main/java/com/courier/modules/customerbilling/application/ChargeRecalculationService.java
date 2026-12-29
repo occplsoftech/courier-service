@@ -111,16 +111,16 @@ public class ChargeRecalculationService {
     /**
      * What a run would do, written nowhere: each credit booking of the customer in the booking period, its amount now
      * and after, and the invoice it is on. Not one transaction: a booking that cannot be priced (no rate) is reported
-     * on its own row and the others still show.
+     * on its own row and the others still show. {@code roundOffOnly}: see {@link ShipmentService#recalculateForRoundOff}.
      */
     @PreAuthorize(ADMIN)
-    public Preview preview(UUID customerId, LocalDate from, LocalDate to) {
+    public Preview preview(UUID customerId, LocalDate from, LocalDate to, boolean roundOffOnly) {
         UUID company = requireCompany();
         List<UUID> ids = shipmentsOf(company, customerId, from, to);
         Map<UUID, InvoiceRef> onInvoice = invoicesOf(company, ids);
         List<Row> rows = new ArrayList<>();
         for (UUID id : ids) {
-            rows.add(new Row(priceSafely(id), onInvoice.get(id)).withInvoiceRule());
+            rows.add(new Row(priceSafely(id, roundOffOnly), onInvoice.get(id)).withInvoiceRule());
         }
         Set<String> pending = new LinkedHashSet<>();
         for (Row r : rows) {
@@ -137,7 +137,7 @@ public class ChargeRecalculationService {
      */
     @Transactional
     @PreAuthorize(ADMIN)
-    public RunView apply(UUID customerId, LocalDate from, LocalDate to, Collection<UUID> shipmentIds, String reason) {
+    public RunView apply(UUID customerId, LocalDate from, LocalDate to, Collection<UUID> shipmentIds, String reason, boolean roundOffOnly) {
         UUID company = requireCompany();
         String why = reason == null ? "" : reason.trim().replaceAll("\\s+", " ");
         if (why.length() < 5) {
@@ -159,7 +159,7 @@ public class ChargeRecalculationService {
         for (UUID id : ids) {
             ChargeRecalculation r;
             try {
-                r = shipmentService.recalculateCreditCharges(id, false, why);
+                r = price(id, false, why, roundOffOnly);
             } catch (BusinessRuleException e) {
                 throw new BusinessRuleException("Shipment %s cannot be priced: %s Fix it, or untick it, and preview again."
                         .formatted(numberOf(id), e.getMessage()));
@@ -198,7 +198,7 @@ public class ChargeRecalculationService {
         for (Map.Entry<UUID, Row> e : planned.entrySet()) {
             ChargeRecalculation r = e.getValue().shipment();
             done.put(e.getKey(), ChargeRecalculation.CHANGES.equals(r.outcome())
-                    ? shipmentService.recalculateCreditCharges(e.getKey(), true, why) : r);
+                    ? price(e.getKey(), true, why, roundOffOnly) : r);
         }
 
         // 4. Raise each cancelled invoice again with the same shipments, at their new amounts. The generator reads
@@ -311,9 +311,14 @@ public class ChargeRecalculationService {
 
     // ------------------------------------------------------------------ helpers
 
-    private ChargeRecalculation priceSafely(UUID id) {
+    /** {@code roundOffOnly}: only what rounding the weight up changes; else everything on file now. */
+    private ChargeRecalculation price(UUID id, boolean apply, String why, boolean roundOffOnly) {
+        return roundOffOnly ? shipmentService.recalculateForRoundOff(id, apply, why) : shipmentService.recalculateCreditCharges(id, apply, why);
+    }
+
+    private ChargeRecalculation priceSafely(UUID id, boolean roundOffOnly) {
         try {
-            return shipmentService.recalculateCreditCharges(id, false, null);
+            return price(id, false, null, roundOffOnly);
         } catch (BusinessRuleException e) {
             return new ChargeRecalculation(id, numberOf(id), null, null, null, null, ChargeRecalculation.SKIPPED,
                     "Cannot be priced: " + e.getMessage(), List.of());

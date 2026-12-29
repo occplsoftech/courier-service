@@ -55,4 +55,16 @@ class ChargeableWeightCalculatorTest {
         assertThat(ChargeableWeightCalculator.roundUp(BigDecimal.ZERO)).isEqualByComparingTo("0");
         assertThat(ChargeableWeightCalculator.roundUp(null)).isNull();
     }
+
+    @Test
+    @DisplayName("before the round-off: that parcel is charged on its own weight, any other weight as usual, and only inside the call")
+    void beforeRoundOff() {
+        BigDecimal own = new BigDecimal("2.3");
+        assertThat(ChargeableWeightCalculator.beforeRoundOff(own, () -> ChargeableWeightCalculator.charged(new BigDecimal("3"), false)))
+                .isEqualByComparingTo("2.3");
+        assertThat(ChargeableWeightCalculator.beforeRoundOff(own, () -> ChargeableWeightCalculator.charged(own, false))).isEqualByComparingTo("2.3");
+        assertThat(ChargeableWeightCalculator.beforeRoundOff(own, () -> ChargeableWeightCalculator.charged(new BigDecimal("20"), false)))
+                .isEqualByComparingTo("20");
+        assertThat(ChargeableWeightCalculator.charged(own, false)).isEqualByComparingTo("3");
+    }
 }
