@@ -56,13 +56,6 @@ All notable changes to this project. Format based on
   `currentReason`. Only the fixed reasons go out: a staff note or return reason can name a person or the outside courier.
 - `GET /shipments/{id}/history`: each entry has `step` and `title`.
 
-## 2026-12-29 — One company name everywhere
-
-- A name saved in Company Settings also updates the company record (sign-in, bilties, DRS, manifests, tracking, messages), and a
-  super admin's rename updates Company Settings.
-- `R__occpl_company_name.sql` sets OCCPL to "OCCPL Logistics Pvt Ltd" in both; its record still said "OCCPL COURIER".
-- Payment screen default, sample messages and the partner application e-mail use the same name.
-
 ## 2026-12-24 — Co-loader lanes
 
 - `/api/v1/co-loader-lanes`: hub-to-hub lanes with a primary and a backup co-loader, rate, transit days, departure and liability.
@@ -70,6 +63,13 @@ All notable changes to this project. Format based on
 - Scorecard per co-loader from real manifests: left on time, arrived on time, short, damaged, claims.
 - The franchise go-live step shows the lanes into its hub, and the PIN code demand report shows the hub and whether a lane is live.
 - Migration: V299, which also indexes `shipment_status_history` by manifest. See `modules/partner-applications.md`.
+
+## 2026-12-29 — One company name everywhere
+
+- A name saved in Company Settings also updates the company record (sign-in, bilties, DRS, manifests, tracking, messages), and a
+  super admin's rename updates Company Settings.
+- `R__occpl_company_name.sql` sets OCCPL to "OCCPL Logistics Pvt Ltd" in both; its record still said "OCCPL COURIER".
+- Payment screen default, sample messages and the partner application e-mail use the same name.
 
 ## 2026-12-24 — Franchise module, part 4: monthly demand for PIN codes we do not serve
 
