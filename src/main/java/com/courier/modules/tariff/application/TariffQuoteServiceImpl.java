@@ -87,15 +87,17 @@ public class TariffQuoteServiceImpl implements TariffQuoteService {
     /**
      * Where shipments start on the date and the cards that price them: the business customer's own card ({@code
      * customerCard}, may be null) first, lane by lane, then their card used backwards ({@code reverse}, may be null), then
-     * the company's ({@code card}, may be null). At least one is set.
+     * the company's ({@code card}, may be null), then the company's used backwards ({@code companyReverse}, set only with
+     * {@code reverse}). At least one is set.
      */
     private record Origin(UUID companyId, TariffZoneService.Resolution companyFrom, TariffRateCard card,
-                          TariffZoneService.Resolution customerFrom, TariffRateCard customerCard, Source reverse) {
+                          TariffZoneService.Resolution customerFrom, TariffRateCard customerCard, Source reverse,
+                          Source companyReverse) {
     }
 
     /**
      * A card and the zones its lanes are looked up for. Usually {@code from} is the pickup's zone and {@code lanesTo} the
-     * delivery. {@code reversed}: the customer's card starts where this shipment is delivered and its lanes are looked up
+     * delivery. {@code reversed}: the card starts where this shipment is delivered and its lanes are looked up
      * for the pickup — PUNE → REST_OF_INDIA prices a pickup in Durg delivered in Pune (owner, 2026-12-29).
      */
     private record Source(TariffRateCard card, TariffZoneService.Resolution from, Destination lanesTo, boolean reversed) {
@@ -287,7 +289,27 @@ public class TariffQuoteServiceImpl implements TariffQuoteService {
         }
         Source reverse = reverse(companyId, in, customer, date);
         return company == null && customer == null && reverse == null ? Optional.empty()
-                : Optional.of(new Origin(companyId, companyFrom, company, customerFrom, customer, reverse));
+                : Optional.of(new Origin(companyId, companyFrom, company, customerFrom, customer, reverse,
+                        reverse == null ? null : companyReverse(companyId, in, company, reverse, date)));
+    }
+
+    /**
+     * The company's cash card from the delivery pincode's Region (else its Zone), used backwards. The way out takes a
+     * service the customer's card leaves out from this card, so the way back does too, at the same rate (owner,
+     * 2026-12-29). Null when there is none, or it already prices this pickup directly.
+     */
+    private Source companyReverse(UUID companyId, QuoteInput in, TariffRateCard direct, Source reverse, LocalDate date) {
+        TariffZoneService.Resolution start = zoneService.resolve(in.destinationPincode(), ZoneUsage.FROM).orElse(null);
+        if (start == null) {
+            return null;
+        }
+        TariffRateCard card = activeCard(companyId, start, date).orElse(null);
+        if (card == null) {
+            start = originZone(companyId, start, in.destinationPincode());
+            card = start == null ? null : activeCard(companyId, start, date).orElse(null);
+        }
+        return card == null || (direct != null && direct.getId().equals(card.getId())) ? null
+                : new Source(card, start, reverse.lanesTo(), true);
     }
 
     /**
@@ -336,11 +358,12 @@ public class TariffQuoteServiceImpl implements TariffQuoteService {
     /**
      * The cards a quote is priced from, in order. A customer on business rates with their own card is priced from it
      * first, then from their card marked for reverse pickup; a service or destination their card has no rate for is priced from the company's cash card (owner,
-     * 2026-12-17, replacing "their card alone" of 2026-11-30). Such a booking is marked as default rate (V276).
+     * 2026-12-17, replacing "their card alone" of 2026-11-30), and last from the company's card used backwards. A booking
+     * on a company card is marked as default rate (V276).
      * Anyone else: the company's card.
      */
     private static List<Source> sourcesInOrder(Origin origin, Destination destination) {
-        List<Source> out = new ArrayList<>(3);
+        List<Source> out = new ArrayList<>(4);
         if (origin.customerCard() != null) {
             out.add(new Source(origin.customerCard(), origin.customerFrom(), destination, false));
         }
@@ -349,6 +372,9 @@ public class TariffQuoteServiceImpl implements TariffQuoteService {
         }
         if (origin.card() != null && origin.card() != origin.customerCard()) {
             out.add(new Source(origin.card(), origin.companyFrom(), destination, false));
+        }
+        if (origin.companyReverse() != null) {
+            out.add(origin.companyReverse());
         }
         return out;
     }
