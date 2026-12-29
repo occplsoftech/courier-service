@@ -40,7 +40,9 @@ public class BookingChargeController {
     private final BookingChargeService service;
 
     public record QuoteRequest(UUID customerId, UUID serviceTypeId, BigDecimal freight, BigDecimal chargeableWeight,
-                               Integer pieces, BigDecimal codAmount) {
+                               Integer pieces, BigDecimal codAmount,
+                               /** Booked as a Reverse Shipment: its reverse pick up and packing charges apply. */
+                               Boolean returnPickup) {
     }
 
     @GetMapping
@@ -131,7 +133,7 @@ public class BookingChargeController {
             + "and the customer's effective automatic settings, for the booking screen.")
     public ApiResponse<Quote> quote(@RequestBody QuoteRequest r) {
         return ApiResponse.success(service.quote(r.customerId(), r.serviceTypeId(), r.freight(), r.chargeableWeight(),
-                r.pieces() == null ? 1 : r.pieces(), r.codAmount()));
+                r.pieces() == null ? 1 : r.pieces(), r.codAmount(), Boolean.TRUE.equals(r.returnPickup())));
     }
 
     @GetMapping("/shipments/{shipmentId}")

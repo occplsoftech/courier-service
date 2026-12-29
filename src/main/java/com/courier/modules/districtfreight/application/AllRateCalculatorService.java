@@ -58,7 +58,11 @@ public class AllRateCalculatorService {
     private final CompanySettingsService companySettings;
 
     public record Input(String fromPincode, String toPincode, BigDecimal weightKg, UUID packageTypeId, UUID customerId,
-                        BigDecimal declaredValue) {
+                        BigDecimal declaredValue, boolean reversePickup) {
+        public Input(String fromPincode, String toPincode, BigDecimal weightKg, UUID packageTypeId, UUID customerId,
+                     BigDecimal declaredValue) {
+            this(fromPincode, toPincode, weightKg, packageTypeId, customerId, declaredValue, false);
+        }
     }
 
     /**
@@ -96,16 +100,15 @@ public class AllRateCalculatorService {
     }
 
     /**
-     * What a booking for this customer adds on its own, whichever way the shipment travels (forward or reverse pickup): the
-     * charges set for them, their FOV rule on the declared value, then fuel — the same steps as a staff booking.
+     * What a booking for this customer adds on its own: the charges set for them (the reverse pick up ones only on a reverse pickup), their FOV rule on the declared value, then fuel — the same steps as a staff booking.
      */
     private List<ChargeAmount> customerCharges(UUID customerId, UUID serviceTypeId, BigDecimal freight, BigDecimal cardCharges,
-                                               BigDecimal kg, BigDecimal declaredValue) {
+                                               BigDecimal kg, BigDecimal declaredValue, boolean reversePickup) {
         if (customerId == null || bookingCharges == null) {
             return List.of();
         }
         BookingChargeService.Resolved own = bookingCharges.resolve(customerId, serviceTypeId,
-                bookingCharges.withCustomerCharges(customerId, serviceTypeId, List.of(), null), freight, kg, 1, null);
+                bookingCharges.withCustomerCharges(customerId, serviceTypeId, List.of(), null, reversePickup), freight, kg, 1, null);
         List<ChargeAmount> out = new ArrayList<>();
         own.lines().forEach(l -> out.add(new ChargeAmount(l.name(), l.amount())));
         BigDecimal fov = bookingCharges.fov(customerId, serviceTypeId, declaredValue);
@@ -210,7 +213,7 @@ public class AllRateCalculatorService {
                               BigDecimal charges, BigDecimal gstPercent, Integer days, Integer tat, Input in) {
         BigDecimal f = freight.setScale(MONEY, RoundingMode.HALF_UP);
         BigDecimal card = (charges == null ? BigDecimal.ZERO : charges).setScale(MONEY, RoundingMode.HALF_UP);
-        List<ChargeAmount> own = customerCharges(in.customerId(), s.getId(), f, card, chargeable, in.declaredValue());
+        List<ChargeAmount> own = customerCharges(in.customerId(), s.getId(), f, card, chargeable, in.declaredValue(), in.reversePickup());
         BigDecimal c = own.stream().map(ChargeAmount::amount).reduce(card, BigDecimal::add).setScale(MONEY, RoundingMode.HALF_UP);
         BigDecimal gst = f.add(c).multiply(gstPercent).divide(BigDecimal.valueOf(100), MONEY, RoundingMode.HALF_UP);
         return new Row(s.getId(), s.getCode(), s.getName(), source, basis, chargeable, f, c, gst, f.add(c).add(gst),

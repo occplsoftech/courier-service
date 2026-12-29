@@ -100,7 +100,7 @@ class AllRateCalculatorServiceTest {
                 .thenReturn(Optional.of(new ZoneTariffPort.TariffPrice("Zone tariff CUST-PUNE", "Fixed", new BigDecimal("1800"), BigDecimal.ZERO, true)));
         List<BookingChargeService.Picked> picked = List.of(new BookingChargeService.Picked(BookingChargeCode.PICKUP, null),
                 new BookingChargeService.Picked(BookingChargeCode.DELIVERY, null));
-        when(charges.withCustomerCharges(CUSTOMER, air.getId(), List.of(), null)).thenReturn(picked);
+        when(charges.withCustomerCharges(CUSTOMER, air.getId(), List.of(), null, true)).thenReturn(picked);
         when(charges.resolve(eq(CUSTOMER), eq(air.getId()), eq(picked), any(), any(), eq(1), any())).thenReturn(
                 new BookingChargeService.Resolved(BigDecimal.ZERO, new BigDecimal("150"), List.of(
                         new BookingChargeService.Line(BookingChargeCode.PICKUP, "Pick up Charges", new BigDecimal("50")),
@@ -111,7 +111,7 @@ class AllRateCalculatorServiceTest {
                 .thenReturn(new BigDecimal("200"));
 
         var row = service.calculate(new AllRateCalculatorService.Input("490006", "560052", new BigDecimal("5"), null, CUSTOMER,
-                new BigDecimal("10000"))).rows().get(1);
+                new BigDecimal("10000"), true)).rows().get(1);
         assertThat(row.customerCharges()).extracting(AllRateCalculatorService.ChargeAmount::name)
                 .containsExactly("Pick up Charges", "Delivery Charges", "FOV", "Fuel Surcharge");
         assertThat(row.otherCharges()).isEqualByComparingTo("400");

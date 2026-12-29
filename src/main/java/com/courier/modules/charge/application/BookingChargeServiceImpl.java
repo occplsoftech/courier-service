@@ -67,6 +67,26 @@ public class BookingChargeServiceImpl implements BookingChargeService {
         this.json = json;
     }
 
+    /** The charges of a reverse pickup: never on a customer's ordinary (forward) booking. */
+    private static final Set<BookingChargeCode> REVERSE_ONLY = Set.of(BookingChargeCode.REVERSE_PICKUP, BookingChargeCode.REVERSE_PACKING);
+
+    /** Tells the Reverse Pick Up service type. Absent in tests built by hand. */
+    private com.courier.modules.master.domain.ServiceTypeRepository serviceTypes;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setServiceTypes(com.courier.modules.master.domain.ServiceTypeRepository serviceTypes) {
+        this.serviceTypes = serviceTypes;
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public boolean isReversePickup(boolean returnPickup, UUID serviceTypeId) {
+        return returnPickup || serviceTypes != null && serviceTypeId != null
+                && serviceTypes.findByIdWithinCompany(serviceTypeId, requireCompany())
+                        .filter(t -> "RVSP".equalsIgnoreCase(t.getCode())
+                                || t.getName() != null && t.getName().trim().toLowerCase().startsWith("reverse")).isPresent();
+    }
+
     /** A company with no row for a charge (created after V192 / V195): off at 0, COD as before (2%, min ₹100). */
     static Rate defaultRate(BookingChargeCode code) {
         return code == BookingChargeCode.COD
@@ -469,8 +489,9 @@ public class BookingChargeServiceImpl implements BookingChargeService {
     @Transactional(readOnly = true)
     @PreAuthorize(READ)
     public Quote quote(UUID customerId, UUID serviceTypeId, BigDecimal freight, BigDecimal chargeableKg, int pieces,
-                       BigDecimal codAmount) {
+                       BigDecimal codAmount, boolean returnPickup) {
         UUID companyId = requireCompany();
+        boolean reverse = isReversePickup(returnPickup, serviceTypeId);
         Set<BookingChargeCode> owned = new HashSet<>();
         Map<BookingChargeCode, Rate> effective = effectiveRates(companyId, customerId, serviceTypeId, owned);
         Settings s = effectiveSettings(customerId, serviceTypeId);
@@ -478,6 +499,10 @@ public class BookingChargeServiceImpl implements BookingChargeService {
         for (BookingChargeCode c : BookingChargeCode.clerkCodes()) {
             Rate r = effective.get(c);
             if (!r.active() && !ALWAYS_OFFERED.contains(c)) {
+                continue;
+            }
+            // A cash booking has no Reverse Shipment switch, so its clerk may still tick the pick up charge.
+            if (!reverse && REVERSE_ONLY.contains(c) && (customerId != null || c == BookingChargeCode.REVERSE_PACKING)) {
                 continue;
             }
             out.add(new QuoteLine(c, c.label(), r.calc(), r.value(), r.minAmount(),
@@ -553,6 +578,7 @@ public class BookingChargeServiceImpl implements BookingChargeService {
     /** The charges Cash / Credit Booking always offers (owner, 2026-12-19): one not set in the Charges Master is typed. */
     static final Set<BookingChargeCode> ALWAYS_OFFERED = Set.of(BookingChargeCode.HANDLING, BookingChargeCode.PICKUP,
             BookingChargeCode.DELIVERY, BookingChargeCode.AWB, BookingChargeCode.GREEN_TAX, BookingChargeCode.REVERSE_PICKUP,
+            BookingChargeCode.REVERSE_PACKING,
             BookingChargeCode.COD, BookingChargeCode.OTHER);
 
     /**
@@ -564,23 +590,25 @@ public class BookingChargeServiceImpl implements BookingChargeService {
 
     @Override
     @Transactional(readOnly = true)
-    public List<Picked> withCustomerCharges(UUID customerId, UUID serviceTypeId, List<Picked> picked, BigDecimal codAmount) {
+    public List<Picked> withCustomerCharges(UUID customerId, UUID serviceTypeId, List<Picked> picked, BigDecimal codAmount,
+                                            boolean returnPickup) {
         if (customerId == null) {
             return picked;
         }
+        boolean reverse = isReversePickup(returnPickup, serviceTypeId);
         UUID companyId = requireCompany();
         Set<BookingChargeCode> owned = new HashSet<>();
         Map<BookingChargeCode, Rate> effective = effectiveRates(companyId, customerId, serviceTypeId, owned);
         List<Picked> out = new ArrayList<>();
         if (picked != null) {
-            out.addAll(picked);
+            picked.stream().filter(p -> reverse || p == null || !REVERSE_ONLY.contains(p.code())).forEach(out::add);
         } else if (codAmount != null && codAmount.signum() > 0 && effective.get(BookingChargeCode.COD).active()) {
             out.add(new Picked(BookingChargeCode.COD, null));
         }
         for (BookingChargeCode c : BookingChargeCode.clerkCodes()) {
             Rate r = effective.get(c);
             boolean already = out.stream().anyMatch(p -> p != null && p.code() == c);
-            if (owned.contains(c) && r.active() && !NOT_AUTOMATIC.contains(c) && !already) {
+            if (owned.contains(c) && r.active() && !NOT_AUTOMATIC.contains(c) && (reverse || !REVERSE_ONLY.contains(c)) && !already) {
                 out.add(new Picked(c, null));
             }
         }

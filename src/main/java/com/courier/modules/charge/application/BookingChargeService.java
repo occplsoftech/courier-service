@@ -10,7 +10,7 @@ import java.util.UUID;
 
 /**
  * Charges Master (V192, V195): the company's booking charges the clerk ticks (Handling, Pick up, Delivery, AWB, Green Tax,
- * Reverse Pick Up, COD, Other, Insurance, Appointment, To-Pay), a business customer's overrides of them — for All Modes
+ * Reverse Pick Up and its Packing, COD, Other, Insurance, Appointment, To-Pay), a business customer's overrides of them — for All Modes
  * or one service type — and what a customer's booking gets automatically: fuel surcharge, FOV, CFT and COD slabs.
  * {@code serviceTypeId} null everywhere below = All Modes.
  */
@@ -116,7 +116,8 @@ public interface BookingChargeService {
     Settings effectiveSettings(UUID customerId, UUID serviceTypeId);
 
     /** Every active charge for this booking (the customer's value where overridden) and the customer's settings. */
-    Quote quote(UUID customerId, UUID serviceTypeId, BigDecimal freight, BigDecimal chargeableKg, int pieces, BigDecimal codAmount);
+    Quote quote(UUID customerId, UUID serviceTypeId, BigDecimal freight, BigDecimal chargeableKg, int pieces, BigDecimal codAmount,
+                boolean returnPickup);
 
     /**
      * The picked charges on a booking. {@code picked} null (a screen without the Charges Master): only COD, from the
@@ -135,9 +136,14 @@ public interface BookingChargeService {
     /**
      * A credit (TBB) booking's picks with every charge the customer has their own active rate for added (as calculated)
      * when not already picked: the clerk does not tick them. COD, To-Pay and Installation are left to their own rules.
-     * {@code picked} null (a screen without the Charges Master) keeps the COD charge it would have had.
+     * {@code picked} null (a screen without the Charges Master) keeps the COD charge it would have had. The Reverse Pick Up
+     * and its Packing charge are added only on a reverse pickup ({@link #isReversePickup}), and taken off any other booking.
      */
-    List<Picked> withCustomerCharges(UUID customerId, UUID serviceTypeId, List<Picked> picked, BigDecimal codAmount);
+    List<Picked> withCustomerCharges(UUID customerId, UUID serviceTypeId, List<Picked> picked, BigDecimal codAmount,
+                                     boolean returnPickup);
+
+    /** A reverse pickup: booked as a Reverse Shipment ({@code returnPickup}), or on the Reverse Pick Up service type. */
+    boolean isReversePickup(boolean returnPickup, UUID serviceTypeId);
 
     /** True when the customer has their own FOV rule for this service type (or All Modes). */
     boolean hasCustomerFov(UUID customerId, UUID serviceTypeId);

@@ -224,7 +224,7 @@ public class StaffMisReportService {
                 COALESCE(SUM(CASE WHEN x.charge_code = 'DELIVERY' THEN x.amount END), 0) AS delivery,
                 COALESCE(SUM(CASE WHEN x.charge_code = 'AWB' THEN x.amount END), 0) AS awb,
                 COALESCE(SUM(CASE WHEN x.charge_code = 'GREEN_TAX' THEN x.amount END), 0) AS green_tax,
-                COALESCE(SUM(CASE WHEN x.charge_code = 'REVERSE_PICKUP' THEN x.amount END), 0) AS reverse_pickup,
+                COALESCE(SUM(CASE WHEN x.charge_code IN ('REVERSE_PICKUP', 'REVERSE_PACKING') THEN x.amount END), 0) AS reverse_pickup,
                 COALESCE(SUM(CASE WHEN x.charge_code = 'INSURANCE' THEN x.amount END), 0) AS insurance,
                 COALESCE(SUM(CASE WHEN x.charge_code = 'APPOINTMENT' THEN x.amount END), 0) AS appointment,
                 COALESCE(SUM(CASE WHEN x.charge_code = 'FUEL' THEN x.amount END), 0) AS fuel

@@ -321,6 +321,11 @@ public class BulkBookingService {
         for (BookingChargeCode code : CHARGE_CODES) {
             String v = f.get(code.label());
             if (v == null || yesNo(v) == Boolean.FALSE) continue;
+            if (credit && (code == BookingChargeCode.REVERSE_PICKUP || code == BookingChargeCode.REVERSE_PACKING)
+                    && !bookingCharges.isReversePickup(false, service.getId())) {
+                throw new BusinessRuleException(code.label() + " is only for a reverse pickup: use the Reverse Pick Up service, "
+                        + "or book it as a Reverse Shipment.");
+            }
             if (yesNo(v) == Boolean.TRUE) {
                 charges.add(new BookingChargeService.Picked(code, null));
             } else {
@@ -333,7 +338,7 @@ public class BulkBookingService {
         }
         // COD charge on a row with an amount to collect, as the booking screen adds it: only when COD is active in the Charges Master.
         if (codAmount != null && bookingCharges.quote(credit ? customer.getId() : null, service.getId(), BigDecimal.ZERO,
-                weight, pieces, codAmount).lines().stream().anyMatch(q -> q.code() == BookingChargeCode.COD)) {
+                weight, pieces, codAmount, false).lines().stream().anyMatch(q -> q.code() == BookingChargeCode.COD)) {
             charges.add(new BookingChargeService.Picked(BookingChargeCode.COD, null));
         }
         Boolean fov = f.get(FOV) == null ? Boolean.FALSE : yesNo(f.get(FOV));

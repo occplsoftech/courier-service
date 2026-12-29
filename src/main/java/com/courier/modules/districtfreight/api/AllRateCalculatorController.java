@@ -32,7 +32,7 @@ public class AllRateCalculatorController {
 
     public record CalculateRequest(@NotBlank String fromPincode, @NotBlank String toPincode,
                                    @NotNull @Positive BigDecimal weightKg, UUID packageTypeId, UUID customerId,
-                                   BigDecimal declaredValue) {
+                                   BigDecimal declaredValue, Boolean reversePickup) {
     }
 
     @PostMapping
@@ -42,6 +42,6 @@ public class AllRateCalculatorController {
                     + "or why that service cannot carry it.")
     public ApiResponse<Result> calculate(@Valid @RequestBody CalculateRequest r) {
         return ApiResponse.success(service.calculate(new Input(r.fromPincode(), r.toPincode(), r.weightKg(),
-                r.packageTypeId(), r.customerId(), r.declaredValue())));
+                r.packageTypeId(), r.customerId(), r.declaredValue(), Boolean.TRUE.equals(r.reversePickup()))));
     }
 }

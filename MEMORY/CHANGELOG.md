@@ -116,6 +116,10 @@ All notable changes to this project. Format based on
   lanes also price the way back. Order: the customer's direct card, their card backwards, then the company's cash card.
 - Rate calculator (`POST /rate-calculator`): with a customer picked, adds their own Charges Master charges, FOV and fuel, as a
   staff booking does in either direction; each is listed in `customerCharges` and is inside `otherCharges`.
+- Reverse Pick Up Charges go on a customer's booking only when it is a reverse pickup: booked as a Reverse Shipment
+  (`returnPickup`) or on the Reverse Pick Up service type (code RVSP). Before, they were on every booking of that customer.
+- New charge `REVERSE_PACKING` (Reverse Pick Up Packing Charges), same rule (`R__booking_charge_reverse_packing.sql`). In the
+  Account MIS it is in the Reverse Pickup column.
 - A reverse pickup booked at the card's own branch stays priced from the sender, not from the branch's local lane.
 
 ## 2026-12-24 — Fix: Petty Cash opening balance missed cash collected on credit bookings

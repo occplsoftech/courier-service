@@ -10,7 +10,9 @@ public enum BookingChargeCode {
     DELIVERY("Delivery Charges"),
     AWB("AWB Charges"),
     GREEN_TAX("Green Tax"),
+    /** On a customer's booking only when it is a reverse pickup (owner, 2026-12-29), like the packing charge below. */
     REVERSE_PICKUP("Reverse Pick Up Charges"),
+    REVERSE_PACKING("Reverse Pick Up Packing Charges"),
     /** Cash on delivery: % of the amount collected or the minimum, whichever is higher. */
     COD("COD"),
     OTHER("Other Charges"),

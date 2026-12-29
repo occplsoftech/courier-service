@@ -2084,10 +2084,16 @@ class ShipmentServiceImplTest {
     @DisplayName("Business customer: their own charges and FOV rule are added without ticking, on TBB and on Paid; not without a customer")
     void customerBookingAddsCustomerChargesAndFov() {
         UUID customerId = UUID.randomUUID();
+        com.courier.modules.charge.domain.BookingChargeRate pickup = com.courier.modules.charge.domain.BookingChargeRate.of(
+                customerId, com.courier.modules.charge.domain.BookingChargeCode.PICKUP);
+        pickup.set(com.courier.modules.charge.domain.BookingChargeCalc.FIXED, new BigDecimal("300"), null, true);
         com.courier.modules.charge.domain.BookingChargeRate reverse = com.courier.modules.charge.domain.BookingChargeRate.of(
                 customerId, com.courier.modules.charge.domain.BookingChargeCode.REVERSE_PICKUP);
-        reverse.set(com.courier.modules.charge.domain.BookingChargeCalc.FIXED, new BigDecimal("300"), null, true);
-        when(bookingChargeRates.findCustomerRates(any(), org.mockito.ArgumentMatchers.eq(customerId))).thenReturn(List.of(reverse));
+        reverse.set(com.courier.modules.charge.domain.BookingChargeCalc.FIXED, new BigDecimal("70"), null, true);
+        com.courier.modules.charge.domain.BookingChargeRate packing = com.courier.modules.charge.domain.BookingChargeRate.of(
+                customerId, com.courier.modules.charge.domain.BookingChargeCode.REVERSE_PACKING);
+        packing.set(com.courier.modules.charge.domain.BookingChargeCalc.FIXED, new BigDecimal("30"), null, true);
+        when(bookingChargeRates.findCustomerRates(any(), org.mockito.ArgumentMatchers.eq(customerId))).thenReturn(List.of(pickup, reverse, packing));
         var row = com.courier.modules.charge.domain.CustomerBookingSetting.of(customerId, null);
         row.setFovPercent(new BigDecimal("0.2"));
         row.setFovMin(new BigDecimal("150"));
@@ -2108,7 +2114,7 @@ class ShipmentServiceImplTest {
         org.mockito.ArgumentCaptor<com.courier.modules.charge.domain.ShipmentBookingCharge> line =
                 org.mockito.ArgumentCaptor.forClass(com.courier.modules.charge.domain.ShipmentBookingCharge.class);
         verify(bookingChargeLines).save(line.capture());
-        assertThat(line.getValue().getCode()).isEqualTo(com.courier.modules.charge.domain.BookingChargeCode.REVERSE_PICKUP);
+        assertThat(line.getValue().getCode()).isEqualTo(com.courier.modules.charge.domain.BookingChargeCode.PICKUP);
 
         // A Paid booking for the same customer: the same charges (was TBB / COD only).
         org.mockito.Mockito.clearInvocations(chargeRepository);
@@ -2117,6 +2123,12 @@ class ShipmentServiceImplTest {
         verify(chargeRepository).save(captor.capture());
         assertThat(captor.getValue().getOtherCharges()).isEqualByComparingTo("300");
         assertThat(captor.getValue().getInsuranceCharge()).isEqualByComparingTo("150");
+
+        // A Reverse Shipment for them: the reverse pick up and packing charges too.
+        org.mockito.Mockito.clearInvocations(chargeRepository);
+        service.create(withCustomer(command(), customerId, true));
+        verify(chargeRepository).save(captor.capture());
+        assertThat(captor.getValue().getOtherCharges()).isEqualByComparingTo("400");
 
         // No business customer: nothing added.
         org.mockito.Mockito.clearInvocations(chargeRepository);
@@ -2182,6 +2194,10 @@ class ShipmentServiceImplTest {
     }
 
     private static CreateShipmentCommand withCustomer(CreateShipmentCommand c, UUID customerId) {
+        return withCustomer(c, customerId, false);
+    }
+
+    private static CreateShipmentCommand withCustomer(CreateShipmentCommand c, UUID customerId, boolean returnPickup) {
         try {
             var parts = CreateShipmentCommand.class.getRecordComponents();
             Object[] values = new Object[parts.length];
@@ -2190,6 +2206,7 @@ class ShipmentServiceImplTest {
                 values[i] = parts[i].getAccessor().invoke(c);
                 types[i] = parts[i].getType();
                 if (parts[i].getName().equals("businessCustomerId")) values[i] = customerId;
+                if (parts[i].getName().equals("returnPickup")) values[i] = returnPickup;
             }
             return CreateShipmentCommand.class.getDeclaredConstructor(types).newInstance(values);
         } catch (ReflectiveOperationException e) {
@@ -5733,6 +5750,7 @@ class ShipmentServiceImplTest {
         var stored = com.courier.modules.shipment.domain.ShipmentCharge.builder()
                 .netAmount(new BigDecimal("50.00")).otherCharges(new BigDecimal("65.00")).build();
         Shipment s = creditBooking(customerId, stored);
+        s.setReturnPickup(true);   // a reverse shipment: its reverse pick up charge applies
         when(bookingChargeLines.findForShipment(COMPANY, s.getId())).thenReturn(List.of(
                 com.courier.modules.charge.domain.ShipmentBookingCharge.of(s.getId(),
                         com.courier.modules.charge.domain.BookingChargeCode.HANDLING, new BigDecimal("40.00"))));
