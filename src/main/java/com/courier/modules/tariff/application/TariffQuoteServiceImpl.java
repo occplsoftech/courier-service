@@ -87,19 +87,34 @@ public class TariffQuoteServiceImpl implements TariffQuoteService {
     /**
      * Where shipments start on the date and the cards that price them: the business customer's own card ({@code
      * customerCard}, may be null) first, lane by lane, then their card used backwards ({@code reverse}, may be null), then
-     * the company's ({@code card}, may be null). At least one is set.
+     * the company's ({@code card}, may be null), then the company's used backwards ({@code companyReverse}, set only with
+     * {@code reverse}). At least one is set.
      */
     private record Origin(UUID companyId, TariffZoneService.Resolution companyFrom, TariffRateCard card,
-                          TariffZoneService.Resolution customerFrom, TariffRateCard customerCard, Source reverse) {
+                          TariffZoneService.Resolution customerFrom, TariffRateCard customerCard, Source reverse,
+                          Source companyReverse) {
     }
 
     /**
      * A card and the zones its lanes are looked up for. Usually {@code from} is the pickup's zone and {@code lanesTo} the
-     * delivery. {@code reversed}: the customer's card starts where this shipment is delivered and its lanes are looked up
+     * delivery. {@code reversed}: the card starts where this shipment is delivered and its lanes are looked up
      * for the pickup — PUNE → REST_OF_INDIA prices a pickup in Durg delivered in Pune (owner, 2026-12-29).
      */
-    private record Source(TariffRateCard card, TariffZoneService.Resolution from, Destination lanesTo, boolean reversed) {
+    private record Source(TariffRateCard card, TariffZoneService.Resolution from, Destination lanesTo, boolean reversed,
+                          Lanes lanes) {
+        Source(TariffRateCard card, TariffZoneService.Resolution from, Destination lanesTo, boolean reversed) {
+            this(card, from, lanesTo, reversed, Lanes.ALL);
+        }
+
+        /** Those of the zones this source's lanes are taken from. */
+        List<TariffZoneService.Resolution> only(List<TariffZoneService.Resolution> zones) {
+            return lanes == Lanes.ALL || lanesTo.fallback() == null ? zones : zones.stream()
+                    .filter(z -> z.zone().getId().equals(lanesTo.fallback().zone().getId()) == (lanes == Lanes.WIDE_ZONE)).toList();
+        }
     }
+
+    /** Which lanes of a card a source stands for: all, those that name the place, or those to the pincode's wide Zone (WEST…). */
+    private enum Lanes { ALL, NAMED, WIDE_ZONE }
 
     /**
      * Where the shipment goes, once a card applies. {@code to}: the zone the delivery pincode's places put it in (its
@@ -193,7 +208,7 @@ public class TariffQuoteServiceImpl implements TariffQuoteService {
             List<TariffRateSlab> cardSlabs = slabs.findByCard(origin.companyId(), card.getId());
             // The Region's zone; the pincode's Zone only when this card has no rate to the Region at all.
             boolean pricesRegion = cardSlabs.stream().anyMatch(sl -> sl.getToZoneId().equals(lanesTo.to().zone().getId()));
-            for (TariffZoneService.Resolution zone : zonesFor(origin, card, lanesTo, pricesRegion)) {
+            for (TariffZoneService.Resolution zone : source.only(zonesFor(origin, card, lanesTo, pricesRegion))) {
                 Map<String, List<TariffRateSlab>> ofZone = new LinkedHashMap<>();
                 cardSlabs.stream()
                         .filter(s -> s.getToZoneId().equals(zone.zone().getId()))
@@ -287,7 +302,27 @@ public class TariffQuoteServiceImpl implements TariffQuoteService {
         }
         Source reverse = reverse(companyId, in, customer, date);
         return company == null && customer == null && reverse == null ? Optional.empty()
-                : Optional.of(new Origin(companyId, companyFrom, company, customerFrom, customer, reverse));
+                : Optional.of(new Origin(companyId, companyFrom, company, customerFrom, customer, reverse,
+                        reverse == null ? null : companyReverse(companyId, in, company, reverse, date)));
+    }
+
+    /**
+     * The company's cash card from the delivery pincode's Region (else its Zone), used backwards. The way out takes a
+     * service the customer's card leaves out from this card, so the way back does too, at the same rate (owner,
+     * 2026-12-29). Null when there is none, or it already prices this pickup directly.
+     */
+    private Source companyReverse(UUID companyId, QuoteInput in, TariffRateCard direct, Source reverse, LocalDate date) {
+        TariffZoneService.Resolution start = zoneService.resolve(in.destinationPincode(), ZoneUsage.FROM).orElse(null);
+        if (start == null) {
+            return null;
+        }
+        TariffRateCard card = activeCard(companyId, start, date).orElse(null);
+        if (card == null) {
+            start = originZone(companyId, start, in.destinationPincode());
+            card = start == null ? null : activeCard(companyId, start, date).orElse(null);
+        }
+        return card == null || (direct != null && direct.getId().equals(card.getId())) ? null
+                : new Source(card, start, reverse.lanesTo(), true);
     }
 
     /**
@@ -335,20 +370,31 @@ public class TariffQuoteServiceImpl implements TariffQuoteService {
 
     /**
      * The cards a quote is priced from, in order. A customer on business rates with their own card is priced from it
-     * first, then from their card marked for reverse pickup; a service or destination their card has no rate for is priced from the company's cash card (owner,
-     * 2026-12-17, replacing "their card alone" of 2026-11-30). Such a booking is marked as default rate (V276).
+     * first, then from their card marked for reverse pickup. Their direct card's rate to a wide Zone only (WEST → WEST for
+     * Mumbai to Pune) comes after that: the rate they have from PUNE to Maharashtra is the closer one (owner, 2026-12-29).
+     * A service or destination their card has no rate for is priced from the company's cash card (owner,
+     * 2026-12-17, replacing "their card alone" of 2026-11-30), and last from the company's card used backwards. A booking
+     * on a company card is marked as default rate (V276).
      * Anyone else: the company's card.
      */
     private static List<Source> sourcesInOrder(Origin origin, Destination destination) {
-        List<Source> out = new ArrayList<>(3);
-        if (origin.customerCard() != null) {
-            out.add(new Source(origin.customerCard(), origin.customerFrom(), destination, false));
+        List<Source> out = new ArrayList<>(5);
+        boolean direct = origin.customerCard() != null;
+        boolean split = direct && origin.reverse() != null && destination.fallback() != null;
+        if (direct) {
+            out.add(new Source(origin.customerCard(), origin.customerFrom(), destination, false, split ? Lanes.NAMED : Lanes.ALL));
         }
         if (origin.reverse() != null) {
             out.add(origin.reverse());
         }
+        if (split) {
+            out.add(new Source(origin.customerCard(), origin.customerFrom(), destination, false, Lanes.WIDE_ZONE));
+        }
         if (origin.card() != null && origin.card() != origin.customerCard()) {
             out.add(new Source(origin.card(), origin.companyFrom(), destination, false));
+        }
+        if (origin.companyReverse() != null) {
+            out.add(origin.companyReverse());
         }
         return out;
     }
@@ -429,7 +475,7 @@ public class TariffQuoteServiceImpl implements TariffQuoteService {
             Destination lanesTo = source.lanesTo();
             boolean pricesRegion = lanesTo.fallback() != null
                     && slabs.existsByCardAndToZone(origin.companyId(), card.getId(), lanesTo.to().zone().getId());
-            for (TariffZoneService.Resolution zone : zonesFor(origin, card, lanesTo, pricesRegion)) {
+            for (TariffZoneService.Resolution zone : source.only(zonesFor(origin, card, lanesTo, pricesRegion))) {
                 List<TariffRateSlab> lane = slabs.findLane(origin.companyId(), card.getId(), zone.zone().getId(),
                         serviceType.getId(), packageType.getId());
                 if (!lane.isEmpty()) {
