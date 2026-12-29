@@ -47,13 +47,6 @@ All notable changes to this project. Format based on
   the stored weight up and says so. What other couriers and vendors charge us is unchanged.
 - No migration.
 
-## 2026-12-29 — A cancelled invoice's number is used again
-
-- Cancel final invoice 001 and the next final invoice is 001. The cancelled one stays on record as `2026-27/DEC/001 (cancelled)`
-  (`(cancelled 2)` if that number is cancelled again) and leaves the series. The lowest cancelled number goes first; numbers below a
-  jump in the series (next number set to 105) are not filled. Proforma numbers (PF/...) are still never reused.
-- `R__customer_invoices_release_cancelled_numbers.sql` does the same for invoices cancelled earlier.
-
 ## 2026-12-28 — Failed deliveries and returns shown step by step in tracking
 
 - A failed attempt is stored as IN_SCAN and a return reuses the ordinary statuses, so both looked like normal movement.
@@ -62,6 +55,13 @@ All notable changes to this project. Format based on
 - `GET /track/{n}`: each timeline entry has `step`, `title`, `reason`; the answer has `currentStep`, `currentTitle`,
   `currentReason`. Only the fixed reasons go out: a staff note or return reason can name a person or the outside courier.
 - `GET /shipments/{id}/history`: each entry has `step` and `title`.
+
+## 2026-12-29 — A cancelled invoice's number is used again
+
+- Cancel final invoice 001 and the next final invoice is 001. The cancelled one stays on record as `2026-27/DEC/001 (cancelled)`
+  (`(cancelled 2)` if that number is cancelled again) and leaves the series. The lowest cancelled number goes first; numbers below a
+  jump in the series (next number set to 105) are not filled. Proforma numbers (PF/...) are still never reused.
+- `R__customer_invoices_release_cancelled_numbers.sql` does the same for invoices cancelled earlier.
 
 ## 2026-12-24 — Co-loader lanes
 
