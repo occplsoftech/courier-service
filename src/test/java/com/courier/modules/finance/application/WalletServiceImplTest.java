@@ -15,6 +15,7 @@ import com.courier.modules.finance.domain.ReferenceType;
 import com.courier.modules.finance.domain.SubTransactionType;
 import com.courier.modules.finance.domain.TransactionType;
 import com.courier.modules.finance.domain.Wallet;
+import com.courier.modules.finance.domain.WalletPeriodTotal;
 import com.courier.modules.finance.domain.WalletRepository;
 import com.courier.modules.finance.domain.WalletStatus;
 import com.courier.modules.finance.domain.WalletTransaction;
@@ -106,8 +107,7 @@ class WalletServiceImplTest {
             o.setId(java.util.UUID.randomUUID());
             return o;
         });
-        when(pendingCommission.pendingCommissionFor(any(), any()))
-                .thenReturn(PendingCommissionPort.PendingCommission.ZERO);
+        when(pendingCommission.pendingCommissionFor(any(), any())).thenReturn(java.util.Map.of());
 
         CompanyContext.setCompanyId(TENANT);
         planted(ADMIN, Roles.COMPANY_ADMIN);
@@ -129,11 +129,7 @@ class WalletServiceImplTest {
         when(transactionRepository.save(any(WalletTransaction.class)))
                 .thenAnswer(i -> i.getArgument(0));
         when(transactionRepository.existsByTransactionNo(anyString())).thenReturn(false);
-        when(transactionRepository.sumSettledSince(any(), any(), any(), any()))
-                .thenReturn(BigDecimal.ZERO);
         when(transactionRepository.findRecent(any(), any(), any())).thenReturn(List.of());
-        when(transactionRepository.findLatestSettledOfType(any(), any(), any(), any()))
-                .thenReturn(List.of());
     }
 
     @AfterEach
@@ -722,11 +718,11 @@ class WalletServiceImplTest {
     @Test
     @DisplayName("the summary reports the balances and the derived period figures")
     void summary() {
-        when(transactionRepository.sumSettledSince(eq(wallet.getId()), eq(TENANT),
-                eq(TransactionType.CR), any())).thenReturn(new BigDecimal("3000"));
-        when(transactionRepository.sumSettledSince(eq(wallet.getId()), eq(TENANT),
-                eq(TransactionType.DR), any())).thenReturn(new BigDecimal("1200"));
-        when(transactionRepository.countByWallet(wallet.getId(), TENANT)).thenReturn(17L);
+        when(transactionRepository.totalsSince(List.of(wallet.getId()), TENANT, java.time.Instant.EPOCH)).thenReturn(List.of(
+                new WalletPeriodTotal(wallet.getId(), TransactionType.CR, new BigDecimal("3000"), 12,
+                        java.time.Instant.parse("2026-12-20T05:00:00Z")),
+                new WalletPeriodTotal(wallet.getId(), TransactionType.DR, new BigDecimal("1200"), 5,
+                        java.time.Instant.parse("2026-12-01T05:00:00Z"))));
 
         WalletService.WalletSummary summary = service.summarise(BRANCH);
 
@@ -736,8 +732,50 @@ class WalletServiceImplTest {
         assertThat(summary.totalCredit()).isEqualByComparingTo("3000");
         assertThat(summary.totalDebit()).isEqualByComparingTo("1200");
         assertThat(summary.transactionCount()).isEqualTo(17L);
-        assertThat(summary.lastTransactionAt()).isNull();
+        assertThat(summary.lastTransactionAt()).isEqualTo("2026-12-20T05:00:00Z");
         assertThat(summary.lastRechargeAmount()).isNull();
+    }
+
+    @Test
+    @DisplayName("the company summary gives each branch its own figures, the same as asking for that branch alone, without more queries per branch")
+    void companySummaryEqualsTheBranchSummaries() {
+        Wallet other = Wallet.builder().walletNumber("WLT2607OTHER").branchId(OTHER_BRANCH).status(WalletStatus.ACTIVE)
+                .availableBalance(new BigDecimal("50.00")).holdBalance(Wallet.ZERO).currency(Wallet.DEFAULT_CURRENCY).build();
+        other.setId(UUID.randomUUID());
+        when(walletRepository.findByBranchIdWithinCompany(OTHER_BRANCH, TENANT)).thenReturn(Optional.of(other));
+        when(walletRepository.findAllByBranchIdInWithinCompany(any(), eq(TENANT))).thenReturn(List.of(other, wallet));
+        when(branchDirectory.listBranches(TENANT)).thenReturn(List.of(
+                new BranchDirectoryPort.BranchRef(BRANCH, TENANT, "PUNE_MAIN", "Pune Main", true),
+                new BranchDirectoryPort.BranchRef(OTHER_BRANCH, TENANT, "MUMBAI", "Mumbai", true)));
+
+        java.time.Instant early = java.time.Instant.parse("2026-12-01T05:00:00Z");
+        java.time.Instant late = java.time.Instant.parse("2026-12-20T05:00:00Z");
+        List<WalletPeriodTotal> rows = List.of(
+                new WalletPeriodTotal(wallet.getId(), TransactionType.CR, new BigDecimal("3000"), 12, early),
+                new WalletPeriodTotal(wallet.getId(), TransactionType.DR, new BigDecimal("1200"), 5, late),
+                new WalletPeriodTotal(other.getId(), TransactionType.CR, new BigDecimal("70"), 1, early));
+        when(transactionRepository.totalsSince(any(), eq(TENANT), any())).thenAnswer(i ->
+                rows.stream().filter(r -> i.<java.util.Collection<UUID>>getArgument(0).contains(r.walletId())).toList());
+        WalletTransaction recharge = WalletTransaction.builder().walletId(other.getId()).amount(new BigDecimal("70")).build();
+        when(transactionRepository.findLatestOfType(any(), eq(TENANT), eq(SubTransactionType.WRC))).thenAnswer(i ->
+                i.<java.util.Collection<UUID>>getArgument(0).contains(other.getId()) ? List.of(recharge) : List.of());
+        when(pendingCommission.pendingCommissionFor(any(), eq(TENANT))).thenReturn(java.util.Map.of(
+                BRANCH, new PendingCommissionPort.PendingCommission(new BigDecimal("5"), new BigDecimal("8"))));
+
+        List<WalletService.WalletSummary> company = service.companySummary();
+        verify(transactionRepository, org.mockito.Mockito.times(3)).totalsSince(any(), any(), any());
+        verify(pendingCommission).pendingCommissionFor(any(), any());
+
+        assertThat(company).containsExactly(service.summarise(BRANCH), service.summarise(OTHER_BRANCH));
+        assertThat(company.get(0).totalDebit()).isEqualByComparingTo("1200");
+        assertThat(company.get(0).transactionCount()).isEqualTo(17L);
+        assertThat(company.get(0).lastTransactionAt()).isEqualTo(late);
+        assertThat(company.get(0).deliveryPendingCommission()).isEqualByComparingTo("8");
+        assertThat(company.get(1).branchName()).isEqualTo("Mumbai");
+        assertThat(company.get(1).totalCredit()).isEqualByComparingTo("70");
+        assertThat(company.get(1).totalDebit()).isEqualByComparingTo("0");
+        assertThat(company.get(1).lastRechargeAmount()).isEqualByComparingTo("70");
+        assertThat(company.get(1).bookingPendingCommission()).isEqualByComparingTo("0");
     }
 
     @Test

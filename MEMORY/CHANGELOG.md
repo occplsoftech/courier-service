@@ -23,6 +23,14 @@ All notable changes to this project. Format based on
   demand for the PIN code. No To Pay and no return pickups.
 - Migration: V304. See `modules/forwarding.md`.
 
+## 2026-12-29 — Finance Report: the company wallet summary is fast
+
+- `GET /branch-wallet/company-summary` took 12.6 s on dev. It loaded every open shipment with its charges to add up pending
+  commission, and Hibernate then re-checked all of those rows before each of the 600 queries that followed.
+- The database now adds up the commission and the ledger, one query per figure for all branches. Every figure is unchanged.
+  `GET /branch-wallet/summary` uses the same code.
+- No migration.
+
 ## 2026-12-24 — Delivery partner and business client applications
 
 - The website's "Join with us" now takes delivery partner and business client applications as well as franchises:

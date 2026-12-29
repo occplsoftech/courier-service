@@ -129,11 +129,19 @@ public interface ShipmentRepository extends JpaRepository<Shipment, UUID>,
             @Param("companyId") UUID companyId, @Param("branchId") UUID branchId,
             @Param("statuses") Collection<ShipmentStatus> statuses);
 
-    /** One booking branch's still-open shipments in a given set of statuses — the wallet
-     *  dashboard's pending-commission figures walk this to find what hasn't crossed the
-     *  dispatch/delivery trigger yet. */
-    List<Shipment> findAllByCompanyIdAndBookingBranchIdAndStatusIn(
-            UUID companyId, UUID bookingBranchId, Collection<ShipmentStatus> statuses);
+    /** The commission on each booking branch's shipments in a given set of statuses, for the wallet summary. Added up here
+     *  and not from loaded shipments: Hibernate re-checks every loaded row before each later query of the transaction. */
+    @Query("""
+            select new com.courier.modules.shipment.domain.OpenCommission(
+                s.bookingBranchId, s.status, s.paymentModeId,
+                sum(c.commissionOnBasicFreight), sum(c.branchCommissionOnOtherAmount))
+            from Shipment s left join ShipmentCharge c on c.shipmentId = s.id
+            where s.companyId = :companyId and s.bookingBranchId in :branchIds and s.status in :statuses
+            group by s.bookingBranchId, s.status, s.paymentModeId
+            """)
+    List<OpenCommission> sumCommissionByBookingBranch(@Param("companyId") UUID companyId,
+                                                      @Param("branchIds") Collection<UUID> branchIds,
+                                                      @Param("statuses") Collection<ShipmentStatus> statuses);
 
     // -------------------------------------------------------------- cross-tenant
     // Unfiltered on purpose — only ever safe to call from inside a
