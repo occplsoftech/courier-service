@@ -208,6 +208,14 @@ public class ShipmentServiceImpl implements ShipmentService {
     void setPincodeDemand(com.courier.modules.master.application.PincodeDemandLog pincodeDemand) {
         this.pincodeDemand = pincodeDemand;
     }
+    /** ODA rates by distance and weight; optional so hand-built instances (tests) still work. */
+    private com.courier.modules.oda.application.OdaChargeService odaCharges;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setOdaCharges(com.courier.modules.oda.application.OdaChargeService odaCharges) {
+        this.odaCharges = odaCharges;
+    }
+
     /** Blanks credit (To Be Billed) amounts for users below company admin; absent in plain unit tests. */
     private CreditAmountPolicy creditAmounts;
 
@@ -2230,36 +2238,12 @@ public class ShipmentServiceImpl implements ShipmentService {
         java.util.function.Function<String, ChargeRecalculation> skip = why -> new ChargeRecalculation(id, number,
                 shipment.getBookingDate(), shipment.getStatus().name(), previousNet, previousNet, ChargeRecalculation.SKIPPED, why, List.of(),
                 stored == null ? List.of() : chargeParts(stored, bookingChargeService.linesFor(id), null, null));
-        if (shipment.getStatus() == ShipmentStatus.CANCELLED) {
-            return skip.apply("Cancelled.");
-        }
-        if (shipment.isInternational()) {
-            return skip.apply("International booking.");
-        }
-        if (shipment.isForPartnerCarrier()) {
-            return skip.apply("Booked with a partner carrier: it keeps the price it was booked at.");
-        }
-        if (shipment.keepsPrice()) {
-            return skip.apply("Booked on the customer portal, partner API or imported from the old software: it keeps the price it was booked at.");
+        String refusal = whyNotRecalculated(shipment, stored, companyId);
+        if (refusal != null) {
+            return skip.apply(refusal);
         }
         UUID customerId = shipment.getBusinessCustomerId();
-        if (customerId == null) {
-            return skip.apply("Not a business customer booking.");
-        }
-        if (stored == null) {
-            return skip.apply("No charges on file.");
-        }
         PaymentMode mode = paymentModeService.getById(shipment.getPaymentModeId());
-        if (!mode.isRequiresCreditAccount() || mode.isCollectAtBooking()) {
-            return skip.apply("Not a credit booking (%s): its money already went through the branch wallet.".formatted(mode.getName()));
-        }
-        if (shipmentPaymentService.findForEdit(id, companyId).isPresent()) {
-            return skip.apply("A payment is recorded on it.");
-        }
-        if (stored.getFinalAmountReason() != null) {
-            return skip.apply("Its final amount %s was typed by hand (%s): edit the shipment to change it."
-                    .formatted(plain(stored.getNetAmount()), stored.getFinalAmountReason()));
-        }
 
         // ---- priced afresh from today's rate card and Charges Master, as at its booking date and with its own parcels
         List<String> notes = new java.util.ArrayList<>();
@@ -2379,6 +2363,132 @@ public class ShipmentServiceImpl implements ShipmentService {
                 written.getNetAmount(), companyId, currentActor());
         return new ChargeRecalculation(id, number, saved.getBookingDate(), saved.getStatus().name(), previousNet,
                 written.getNetAmount(), ChargeRecalculation.CHANGED, null, List.copyOf(notes), parts);
+    }
+
+    /** Why a booking's charges are never recalculated, or null when they may be. */
+    private String whyNotRecalculated(Shipment shipment, ShipmentCharge stored, UUID companyId) {
+        if (shipment.getStatus() == ShipmentStatus.CANCELLED) {
+            return "Cancelled.";
+        }
+        if (shipment.isInternational()) {
+            return "International booking.";
+        }
+        if (shipment.isForPartnerCarrier()) {
+            return "Booked with a partner carrier: it keeps the price it was booked at.";
+        }
+        if (shipment.keepsPrice()) {
+            return "Booked on the customer portal, partner API or imported from the old software: it keeps the price it was booked at.";
+        }
+        if (shipment.getBusinessCustomerId() == null) {
+            return "Not a business customer booking.";
+        }
+        if (stored == null) {
+            return "No charges on file.";
+        }
+        PaymentMode mode = paymentModeService.getById(shipment.getPaymentModeId());
+        if (!mode.isRequiresCreditAccount() || mode.isCollectAtBooking()) {
+            return "Not a credit booking (%s): its money already went through the branch wallet.".formatted(mode.getName());
+        }
+        if (shipmentPaymentService.findForEdit(shipment.getId(), companyId).isPresent()) {
+            return "A payment is recorded on it.";
+        }
+        if (stored.getFinalAmountReason() != null) {
+            return "Its final amount %s was typed by hand (%s): edit the shipment to change it."
+                    .formatted(plain(stored.getNetAmount()), stored.getFinalAmountReason());
+        }
+        return null;
+    }
+
+    @Override
+    @Transactional
+    @PreAuthorize("hasRole('" + Roles.COMPANY_ADMIN + "')")
+    public ChargeRecalculation recalculateForOda(UUID id, boolean apply, String reason) {
+        UUID companyId = requireCompany();
+        Shipment shipment = loadOrThrow(id, companyId);
+        String number = shipment.getShipmentNumber();
+        ShipmentCharge stored = chargeRepository.findByShipmentIdWithinCompany(id, companyId).orElse(null);
+        BigDecimal previousNet = stored == null ? null : stored.getNetAmount();
+        List<com.courier.modules.charge.application.BookingChargeService.Line> lines = bookingChargeService.linesFor(id);
+        java.util.function.Function<String, ChargeRecalculation> skip = why -> new ChargeRecalculation(id, number,
+                shipment.getBookingDate(), shipment.getStatus().name(), previousNet, previousNet, ChargeRecalculation.SKIPPED, why, List.of(),
+                stored == null ? List.of() : chargeParts(stored, lines, null, null));
+        String refusal = whyNotRecalculated(shipment, stored, companyId);
+        if (refusal != null) {
+            return skip.apply(refusal);
+        }
+        if (shipment.isRatePending()) {
+            return skip.apply("Its rate is not set up yet: choose Everything once it is.");
+        }
+        com.courier.modules.oda.application.OdaChargeService.OdaCharge oda = odaCharges == null ? null
+                : odaCharges.charge(new com.courier.modules.oda.application.OdaChargeService.Shipment(shipment.getBusinessCustomerId(),
+                        shipment.getServiceTypeId(), isDocument(shipment.getPackageTypeId(), shipment.getShipmentType()),
+                        shipment.getPickupPincode(), shipment.getDeliveryPincode(), chargedWeight(shipment),
+                        shipment.isReturnPickup())).orElse(null);
+        if (oda == null) {
+            return skip.apply("No ODA rates are set up for this customer and service.");
+        }
+        if (oda.missingDistance()) {
+            return skip.apply("Pincode %s is ODA but has no distance: fill it in the pincode master.".formatted(oda.pincode()));
+        }
+
+        // Only ODA, its GST and the rounding move; the commission is on freight and other charges, so it stays.
+        BigDecimal change = oda.amount().subtract(nz(stored.getOdaCharge()));
+        ShipmentCharge fresh = ShipmentCharge.builder().build();
+        copyChargeValues(stored, fresh);
+        fresh.setCodCharge(stored.getCodCharge());
+        if (change.signum() != 0) {
+            BigDecimal gstRate = nz(stored.getGstAmount()).signum() == 0 ? BigDecimal.ZERO : bookingGstPercentage();
+            BigDecimal gstChange = percentOf(change, gstRate);
+            BigDecimal beforeRoundOff = nz(stored.getNetAmount()).subtract(nz(stored.getRoundOff())).add(change).add(gstChange);
+            BigDecimal net = roundOffRule().apply(beforeRoundOff);
+            fresh.setOdaCharge(oda.amount());
+            fresh.setGstAmount(nz(stored.getGstAmount()).add(gstChange));
+            fresh.setRoundOff(net.subtract(beforeRoundOff));
+            fresh.setNetAmount(net);
+        }
+        BigDecimal newNet = fresh.getNetAmount();
+        List<String> notes = new java.util.ArrayList<>();
+        if (oda.note() != null) {
+            notes.add("ODA: " + oda.note());
+        }
+        if (change.signum() < 0) {
+            notes.add("Lower than before.");
+        }
+        List<ChargePart> parts = chargeParts(stored, lines, fresh, lines);
+        String outcome = change.signum() == 0 ? ChargeRecalculation.UNCHANGED : ChargeRecalculation.CHANGES;
+        if (!apply || change.signum() == 0) {
+            return new ChargeRecalculation(id, number, shipment.getBookingDate(), shipment.getStatus().name(),
+                    previousNet, newNet, outcome, null, List.copyOf(notes), parts);
+        }
+
+        List<ShipmentItem> items = itemRepository.findAllByShipmentIdWithinCompany(id, companyId);
+        Map<String, String> beforeAll = changeSnapshot(shipment, previousNet);
+        beforeAll.putAll(moneySnapshot(stored, lines, (ShipmentPayment) null, List.of(), items));
+        stored.setOdaCharge(fresh.getOdaCharge());
+        stored.setGstAmount(fresh.getGstAmount());
+        stored.setRoundOff(fresh.getRoundOff());
+        stored.setNetAmount(newNet);
+        chargeRepository.save(stored);
+        shipment.setUpdatedAt(Instant.now());
+        Shipment saved = shipmentRepository.save(shipment);
+        Map<String, String> afterAll = changeSnapshot(saved, newNet);
+        afterAll.putAll(moneySnapshot(stored, lines, (ShipmentPayment) null, List.of(), items));
+        logChanges(companyId, id, beforeAll, afterAll, ShipmentFieldChange.RECALC_CHARGES);
+
+        Map<String, Object> details = new java.util.LinkedHashMap<>();
+        details.put("shipmentNumber", number);
+        details.put("recalculated", "ODA charge only, from today's ODA rates");
+        details.put("odaCharge", plain(oda.amount()));
+        details.put("previousNetAmount", plain(previousNet));
+        details.put("netAmount", plain(newNet));
+        if (blankToNull(reason) != null) {
+            details.put("reason", reason.trim());
+        }
+        auditService.record(AuditAction.SHIPMENT_UPDATED, ENTITY, id, details);
+        log.info("Shipment {} ({}) ODA recalculated, net {} -> {} in company {} by {}", number, id, previousNet, newNet,
+                companyId, currentActor());
+        return new ChargeRecalculation(id, number, saved.getBookingDate(), saved.getStatus().name(), previousNet, newNet,
+                ChargeRecalculation.CHANGED, null, List.copyOf(notes), parts);
     }
 
     @Override

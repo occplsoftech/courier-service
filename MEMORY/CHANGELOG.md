@@ -79,6 +79,9 @@ All notable changes to this project. Format based on
 - `master_pincodes.distance_km`, filled from the carrier's pincode file; editable and listed when missing on the Pincode Master Sheet.
   The same file sets which pincodes are ODA for Surface and Air (old marks in `backup_20261229_pincode_oda`).
 - Until rates are entered nothing changes: a rate card's own ODA charge applies as before. Existing bookings are not repriced.
+- Recalculate Charges has a third choice, "ODA only" (`odaOnly` on `/charge-recalculations/preview` and on apply): the ODA charge
+  from today's ODA rates, its GST and the rounding. Freight, fuel, FOV, other charges, commission and the weight stay as booked.
+  The invoice rules are the same. Skipped: no ODA rates for the customer and service, or an ODA pincode without a distance.
 
 ## 2026-12-24 — Franchise module, part 4: monthly demand for PIN codes we do not serve
 

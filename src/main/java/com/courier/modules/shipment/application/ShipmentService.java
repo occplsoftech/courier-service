@@ -301,6 +301,13 @@ public interface ShipmentService {
     ChargeRecalculation recalculateForRoundOff(UUID shipmentId, boolean apply, String reason);
 
     /**
+     * As {@link #recalculateCreditCharges}, but only the ODA charge: today's ODA rates on the booking's pincode and weight, with
+     * its GST and the net amount rounded again (owner, 2026-12-29). Freight, fuel, FOV and every other charge stay as booked, and
+     * so does the weight. No rate card is needed. Skipped, saying so, when no ODA rates apply or the ODA pincode has no distance.
+     */
+    ChargeRecalculation recalculateForOda(UUID shipmentId, boolean apply, String reason);
+
+    /**
      * {@code COMPANY_ADMIN} only: sets the Rate/KG of a still-{@code BOOKED} shipment and
      * recomputes freight, GST, commissions and net amount from it — nothing else about the
      * booking changes. May go below the slab rate (unlike booking, where it can only be raised).

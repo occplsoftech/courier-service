@@ -57,9 +57,13 @@ public class OdaChargeService {
 
     /**
      * {@code oda}: the pincode is ODA for this service. {@code note}: how the amount came about, or why it is zero at an ODA
-     * pincode; null when the pincode is not ODA.
+     * pincode; null when the pincode is not ODA. {@code missingDistance}: zero only because the pincode's distance is not filled in.
      */
-    public record OdaCharge(boolean oda, String pincode, Integer distanceKm, BigDecimal amount, String note) {
+    public record OdaCharge(boolean oda, String pincode, Integer distanceKm, BigDecimal amount, String note, boolean missingDistance) {
+
+        public OdaCharge(boolean oda, String pincode, Integer distanceKm, BigDecimal amount, String note) {
+            this(oda, pincode, distanceKm, amount, note, false);
+        }
     }
 
     /**
@@ -94,7 +98,7 @@ public class OdaChargeService {
         }
         if (km == null) {
             return Optional.of(new OdaCharge(true, code, null, none,
-                    "Pincode %s is ODA but has no distance, so no ODA charge is added.".formatted(code)));
+                    "Pincode %s is ODA but has no distance, so no ODA charge is added.".formatted(code), true));
         }
         BigDecimal amount = read(applied.card()).charge(km, s.chargeableKg());
         if (applied.percent() != null) {

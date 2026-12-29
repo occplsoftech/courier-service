@@ -29,6 +29,12 @@ differs; "Same as company" for all services removes the customer's card. Custome
 - ODA pincode without `distance_km`: zero, with a note. The Pincode Master Sheet lists them.
 - Per-kg rates use the chargeable weight, a part of a kg counted as a full one. GST is added with the freight's.
 
+## Bookings made before the rates
+
+Never changed on their own. Recalculate Charges does it, per customer and period: "ODA only" (`ShipmentService.recalculateForOda`)
+moves only ODA, its GST and the rounding; "Everything" prices freight and the other charges again too; "Weight round-off only" never
+adds ODA. A fuel surcharge that is a percentage of the total does not follow under "ODA only".
+
 ## Data
 
 `R__oda_charges.sql` is repeatable and guarded so it does not depend on the merge order of numbered migrations. It writes the pincode
