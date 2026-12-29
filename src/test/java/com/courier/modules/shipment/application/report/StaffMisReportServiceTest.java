@@ -72,7 +72,7 @@ class StaffMisReportServiceTest {
                 "State", "Mode", "Pay Mode", "Bill Generated", "Amount", "Weight", "NOP", "Branch Name", "User", "Eway No",
                 "Forwarding No", "Forwarder Name");
         assertThat(StaffMisReportService.ACCOUNT_COLUMNS).hasSize(49).extracting(Column::header).doesNotContain("Network")
-                .startsWith("Booking Date", "SrNo").contains("State", "District", "Receiver Full Address");
+                .startsWith("SrNo", "Booking Date").contains("State", "District", "Receiver Full Address");
         assertThat(StaffMisReportService.ACCOUNT_COLUMNS.get(48).header()).isEqualTo("Branch");
         assertThat(StaffMisReportService.SHIPMENT_COLUMNS).hasSize(35).extracting(Column::header)
                 .startsWith("Booking Date").contains("Shipment No", "LxWxH", "State", "District", "Delivery Full Address").doesNotContain("Order ID", "Dimension")

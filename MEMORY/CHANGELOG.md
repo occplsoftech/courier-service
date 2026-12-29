@@ -80,6 +80,16 @@ All notable changes to this project. Format based on
 - A PIN code another branch delivers cannot be taken. Removing one, or moving one over from the franchise's hub, is for a company
   admin. See `modules/partner-applications.md`.
 - No migration. Test: `FranchiseAreaServiceTest`.
+## 2026-12-29 — Company GST no. in Invoice settings
+
+- `customer_invoice_settings.gst_number` (`R__invoice_settings_gst.sql`, guarded): the GSTIN printed on proformas and tax
+  invoices. Blank = the company profile's, as for the PAN. The state code on the invoice, and so CGST + SGST or IGST,
+  follows it.
+
+## 2026-12-29 — Account MIS starts with SrNo
+
+- `StaffMisReportService.ACCOUNT_COLUMNS`: SrNo is the first column, before Booking Date, on screen and in the Excel file.
+
 ## 2026-12-26 — Credit bookings without a rate ("Rate pending")
 
 - Company Settings → Shipment has "Allow credit booking without a rate" (`allowBookingWithoutRate`, off by default). When on,

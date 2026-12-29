@@ -137,7 +137,7 @@ public class StaffMisReportService {
     /** Sheet "account mis": every charge head, the GST split and the invoice, for accounts. Differs from the sample by request
      *  (2026-12-08): no Network column, and To Be Billed reads Credit in Bill Type. */
     static final List<Column> ACCOUNT_COLUMNS = List.of(
-            c("date", "Booking Date", "date"), c("srNo", "SrNo", "int"), c("awb", "Shipment No", "text"), c("invoiceNo", "Invoice No", "text"),
+            c("srNo", "SrNo", "int"), c("date", "Booking Date", "date"), c("awb", "Shipment No", "text"), c("invoiceNo", "Invoice No", "text"),
             c("mode", "Mode", "text"), c("type", "Type", "text"), c("fwdNo", "FWD No.", "text"),
             c("origin", "Orgin", "text"), c("destination", "Destination", "text"), c("district", "District", "text"),
             c("customer", "Customer", "text"),

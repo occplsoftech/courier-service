@@ -92,7 +92,7 @@ public class CustomerBillingController {
         return ApiResponse.success(toDto(service.updateSettings(new CustomerBillingService.InvoiceSettingsView(r.nextInvoiceNo(),
                 null, r.defaultCreditDays(), r.msmeRegNo(), r.bankAccountNo(), r.bankIfsc(), r.bankName(), r.bankBranch(),
                 r.sacCode(), r.serviceDescription(), r.terms(), null, r.invoicePhone(), r.invoiceEmail(), r.invoiceWebsite(),
-                null, r.panNumber()))), "Invoice settings saved");
+                null, r.panNumber(), r.gstNumber()))), "Invoice settings saved");
     }
 
     @org.springframework.web.bind.annotation.PutMapping(value = "/settings/stamp", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
@@ -287,6 +287,6 @@ public class CustomerBillingController {
     private static InvoiceSettingsDto toDto(CustomerBillingService.InvoiceSettingsView s) {
         return new InvoiceSettingsDto(s.nextInvoiceNo(), s.nextInvoiceFy(), s.defaultCreditDays(), s.msmeRegNo(), s.bankAccountNo(),
                 s.bankIfsc(), s.bankName(), s.bankBranch(), s.sacCode(), s.serviceDescription(), s.terms(), s.nextInvoiceNumber(),
-                s.invoicePhone(), s.invoiceEmail(), s.invoiceWebsite(), s.stampDataUrl(), s.panNumber());
+                s.invoicePhone(), s.invoiceEmail(), s.invoiceWebsite(), s.stampDataUrl(), s.panNumber(), s.gstNumber());
     }
 }

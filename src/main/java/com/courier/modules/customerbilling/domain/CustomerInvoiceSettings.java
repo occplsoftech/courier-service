@@ -49,6 +49,10 @@ public class CustomerInvoiceSettings extends CompanyOwnedEntity {
     @Column(name = "pan_number", length = 10)
     private String panNumber;
 
+    /** The company GSTIN printed on proformas and tax invoices; null = the company profile's. */
+    @Column(name = "gst_number", length = 15)
+    private String gstNumber;
+
     @Column(name = "bank_account_no", length = 40)
     private String bankAccountNo;
 
