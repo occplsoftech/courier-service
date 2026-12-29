@@ -209,8 +209,10 @@ public class OccplNetworkAdapter implements CourierProviderAdapter,
         }
         // Priced for the package type the booking will be filed under.
         UUID packageTypeId = shipmentService.portalPackageTypeId(r.companyId(), r.document());
-        List<ZoneRateService.ServiceQuote> cards = zoneRates.calculateEach(new QuoteCommand(r.customerId(), delivery.districtId(),
-                delivery.cityId(), com.courier.modules.pricing.domain.ChargeableWeightCalculator.charged(r.actualWeightKg(), r.document()), r.declaredValue(), delivery.odaApplicable(), LocalDate.now(), null,
+        // A return pickup is priced the other way: on the customer's zone of the place it is collected from.
+        PincodeLocation rateTo = r.returnPickup() ? pincodes.location(r.pickupPincode()).filter(l -> l.districtId() != null).orElse(delivery) : delivery;
+        List<ZoneRateService.ServiceQuote> cards = zoneRates.calculateEach(new QuoteCommand(r.customerId(), rateTo.districtId(),
+                rateTo.cityId(), com.courier.modules.pricing.domain.ChargeableWeightCalculator.charged(r.actualWeightKg(), r.document()), r.declaredValue(), delivery.odaApplicable(), LocalDate.now(), null,
                 r.packageCount()), type -> com.courier.modules.pricing.domain.ChargeableWeightCalculator.roundUp(volumetricKg(r, type, packageTypeId)));
         if (cards.isEmpty()) {
             // No zone / no active card / no slab for this weight: the customer has no contract price here.
@@ -275,7 +277,7 @@ public class OccplNetworkAdapter implements CourierProviderAdapter,
         try {
             TariffQuoteService.QuoteInput input = new TariffQuoteService.QuoteInput(r.pickupPincode(), r.deliveryPincode(), null, null,
                     r.actualWeightKg(), r.lengthCm(), r.breadthCm(), r.heightCm(), r.packageCount(), r.declaredValue(),
-                    r.cod(), null, r.customerId());
+                    r.cod(), null, r.customerId(), r.returnPickup());
             if (r.document()) {
                 // Documents are priced on the tariff's document lanes; a tariff without any prices them as a parcel, as before.
                 List<TariffQuoteService.Quote> documents = tariff.quoteOptions(input, true);

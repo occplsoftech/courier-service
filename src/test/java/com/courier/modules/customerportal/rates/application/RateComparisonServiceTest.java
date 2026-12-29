@@ -211,6 +211,8 @@ class RateComparisonServiceTest {
         org.mockito.ArgumentCaptor<RateQuote> saved = org.mockito.ArgumentCaptor.forClass(RateQuote.class);
         verify(store).save(saved.capture(), anyList());
         assertThat(saved.getValue().getRequest()).containsEntry("returnOf", delivered.getId().toString());
+        assertThat(RateComparisonService.toRequest(ACTING, returnOf(delivered.getId(), "PREPAID")).returnPickup()).isTrue();
+        assertThat(RateComparisonService.toRequest(ACTING, command("110001", "2.5")).returnPickup()).isFalse();
     }
 
     @Test

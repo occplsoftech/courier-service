@@ -84,6 +84,7 @@ class AllRateCalculatorServiceTest {
         when(zoneService.resolve(any(), any(), any())).thenReturn(Optional.empty());
         when(zoneTariff.price(any(), any(), any(), any(), any(), anyInt(), any(), any(), any())).thenReturn(Optional.empty());
         when(rateStructure.quote(any(), any(), any(), any(), any())).thenReturn(Optional.empty());
+        when(zoneTariff.priceReversePickup(any(), any(), any(), any(), any(), anyInt(), any(), any(), any())).thenReturn(Optional.empty());
     }
 
     @Test
@@ -140,6 +141,24 @@ class AllRateCalculatorServiceTest {
         var cash = service.calculate(new AllRateCalculatorService.Input("490006", "560052", new BigDecimal("5"), null, null, null)).rows().get(1);
         assertThat(cash.customerCharges()).isEmpty();
         assertThat(cash.otherCharges()).isEqualByComparingTo("0");
+    }
+
+    @Test
+    @DisplayName("Reverse pickup: every rate source is asked for the way back")
+    void reversePickupPricedTheOtherWay() {
+        var durg = new PincodeCoverageLookupPort.CoverageRef(UUID.randomUUID(), "490006", true, false, UUID.randomUUID(), "DRG", "Durg",
+                true, "Durg", UUID.randomUUID());
+        when(coverageLookup.findByPincode("490006")).thenReturn(Optional.of(durg));
+        when(zoneTariff.priceReversePickup(eq("490006"), eq("560052"), eq(air.getId()), any(), any(), anyInt(), any(), any(), eq(CUSTOMER)))
+                .thenReturn(Optional.of(new ZoneTariffPort.TariffPrice("Zone tariff CUST-PUNE", "Fixed", new BigDecimal("1800"), BigDecimal.ZERO, true)));
+
+        var r = service.calculate(new AllRateCalculatorService.Input("490006", "560052", new BigDecimal("5"), null, CUSTOMER, null, true));
+        assertThat(r.rows().get(1).freight()).isEqualByComparingTo("1800");
+        org.mockito.Mockito.verify(rateStructure).quote(eq(CUSTOMER), eq(air.getId()), eq("560052"), eq("490006"), any());
+        org.mockito.Mockito.verify(zoneService, org.mockito.Mockito.atLeastOnce()).resolve(CUSTOMER, durg.districtId(), durg.cityId());
+
+        var plain = service.calculate(new AllRateCalculatorService.Input("490006", "560052", new BigDecimal("5"), null, CUSTOMER, null));
+        assertThat(plain.rows().get(1).error()).isNotNull();
     }
 
     @Test

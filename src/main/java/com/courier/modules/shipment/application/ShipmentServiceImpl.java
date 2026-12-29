@@ -652,7 +652,7 @@ public class ShipmentServiceImpl implements ShipmentService {
                 command.bookingBranchId(), command.deliveryPincode(), command.destinationAreaId(),
                 weight.chargeableWeight(), command.businessCustomerId(), command.declaredValue(),
                 new FreightCalculationService.TariffInput(command.serviceTypeId(), command.packageTypeId(),
-                        totalQuantity(items), bookingDate, command.pickupPincode()));
+                        totalQuantity(items), bookingDate, command.pickupPincode(), command.returnPickup()));
         requireRateNotDecreased(command.ratePerKgOverride(), freightCalc);
         requireCustomerExtraCharges(command.otherCharges(), freightCalc);
 
@@ -1445,7 +1445,8 @@ public class ShipmentServiceImpl implements ShipmentService {
                     branchId, command.deliveryPincode(), command.destinationAreaId(),
                     weight.chargeableWeight(), customerId, command.declaredValue(),
                     new FreightCalculationService.TariffInput(command.serviceTypeId(), command.packageTypeId(),
-                            totalQuantity(items), bookingDate, command.pickupPincode()));
+                            totalQuantity(items), bookingDate, command.pickupPincode(),
+                            form == null ? shipment.isReturnPickup() : form.returnPickup()));
             if (freightCalc.ratePending()) {
                 // No rate: a Rate/KG an admin already set on it stays its price; otherwise only a booking that is itself
                 // still waiting for its rate may be saved. A priced booking never loses its price.
@@ -2315,7 +2316,7 @@ public class ShipmentServiceImpl implements ShipmentService {
                 shipment.getBookingBranchId(), shipment.getDeliveryPincode(), shipment.getDestinationAreaId(),
                 chargeableWeight, customerId, shipment.getDeclaredValue(),
                 new FreightCalculationService.TariffInput(serviceTypeId, shipment.getPackageTypeId(),
-                        totalQuantity(items), shipment.getBookingDate(), shipment.getPickupPincode()));
+                        totalQuantity(items), shipment.getBookingDate(), shipment.getPickupPincode(), shipment.isReturnPickup()));
         if (freightCalc.ratePending()) {
             return skip.apply("No rate set up yet: " + freightCalc.ratePendingReason());
         }
@@ -2709,7 +2710,7 @@ public class ShipmentServiceImpl implements ShipmentService {
                 shipment.getBookingBranchId(), shipment.getDeliveryPincode(), shipment.getDestinationAreaId(),
                 chargeableWeight, shipment.getBusinessCustomerId(), shipment.getDeclaredValue(),
                 new FreightCalculationService.TariffInput(shipment.getServiceTypeId(), shipment.getPackageTypeId(),
-                        totalQuantity(items), shipment.getBookingDate(), shipment.getPickupPincode()));
+                        totalQuantity(items), shipment.getBookingDate(), shipment.getPickupPincode(), shipment.isReturnPickup()));
         if (freightCalc.ratePending() && ratePerKgOverride == null) {
             throw new RateNotFoundException(freightCalc.ratePendingReason());
         }
