@@ -81,17 +81,18 @@ public interface TariffQuoteService {
     /**
      * {@code deliveryDays}: from the delivery pincode's TAT for the network this lane runs on when the pincode master
      * has one ({@code tatHours}, rounded up to whole days), else the service type's own delivery days.
+     * {@code ratePlace}: the city or state whose own rate priced it; null when a zone's rate did.
      */
     record Quote(TariffRateCard card, TariffZoneService.Resolution from, TariffZoneService.Resolution to,
                  UUID serviceTypeId, String serviceTypeCode, String serviceTypeName, Integer deliveryDays,
                  UUID packageTypeId, String packageTypeCode, boolean oda, TariffPriceCalculator.Price price,
-                 Integer tatHours) {
+                 Integer tatHours, String ratePlace) {
 
         public Quote(TariffRateCard card, TariffZoneService.Resolution from, TariffZoneService.Resolution to,
                      UUID serviceTypeId, String serviceTypeCode, String serviceTypeName, Integer deliveryDays,
                      UUID packageTypeId, String packageTypeCode, boolean oda, TariffPriceCalculator.Price price) {
             this(card, from, to, serviceTypeId, serviceTypeCode, serviceTypeName, deliveryDays, packageTypeId,
-                    packageTypeCode, oda, price, null);
+                    packageTypeCode, oda, price, null, null);
         }
     }
 }

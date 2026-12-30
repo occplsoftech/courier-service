@@ -145,6 +145,7 @@ class TariffRateCardServiceImplTest {
         when(slabs.save(any(TariffRateSlab.class))).thenAnswer(i -> keep(savedSlabs, i.getArgument(0)));
         when(slabs.findByCard(eq(COMPANY), any())).thenAnswer(i -> live(savedSlabs).stream()
                 .filter(s -> s.getRateCardId().equals(i.getArgument(1))).toList());
+        when(slabs.findLaneAt(any(), any(), any(), any(), any(), any(), any())).thenCallRealMethod();
         when(slabs.findLane(eq(COMPANY), any(), any(), any(), any())).thenAnswer(i -> live(savedSlabs).stream()
                 .filter(s -> s.getRateCardId().equals(i.getArgument(1)) && s.getToZoneId().equals(i.getArgument(2))
                         && s.getServiceTypeId().equals(i.getArgument(3)) && s.getPackageTypeId().equals(i.getArgument(4)))

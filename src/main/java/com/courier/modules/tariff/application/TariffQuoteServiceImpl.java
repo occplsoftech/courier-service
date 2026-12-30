@@ -117,6 +117,40 @@ public class TariffQuoteServiceImpl implements TariffQuoteService {
     private enum Lanes { ALL, NAMED, WIDE_ZONE }
 
     /**
+     * One place a card's lanes are looked up for: a city, a state, or a whole to zone (neither id set). {@code zone}: the to
+     * zone the delivery falls in, which the card's per-zone charges go by. {@code ratePlace}: the city's or state's name.
+     */
+    private record Level(TariffZoneService.Resolution zone, UUID stateId, UUID cityId, String ratePlace) {
+
+        boolean holds(TariffRateSlab s) {
+            return cityId != null ? cityId.equals(s.getToCityId())
+                    : stateId != null ? s.isStateRate() && stateId.equals(s.getToStateId())
+                    : s.isZoneRate() && s.getToZoneId().equals(zone.zone().getId());
+        }
+    }
+
+    /**
+     * The places a source's lanes are looked up for, narrowest first: the city, the state, then the zones ({@link #zonesFor}:
+     * the Region, then the Zone) — owner, 2026-12-29. A card with no city or state rates is priced by its zones as before.
+     */
+    private List<Level> levels(Origin origin, Source source, boolean pricesRegion) {
+        TariffZoneService.Resolution to = source.lanesTo().to();
+        TariffZoneView.LocationView place = to.place();
+        List<Level> levels = new ArrayList<>();
+        if (source.lanes() != Lanes.WIDE_ZONE && place != null) {
+            if (place.cityId() != null) {
+                levels.add(new Level(to, null, place.cityId(), place.cityName()));
+            }
+            if (place.stateId() != null) {
+                levels.add(new Level(to, place.stateId(), null, place.stateName()));
+            }
+        }
+        source.only(zonesFor(origin, source.card(), source.lanesTo(), pricesRegion))
+                .forEach(zone -> levels.add(new Level(zone, null, null, null)));
+        return levels;
+    }
+
+    /**
      * Where the shipment goes, once a card applies. {@code to}: the zone the delivery pincode's places put it in (its
      * Region, e.g. PUNE, MAHARASHTRA, REST_OF_INDIA). {@code fallback}: the zone named by the pincode master's Zone
      * (NORTH, SOUTH, EAST, WEST, CENTRAL) — the owner's rule "first the Region's rate, then the zone's". The zone is tried
@@ -201,22 +235,22 @@ public class TariffQuoteServiceImpl implements TariffQuoteService {
     private Options priceAllLanes(Origin origin, Destination destination, QuoteInput in, Boolean documents) {
         Map<String, List<TariffRateSlab>> lanes = new LinkedHashMap<>();
         Map<String, Source> laneSource = new LinkedHashMap<>();
-        Map<String, TariffZoneService.Resolution> laneZone = new HashMap<>();
+        Map<String, Level> laneLevel = new HashMap<>();
         for (Source source : sourcesInOrder(origin, destination)) {
             TariffRateCard card = source.card();
             Destination lanesTo = source.lanesTo();
             List<TariffRateSlab> cardSlabs = slabs.findByCard(origin.companyId(), card.getId());
             // The Region's zone; the pincode's Zone only when this card has no rate to the Region at all.
-            boolean pricesRegion = cardSlabs.stream().anyMatch(sl -> sl.getToZoneId().equals(lanesTo.to().zone().getId()));
-            for (TariffZoneService.Resolution zone : source.only(zonesFor(origin, card, lanesTo, pricesRegion))) {
+            boolean pricesRegion = cardSlabs.stream().anyMatch(sl -> sl.isZoneRate() && sl.getToZoneId().equals(lanesTo.to().zone().getId()));
+            for (Level level : levels(origin, source, pricesRegion)) {
                 Map<String, List<TariffRateSlab>> ofZone = new LinkedHashMap<>();
                 cardSlabs.stream()
-                        .filter(s -> s.getToZoneId().equals(zone.zone().getId()))
+                        .filter(level::holds)
                         .forEach(s -> ofZone.computeIfAbsent(s.getServiceTypeId() + ":" + s.getPackageTypeId(), k -> new ArrayList<>()).add(s));
                 ofZone.forEach((k, lane) -> {
                     if (lanes.putIfAbsent(k, lane) == null) {
                         laneSource.put(k, source);
-                        laneZone.put(k, zone);
+                        laneLevel.put(k, level);
                     }
                 });
             }
@@ -241,7 +275,7 @@ public class TariffQuoteServiceImpl implements TariffQuoteService {
                 notServed.add(network);
             }
             try {
-                quotes.add(price(source, laneZone.get(entry.getKey()), destination, in, serviceType, packageType, lane, rules));
+                quotes.add(price(source, laneLevel.get(entry.getKey()), destination, in, serviceType, packageType, lane, rules));
             } catch (BusinessRuleException tooHeavy) {
                 // This lane has no slab for the weight; the others may.
                 unavailable.add(new Unavailable(serviceType.getCode(), serviceType.getName(), packageType.getCode(), tooHeavy.getMessage()));
@@ -475,11 +509,11 @@ public class TariffQuoteServiceImpl implements TariffQuoteService {
             Destination lanesTo = source.lanesTo();
             boolean pricesRegion = lanesTo.fallback() != null
                     && slabs.existsByCardAndToZone(origin.companyId(), card.getId(), lanesTo.to().zone().getId());
-            for (TariffZoneService.Resolution zone : source.only(zonesFor(origin, card, lanesTo, pricesRegion))) {
-                List<TariffRateSlab> lane = slabs.findLane(origin.companyId(), card.getId(), zone.zone().getId(),
-                        serviceType.getId(), packageType.getId());
+            for (Level level : levels(origin, source, pricesRegion)) {
+                List<TariffRateSlab> lane = slabs.findLaneAt(origin.companyId(), card.getId(), level.zone().zone().getId(),
+                        level.stateId(), level.cityId(), serviceType.getId(), packageType.getId());
                 if (!lane.isEmpty()) {
-                    return price(source, zone, destination, in, serviceType, packageType, lane,
+                    return price(source, level, destination, in, serviceType, packageType, lane,
                             charges.findByCard(origin.companyId(), card.getId()));
                 }
             }
@@ -501,10 +535,11 @@ public class TariffQuoteServiceImpl implements TariffQuoteService {
                 .formatted(shown.getCode(), serviceType.getCode(), packageType.getCode(), zones));
     }
 
-    /** {@code laneZone}: the to zone the lane was found under (the pickup's, when {@code source} is reversed). */
-    private Quote price(Source source, TariffZoneService.Resolution laneZone, Destination destination, QuoteInput in,
+    /** {@code level}: the city, state or to zone the lane was found under (the pickup's, when {@code source} is reversed). */
+    private Quote price(Source source, Level level, Destination destination, QuoteInput in,
                         ServiceType serviceType, PackageType packageType, List<TariffRateSlab> lane, List<TariffChargeRule> rules) {
         TariffRateCard card = source.card();
+        TariffZoneService.Resolution laneZone = level.zone();
         // The way the shipment really travels, also when the lane is used backwards.
         TariffZoneService.Resolution from = source.reversed() ? laneZone : source.from();
         TariffZoneService.Resolution to = source.reversed() ? source.from() : laneZone;
@@ -538,7 +573,7 @@ public class TariffQuoteServiceImpl implements TariffQuoteService {
                 serviceDivisor(serviceType)); // used only when the card has no divisor of its own
         TariffPriceCalculator.Price price = TariffPriceCalculator.price(card, lane, rules, shipment);
         return new Quote(card, from, to, serviceType.getId(), serviceType.getCode(),
-                serviceType.getName(), deliveryDays, packageType.getId(), packageType.getCode(), oda, price, tatHours);
+                serviceType.getName(), deliveryDays, packageType.getId(), packageType.getCode(), oda, price, tatHours, level.ratePlace());
     }
 
     /** Air and Air Cargo: by the service type's network. */

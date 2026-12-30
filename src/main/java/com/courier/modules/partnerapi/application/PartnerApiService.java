@@ -112,6 +112,14 @@ public class PartnerApiService {
     private final TariffRateSlabRepository slabs;
     private final TariffChargeRuleRepository chargeRules;
     private final PartnerStatus partnerStatus;
+
+    /** States and cities; optional so hand-built instances (tests) still work. */
+    private com.courier.modules.tariff.application.PlaceNamePort placeNames;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setPlaceNames(com.courier.modules.tariff.application.PlaceNamePort placeNames) {
+        this.placeNames = placeNames;
+    }
     private final PlatformTransactionManager txManager;
 
     @PersistenceContext
@@ -166,7 +174,8 @@ public class PartnerApiService {
     public record Slab(BigDecimal fromKg, BigDecimal toKg, String rateType, BigDecimal rate, BigDecimal stepKg) {
     }
 
-    public record Lane(String toZone, String service, String packageType, List<Slab> slabs) {
+    /** {@code toCity} / {@code toState}: the rate is for that city or state only and is used before the zone's. */
+    public record Lane(String toZone, String service, String packageType, List<Slab> slabs, String toState, String toCity) {
     }
 
     public record ChargeRule(String code, String name, String method, BigDecimal value, BigDecimal min, BigDecimal max) {
@@ -243,22 +252,28 @@ public class PartnerApiService {
         java.util.function.Function<UUID, String> zc = id -> id == null ? null : zoneCode.computeIfAbsent(id,
                 k -> zones.findByIdWithinCompany(k, companyId).map(TariffZone::getCode).orElse(null));
         List<RateCard> out = new ArrayList<>();
+        Map<UUID, String> placeName = new HashMap<>();
         for (TariffRateCard c : own) {
             Map<String, List<Slab>> lanes = new LinkedHashMap<>();
             Map<String, String[]> laneKey = new LinkedHashMap<>();
-            for (TariffRateSlab s : slabs.findByCard(companyId, c.getId()).stream()
+            List<TariffRateSlab> cardSlabs = slabs.findByCard(companyId, c.getId());
+            if (placeNames != null) {
+                placeName.putAll(placeNames.stateNames(cardSlabs.stream().map(TariffRateSlab::getToStateId).filter(java.util.Objects::nonNull).toList()));
+                placeName.putAll(placeNames.cityNames(cardSlabs.stream().map(TariffRateSlab::getToCityId).filter(java.util.Objects::nonNull).toList()));
+            }
+            for (TariffRateSlab s : cardSlabs.stream()
                     .sorted(Comparator.comparing((TariffRateSlab x) -> String.valueOf(zc.apply(x.getToZoneId())))
                             .thenComparing(x -> String.valueOf(serviceCode.get(x.getServiceTypeId())))
                             .thenComparing(TariffRateSlab::getWeightFromKg)).toList()) {
-                String k = s.getToZoneId() + "|" + s.getServiceTypeId() + "|" + s.getPackageTypeId();
+                String k = s.laneKey();
                 laneKey.putIfAbsent(k, new String[]{zc.apply(s.getToZoneId()), serviceCode.get(s.getServiceTypeId()),
-                        packageCode.get(s.getPackageTypeId())});
+                        packageCode.get(s.getPackageTypeId()), placeName.get(s.getToStateId()), placeName.get(s.getToCityId())});
                 lanes.computeIfAbsent(k, x -> new ArrayList<>()).add(new Slab(s.getWeightFromKg(), s.getWeightToKg(),
                         s.getRateType() == null ? null : s.getRateType().name(), s.getRate(), s.getStepKg()));
             }
             List<Lane> laneList = lanes.entrySet().stream().map(e -> {
                 String[] k = laneKey.get(e.getKey());
-                return new Lane(k[0], k[1], k[2], e.getValue());
+                return new Lane(k[0], k[1], k[2], e.getValue(), k[3], k[4]);
             }).toList();
             List<ChargeRule> rules = chargeRules.findByCard(companyId, c.getId()).stream()
                     .map(r -> new ChargeRule(r.getChargeCode(), r.getChargeName(), r.getCalcMethod() == null ? null : r.getCalcMethod().name(),

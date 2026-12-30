@@ -30,7 +30,8 @@ public class DistrictFreightZoneTariffAdapter implements ZoneTariffPort {
                         packageTypeId, chargeableWeight, null, null, null, pieces, declaredValue, false, bookingDate,
                         businessCustomerId))
                 .map(q -> new TariffPrice(
-                        "Zone tariff %s: %s → %s".formatted(q.card().getCode(), q.from().zone().getCode(), q.to().zone().getCode()),
+                        "Zone tariff %s: %s → %s%s".formatted(q.card().getCode(), q.from().zone().getCode(), q.to().zone().getCode(),
+                                q.ratePlace() == null ? "" : " (" + q.ratePlace() + " rate)"),
                         q.price().freight().basis(),
                         q.price().freight().amount(),
                         q.price().charges().stream().map(TariffPriceCalculator.ChargeLine::amount)

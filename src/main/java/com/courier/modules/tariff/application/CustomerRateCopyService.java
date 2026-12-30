@@ -143,7 +143,7 @@ public class CustomerRateCopyService {
         copy.applyInvariants();
         UUID id = cards.saveAndFlush(copy).getId();
         slabs.saveAll(slabs.findByCard(companyId, card.getId()).stream().map(s -> TariffRateSlab.builder().rateCardId(id)
-                .toZoneId(s.getToZoneId()).serviceTypeId(s.getServiceTypeId()).packageTypeId(s.getPackageTypeId())
+                .toZoneId(s.getToZoneId()).toStateId(s.getToStateId()).toCityId(s.getToCityId()).serviceTypeId(s.getServiceTypeId()).packageTypeId(s.getPackageTypeId())
                 .weightFromKg(s.getWeightFromKg()).weightToKg(s.getWeightToKg()).rateType(s.getRateType()).rate(s.getRate())
                 .stepKg(s.getStepKg()).build()).toList());
         charges.saveAll(charges.findByCard(companyId, card.getId()).stream().map(r -> TariffChargeRule.builder().rateCardId(id)

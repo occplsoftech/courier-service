@@ -104,6 +104,13 @@ Service Type master: `SURFACE`, `AIR`, `PREMIUM`, `CARGO`. Package Type master: 
   left empty on purpose (its towns are also in the old MAHARASHTRA list, and only MAHARASHTRA has Cargo rates).
 - Still no zone: Andaman & Nicobar, Dadra & Nagar Haveli, Daman & Diu is WEST, Lakshadweep none. EXMAHARASHTRA stays empty.
 
+## City and state rates (V307, 2026-12-29)
+- `tariff_rate_slabs.to_state_id` / `to_city_id`: null = the whole to zone's rate; state alone = that state; both = that city. The to
+  zone stays on the row (as in the sheet) but does not decide such a lane: one lane per city or state × service × package.
+- Order inside one card (`TariffQuoteServiceImpl.levels`): city, state, METRO (customer cards), Region, Zone. "The card prices this
+  Region, so do not borrow the Zone's rate" looks at whole-zone rates only. Reverse pickup looks up the pickup's city and state.
+- Per-zone charges go by the to zone the delivery really falls in, not the one written on a city's row.
+
 ## A business customer's own card (V183, 2026-11-27)
 - `tariff_rate_cards.customer_id`: NULL = the company's card; set = that business customer's card. One per customer per from
   zone (code `CUST-<customer code>-<from zone>`). `findByFromZone` and the Rate Cards list are company cards only;

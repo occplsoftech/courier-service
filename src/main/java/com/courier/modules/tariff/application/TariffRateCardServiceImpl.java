@@ -56,6 +56,14 @@ public class TariffRateCardServiceImpl implements TariffRateCardService {
     private final PackageTypeService packageTypeService;
     private final AuditService auditService;
 
+    /** States and cities; optional so hand-built instances (tests) that price zones only still work. */
+    private PlaceNamePort placeNames;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setPlaceNames(PlaceNamePort placeNames) {
+        this.placeNames = placeNames;
+    }
+
     // ------------------------------------------------------------------ cards
 
     @Override
@@ -192,11 +200,13 @@ public class TariffRateCardServiceImpl implements TariffRateCardService {
             throw new BusinessRuleException("Lane details are required.");
         }
         TariffZone toZone = requireToZone(companyId, lane.toZoneId());
+        Place place = requirePlace(lane.toStateId(), lane.toCityId());
         requireServiceType(lane.serviceTypeId());
         requirePackageType(lane.packageTypeId());
         List<TariffRateSlab> fresh = (lane.slabs() == null ? List.<SlabInput>of() : lane.slabs()).stream()
                 .map(s -> TariffRateSlab.builder()
                         .rateCardId(card.getId()).toZoneId(toZone.getId())
+                        .toStateId(place.stateId()).toCityId(place.cityId())
                         .serviceTypeId(lane.serviceTypeId()).packageTypeId(lane.packageTypeId())
                         .weightFromKg(s.weightFromKg()).weightToKg(s.weightToKg())
                         .rateType(s.rateType()).rate(s.rate()).stepKg(s.stepKg())
@@ -205,13 +215,14 @@ public class TariffRateCardServiceImpl implements TariffRateCardService {
         List<TariffRateSlab> sorted = TariffRateSlab.validateLane(fresh);
 
         UUID actor = SecurityUtils.getCurrentUserId().orElse(null);
-        slabs.findLane(companyId, card.getId(), toZone.getId(), lane.serviceTypeId(), lane.packageTypeId()).forEach(old -> {
+        slabs.findLaneAt(companyId, card.getId(), toZone.getId(), place.stateId(), place.cityId(), lane.serviceTypeId(),
+                lane.packageTypeId()).forEach(old -> {
             old.softDelete(actor);
             slabs.save(old);
         });
         sorted.forEach(slabs::save);
         auditService.record(AuditAction.TARIFF_RATE_LANE_SAVED, ENTITY, card.getId(), Map.of("code", card.getCode(),
-                "toZone", toZone.getCode(), "serviceTypeId", lane.serviceTypeId().toString(),
+                "toZone", toZone.getCode() + (place.name() == null ? "" : " / " + place.name()), "serviceTypeId", lane.serviceTypeId().toString(),
                 "packageTypeId", lane.packageTypeId().toString(), "slabs", String.valueOf(sorted.size())));
         return detail(companyId, card);
     }
@@ -219,10 +230,12 @@ public class TariffRateCardServiceImpl implements TariffRateCardService {
     @Override
     @Transactional
     @PreAuthorize(WRITE)
-    public RateCardDetail deleteLane(UUID cardId, UUID toZoneId, UUID serviceTypeId, UUID packageTypeId) {
+    public RateCardDetail deleteLane(UUID cardId, UUID toZoneId, UUID toStateId, UUID toCityId, UUID serviceTypeId,
+                                     UUID packageTypeId) {
         UUID companyId = requireCompany();
         TariffRateCard card = load(cardId, companyId);
-        List<TariffRateSlab> lane = slabs.findLane(companyId, card.getId(), toZoneId, serviceTypeId, packageTypeId);
+        List<TariffRateSlab> lane = slabs.findLaneAt(companyId, card.getId(), toZoneId, toStateId, toCityId, serviceTypeId,
+                packageTypeId);
         if (lane.isEmpty()) {
             throw new ResourceNotFoundException("TariffRateLane", toZoneId);
         }
@@ -232,7 +245,7 @@ public class TariffRateCardServiceImpl implements TariffRateCardService {
             slabs.save(s);
         });
         auditService.record(AuditAction.TARIFF_RATE_LANE_DELETED, ENTITY, card.getId(), Map.of("code", card.getCode(),
-                "toZoneId", toZoneId.toString(), "serviceTypeId", serviceTypeId.toString(), "packageTypeId", packageTypeId.toString()));
+                "toZoneId", toZoneId.toString(), "placeId", toCityId != null ? toCityId.toString() : toStateId != null ? toStateId.toString() : "", "serviceTypeId", serviceTypeId.toString(), "packageTypeId", packageTypeId.toString()));
         return detail(companyId, card);
     }
 
@@ -372,6 +385,27 @@ public class TariffRateCardServiceImpl implements TariffRateCardService {
         return zone;
     }
 
+    /** The state or city a lane is for; all null for a whole to zone. */
+    private record Place(UUID stateId, UUID cityId, String name) {
+    }
+
+    /** A city brings its own state, whatever state was sent with it. */
+    private Place requirePlace(UUID stateId, UUID cityId) {
+        if (stateId == null && cityId == null) {
+            return new Place(null, null, null);
+        }
+        if (cityId != null) {
+            PlaceNamePort.CityPlace city = placeNames.city(cityId)
+                    .orElseThrow(() -> new BusinessRuleException("No such city: " + cityId));
+            return new Place(city.stateId(), city.id(), city.name());
+        }
+        String state = placeNames.stateNames(Set.of(stateId)).get(stateId);
+        if (state == null) {
+            throw new BusinessRuleException("No such state: " + stateId);
+        }
+        return new Place(stateId, null, state);
+    }
+
     private String requireServiceType(UUID id) {
         if (id == null) {
             throw new BusinessRuleException("Choose the service type (mode).");
@@ -408,12 +442,20 @@ public class TariffRateCardServiceImpl implements TariffRateCardService {
         zones.findAllWithinCompany(zoneIds, companyId).forEach(z -> labels.put(z.getId(), z.getCode()));
         serviceIds.forEach(id -> labels.put(id, tryLabel(id, x -> serviceTypeService.getById(x).getCode())));
         packageIds.forEach(id -> labels.put(id, tryLabel(id, x -> packageTypeService.getById(x).getCode())));
+        if (placeNames != null) {
+            labels.putAll(placeNames.stateNames(ids(cardSlabs, TariffRateSlab::getToStateId)));
+            labels.putAll(placeNames.cityNames(ids(cardSlabs, TariffRateSlab::getToCityId)));
+        }
         labels.values().removeIf(Objects::isNull);
         return new RateCardDetail(card, cardSlabs, cardCharges, labels);
     }
 
     static String laneKey(TariffRateSlab s) {
-        return s.getToZoneId() + ":" + s.getServiceTypeId() + ":" + s.getPackageTypeId();
+        return s.laneKey();
+    }
+
+    private static Set<UUID> ids(List<TariffRateSlab> slabs, Function<TariffRateSlab, UUID> id) {
+        return slabs.stream().map(id).filter(Objects::nonNull).collect(Collectors.toSet());
     }
 
     private static String tryLabel(UUID id, Function<UUID, String> fn) {
