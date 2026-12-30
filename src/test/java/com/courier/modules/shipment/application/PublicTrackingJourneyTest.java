@@ -148,4 +148,46 @@ class PublicTrackingJourneyTest {
         assertThat(r.timeline().get(2).title()).isEqualTo("In transit again (attempt 2)");
         assertThat(r.timeline().get(2).status()).isEqualTo(ShipmentStatus.DISPATCHED);
     }
+
+    private void move(ShipmentStatus previous, ShipmentStatus status, String remarks) {
+        add(status, null);
+        rows.set(rows.size() - 1, ShipmentStatusHistory.builder().previousStatus(previous).status(status).remarks(remarks)
+                .changedAt(at).build());
+    }
+
+    @Test
+    @DisplayName("taken off a loading sheet: neither that sheet nor a second in-scan is shown")
+    void removedFromLoadingSheet() {
+        move(null, ShipmentStatus.IN_SCAN, "Imported from the old software");
+        Instant imported = at;
+        move(ShipmentStatus.IN_SCAN, ShipmentStatus.MANIFEST_CREATED, "Sent on from this branch: added to manifest");
+        move(ShipmentStatus.MANIFEST_CREATED, ShipmentStatus.IN_SCAN, "Removed from manifest, back at this branch for delivery");
+        assertThat(track(ShipmentStatus.IN_SCAN).timeline()).extracting(PublicTrackEventResponse::status, PublicTrackEventResponse::changedAt)
+                .containsExactly(org.assertj.core.groups.Tuple.tuple(ShipmentStatus.IN_SCAN, imported));
+
+        move(ShipmentStatus.IN_SCAN, ShipmentStatus.MANIFEST_CREATED, "Sent on from this branch: added to manifest");
+        assertThat(track(ShipmentStatus.MANIFEST_CREATED).timeline()).extracting(PublicTrackEventResponse::status, PublicTrackEventResponse::changedAt)
+                .containsExactly(org.assertj.core.groups.Tuple.tuple(ShipmentStatus.IN_SCAN, imported),
+                        org.assertj.core.groups.Tuple.tuple(ShipmentStatus.MANIFEST_CREATED, at));
+    }
+
+    @Test
+    @DisplayName("taken off its first loading sheet: booked once, not twice")
+    void removedBeforeLeaving() {
+        move(null, ShipmentStatus.BOOKED, null);
+        move(ShipmentStatus.BOOKED, ShipmentStatus.MANIFEST_CREATED, null);
+        move(ShipmentStatus.MANIFEST_CREATED, ShipmentStatus.BOOKED, "Removed from manifest");
+        assertThat(track(ShipmentStatus.BOOKED).timeline()).extracting(PublicTrackEventResponse::status)
+                .containsExactly(ShipmentStatus.BOOKED);
+    }
+
+    @Test
+    @DisplayName("a parcel taken straight off a loading sheet for delivery did arrive: that in-scan stays")
+    void takenForDirectDelivery() {
+        move(null, ShipmentStatus.BOOKED, null);
+        move(ShipmentStatus.BOOKED, ShipmentStatus.MANIFEST_CREATED, null);
+        move(ShipmentStatus.MANIFEST_CREATED, ShipmentStatus.IN_SCAN, "Taken for direct delivery at this branch (was MANIFEST_CREATED)");
+        assertThat(track(ShipmentStatus.IN_SCAN).timeline()).extracting(PublicTrackEventResponse::status)
+                .containsExactly(ShipmentStatus.BOOKED, ShipmentStatus.MANIFEST_CREATED, ShipmentStatus.IN_SCAN);
+    }
 }

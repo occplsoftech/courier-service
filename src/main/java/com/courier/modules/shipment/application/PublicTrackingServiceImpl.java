@@ -110,7 +110,8 @@ public class PublicTrackingServiceImpl implements PublicTrackingService {
         }
 
         List<com.courier.modules.shipment.domain.ShipmentStatusHistory> history =
-                shipmentStatusHistoryRepository.findAllByShipmentIdOrderByChangedAtAsc(shipment.getId());
+                com.courier.modules.shipment.domain.ShipmentSteps.withoutUndoneLoadingSheets(
+                        shipmentStatusHistoryRepository.findAllByShipmentIdOrderByChangedAtAsc(shipment.getId()));
         List<DeliveryJourney.Step> journeySteps = DeliveryJourney.of(history);
         List<PublicTrackEventResponse> timeline = java.util.stream.IntStream.range(0, history.size())
                 // A note on a booked shipment (a self drop received at the branch) is not a second booking.
