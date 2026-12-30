@@ -3730,7 +3730,8 @@ public class ShipmentServiceImpl implements ShipmentService {
             shipment.transitionTo(ShipmentStatus.IN_SCAN);
             Shipment saved = shipmentRepository.save(shipment);
             appendHistory(saved, companyId, previous, ShipmentStatus.IN_SCAN,
-                    "Removed from manifest, back at this branch for delivery");
+                    com.courier.modules.shipment.domain.ShipmentSteps.REMOVED_PREFIX
+                            + ", back at this branch for delivery");
             return saved;
         }
         // A shipment still sitting at its own booking branch reverts to BOOKED, same as
@@ -3744,7 +3745,7 @@ public class ShipmentServiceImpl implements ShipmentService {
         shipment.setManifestId(null);
         shipment.transitionTo(revertTo);
         Shipment saved = shipmentRepository.save(shipment);
-        appendHistory(saved, companyId, previous, revertTo, "Removed from manifest");
+        appendHistory(saved, companyId, previous, revertTo, com.courier.modules.shipment.domain.ShipmentSteps.REMOVED_PREFIX);
         return saved;
     }
 
@@ -5996,10 +5997,8 @@ public class ShipmentServiceImpl implements ShipmentService {
         requireOwnDeliveryIfDeliveryPerson(shipmentId, companyId);
         Shipment shipment = loadOrThrow(shipmentId, companyId);
         requireOwnBranchIfCreatedRole(shipment);
-        Map<ShipmentStatus, ShipmentStatusHistory> reached = historyRepository
-                .findAllByShipmentIdWithinCompany(shipmentId, companyId).stream()
-                .collect(Collectors.toMap(ShipmentStatusHistory::getStatus, h -> h,
-                        (first, second) -> second));
+        Map<ShipmentStatus, ShipmentStatusHistory> reached = com.courier.modules.shipment.domain.ShipmentSteps.reached(
+                historyRepository.findAllByShipmentIdWithinCompany(shipmentId, companyId));
 
         List<TimelineStep> steps = new ArrayList<>(TIMELINE_ORDER.size());
         for (ShipmentStatus status : TIMELINE_ORDER) {
