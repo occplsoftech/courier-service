@@ -119,6 +119,12 @@ public interface BookingChargeService {
     /** {@code to}'s own charges and settings, for every service and package type, become {@code from}'s. */
     void copyCustomerCharges(UUID from, UUID to);
 
+    /**
+     * {@link #copyCustomerCharges} to several customers at once, all or nothing. Customers with charges of their own are
+     * refused, by name, unless {@code replace}. Gives how many customers got the charges.
+     */
+    int copyCustomerCharges(UUID from, java.util.Collection<UUID> to, boolean replace);
+
     /** The settings a booking uses, field by field from the most specific scope that sets it; null = the system's rule. */
     Settings effectiveSettings(UUID customerId, UUID serviceTypeId, UUID packageTypeId);
 

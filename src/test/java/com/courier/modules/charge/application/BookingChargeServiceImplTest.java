@@ -555,4 +555,47 @@ class BookingChargeServiceImplTest {
         assertThat(saved.getValue().isDeleted()).isTrue();
         assertThat(airAll.isDeleted()).isFalse();
     }
+
+    private com.courier.modules.customer.domain.Customer business(UUID id, String name) {
+        var c = mock(com.courier.modules.customer.domain.Customer.class);
+        when(c.displayName()).thenReturn(name);
+        when(customers.findActiveBusinessCustomer(COMPANY, id)).thenReturn(java.util.Optional.of(c));
+        return c;
+    }
+
+    @Test
+    @DisplayName("charges copied to several customers; one with charges of their own only when replacing is confirmed")
+    void copyToOthers() {
+        UUID beta = UUID.randomUUID();
+        UUID gamma = UUID.randomUUID();
+        business(CUSTOMER, "Alpha");
+        business(beta, "Beta");
+        business(gamma, "Gamma");
+        assertThatThrownBy(() -> service.copyCustomerCharges(CUSTOMER, List.of(beta), false)).hasMessageContaining("no charges");
+        UUID air = UUID.randomUUID();
+        customer.add(rate(CUSTOMER, BookingChargeCode.AWB, BookingChargeCalc.FIXED, "75", null, true));
+        BookingChargeRate pickup = BookingChargeRate.of(CUSTOMER, air, null, BookingChargeCode.PICKUP);
+        pickup.set(BookingChargeCalc.PER_KG, d("30"), d("300"), true);
+        customer.add(pickup);
+        BookingChargeRate old = rate(gamma, BookingChargeCode.HANDLING, BookingChargeCalc.FIXED, "9", null, true);
+        when(rates.findCustomerRates(COMPANY, gamma)).thenReturn(List.of(old));
+
+        assertThatThrownBy(() -> service.copyCustomerCharges(CUSTOMER, List.of(), false)).hasMessageContaining("at least one");
+        assertThatThrownBy(() -> service.copyCustomerCharges(CUSTOMER, List.of(beta, CUSTOMER), true)).hasMessageContaining("different");
+        assertThatThrownBy(() -> service.copyCustomerCharges(CUSTOMER, List.of(beta, gamma), false))
+                .hasMessage("Already have their own charges: Gamma. Confirm to replace them.");
+        org.mockito.Mockito.verify(rates, org.mockito.Mockito.never()).saveAllAndFlush(any());
+
+        assertThat(service.copyCustomerCharges(CUSTOMER, List.of(beta, gamma, beta), true)).isEqualTo(2);
+        @SuppressWarnings("unchecked")
+        org.mockito.ArgumentCaptor<Iterable<BookingChargeRate>> saved = org.mockito.ArgumentCaptor.forClass(Iterable.class);
+        org.mockito.Mockito.verify(rates, org.mockito.Mockito.times(4)).saveAllAndFlush(saved.capture());
+        assertThat(saved.getAllValues().get(3)).hasSize(2).allSatisfy(r -> assertThat(r.getCustomerId()).isEqualTo(gamma))
+                .anySatisfy(r -> {
+                    assertThat(r.getServiceTypeId()).isEqualTo(air);
+                    assertThat(r.getValue()).isEqualByComparingTo("30");
+                    assertThat(r.getMinAmount()).isEqualByComparingTo("300");
+                });
+        assertThat(old.isDeleted()).isTrue();
+    }
 }

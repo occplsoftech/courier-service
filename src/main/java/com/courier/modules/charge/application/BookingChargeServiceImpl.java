@@ -393,6 +393,41 @@ public class BookingChargeServiceImpl implements BookingChargeService {
     }
 
     @Override
+    @Transactional
+    @PreAuthorize(ADMIN)
+    public int copyCustomerCharges(UUID from, java.util.Collection<UUID> to, boolean replace) {
+        UUID companyId = requireCompany();
+        requireCustomer(companyId, from);
+        java.util.Set<UUID> targets = to == null ? java.util.Set.of() : new java.util.LinkedHashSet<>(to);
+        if (targets.isEmpty()) {
+            throw new BusinessRuleException("Choose at least one customer to copy the charges to.");
+        }
+        if (targets.contains(from)) {
+            throw new BusinessRuleException("Choose a different customer to copy the charges to.");
+        }
+        if (customerChargeCount(from) == 0) {
+            throw new BusinessRuleException("This customer has no charges of their own to copy.");
+        }
+        List<String> taken = new ArrayList<>();
+        for (UUID id : targets) {
+            requireCustomer(companyId, id);
+            if (!replace && customerChargeCount(id) > 0) {
+                taken.add(customers.findActiveBusinessCustomer(companyId, id).orElseThrow().displayName());
+            }
+        }
+        if (!taken.isEmpty()) {
+            throw new BusinessRuleException("Already have their own charges: %s. Confirm to replace them."
+                    .formatted(String.join(", ", taken)));
+        }
+        for (UUID id : targets) {
+            copyCustomerCharges(from, id);
+            auditService.record(AuditAction.CUSTOMER_CHARGES_COPIED, ENTITY, id,
+                    Map.of("fromCustomerId", from.toString(), "customerId", id.toString()));
+        }
+        return targets.size();
+    }
+
+    @Override
     @Transactional(readOnly = true)
     public Settings effectiveSettings(UUID customerId, UUID serviceTypeId, UUID packageTypeId) {
         if (customerId == null) {
