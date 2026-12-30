@@ -20,6 +20,15 @@ public interface ShipmentChargeRepository extends JpaRepository<ShipmentCharge, 
 
     List<ShipmentCharge> findByShipmentIdIn(Collection<UUID> shipmentIds);
 
+    interface NetAmountRow {
+        UUID getShipmentId();
+        BigDecimal getNetAmount();
+    }
+
+    /** Only the net amounts, for reports over thousands of shipments. */
+    @Query("select c.shipmentId as shipmentId, c.netAmount as netAmount from ShipmentCharge c where c.shipmentId in :shipmentIds")
+    List<NetAmountRow> findNetAmounts(@Param("shipmentIds") Collection<UUID> shipmentIds);
+
     // Unfiltered on purpose — only safe from inside CompanyContext.runAs(null, ...).
     // See ShipmentRepository's own cross-tenant/company-scoped split and
     // DashboardServiceImpl.summary() (ISSUE-001's fix).

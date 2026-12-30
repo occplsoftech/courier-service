@@ -223,7 +223,7 @@ class LegacyCustomerImportServiceTest {
         service.apply(customers(), chargesFile(), new Choices(Map.of(), Map.of("Train", train)));
 
         ArgumentCaptor<BookingChargeService.Settings> settings = ArgumentCaptor.forClass(BookingChargeService.Settings.class);
-        verify(charges).saveCustomerSettings(any(), isNull(), settings.capture());
+        verify(charges).saveCustomerSettings(any(), isNull(), isNull(), settings.capture());
         BookingChargeService.Settings all = settings.getValue();
         assertThat(all.fuelPercent()).isEqualByComparingTo("20");
         assertThat(all.fuelOn()).isEqualTo("TOTAL");
@@ -233,11 +233,11 @@ class LegacyCustomerImportServiceTest {
         assertThat(all.fovMin()).isEqualByComparingTo("100");
         assertThat(all.cftSurface()).isEqualTo(2700);
         assertThat(all.codSlabs()).hasSize(2);
-        verify(charges).saveCustomerSettings(any(), eq(premium.getId()), any());
-        verify(charges).saveCustomerSettings(any(), eq(train), any());
-        verify(charges).saveCustomerRate(any(), isNull(), eq(BookingChargeCode.PICKUP),
+        verify(charges).saveCustomerSettings(any(), eq(premium.getId()), isNull(), any());
+        verify(charges).saveCustomerSettings(any(), eq(train), isNull(), any());
+        verify(charges).saveCustomerRate(any(), isNull(), isNull(), eq(BookingChargeCode.PICKUP),
                 eq(new BookingChargeService.RateInput(BookingChargeCalc.FIXED, new BigDecimal("1500.00"), null, true)));
-        verify(charges).saveCustomerRate(any(), isNull(), eq(BookingChargeCode.COD),
+        verify(charges).saveCustomerRate(any(), isNull(), isNull(), eq(BookingChargeCode.COD),
                 eq(new BookingChargeService.RateInput(BookingChargeCalc.PERCENT_OF_COD, BigDecimal.ZERO, new BigDecimal("300"), true)));
     }
 
@@ -271,9 +271,9 @@ class LegacyCustomerImportServiceTest {
 
         assertThat(r.chargesApplied()).isEqualTo(3);
         verify(customerService, never()).create(any());
-        verify(charges).saveCustomerSettings(eq(tacoId), isNull(), any());
-        verify(charges).saveCustomerSettings(eq(tacoId), eq(premium.getId()), any());
-        verify(charges).saveCustomerSettings(eq(bhosariId), eq(train), any());
+        verify(charges).saveCustomerSettings(eq(tacoId), isNull(), isNull(), any());
+        verify(charges).saveCustomerSettings(eq(tacoId), eq(premium.getId()), isNull(), any());
+        verify(charges).saveCustomerSettings(eq(bhosariId), eq(train), isNull(), any());
     }
 
     @Test
@@ -298,8 +298,8 @@ class LegacyCustomerImportServiceTest {
 
         assertThat(r.unmatchedModes()).isEmpty();
         assertThat(r.chargesApplied()).isEqualTo(2);
-        verify(charges).saveCustomerSettings(eq(tacoId), eq(air.getId()), any());
-        verify(charges).saveCustomerSettings(eq(tacoId), eq(surfaceCargo.getId()), any());
+        verify(charges).saveCustomerSettings(eq(tacoId), eq(air.getId()), isNull(), any());
+        verify(charges).saveCustomerSettings(eq(tacoId), eq(surfaceCargo.getId()), isNull(), any());
     }
 
     @Test

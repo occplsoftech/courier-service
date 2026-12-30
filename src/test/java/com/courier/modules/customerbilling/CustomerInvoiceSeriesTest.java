@@ -5,6 +5,7 @@ import com.courier.modules.customerbilling.application.CustomerBillingService;
 import com.courier.modules.customerbilling.application.CustomerBillingServiceImpl;
 import com.courier.modules.customerbilling.application.CustomerInvoiceGenerator;
 import com.courier.modules.customerbilling.application.InvoiceEmailSender;
+import com.courier.modules.customerbilling.application.InvoiceTax;
 import com.courier.modules.customerbilling.domain.ApprovalStatus;
 import com.courier.modules.customerbilling.domain.CustomerInvoice;
 import com.courier.modules.customerbilling.domain.CustomerInvoiceLineRepository;
@@ -80,7 +81,7 @@ class CustomerInvoiceSeriesTest {
 
     @Test
     void createInvoiceTakesTheNextNumberFromTheSettingsAndMovesTheSeriesOn() {
-        when(invoices.maxSeriesNo(any(), eq("2026-27"))).thenReturn(103);
+        when(invoices.seriesNumbers(any(), eq("2026-27"))).thenReturn(List.of(102, 103));
 
         CustomerBillingService.InvoiceView v = service.approve(proforma.getId());
 
@@ -95,7 +96,7 @@ class CustomerInvoiceSeriesTest {
 
     @Test
     void aHigherUsedNumberWinsOverTheSettings() {
-        when(invoices.maxSeriesNo(any(), eq("2026-27"))).thenReturn(120);
+        when(invoices.seriesNumbers(any(), eq("2026-27"))).thenReturn(List.of(119, 120));
         assertThat(service.approve(proforma.getId()).invoice().getInvoiceNumber()).isEqualTo("2026-27/DEC/121");
     }
 
@@ -127,6 +128,48 @@ class CustomerInvoiceSeriesTest {
         assertThatThrownBy(() -> service.updateProforma(proforma.getId(),
                 new CustomerBillingService.ProformaEdit("2026-27/DEC/104", DEC_5, null, null, null, null, null)))
                 .isInstanceOf(BusinessRuleException.class).hasMessageContaining("already used");
+    }
+
+    @Test
+    void aCancelledInvoicesNumberIsTakenByTheNextInvoice() {
+        settings.setNextInvoiceNo(1);
+        assertThat(service.approve(proforma.getId()).invoice().getInvoiceNumber()).isEqualTo("2026-27/DEC/001");
+        assertThat(settings.getNextInvoiceNo()).isEqualTo(2);
+
+        CustomerInvoice cancelled = service.cancel(proforma.getId()).invoice();
+        assertThat(cancelled.getInvoiceNumber()).isEqualTo("2026-27/DEC/001 (cancelled)");
+        assertThat(cancelled.getSeriesNo()).isNull();
+        assertThat(cancelled.getSeriesFy()).isNull();
+
+        when(invoices.cancelledNumbers(any(), eq("2026-27/%"))).thenReturn(List.of("2026-27/DEC/001 (cancelled)"));
+        assertThat(service.suggestFinalNumber(DEC_5)).isEqualTo("2026-27/DEC/001");
+        CustomerInvoice next = CustomerInvoice.builder().customerId(UUID.randomUUID()).invoiceNumber("PF/2026-27/0004")
+                .proformaNumber("PF/2026-27/0004").invoiceDate(DEC_5).totalAmount(new BigDecimal("50.00"))
+                .prepaidAmount(BigDecimal.ZERO).build();
+        when(invoices.findByIdWithinCompany(next.getId(), COMPANY)).thenReturn(Optional.of(next));
+        assertThat(service.approve(next.getId()).invoice().getInvoiceNumber()).isEqualTo("2026-27/DEC/001");
+
+        // The same number cancelled a second time is kept apart from the first.
+        when(invoices.countNumber(any(), eq("2026-27/DEC/001 (cancelled)"))).thenReturn(1L);
+        assertThat(service.cancel(next.getId()).invoice().getInvoiceNumber()).isEqualTo("2026-27/DEC/001 (cancelled 2)");
+    }
+
+    @Test
+    void aCancelledProformaKeepsItsNumber() {
+        assertThat(service.cancel(proforma.getId()).invoice().getInvoiceNumber()).isEqualTo("PF/2026-27/0003");
+    }
+
+    @Test
+    void theLowestCancelledNumberComesFirstButNumbersBelowAJumpStayUnused() {
+        assertThat(InvoiceTax.nextNo(List.of(), List.of(), 1)).isEqualTo(1);
+        assertThat(InvoiceTax.nextNo(List.of(1, 2, 3), List.of(), 4)).isEqualTo(4);
+        assertThat(InvoiceTax.nextNo(List.of(1, 3, 5), List.of(2, 4), 6)).isEqualTo(2);
+        assertThat(InvoiceTax.nextNo(List.of(1, 2, 3, 5), List.of(2, 4), 6)).isEqualTo(4);   // 2 was taken again
+        assertThat(InvoiceTax.nextNo(List.of(), List.of(1), 105)).isEqualTo(105);
+        assertThat(InvoiceTax.nextNo(List.of(105), List.of(1), 106)).isEqualTo(106);
+        assertThat(InvoiceTax.nextNo(List.of(105), List.of(1, 106), 107)).isEqualTo(106);
+        assertThat(InvoiceTax.releasedNo("2026-27/DEC/012 (cancelled 3)")).contains(12);
+        assertThat(InvoiceTax.releasedNo("PF/2026-27/0003")).isEmpty();
     }
 
     @Test

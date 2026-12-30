@@ -74,6 +74,7 @@ import com.courier.modules.shipment.domain.InstallationStatus;
 import com.courier.modules.shipment.domain.ShipmentFieldChange;
 import com.courier.modules.shipment.domain.ShipmentStatusHistory;
 import com.courier.modules.shipment.domain.ShipmentSummaryStats;
+import com.courier.modules.shipment.domain.ShipmentTotals;
 import com.courier.modules.shipment.domain.ShipmentStatusHistoryRepository;
 import com.courier.modules.shipment.domain.ShipmentType;
 import com.courier.modules.shipment.domain.VendorAuditRow;
@@ -208,12 +209,27 @@ public class ShipmentServiceImpl implements ShipmentService {
     void setPincodeDemand(com.courier.modules.master.application.PincodeDemandLog pincodeDemand) {
         this.pincodeDemand = pincodeDemand;
     }
+    /** ODA rates by distance and weight; optional so hand-built instances (tests) still work. */
+    private com.courier.modules.oda.application.OdaChargeService odaCharges;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setOdaCharges(com.courier.modules.oda.application.OdaChargeService odaCharges) {
+        this.odaCharges = odaCharges;
+    }
+
     /** Blanks credit (To Be Billed) amounts for users below company admin; absent in plain unit tests. */
     private CreditAmountPolicy creditAmounts;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setCreditAmounts(CreditAmountPolicy creditAmounts) {
         this.creditAmounts = creditAmounts;
+    }
+    /** A business customer's GST %, charged on their bookings; absent in plain unit tests. */
+    private com.courier.modules.customerbilling.application.CustomerGst customerGst;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setCustomerGst(com.courier.modules.customerbilling.application.CustomerGst customerGst) {
+        this.customerGst = customerGst;
     }
     private final ShipmentChargeRepository chargeRepository;
     private static final java.time.ZoneId INDIA = java.time.ZoneId.of("Asia/Kolkata");
@@ -372,6 +388,7 @@ public class ShipmentServiceImpl implements ShipmentService {
                 .actualWeight(weight.actualWeight())
                 .volumetricWeight(weight.volumetricWeight())
                 .chargeableWeight(weight.chargeableWeight())
+                .minWeightApplied(weight.minWeightApplied())
                 .declaredValue(command.declaredValue())
                 .numberOfPackages(command.numberOfPackages() == null ? 1 : command.numberOfPackages())
                 .status(ShipmentStatus.BOOKED)
@@ -427,7 +444,7 @@ public class ShipmentServiceImpl implements ShipmentService {
                 fovAmount);
         bookingChargeService.record(saved.getId(), chargeLines);
         if (finalAmount != null) {
-            applyFinalAmount(savedCharge, finalAmount, command.finalAmountReason(), bookingBranch);
+            applyFinalAmount(savedCharge, finalAmount, command.finalAmountReason(), bookingBranch, bookingGstPercentage(command.businessCustomerId()));
             chargeRepository.save(savedCharge);
         }
         String booked = command.returnPickup() ? "Reverse shipment booked (return pickup to the business customer)" : "Shipment booked";
@@ -495,7 +512,8 @@ public class ShipmentServiceImpl implements ShipmentService {
                 quote.insuranceApplicable(), quote.doorDeliveryCharge(), quote.toPayCharge(), quote.codCharge(),
                 quote.fovAmount());
         if (quote.finalAmount() != null) {
-            applyFinalAmount(charge, quote.finalAmount(), command.finalAmountReason(), quote.bookingBranch());
+            applyFinalAmount(charge, quote.finalAmount(), command.finalAmountReason(), quote.bookingBranch(),
+                    bookingGstPercentage(command.businessCustomerId()));
         }
         ShipmentCharges charges = new ShipmentCharges(charge, resolveRouteCode(charge), resolveRateCode(charge),
                 applicableChargesCalculator.resolve(command.serviceTypeId(), quote.weight().chargeableWeight(),
@@ -582,8 +600,12 @@ public class ShipmentServiceImpl implements ShipmentService {
 
         List<ShipmentItem> items = buildItems(command.items(), command.actualWeight(),
                 command.length(), command.width(), command.height());
-        WeightSummary weight = summariseWeight(items, command.serviceTypeId(), companyId, command.businessCustomerId(),
+        WeightSummary weight = summariseWeight(items, command.serviceTypeId(), command.packageTypeId(), companyId, command.businessCustomerId(),
                 isDocument(command.packageTypeId(), command.shipmentType()));
+        if (command.carrierQuoteId() == null) {   // a partner carrier's quote is for the parcel's own weight
+            weight = withMinimum(weight, command.businessCustomerId(), command.serviceTypeId(), command.packageTypeId(),
+                    isDocument(command.packageTypeId(), command.shipmentType()));
+        }
         requireWithinPackageTypeCeiling(command.packageTypeId(), weight.actualWeight());
 
         LocalDate bookingDate = command.bookingDate() == null ? LocalDate.now() : command.bookingDate();
@@ -638,7 +660,7 @@ public class ShipmentServiceImpl implements ShipmentService {
                 command.bookingBranchId(), command.deliveryPincode(), command.destinationAreaId(),
                 weight.chargeableWeight(), command.businessCustomerId(), command.declaredValue(),
                 new FreightCalculationService.TariffInput(command.serviceTypeId(), command.packageTypeId(),
-                        totalQuantity(items), bookingDate, command.pickupPincode()));
+                        totalQuantity(items), bookingDate, command.pickupPincode(), command.returnPickup()));
         requireRateNotDecreased(command.ratePerKgOverride(), freightCalc);
         requireCustomerExtraCharges(command.otherCharges(), freightCalc);
 
@@ -649,7 +671,7 @@ public class ShipmentServiceImpl implements ShipmentService {
         // runs with no delivery branch every time now; District Level Freight (the
         // authoritative freight figure) never needed one — it keys off district, not
         // branch.
-        PricingResult priced = priceIt(command.bookingBranchId(), null,
+        PricingResult priced = priceIt(command.businessCustomerId(), command.bookingBranchId(), null,
                 command.pickupPincode(), command.deliveryPincode(), command.serviceTypeId(),
                 command.packageTypeId(), command.paymentModeId(), weight.chargeableWeight(),
                 command.declaredValue(), bookingDate, command.freightFactorOverride(),
@@ -668,13 +690,13 @@ public class ShipmentServiceImpl implements ShipmentService {
         // A typed FOV amount above zero turns FOV on (Cash / Credit Booking, owner 2026-12-19).
         boolean insuranceApplicable = Boolean.TRUE.equals(command.insuranceApplicable())
                 || command.fovCharge() != null && command.fovCharge().signum() > 0
-                || credit && bookingChargeService.hasCustomerFov(command.businessCustomerId(), command.serviceTypeId());
+                || credit && bookingChargeService.hasCustomerFov(command.businessCustomerId(), command.serviceTypeId(), command.packageTypeId());
         DeliveryType deliveryType = command.deliveryType() == null ? DeliveryType.DOOR : command.deliveryType();
         BigDecimal doorDeliveryCharge = deliveryType == DeliveryType.DOOR && command.doorDeliveryCharge() != null
                 ? command.doorDeliveryCharge() : BigDecimal.ZERO;
         BigDecimal toPayCharge = toPayChargeFor(paymentMode);
-        Extras extras = extras(command.businessCustomerId(), command.serviceTypeId(), command.otherCharges(),
-                credit ? bookingChargeService.withCustomerCharges(command.businessCustomerId(), command.serviceTypeId(),
+        Extras extras = extras(command.businessCustomerId(), command.serviceTypeId(), command.packageTypeId(), command.otherCharges(),
+                credit ? bookingChargeService.withCustomerCharges(command.businessCustomerId(), command.serviceTypeId(), command.packageTypeId(),
                         command.additionalCharges(), codAmount, command.returnPickup()) : command.additionalCharges(), List.of(), freightCalc, command.ratePerKgOverride(), command.odaCharge(),
                 weight.chargeableWeight(), totalQuantity(items), codAmount, insuranceApplicable,
                 fovValue(command.invoiceValue(), command.declaredValue()), command.fovCharge(), command.fuelCharge());
@@ -859,6 +881,17 @@ public class ShipmentServiceImpl implements ShipmentService {
     }
 
     @Override
+    @Transactional(readOnly = true)
+    public UUID portalPackageTypeId(UUID companyId, boolean document) {
+        return portalPackageType(companyId, document).map(PackageType::getId).orElse(null);
+    }
+
+    private java.util.Optional<PackageType> portalPackageType(UUID companyId, boolean document) {
+        return bookingPackageType(packageTypeRepository.findAll().stream()
+                .filter(p -> companyId.equals(p.getCompanyId()) && p.isActive()).toList(), document);
+    }
+
+    @Override
     @Transactional
     public Shipment createFromPortalBooking(com.courier.modules.shipment.application.command.PortalShipmentCommand c) {
         UUID companyId = requireCompany();
@@ -866,8 +899,7 @@ public class ShipmentServiceImpl implements ShipmentService {
                 .orElseThrow(() -> new BusinessRuleException("The booking branch is not available."));
         PaymentMode paymentMode = portalPaymentMode(companyId, c.paymentKind());
         ServiceType serviceType = portalServiceType(companyId, c.serviceCode());
-        com.courier.modules.master.domain.PackageType packageType = bookingPackageType(packageTypeRepository.findAll().stream()
-                .filter(p -> companyId.equals(p.getCompanyId()) && p.isActive()).toList(), c.document())
+        com.courier.modules.master.domain.PackageType packageType = portalPackageType(companyId, c.document())
                 .orElseThrow(() -> new BusinessRuleException("No active package type is set up."));
 
         // One item row as a staff booking makes it: the customer's Package Description (the bulk sheet's column, or the booking's
@@ -877,7 +909,8 @@ public class ShipmentServiceImpl implements ShipmentService {
                         description.length() > 150 ? description.substring(0, 150) : description, Math.max(1, c.numberOfPackages()),
                         c.actualWeight(), c.length(), c.breadth(), c.height(), c.declaredValue(), false, false)),
                 c.actualWeight(), c.length(), c.breadth(), c.height());
-        WeightSummary weight = summariseWeight(items, serviceType.getVolumetricDivisor(), c.document());
+        WeightSummary weight = withMinimum(summariseWeight(items, serviceType.getVolumetricDivisor(), c.document()),
+                c.businessCustomerId(), serviceType.getId(), packageType.getId(), c.document());
         LocalDate bookingDate = LocalDate.now();
 
         String ownNumber = c.shipmentNumber() == null || c.shipmentNumber().isBlank() ? null : c.shipmentNumber().trim();
@@ -907,6 +940,9 @@ public class ShipmentServiceImpl implements ShipmentService {
                 .actualWeight(weight.actualWeight())
                 .volumetricWeight(weight.volumetricWeight())
                 .chargeableWeight(c.chargeableWeight() == null ? weight.chargeableWeight() : c.chargeableWeight())
+                // The agreed quote already has the customer's minimum in it; kept only when that is what was charged.
+                .minWeightApplied(c.chargeableWeight() == null || c.chargeableWeight().compareTo(weight.chargeableWeight()) == 0
+                        ? weight.minWeightApplied() : null)
                 .declaredValue(c.declaredValue())
                 .codAmount(c.codAmount() != null && c.codAmount().signum() > 0 ? c.codAmount() : null)
                 .returnPickup(c.returnPickup())
@@ -918,6 +954,8 @@ public class ShipmentServiceImpl implements ShipmentService {
                 .deliveryType(DeliveryType.DOOR)
                 .bookedVia(com.courier.modules.shipment.domain.BookedVia.PORTAL)
                 .build();
+        // Another courier may quote on grams: a parcel is kept at the next full kg, as every booking is.
+        shipment.setChargeableWeight(ChargeableWeightCalculator.charged(shipment.getChargeableWeight(), c.document()));
         shipment.applyInvariants();
         Shipment saved = shipmentRepository.save(shipment);
         persistItems(saved, companyId, items);
@@ -1331,10 +1369,14 @@ public class ShipmentServiceImpl implements ShipmentService {
         List<ShipmentItem> previousItems = itemRepository.findAllByShipmentIdWithinCompany(id, companyId);
         List<ShipmentItem> items = buildItems(command.items(), command.actualWeight(),
                 command.length(), command.width(), command.height());
-        WeightSummary weight = summariseWeight(items, command.serviceTypeId(), companyId, customerId,
+        WeightSummary weight = summariseWeight(items, command.serviceTypeId(), command.packageTypeId(), companyId, customerId,
                 isDocument(command.packageTypeId(), command.shipmentType()));
         if (priceKept && sameParcels(previousItems, items, shipment.getActualWeight(), weight.actualWeight())) {
-            weight = new WeightSummary(shipment.getActualWeight(), shipment.getVolumetricWeight(), shipment.getChargeableWeight());
+            weight = new WeightSummary(shipment.getActualWeight(), shipment.getVolumetricWeight(), shipment.getChargeableWeight(),
+                    shipment.getMinWeightApplied());
+        } else if (!shipment.isForPartnerCarrier()) {
+            weight = withMinimum(weight, customerId, command.serviceTypeId(), command.packageTypeId(),
+                    isDocument(command.packageTypeId(), command.shipmentType()));
         }
         requireWithinPackageTypeCeiling(command.packageTypeId(), weight.actualWeight());
         if (shipment.isForPartnerCarrier()) {
@@ -1368,7 +1410,7 @@ public class ShipmentServiceImpl implements ShipmentService {
         }
         boolean credit = customerBooking(customerId);
         boolean insuranceApplicable = Boolean.TRUE.equals(command.insuranceApplicable())
-                || credit && !priceKept && bookingChargeService.hasCustomerFov(customerId, command.serviceTypeId());
+                || credit && !priceKept && bookingChargeService.hasCustomerFov(customerId, command.serviceTypeId(), command.packageTypeId());
         DeliveryType deliveryType = command.deliveryType() == null ? DeliveryType.DOOR : command.deliveryType();
         com.courier.modules.company.domain.Branch bookingBranch = branchService.getById(branchId);
 
@@ -1411,7 +1453,8 @@ public class ShipmentServiceImpl implements ShipmentService {
                     branchId, command.deliveryPincode(), command.destinationAreaId(),
                     weight.chargeableWeight(), customerId, command.declaredValue(),
                     new FreightCalculationService.TariffInput(command.serviceTypeId(), command.packageTypeId(),
-                            totalQuantity(items), bookingDate, command.pickupPincode()));
+                            totalQuantity(items), bookingDate, command.pickupPincode(),
+                            form == null ? shipment.isReturnPickup() : form.returnPickup()));
             if (freightCalc.ratePending()) {
                 // No rate: a Rate/KG an admin already set on it stays its price; otherwise only a booking that is itself
                 // still waiting for its rate may be saved. A priced booking never loses its price.
@@ -1436,7 +1479,7 @@ public class ShipmentServiceImpl implements ShipmentService {
 
             // No delivery branch to resolve any more — pricing runs with none, same as
             // create(). The shipment's deliveryBranchId stays whatever it already was.
-            priced = priceIt(branchId, null,
+            priced = priceIt(customerId, branchId, null,
                     command.pickupPincode(), command.deliveryPincode(), command.serviceTypeId(),
                     command.packageTypeId(), command.paymentModeId(), weight.chargeableWeight(),
                     command.declaredValue(), bookingDate, command.freightFactorOverride(),
@@ -1444,15 +1487,15 @@ public class ShipmentServiceImpl implements ShipmentService {
 
             BigDecimal value = fovValue(command.invoiceValue(), command.declaredValue());
             extras = form != null
-                    ? extras(customerId, command.serviceTypeId(), command.otherCharges(), credit
-                                    ? bookingChargeService.withCustomerCharges(customerId, command.serviceTypeId(),
+                    ? extras(customerId, command.serviceTypeId(), command.packageTypeId(), command.otherCharges(), credit
+                                    ? bookingChargeService.withCustomerCharges(customerId, command.serviceTypeId(), command.packageTypeId(),
                                             pickedOnEdit(form, previousLines, codAmount), codAmount, form.returnPickup())
                                     : pickedOnEdit(form, previousLines, codAmount),
                             previousLines, freightCalc, command.ratePerKgOverride(), command.odaCharge(), weight.chargeableWeight(),
                             totalQuantity(items), codAmount, insuranceApplicable, value, null, null)
                     // Without the form, the Charges Master lines and the fuel ride unchanged inside Other Charges.
                     : new Extras(nz(command.otherCharges()), codChargeOnEdit(id, customerId, codAmount),
-                            fovFor(customerId, command.serviceTypeId(), value), null);
+                            fovFor(customerId, command.serviceTypeId(), command.packageTypeId(), value), null);
         }
 
         ServiceType serviceType = serviceTypeService.getById(command.serviceTypeId());
@@ -1489,6 +1532,7 @@ public class ShipmentServiceImpl implements ShipmentService {
         shipment.setActualWeight(weight.actualWeight());
         shipment.setVolumetricWeight(weight.volumetricWeight());
         shipment.setChargeableWeight(weight.chargeableWeight());
+        shipment.setMinWeightApplied(weight.minWeightApplied());
         shipment.setDeclaredValue(command.declaredValue());
         shipment.setNumberOfPackages(command.numberOfPackages() == null ? 1 : command.numberOfPackages());
         shipment.setRemarks(command.remarks());
@@ -1560,7 +1604,7 @@ public class ShipmentServiceImpl implements ShipmentService {
         List<com.courier.modules.charge.application.BookingChargeService.Line> newLines = previousLines;
         if (priceKept) {
             newCharge = storedCharge;
-            changeKeptPrice(storedCharge, form, locks);
+            changeKeptPrice(storedCharge, form, locks, shipment.getBusinessCustomerId());
         } else {
             TypedAmount typed = TypedAmount.of(storedCharge);
             BigDecimal appointmentDeliveryCharge = command.appointmentDeliveryCharge() == null
@@ -1570,7 +1614,7 @@ public class ShipmentServiceImpl implements ShipmentService {
             newCharge = replaceCharges(saved, companyId, priced, extras.otherCharges(), command.odaCharge(), bookingBranch,
                     freightCalc, command.ratePerKgOverride(), appointmentDeliveryCharge, insuranceApplicable, doorDeliveryCharge,
                     toPayChargeFor(updatedMode), extras.codCharge(), extras.fovAmount());
-            applyTypedAmount(newCharge, typed, form, bookingBranch);   // on the managed row: written with the transaction
+            applyTypedAmount(newCharge, typed, form, bookingBranch, bookingGstPercentage(customerId));   // on the managed row: written with the transaction
             if (extras.lines() != null) {
                 newLines = extras.lines();
                 bookingChargeService.replace(saved.getId(), newLines);
@@ -1792,7 +1836,8 @@ public class ShipmentServiceImpl implements ShipmentService {
         }
         c.setOtherCharges(otherCharges);
 
-        BigDecimal gstRate = nz(c.getGstAmount()).signum() == 0 ? BigDecimal.ZERO : bookingGstPercentage();
+        BigDecimal gstRate = nz(c.getGstAmount()).signum() == 0 ? BigDecimal.ZERO
+                : bookingGstPercentage(shipment.getBusinessCustomerId());
         BigDecimal gstChange = percentOf(taxableChange, gstRate);
         BigDecimal totalBeforeRoundOff = nz(c.getNetAmount()).subtract(nz(c.getRoundOff())).add(taxableChange).add(gstChange);
         BigDecimal net = roundOffRule().apply(totalBeforeRoundOff);
@@ -1992,7 +2037,7 @@ public class ShipmentServiceImpl implements ShipmentService {
      * A shipment that keeps its price: only a different final amount changes it (company admin, with a reason). The
      * difference goes to freight, with GST split off only when the price had GST. Its commission stays.
      */
-    private void changeKeptPrice(ShipmentCharge charge, ShipmentEditForm form, Map<String, String> locks) {
+    private void changeKeptPrice(ShipmentCharge charge, ShipmentEditForm form, Map<String, String> locks, UUID customerId) {
         if (form == null || form.finalAmount() == null || sameAmount(form.finalAmount(), charge.getNetAmount())) {
             return;
         }
@@ -2005,7 +2050,7 @@ public class ShipmentServiceImpl implements ShipmentService {
             throw new BusinessRuleException("Enter the reason for changing the final amount.");
         }
         BigDecimal difference = amount.subtract(nz(charge.getNetAmount()));
-        BigDecimal gst = nz(charge.getGstAmount()).signum() == 0 ? BigDecimal.ZERO : bookingGstPercentage();
+        BigDecimal gst = nz(charge.getGstAmount()).signum() == 0 ? BigDecimal.ZERO : bookingGstPercentage(customerId);
         BigDecimal freightDifference = difference.multiply(BigDecimal.valueOf(100))
                 .divide(BigDecimal.valueOf(100).add(gst), MONEY_SCALE, java.math.RoundingMode.HALF_UP);
         BigDecimal freight = nz(charge.getFreight()).add(freightDifference);
@@ -2036,11 +2081,11 @@ public class ShipmentServiceImpl implements ShipmentService {
      * stays without a new check while the calculated amount is the same; outside a booking screen that is the only case.
      */
     private void applyTypedAmount(ShipmentCharge charge, TypedAmount typed, ShipmentEditForm form,
-                                  com.courier.modules.company.domain.Branch bookingBranch) {
+                                  com.courier.modules.company.domain.Branch bookingBranch, BigDecimal gst) {
         boolean sameSystem = typed.system() != null && typed.reason() != null && sameAmount(typed.system(), charge.getNetAmount());
         if (sameSystem && (form == null || form.finalAmount() != null && sameAmount(form.finalAmount(), typed.amount()))) {
             String reason = form == null || blankToNull(form.finalAmountReason()) == null ? typed.reason() : form.finalAmountReason();
-            applyFinalAmount(charge, typed.amount(), reason, bookingBranch);
+            applyFinalAmount(charge, typed.amount(), reason, bookingBranch, gst);
             charge.setFinalAmountChangedBy(typed.by());
             return;
         }
@@ -2049,7 +2094,7 @@ public class ShipmentServiceImpl implements ShipmentService {
         }
         BigDecimal amount = requireFinalAmountAllowed(form.finalAmount(), form.finalAmountReason(), charge.getNetAmount());
         if (amount != null) {
-            applyFinalAmount(charge, amount, form.finalAmountReason(), bookingBranch);
+            applyFinalAmount(charge, amount, form.finalAmountReason(), bookingBranch, gst);
         }
     }
 
@@ -2115,7 +2160,7 @@ public class ShipmentServiceImpl implements ShipmentService {
         return customerId != null;
     }
 
-    private Extras extras(UUID customerId, UUID serviceTypeId, BigDecimal typedOther,
+    private Extras extras(UUID customerId, UUID serviceTypeId, UUID packageTypeId, BigDecimal typedOther,
                           List<com.courier.modules.charge.application.BookingChargeService.Picked> picked,
                           List<com.courier.modules.charge.application.BookingChargeService.Line> booked,
                           FreightCalculationResult freightCalc, BigDecimal ratePerKgOverride, BigDecimal odaCharge,
@@ -2123,15 +2168,15 @@ public class ShipmentServiceImpl implements ShipmentService {
                           BigDecimal typedFov, BigDecimal typedFuel) {
         BigDecimal freight = effectiveFreight(freightCalc, ratePerKgOverride);
         com.courier.modules.charge.application.BookingChargeService.Resolved masterCharges = bookingChargeService.resolveOnEdit(
-                customerId, serviceTypeId, picked, freight, chargeableWeight, pieces, codAmount, booked);
+                customerId, serviceTypeId, packageTypeId, picked, freight, chargeableWeight, pieces, codAmount, booked);
         BigDecimal otherCharges = nz(typedOther).add(masterCharges.othersTotal());
         BigDecimal codCharge = masterCharges.codCharge();
         // V195: the customer's FOV rule (else 0.2%, min 100), then their fuel surcharge last — % of freight, or of the
         // total (freight, ODA, FOV, every other charge and COD, before GST) — riding as Other Charges, kept as a line.
         // The clerk may type the FOV and the fuel surcharge in place of these (Cash / Credit Booking): typed wins.
-        BigDecimal fovAmount = typedFov != null ? typedFov : fovFor(customerId, serviceTypeId, fovValue);
+        BigDecimal fovAmount = typedFov != null ? typedFov : fovFor(customerId, serviceTypeId, packageTypeId, fovValue);
         BigDecimal oda = odaCharge != null ? odaCharge : nz(freightCalc.odaCharge());
-        BigDecimal fuel = typedFuel != null ? typedFuel : bookingChargeService.fuel(customerId, serviceTypeId, freight,
+        BigDecimal fuel = typedFuel != null ? typedFuel : bookingChargeService.fuel(customerId, serviceTypeId, packageTypeId, freight,
                 freight.add(oda).add(insuranceApplicable ? fovAmount : BigDecimal.ZERO).add(otherCharges).add(codCharge));
         List<com.courier.modules.charge.application.BookingChargeService.Line> lines = new java.util.ArrayList<>(masterCharges.lines());
         if (fuel.signum() > 0) {
@@ -2229,51 +2274,33 @@ public class ShipmentServiceImpl implements ShipmentService {
         java.util.function.Function<String, ChargeRecalculation> skip = why -> new ChargeRecalculation(id, number,
                 shipment.getBookingDate(), shipment.getStatus().name(), previousNet, previousNet, ChargeRecalculation.SKIPPED, why, List.of(),
                 stored == null ? List.of() : chargeParts(stored, bookingChargeService.linesFor(id), null, null));
-        if (shipment.getStatus() == ShipmentStatus.CANCELLED) {
-            return skip.apply("Cancelled.");
-        }
-        if (shipment.isInternational()) {
-            return skip.apply("International booking.");
-        }
-        if (shipment.isForPartnerCarrier()) {
-            return skip.apply("Booked with a partner carrier: it keeps the price it was booked at.");
-        }
-        if (shipment.keepsPrice()) {
-            return skip.apply("Booked on the customer portal, partner API or imported from the old software: it keeps the price it was booked at.");
+        String refusal = whyNotRecalculated(shipment, stored, companyId);
+        if (refusal != null) {
+            return skip.apply(refusal);
         }
         UUID customerId = shipment.getBusinessCustomerId();
-        if (customerId == null) {
-            return skip.apply("Not a business customer booking.");
-        }
-        if (stored == null) {
-            return skip.apply("No charges on file.");
-        }
         PaymentMode mode = paymentModeService.getById(shipment.getPaymentModeId());
-        if (!mode.isRequiresCreditAccount() || mode.isCollectAtBooking()) {
-            return skip.apply("Not a credit booking (%s): its money already went through the branch wallet.".formatted(mode.getName()));
-        }
-        if (shipmentPaymentService.findForEdit(id, companyId).isPresent()) {
-            return skip.apply("A payment is recorded on it.");
-        }
-        if (stored.getFinalAmountReason() != null) {
-            return skip.apply("Its final amount %s was typed by hand (%s): edit the shipment to change it."
-                    .formatted(plain(stored.getNetAmount()), stored.getFinalAmountReason()));
-        }
 
         // ---- priced afresh from today's rate card and Charges Master, as at its booking date and with its own parcels
         List<String> notes = new java.util.ArrayList<>();
         // Booked before weights were rounded up: charged, like a new booking, on the next full kg.
-        BigDecimal chargeableWeight = chargedWeight(shipment);
+        // A minimum chargeable weight set, changed or removed since for the customer and service type applies too.
+        WeightSummary weight = chargedWeight(shipment);
+        BigDecimal chargeableWeight = weight.chargeableWeight();
         if (chargeableWeight != null && chargeableWeight.compareTo(shipment.getChargeableWeight()) != 0) {
-            notes.add("Chargeable weight rounded up from %s to %s kg.".formatted(plain(shipment.getChargeableWeight()), plain(chargeableWeight)));
+            notes.add((weight.minWeightApplied() != null ? "Chargeable weight from %s to %s kg: the customer's minimum."
+                    : shipment.getMinWeightApplied() != null ? "Chargeable weight from %s to %s kg: the customer's minimum no longer applies."
+                    : "Chargeable weight rounded up from %s to %s kg.")
+                    .formatted(plain(shipment.getChargeableWeight()), plain(chargeableWeight)));
         }
         List<ShipmentItem> items = itemRepository.findAllByShipmentIdWithinCompany(id, companyId);
         UUID serviceTypeId = shipment.getServiceTypeId();
+        UUID packageTypeId = shipment.getPackageTypeId();
         FreightCalculationResult freightCalc = freightCalculationService.calculate(
                 shipment.getBookingBranchId(), shipment.getDeliveryPincode(), shipment.getDestinationAreaId(),
                 chargeableWeight, customerId, shipment.getDeclaredValue(),
                 new FreightCalculationService.TariffInput(serviceTypeId, shipment.getPackageTypeId(),
-                        totalQuantity(items), shipment.getBookingDate(), shipment.getPickupPincode()));
+                        totalQuantity(items), shipment.getBookingDate(), shipment.getPickupPincode(), shipment.isReturnPickup()));
         if (freightCalc.ratePending()) {
             return skip.apply("No rate set up yet: " + freightCalc.ratePendingReason());
         }
@@ -2284,7 +2311,7 @@ public class ShipmentServiceImpl implements ShipmentService {
                     .formatted(plain(ratePerKg), plain(freightCalc.ratePerKg())));
             ratePerKg = null;
         }
-        PricingResult priced = priceIt(shipment.getBookingBranchId(), null,
+        PricingResult priced = priceIt(shipment.getBusinessCustomerId(), shipment.getBookingBranchId(), null,
                 shipment.getPickupPincode(), shipment.getDeliveryPincode(), serviceTypeId,
                 shipment.getPackageTypeId(), shipment.getPaymentModeId(), chargeableWeight,
                 shipment.getDeclaredValue(), shipment.getBookingDate(), null,
@@ -2295,7 +2322,7 @@ public class ShipmentServiceImpl implements ShipmentService {
         // The customer's automatic charges are priced again; any other charge the clerk ticked keeps the amount booked.
         java.util.Set<com.courier.modules.charge.domain.BookingChargeCode> automatic = new java.util.HashSet<>();
         List<com.courier.modules.charge.application.BookingChargeService.Picked> auto =
-                bookingChargeService.withCustomerCharges(customerId, serviceTypeId, List.of(), null, shipment.isReturnPickup());
+                bookingChargeService.withCustomerCharges(customerId, serviceTypeId, packageTypeId, List.of(), null, shipment.isReturnPickup());
         if (auto != null) {
             auto.forEach(p -> automatic.add(p.code()));
         }
@@ -2313,15 +2340,15 @@ public class ShipmentServiceImpl implements ShipmentService {
                         automatic.contains(l.code()) ? null : l.amount()));
             }
         }
-        picked = bookingChargeService.withCustomerCharges(customerId, serviceTypeId, picked, codAmount, shipment.isReturnPickup());
+        picked = bookingChargeService.withCustomerCharges(customerId, serviceTypeId, packageTypeId, picked, codAmount, shipment.isReturnPickup());
         BigDecimal typedOther = typedOtherCharges(stored, previousLines);
         if (freightCalc.customerZoneName() != null && freightCalc.customerExtraCharges() != null
                 && typedOther.compareTo(freightCalc.customerExtraCharges()) < 0) {
             typedOther = freightCalc.customerExtraCharges();
             notes.add("Other Charges raised to %s, the customer zone rate card's own charges.".formatted(plain(typedOther)));
         }
-        boolean insuranceApplicable = shipment.isInsuranceApplicable() || bookingChargeService.hasCustomerFov(customerId, serviceTypeId);
-        Extras extras = extras(customerId, serviceTypeId, typedOther, picked, previousLines, freightCalc, ratePerKg, null,
+        boolean insuranceApplicable = shipment.isInsuranceApplicable() || bookingChargeService.hasCustomerFov(customerId, serviceTypeId, packageTypeId);
+        Extras extras = extras(customerId, serviceTypeId, packageTypeId, typedOther, picked, previousLines, freightCalc, ratePerKg, null,
                 chargeableWeight, totalQuantity(items), codAmount, insuranceApplicable,
                 fovValue(shipment.getInvoiceValue(), shipment.getDeclaredValue()), null, null);
         com.courier.modules.company.domain.Branch bookingBranch = branchService.getById(shipment.getBookingBranchId());
@@ -2350,6 +2377,7 @@ public class ShipmentServiceImpl implements ShipmentService {
         boolean insuranceBefore = shipment.isInsuranceApplicable();
         shipment.setInsuranceApplicable(insuranceApplicable);
         shipment.setChargeableWeight(chargeableWeight);
+        shipment.setMinWeightApplied(weight.minWeightApplied());
         shipment.setDefaultRate(freightCalc.defaultRate());
         shipment.setRatePending(false);
         shipment.setUpdatedAt(Instant.now());
@@ -2378,6 +2406,198 @@ public class ShipmentServiceImpl implements ShipmentService {
                 written.getNetAmount(), companyId, currentActor());
         return new ChargeRecalculation(id, number, saved.getBookingDate(), saved.getStatus().name(), previousNet,
                 written.getNetAmount(), ChargeRecalculation.CHANGED, null, List.copyOf(notes), parts);
+    }
+
+    /** Why a booking's charges are never recalculated, or null when they may be. */
+    private String whyNotRecalculated(Shipment shipment, ShipmentCharge stored, UUID companyId) {
+        if (shipment.getStatus() == ShipmentStatus.CANCELLED) {
+            return "Cancelled.";
+        }
+        if (shipment.isInternational()) {
+            return "International booking.";
+        }
+        if (shipment.isForPartnerCarrier()) {
+            return "Booked with a partner carrier: it keeps the price it was booked at.";
+        }
+        if (shipment.keepsPrice()) {
+            return "Booked on the customer portal, partner API or imported from the old software: it keeps the price it was booked at.";
+        }
+        if (shipment.getBusinessCustomerId() == null) {
+            return "Not a business customer booking.";
+        }
+        if (stored == null) {
+            return "No charges on file.";
+        }
+        PaymentMode mode = paymentModeService.getById(shipment.getPaymentModeId());
+        if (!mode.isRequiresCreditAccount() || mode.isCollectAtBooking()) {
+            return "Not a credit booking (%s): its money already went through the branch wallet.".formatted(mode.getName());
+        }
+        if (shipmentPaymentService.findForEdit(shipment.getId(), companyId).isPresent()) {
+            return "A payment is recorded on it.";
+        }
+        if (stored.getFinalAmountReason() != null) {
+            return "Its final amount %s was typed by hand (%s): edit the shipment to change it."
+                    .formatted(plain(stored.getNetAmount()), stored.getFinalAmountReason());
+        }
+        return null;
+    }
+
+    @Override
+    @Transactional
+    @PreAuthorize("hasRole('" + Roles.COMPANY_ADMIN + "')")
+    public ChargeRecalculation recalculateForOda(UUID id, boolean apply, String reason) {
+        UUID companyId = requireCompany();
+        Shipment shipment = loadOrThrow(id, companyId);
+        String number = shipment.getShipmentNumber();
+        ShipmentCharge stored = chargeRepository.findByShipmentIdWithinCompany(id, companyId).orElse(null);
+        BigDecimal previousNet = stored == null ? null : stored.getNetAmount();
+        List<com.courier.modules.charge.application.BookingChargeService.Line> lines = bookingChargeService.linesFor(id);
+        java.util.function.Function<String, ChargeRecalculation> skip = why -> new ChargeRecalculation(id, number,
+                shipment.getBookingDate(), shipment.getStatus().name(), previousNet, previousNet, ChargeRecalculation.SKIPPED, why, List.of(),
+                stored == null ? List.of() : chargeParts(stored, lines, null, null));
+        String refusal = whyNotRecalculated(shipment, stored, companyId);
+        if (refusal != null) {
+            return skip.apply(refusal);
+        }
+        if (shipment.isRatePending()) {
+            return skip.apply("Its rate is not set up yet: choose Everything once it is.");
+        }
+        com.courier.modules.oda.application.OdaChargeService.OdaCharge oda = odaCharges == null ? null
+                : odaCharges.charge(new com.courier.modules.oda.application.OdaChargeService.Shipment(shipment.getBusinessCustomerId(),
+                        shipment.getServiceTypeId(), isDocument(shipment.getPackageTypeId(), shipment.getShipmentType()),
+                        shipment.getPickupPincode(), shipment.getDeliveryPincode(), chargedWeight(shipment).chargeableWeight(),
+                        shipment.isReturnPickup())).orElse(null);
+        if (oda == null) {
+            return skip.apply("No ODA rates are set up for this customer and service.");
+        }
+        if (oda.missingDistance()) {
+            return skip.apply("Pincode %s is ODA but has no distance: fill it in the pincode master.".formatted(oda.pincode()));
+        }
+
+        // Only ODA, its GST and the rounding move; the commission is on freight and other charges, so it stays.
+        BigDecimal change = oda.amount().subtract(nz(stored.getOdaCharge()));
+        ShipmentCharge fresh = ShipmentCharge.builder().build();
+        copyChargeValues(stored, fresh);
+        fresh.setCodCharge(stored.getCodCharge());
+        if (change.signum() != 0) {
+            BigDecimal gstRate = nz(stored.getGstAmount()).signum() == 0 ? BigDecimal.ZERO : bookingGstPercentage(shipment.getBusinessCustomerId());
+            BigDecimal gstChange = percentOf(change, gstRate);
+            BigDecimal beforeRoundOff = nz(stored.getNetAmount()).subtract(nz(stored.getRoundOff())).add(change).add(gstChange);
+            BigDecimal net = roundOffRule().apply(beforeRoundOff);
+            fresh.setOdaCharge(oda.amount());
+            fresh.setGstAmount(nz(stored.getGstAmount()).add(gstChange));
+            fresh.setRoundOff(net.subtract(beforeRoundOff));
+            fresh.setNetAmount(net);
+        }
+        BigDecimal newNet = fresh.getNetAmount();
+        List<String> notes = new java.util.ArrayList<>();
+        if (oda.note() != null) {
+            notes.add("ODA: " + oda.note());
+        }
+        if (change.signum() < 0) {
+            notes.add("Lower than before.");
+        }
+        List<ChargePart> parts = chargeParts(stored, lines, fresh, lines);
+        String outcome = change.signum() == 0 ? ChargeRecalculation.UNCHANGED : ChargeRecalculation.CHANGES;
+        if (!apply || change.signum() == 0) {
+            return new ChargeRecalculation(id, number, shipment.getBookingDate(), shipment.getStatus().name(),
+                    previousNet, newNet, outcome, null, List.copyOf(notes), parts);
+        }
+
+        List<ShipmentItem> items = itemRepository.findAllByShipmentIdWithinCompany(id, companyId);
+        Map<String, String> beforeAll = changeSnapshot(shipment, previousNet);
+        beforeAll.putAll(moneySnapshot(stored, lines, (ShipmentPayment) null, List.of(), items));
+        stored.setOdaCharge(fresh.getOdaCharge());
+        stored.setGstAmount(fresh.getGstAmount());
+        stored.setRoundOff(fresh.getRoundOff());
+        stored.setNetAmount(newNet);
+        chargeRepository.save(stored);
+        shipment.setUpdatedAt(Instant.now());
+        Shipment saved = shipmentRepository.save(shipment);
+        Map<String, String> afterAll = changeSnapshot(saved, newNet);
+        afterAll.putAll(moneySnapshot(stored, lines, (ShipmentPayment) null, List.of(), items));
+        logChanges(companyId, id, beforeAll, afterAll, ShipmentFieldChange.RECALC_CHARGES);
+
+        Map<String, Object> details = new java.util.LinkedHashMap<>();
+        details.put("shipmentNumber", number);
+        details.put("recalculated", "ODA charge only, from today's ODA rates");
+        details.put("odaCharge", plain(oda.amount()));
+        details.put("previousNetAmount", plain(previousNet));
+        details.put("netAmount", plain(newNet));
+        if (blankToNull(reason) != null) {
+            details.put("reason", reason.trim());
+        }
+        auditService.record(AuditAction.SHIPMENT_UPDATED, ENTITY, id, details);
+        log.info("Shipment {} ({}) ODA recalculated, net {} -> {} in company {} by {}", number, id, previousNet, newNet,
+                companyId, currentActor());
+        return new ChargeRecalculation(id, number, saved.getBookingDate(), saved.getStatus().name(), previousNet, newNet,
+                ChargeRecalculation.CHANGED, null, List.copyOf(notes), parts);
+    }
+
+    @Override
+    @Transactional
+    @PreAuthorize("hasRole('" + Roles.COMPANY_ADMIN + "')")
+    public ChargeRecalculation recalculateForRoundOff(UUID id, boolean apply, String reason) {
+        // A booking from before bookings carried the customer's GST has none: its invoice adds it. That stays as it is here.
+        boolean withoutGst = chargeRepository.findByShipmentIdWithinCompany(id, requireCompany())
+                .map(c -> nz(c.getGstAmount()).signum() == 0).orElse(false);
+        if (!withoutGst) {
+            return roundOffOnly(id, apply, reason);
+        }
+        WITHOUT_GST.set(Boolean.TRUE);
+        try {
+            return roundOffOnly(id, apply, reason);
+        } finally {
+            WITHOUT_GST.remove();
+        }
+    }
+
+    /** Set while {@link #recalculateForRoundOff} prices a booking that was charged no GST; null otherwise. */
+    private static final ThreadLocal<Boolean> WITHOUT_GST = new ThreadLocal<>();
+
+    private ChargeRecalculation roundOffOnly(UUID id, boolean apply, String reason) {
+        ChargeRecalculation now = recalculateCreditCharges(id, false, null);
+        if (!ChargeRecalculation.CHANGES.equals(now.outcome())) {
+            return now;
+        }
+        BigDecimal before = weightBeforeRoundOff(loadOrThrow(id, requireCompany()));
+        if (before == null) {
+            return leftAlone(now, "Its weight was not rounded off. Its price differs for another reason: choose Everything to change it.");
+        }
+        ChargeRecalculation unrounded = ChargeableWeightCalculator.beforeRoundOff(before, () -> recalculateCreditCharges(id, false, null));
+        if (!sameAmount(unrounded.newNet(), now.previousNet())) {
+            return leftAlone(now, ("Rates or charges also changed since it was booked: today they give %s on its old weight of %s kg, "
+                    + "booked at %s. Choose Everything to change it.").formatted(unrounded.newNet() == null ? "no price" : plain(unrounded.newNet()),
+                    plain(before), now.previousNet() == null ? "no amount" : plain(now.previousNet())));
+        }
+        ChargeRecalculation result = apply ? recalculateCreditCharges(id, true, reason) : now;
+        List<String> notes = new java.util.ArrayList<>(result.notes());
+        if (notes.stream().noneMatch(n -> n.startsWith("Chargeable weight rounded up"))) {   // already rounded on the shipment
+            notes.add(0, "Chargeable weight rounded up from %s to %s kg.".formatted(plain(before), plain(ChargeableWeightCalculator.roundUp(before))));
+        }
+        return new ChargeRecalculation(id, result.shipmentNumber(), result.bookingDate(), result.status(), result.previousNet(),
+                result.newNet(), result.outcome(), result.message(), List.copyOf(notes), result.parts());
+    }
+
+    private static ChargeRecalculation leftAlone(ChargeRecalculation r, String why) {
+        return new ChargeRecalculation(r.shipmentId(), r.shipmentNumber(), r.bookingDate(), r.status(), r.previousNet(),
+                r.previousNet(), ChargeRecalculation.SKIPPED, why, List.of(), List.of());
+    }
+
+    /**
+     * A parcel's chargeable weight as it was before the round-off: still on the shipment, or the higher of its actual and
+     * volumetric weight once the shipment's own was rounded. Null for a document, and when the round-off did not change it.
+     */
+    private BigDecimal weightBeforeRoundOff(Shipment s) {
+        BigDecimal saved = s.getChargeableWeight();
+        if (saved == null || isDocument(s.getPackageTypeId(), s.getShipmentType())) {
+            return null;
+        }
+        if (ChargeableWeightCalculator.roundUp(saved).compareTo(saved) != 0) {
+            return saved;
+        }
+        BigDecimal own = ChargeableWeightCalculator.calculate(nz(s.getActualWeight()), nz(s.getVolumetricWeight()));
+        return own.compareTo(saved) != 0 && ChargeableWeightCalculator.roundUp(own).compareTo(saved) == 0 ? own : null;
     }
 
     /**
@@ -2612,21 +2832,23 @@ public class ShipmentServiceImpl implements ShipmentService {
                     .formatted(shipment.getShipmentNumber(), shipment.getCarrierServiceName()));
         }
         List<ShipmentItem> items = itemRepository.findAllByShipmentIdWithinCompany(shipment.getId(), companyId);
-        BigDecimal chargeableWeight = chargedWeight(shipment);
+        WeightSummary weight = chargedWeight(shipment);
+        BigDecimal chargeableWeight = weight.chargeableWeight();
         FreightCalculationResult freightCalc = freightCalculationService.calculate(
                 shipment.getBookingBranchId(), shipment.getDeliveryPincode(), shipment.getDestinationAreaId(),
                 chargeableWeight, shipment.getBusinessCustomerId(), shipment.getDeclaredValue(),
                 new FreightCalculationService.TariffInput(shipment.getServiceTypeId(), shipment.getPackageTypeId(),
-                        totalQuantity(items), shipment.getBookingDate(), shipment.getPickupPincode()));
+                        totalQuantity(items), shipment.getBookingDate(), shipment.getPickupPincode(), shipment.isReturnPickup()));
         if (freightCalc.ratePending() && ratePerKgOverride == null) {
             throw new RateNotFoundException(freightCalc.ratePendingReason());
         }
         if (markShipment) {
             shipment.setChargeableWeight(chargeableWeight);
+            shipment.setMinWeightApplied(weight.minWeightApplied());
             shipment.setDefaultRate(freightCalc.defaultRate());
             shipment.setRatePending(false);   // priced: from the rate card, or at the Rate/KG typed
         }
-        PricingResult priced = priceIt(shipment.getBookingBranchId(), null,
+        PricingResult priced = priceIt(shipment.getBusinessCustomerId(), shipment.getBookingBranchId(), null,
                 shipment.getPickupPincode(), shipment.getDeliveryPincode(), shipment.getServiceTypeId(),
                 shipment.getPackageTypeId(), paymentModeId, chargeableWeight,
                 shipment.getDeclaredValue(), shipment.getBookingDate(), stored.getAppliedFreightFactor(),
@@ -2957,20 +3179,7 @@ public class ShipmentServiceImpl implements ShipmentService {
     @PreAuthorize(READERS)
     public ShipmentSummaryStats summaryStats(ShipmentCriteria criteria) {
         denyDeliveryPerson();
-        // Report summary row: aggregates over every matching shipment, not just the current
-        // page — unpaged on purpose. This module's data volumes are a company's own shipment
-        // history, not a platform-wide table, so an in-memory reduce (matching the existing
-        // netAmountsFor/deliveredAtFor "batch by id" style) is simpler than hand-written JPQL
-        // aggregate queries for what stays a modest row count.
-        List<Shipment> matches = shipmentRepository.findAll(buildSpecification(criteria));
-        List<UUID> ids = matches.stream().map(Shipment::getId).toList();
-        BigDecimal totalAmount = netAmountsFor(ids).values().stream()
-                .filter(Objects::nonNull).reduce(BigDecimal.ZERO, BigDecimal::add);
-        BigDecimal totalWeight = matches.stream().map(Shipment::getChargeableWeight)
-                .filter(Objects::nonNull).reduce(BigDecimal.ZERO, BigDecimal::add);
-        Map<ShipmentStatus, Long> statusCounts = matches.stream()
-                .collect(Collectors.groupingBy(Shipment::getStatus, Collectors.counting()));
-        return new ShipmentSummaryStats(matches.size(), totalWeight, totalAmount, statusCounts);
+        return ShipmentReportTotals.summary(shipmentRepository.totalsOf(buildSpecification(criteria)));
     }
 
     @Override
@@ -2978,30 +3187,7 @@ public class ShipmentServiceImpl implements ShipmentService {
     @PreAuthorize(READERS)
     public List<BranchCommissionSummary> commissionSummary(ShipmentCriteria criteria) {
         denyDeliveryPerson();
-        List<Shipment> matches = shipmentRepository.findAll(buildSpecification(criteria));
-        Map<UUID, ShipmentCharge> charges = chargesFor(matches.stream().map(Shipment::getId).toList());
-        return matches.stream()
-                .filter(s -> charges.containsKey(s.getId()))
-                .collect(Collectors.groupingBy(Shipment::getBookingBranchId))
-                .entrySet().stream()
-                .map(e -> {
-                    List<ShipmentCharge> branchCharges = e.getValue().stream()
-                            .map(s -> charges.get(s.getId())).toList();
-                    return new BranchCommissionSummary(
-                            e.getKey(),
-                            branchCharges.size(),
-                            sum(branchCharges, ShipmentCharge::getNetAmount),
-                            sum(branchCharges, ShipmentCharge::getCommissionOnBasicFreight),
-                            sum(branchCharges, ShipmentCharge::getBranchCommissionOnOtherAmount),
-                            sum(branchCharges, ShipmentCharge::getCompanyCommissionOnBasicFreight),
-                            sum(branchCharges, ShipmentCharge::getTotalCommission));
-                })
-                .sorted(Comparator.comparing(BranchCommissionSummary::totalCommission).reversed())
-                .toList();
-    }
-
-    private static BigDecimal sum(List<ShipmentCharge> charges, java.util.function.Function<ShipmentCharge, BigDecimal> field) {
-        return charges.stream().map(field).filter(Objects::nonNull).reduce(BigDecimal.ZERO, BigDecimal::add);
+        return ShipmentReportTotals.commission(shipmentRepository.totalsOf(buildSpecification(criteria)));
     }
 
     @Override
@@ -3009,29 +3195,7 @@ public class ShipmentServiceImpl implements ShipmentService {
     @PreAuthorize(READERS)
     public List<BranchPerformanceSummary> branchPerformance(ShipmentCriteria criteria) {
         denyDeliveryPerson();
-        List<Shipment> matches = shipmentRepository.findAll(buildSpecification(criteria));
-        Map<UUID, BigDecimal> netAmounts = netAmountsFor(matches.stream().map(Shipment::getId).toList());
-        return matches.stream()
-                .collect(Collectors.groupingBy(Shipment::getBookingBranchId))
-                .entrySet().stream()
-                .map(e -> {
-                    List<Shipment> branchShipments = e.getValue();
-                    Map<ShipmentStatus, Long> statusCounts = branchShipments.stream()
-                            .collect(Collectors.groupingBy(Shipment::getStatus, Collectors.counting()));
-                    long delivered = statusCounts.getOrDefault(ShipmentStatus.DELIVERED, 0L);
-                    long returned = statusCounts.getOrDefault(ShipmentStatus.RETURNED, 0L);
-                    long cancelled = statusCounts.getOrDefault(ShipmentStatus.CANCELLED, 0L);
-                    long total = branchShipments.size();
-                    BigDecimal weight = branchShipments.stream().map(Shipment::getChargeableWeight)
-                            .filter(Objects::nonNull).reduce(BigDecimal.ZERO, BigDecimal::add);
-                    BigDecimal amount = branchShipments.stream()
-                            .map(s -> netAmounts.get(s.getId()))
-                            .filter(Objects::nonNull).reduce(BigDecimal.ZERO, BigDecimal::add);
-                    return new BranchPerformanceSummary(e.getKey(), total, delivered,
-                            total - delivered - returned - cancelled, returned, cancelled, weight, amount);
-                })
-                .sorted(Comparator.comparing(BranchPerformanceSummary::shipmentCount).reversed())
-                .toList();
+        return ShipmentReportTotals.performance(shipmentRepository.totalsOf(buildSpecification(criteria)));
     }
 
     @Override
@@ -3039,71 +3203,13 @@ public class ShipmentServiceImpl implements ShipmentService {
     @PreAuthorize(READERS)
     public List<VendorAuditRow> vendorAudit(ShipmentCriteria criteria) {
         denyDeliveryPerson();
-        List<Shipment> matches = shipmentRepository.findAll(buildSpecification(criteria));
-        List<UUID> ids = matches.stream().map(Shipment::getId).toList();
-        Map<UUID, ShipmentCharge> charges = chargesFor(ids);
-        Map<UUID, Long> quantities = itemRepository.findByShipmentIdIn(ids).stream()
-                .collect(Collectors.groupingBy(ShipmentItem::getShipmentId,
-                        Collectors.summingLong(ShipmentItem::getQuantity)));
-        Map<UUID, PaymentMode> paymentModes = matches.stream()
-                .map(Shipment::getPaymentModeId).distinct()
+        Specification<Shipment> filter = buildSpecification(criteria);
+        List<ShipmentTotals> totals = shipmentRepository.totalsOf(filter);
+        Map<UUID, PaymentMode> paymentModes = totals.stream()
+                .map(ShipmentTotals::paymentModeId).distinct()
                 .collect(Collectors.toMap(id -> id, paymentModeService::getById));
-
-        Map<UUID, List<Shipment>> byBookingBranch = matches.stream()
-                .collect(Collectors.groupingBy(Shipment::getBookingBranchId));
-        Map<UUID, List<Shipment>> byDeliveryBranch = matches.stream()
-                .filter(s -> s.getStatus() == ShipmentStatus.DELIVERED && s.getDeliveryBranchId() != null)
-                .collect(Collectors.groupingBy(Shipment::getDeliveryBranchId));
-
-        Map<UUID, BigDecimal> drsRates = new java.util.HashMap<>();
-        byDeliveryBranch.keySet().forEach(branchId ->
-                drsRates.put(branchId, branchService.drsChargePerQtyOf(branchId)));
-
-        Set<UUID> branchIds = new java.util.HashSet<>(byBookingBranch.keySet());
-        branchIds.addAll(byDeliveryBranch.keySet());
-
-        return branchIds.stream().map(branchId -> {
-            List<Shipment> booked = byBookingBranch.getOrDefault(branchId, List.of());
-            List<Shipment> delivered = byDeliveryBranch.getOrDefault(branchId, List.of());
-
-            List<Shipment> paid = booked.stream()
-                    .filter(s -> paymentModes.get(s.getPaymentModeId()).isCollectAtBooking()).toList();
-            List<Shipment> topay = booked.stream()
-                    .filter(s -> paymentModes.get(s.getPaymentModeId()).isCollectAtDelivery()).toList();
-
-            BigDecimal paidAmount = sumCharge(paid, charges, ShipmentCharge::getNetAmount);
-            BigDecimal topayAmount = sumCharge(topay, charges, ShipmentCharge::getNetAmount);
-            BigDecimal paidCommission = sumCharge(paid, charges, ShipmentCharge::getTotalCommission);
-            BigDecimal bookingTotalCommission = sumCharge(booked, charges, ShipmentCharge::getTotalCommission);
-            BigDecimal odaCharges = sumCharge(booked, charges, ShipmentCharge::getOdaCharge);
-            BigDecimal otherCharges = sumCharge(booked, charges, ShipmentCharge::getOtherCharges);
-            long cancelledCount = booked.stream()
-                    .filter(s -> s.getStatus() == ShipmentStatus.CANCELLED).count();
-
-            BigDecimal drsRate = drsRates.getOrDefault(branchId, BigDecimal.ZERO);
-            long deliveredQty = sumQty(delivered, quantities);
-            BigDecimal deliveryCommission = drsRate.multiply(BigDecimal.valueOf(deliveredQty));
-
-            return new VendorAuditRow(branchId,
-                    paid.size(), sumQty(paid, quantities), paidAmount,
-                    topay.size(), sumQty(topay, quantities), topayAmount,
-                    paidCommission, deliveryCommission,
-                    booked.size(), delivered.size(),
-                    bookingTotalCommission, deliveryCommission,
-                    odaCharges, otherCharges, cancelledCount);
-        })
-        .sorted(Comparator.comparing(VendorAuditRow::totalBookedOrderCount).reversed())
-        .toList();
-    }
-
-    private static BigDecimal sumCharge(List<Shipment> shipments, Map<UUID, ShipmentCharge> charges,
-            java.util.function.Function<ShipmentCharge, BigDecimal> field) {
-        return shipments.stream().map(s -> charges.get(s.getId())).filter(Objects::nonNull)
-                .map(field).filter(Objects::nonNull).reduce(BigDecimal.ZERO, BigDecimal::add);
-    }
-
-    private static long sumQty(List<Shipment> shipments, Map<UUID, Long> quantities) {
-        return shipments.stream().mapToLong(s -> quantities.getOrDefault(s.getId(), 0L)).sum();
+        return ShipmentReportTotals.vendorAudit(totals, shipmentRepository.piecesOf(filter), paymentModes,
+                branchService::drsChargePerQtyOf);
     }
 
     /** Shared by {@link #search} and {@link #summaryStats} — see the class-level note on
@@ -5023,7 +5129,7 @@ public class ShipmentServiceImpl implements ShipmentService {
                     .orElseThrow(() -> new ResourceNotFoundException("ShipmentCharge", shipment.getId()));
             BigDecimal amount = installationAmount(shipment, charge);
             if (amount.signum() > 0) {
-                BigDecimal gst = percentOf(amount, bookingGstPercentage()).setScale(2, java.math.RoundingMode.HALF_UP);
+                BigDecimal gst = percentOf(amount, bookingGstPercentage(shipment.getBusinessCustomerId())).setScale(2, java.math.RoundingMode.HALF_UP);
                 withGst = amount.add(gst);
                 charge.setOtherCharges(nz(charge.getOtherCharges()).add(amount));
                 charge.setGstAmount(nz(charge.getGstAmount()).add(gst));
@@ -5052,7 +5158,7 @@ public class ShipmentServiceImpl implements ShipmentService {
     /** The Installation Charges before GST, or zero when the Charges Master has no active one for this customer. */
     private BigDecimal installationAmount(Shipment shipment, ShipmentCharge charge) {
         try {
-            var resolved = bookingChargeService.resolve(shipment.getBusinessCustomerId(), shipment.getServiceTypeId(),
+            var resolved = bookingChargeService.resolve(shipment.getBusinessCustomerId(), shipment.getServiceTypeId(), shipment.getPackageTypeId(),
                     List.of(new com.courier.modules.charge.application.BookingChargeService.Picked(
                             com.courier.modules.charge.domain.BookingChargeCode.INSTALLATION, null)),
                     nz(charge.getFreight()), shipment.getChargeableWeight(), Math.max(1, shipment.getNumberOfPackages() == null ? 1 : shipment.getNumberOfPackages()), null);
@@ -6135,7 +6241,7 @@ public class ShipmentServiceImpl implements ShipmentService {
      * caller of {@link PricingEngine#calculate} gets it, not just this one) — see {@code
      * PricingEngineImpl.priceByDistanceAndWeight}.
      */
-    private PricingResult priceIt(UUID bookingBranchId, UUID deliveryBranchId,
+    private PricingResult priceIt(UUID customerId, UUID bookingBranchId, UUID deliveryBranchId,
                                   String pickupPincode, String deliveryPincode,
                                   UUID serviceTypeId, UUID packageTypeId, UUID paymentModeId,
                                   BigDecimal chargeableWeight, BigDecimal declaredValue,
@@ -6144,7 +6250,7 @@ public class ShipmentServiceImpl implements ShipmentService {
         PricingCommand command = new PricingCommand(bookingBranchId, deliveryBranchId,
                 pickupPincode, deliveryPincode, serviceTypeId, packageTypeId, paymentModeId,
                 chargeableWeight, null, null, null, declaredValue, bookingDate, null, null,
-                freightFactorOverride, totalActualWeight, numberOfPackages);
+                freightFactorOverride, totalActualWeight, numberOfPackages, customerGstPercentage(customerId));
         return pricingEngine.calculate(command);
     }
 
@@ -6301,7 +6407,7 @@ public class ShipmentServiceImpl implements ShipmentService {
     // ------------------------------------------------------------------- weight
 
     private record WeightSummary(BigDecimal actualWeight, BigDecimal volumetricWeight,
-                                 BigDecimal chargeableWeight) {
+                                 BigDecimal chargeableWeight, BigDecimal minWeightApplied) {
     }
 
     /** Everything {@code EwayBillService.generatePartAForShipment} needs beyond the
@@ -6373,12 +6479,29 @@ public class ShipmentServiceImpl implements ShipmentService {
         return packageTypeId == null ? shipmentType == ShipmentType.DOCUMENT : packageTypeService.getById(packageTypeId).isDocumentType();
     }
 
-    private BigDecimal chargedWeight(Shipment s) {
-        return ChargeableWeightCalculator.charged(s.getChargeableWeight(), isDocument(s.getPackageTypeId(), s.getShipmentType()));
+    /** A saved shipment's weight as it is charged today. One raised by the customer's minimum starts again from its own weight. */
+    private WeightSummary chargedWeight(Shipment s) {
+        boolean document = isDocument(s.getPackageTypeId(), s.getShipmentType());
+        BigDecimal own = s.getMinWeightApplied() == null ? s.getChargeableWeight()
+                : ChargeableWeightCalculator.calculate(s.getActualWeight(), s.getVolumetricWeight());
+        WeightSummary weight = new WeightSummary(s.getActualWeight(), s.getVolumetricWeight(),
+                ChargeableWeightCalculator.charged(own, document), null);
+        return withMinimum(weight, s.getBusinessCustomerId(), s.getServiceTypeId(), s.getPackageTypeId(), document);
+    }
+
+    /** Raises a parcel's chargeable weight to the business customer's minimum for the service type (V305), when it has one. */
+    private WeightSummary withMinimum(WeightSummary w, UUID customerId, UUID serviceTypeId, UUID packageTypeId, boolean document) {
+        if (customerId == null) {
+            return w;
+        }
+        BigDecimal minimum = bookingChargeService.minWeight(customerId, serviceTypeId, packageTypeId);
+        BigDecimal charged = ChargeableWeightCalculator.atLeast(w.chargeableWeight(), minimum, document);
+        return Objects.equals(charged, w.chargeableWeight()) ? w
+                : new WeightSummary(w.actualWeight(), w.volumetricWeight(), charged, minimum);
     }
 
     /** As above; a business customer's own CFT (V195: air for Air / Air Cargo service types, else surface) comes first. */
-    private WeightSummary summariseWeight(List<ShipmentItem> items, UUID serviceTypeId, UUID companyId, UUID customerId,
+    private WeightSummary summariseWeight(List<ShipmentItem> items, UUID serviceTypeId, UUID packageTypeId, UUID companyId, UUID customerId,
                                           boolean document) {
         ServiceType type = serviceTypeId == null ? null : serviceTypeRepository
                 .findByIdWithinCompany(serviceTypeId, companyId).orElse(null);
@@ -6386,7 +6509,7 @@ public class ShipmentServiceImpl implements ShipmentService {
         if (customerId != null) {
             boolean air = type != null && (type.getNetwork() == com.courier.modules.master.domain.ServiceNetwork.AIR
                     || type.getNetwork() == com.courier.modules.master.domain.ServiceNetwork.AIR_CARGO);
-            Integer cft = bookingChargeService.cft(customerId, serviceTypeId, air);
+            Integer cft = bookingChargeService.cft(customerId, serviceTypeId, packageTypeId, air);
             if (cft != null) {
                 divisor = cft;
             }
@@ -6409,7 +6532,7 @@ public class ShipmentServiceImpl implements ShipmentService {
         BigDecimal normalisedActual = WeightCalculator.normalise(actual);
         BigDecimal normalisedVolumetric = WeightCalculator.normalise(volumetric);
         BigDecimal chargeable = ChargeableWeightCalculator.calculate(normalisedActual, normalisedVolumetric, document);
-        return new WeightSummary(normalisedActual, normalisedVolumetric, chargeable);
+        return new WeightSummary(normalisedActual, normalisedVolumetric, chargeable, null);
     }
 
     /** Sum of every item row's own {@code quantity} — the piece count a qty-level
@@ -6476,16 +6599,15 @@ public class ShipmentServiceImpl implements ShipmentService {
     }
 
     /**
-     * Brings a saved charge to the operator's final amount. The difference is split at the company GST % into freight
+     * Brings a saved charge to the operator's final amount. The difference is split at {@code gst} % (the booking's) into freight
      * (worked back: difference × 100 / (100 + GST %)) and GST (the rest), so freight + charges + GST + round-off still
      * add up to the new net amount; the commission lines follow the new freight. The system amount, the reason and the
      * user are kept on the charge.
      */
     void applyFinalAmount(ShipmentCharge charge, BigDecimal finalAmount, String reason,
-                          com.courier.modules.company.domain.Branch bookingBranch) {
+                          com.courier.modules.company.domain.Branch bookingBranch, BigDecimal gst) {
         BigDecimal system = charge.getNetAmount();
         BigDecimal difference = finalAmount.subtract(system);
-        BigDecimal gst = bookingGstPercentage();
         BigDecimal freightDifference = difference.multiply(BigDecimal.valueOf(100))
                 .divide(BigDecimal.valueOf(100).add(gst), MONEY_SCALE, java.math.RoundingMode.HALF_UP);
         BigDecimal freight = nz(charge.getFreight()).add(freightDifference);
@@ -6705,7 +6827,7 @@ public class ShipmentServiceImpl implements ShipmentService {
                     .map(com.courier.modules.charge.application.BookingChargeService.Line::amount)
                     .findFirst().orElse(BigDecimal.ZERO);
         }
-        return bookingChargeService.resolve(customerId, null, null, BigDecimal.ZERO, BigDecimal.ZERO, 1, codAmount).codCharge();
+        return bookingChargeService.resolve(customerId, null, null, null, BigDecimal.ZERO, BigDecimal.ZERO, 1, codAmount).codCharge();
     }
 
     /** 2% of the COD collection amount or {@link #COD_MINIMUM}, whichever is higher; zero when it is not COD. */
@@ -6741,8 +6863,8 @@ public class ShipmentServiceImpl implements ShipmentService {
     }
 
     /** The FOV amount for this value: the customer's FOV rule (V195), else 0.2% / min 100. Applied only when ticked. */
-    private BigDecimal fovFor(UUID customerId, UUID serviceTypeId, BigDecimal value) {
-        BigDecimal own = customerId == null ? null : bookingChargeService.fov(customerId, serviceTypeId, value);
+    private BigDecimal fovFor(UUID customerId, UUID serviceTypeId, UUID packageTypeId, BigDecimal value) {
+        BigDecimal own = customerId == null ? null : bookingChargeService.fov(customerId, serviceTypeId, packageTypeId, value);
         return own != null ? own : fov(value);
     }
 
@@ -6756,7 +6878,7 @@ public class ShipmentServiceImpl implements ShipmentService {
      * Engine's own rate-driven breakup — so it is added on top of {@code priced.netAmount()}
      * rather than folded into the engine's calculation. GST on it is likewise computed here,
      * not by the Pricing Engine (which never sees {@code otherCharges} at all): at the
-     * company's GST % ({@link #bookingGstPercentage}, Settings → Finance; the branch's own GST % is not used),
+     * booking's GST % ({@link #gstPercentage}, Settings → Finance; the branch's own GST % is not used),
      * folded straight into the persisted {@code gstAmount} —
      * one combined GST figure, not a second line, so every report/receipt that already reads
      * {@code gstAmount} picks it up for free.
@@ -6766,7 +6888,7 @@ public class ShipmentServiceImpl implements ShipmentService {
      * Engine is still called (see {@code priceIt}) purely for fuel/handling/insurance/
      * discount/round-off/GST%, which this integration does not change. Same delta trick as
      * {@code odaCharge} below: {@code freightDelta = freightCalc.baseFreight() -
-     * priced.freight()} needs fresh GST at the company's GST % ({@link #bookingGstPercentage}),
+     * priced.freight()} needs fresh GST at the booking's GST % ({@link #gstPercentage}),
      * since {@code priced.gstAmount()} only ever taxed the engine's own (now superseded)
      * freight figure.
      *
@@ -6795,7 +6917,7 @@ public class ShipmentServiceImpl implements ShipmentService {
      * except it replaces that line instead of adding a new one. GST is recomputed only on
      * the difference from {@code priced.odaCharge()} (the Pricing Engine's own, now-
      * superseded figure — {@code priced.gstAmount()} only ever taxed that one), at the
-     * booking company's GST % ({@link #bookingGstPercentage}) — same source {@code gstOnOtherCharges}
+     * booking booking's GST % ({@link #gstPercentage}) — same source {@code gstOnOtherCharges}
      * uses. An unedited ODA still nets out correctly by the same delta-algebra {@code
      * freightDelta} above relies on.
      *
@@ -6813,7 +6935,7 @@ public class ShipmentServiceImpl implements ShipmentService {
      *
      * <p>{@code doorDeliveryCharge} (Door Delivery, manual at booking time, meaningful only
      * when {@code Shipment.deliveryType} is {@code DOOR}) is taxed with GST at the booking
-     * company's GST % ({@link #bookingGstPercentage}) — same treatment as {@code otherCharges} (direct
+     * booking's GST % ({@link #gstPercentage}) — same treatment as {@code otherCharges} (direct
      * user request; was previously GST-free like {@code appointmentDeliveryCharge}, which
      * stays untaxed). Callers already zero {@code doorDeliveryCharge} out for {@code OFFICE}
      * before it reaches here, so this method trusts it verbatim.
@@ -6827,29 +6949,30 @@ public class ShipmentServiceImpl implements ShipmentService {
                             FreightCalculationResult freightCalc, BigDecimal ratePerKgOverride,
                             BigDecimal appointmentDeliveryCharge, boolean insuranceApplicable,
                             BigDecimal doorDeliveryCharge, BigDecimal toPayCharge, BigDecimal codCharge, BigDecimal fovAmount, ShipmentCharge charge) {
+        BigDecimal gstRate = gstPercentage(priced);
         BigDecimal safeOtherCharges = otherCharges == null ? BigDecimal.ZERO : otherCharges;
         BigDecimal safeAppointmentDeliveryCharge =
                 appointmentDeliveryCharge == null ? BigDecimal.ZERO : appointmentDeliveryCharge;
         BigDecimal safeDoorDeliveryCharge = doorDeliveryCharge == null ? BigDecimal.ZERO : doorDeliveryCharge;
         BigDecimal safeToPayCharge = toPayCharge == null ? BigDecimal.ZERO : toPayCharge;
-        BigDecimal gstOnToPayCharge = percentOf(safeToPayCharge, bookingGstPercentage());
+        BigDecimal gstOnToPayCharge = percentOf(safeToPayCharge, gstRate);
         BigDecimal safeCodCharge = codCharge == null ? BigDecimal.ZERO : codCharge;
-        BigDecimal gstOnCodCharge = percentOf(safeCodCharge, bookingGstPercentage());
+        BigDecimal gstOnCodCharge = percentOf(safeCodCharge, gstRate);
         BigDecimal safeFovAmount = fovAmount == null ? BigDecimal.ZERO : fovAmount;
         BigDecimal freight = effectiveFreight(freightCalc, ratePerKgOverride);
         BigDecimal freightDelta = freight.subtract(priced.freight());
-        BigDecimal gstOnOtherCharges = gstOnOtherCharges(safeOtherCharges, bookingBranch);
-        BigDecimal gstOnDoorDeliveryCharge = percentOf(safeDoorDeliveryCharge, bookingGstPercentage());
-        BigDecimal gstOnFreightDelta = percentOf(freightDelta, bookingGstPercentage());
+        BigDecimal gstOnOtherCharges = percentOf(safeOtherCharges, gstRate);
+        BigDecimal gstOnDoorDeliveryCharge = percentOf(safeDoorDeliveryCharge, gstRate);
+        BigDecimal gstOnFreightDelta = percentOf(freightDelta, gstRate);
 
         BigDecimal finalOdaCharge = odaCharge == null ? freightCalc.odaCharge() : odaCharge;
         BigDecimal odaChargeDelta = finalOdaCharge.subtract(priced.odaCharge());
-        BigDecimal gstOnOdaChargeDelta = percentOf(odaChargeDelta, bookingGstPercentage());
+        BigDecimal gstOnOdaChargeDelta = percentOf(odaChargeDelta, gstRate);
 
         BigDecimal finalInsuranceCharge = insuranceApplicable
                 ? safeFovAmount : priced.insuranceCharge();
         BigDecimal insuranceChargeDelta = finalInsuranceCharge.subtract(priced.insuranceCharge());
-        BigDecimal gstOnInsuranceChargeDelta = percentOf(insuranceChargeDelta, bookingGstPercentage());
+        BigDecimal gstOnInsuranceChargeDelta = percentOf(insuranceChargeDelta, gstRate);
 
         BigDecimal branchShareOfOtherCharges = BigDecimal.valueOf(100)
                 .subtract(bookingBranch.getCommissionOnOtherCharges());
@@ -6933,15 +7056,28 @@ public class ShipmentServiceImpl implements ShipmentService {
                 .divide(BigDecimal.valueOf(100), MONEY_SCALE, java.math.RoundingMode.HALF_UP);
     }
 
-    private BigDecimal gstOnOtherCharges(BigDecimal otherCharges,
-                                         com.courier.modules.company.domain.Branch bookingBranch) {
-        return percentOf(otherCharges, bookingGstPercentage());
-    }
-
-    /** The one GST rate every booking charges: the company's (Settings → Finance → GST Percentage), not the branch's. */
+    /** The GST rate of a walk-in booking: the company's (Settings → Finance → GST Percentage), not the branch's. */
     private BigDecimal bookingGstPercentage() {
         BigDecimal gst = companySettingsService.get().getGstPercentage();
         return gst == null ? BigDecimal.ZERO : gst;
+    }
+
+    /** The GST rate of a booking: the business customer's (their own GST %, else Credit customer GST %), else the walk-in rate. */
+    private BigDecimal bookingGstPercentage(UUID customerId) {
+        BigDecimal own = customerGstPercentage(customerId);
+        return own != null ? own : bookingGstPercentage();
+    }
+
+    private BigDecimal customerGstPercentage(UUID customerId) {
+        if (WITHOUT_GST.get() != null) {
+            return BigDecimal.ZERO;
+        }
+        return customerId == null || customerGst == null ? null : customerGst.percent(customerId);
+    }
+
+    /** The rate the engine priced with, so the charges added on top of its price carry the same GST. */
+    private BigDecimal gstPercentage(PricingResult priced) {
+        return priced.gstPercentage() != null ? priced.gstPercentage() : bookingGstPercentage();
     }
 
     /** Same total {@link #copyCharge} persists as {@code netAmount} — used ahead of that
@@ -6959,28 +7095,29 @@ public class ShipmentServiceImpl implements ShipmentService {
                                                   BigDecimal toPayCharge,
                                                   BigDecimal codCharge,
                                                   BigDecimal fovAmount) {
+        BigDecimal gstRate = gstPercentage(priced);
         BigDecimal safeOtherCharges = otherCharges == null ? BigDecimal.ZERO : otherCharges;
         BigDecimal safeAppointmentDeliveryCharge =
                 appointmentDeliveryCharge == null ? BigDecimal.ZERO : appointmentDeliveryCharge;
         BigDecimal safeDoorDeliveryCharge = doorDeliveryCharge == null ? BigDecimal.ZERO : doorDeliveryCharge;
         BigDecimal safeToPayCharge = toPayCharge == null ? BigDecimal.ZERO : toPayCharge;
-        BigDecimal gstOnToPayCharge = percentOf(safeToPayCharge, bookingGstPercentage());
+        BigDecimal gstOnToPayCharge = percentOf(safeToPayCharge, gstRate);
         BigDecimal safeCodCharge = codCharge == null ? BigDecimal.ZERO : codCharge;
-        BigDecimal gstOnCodCharge = percentOf(safeCodCharge, bookingGstPercentage());
+        BigDecimal gstOnCodCharge = percentOf(safeCodCharge, gstRate);
         BigDecimal safeFovAmount = fovAmount == null ? BigDecimal.ZERO : fovAmount;
-        BigDecimal gstOnDoorDeliveryCharge = percentOf(safeDoorDeliveryCharge, bookingGstPercentage());
+        BigDecimal gstOnDoorDeliveryCharge = percentOf(safeDoorDeliveryCharge, gstRate);
         BigDecimal freight = effectiveFreight(freightCalc, ratePerKgOverride);
         BigDecimal freightDelta = freight.subtract(priced.freight());
-        BigDecimal gstOnFreightDelta = percentOf(freightDelta, bookingGstPercentage());
+        BigDecimal gstOnFreightDelta = percentOf(freightDelta, gstRate);
         BigDecimal finalOdaCharge = odaCharge == null ? freightCalc.odaCharge() : odaCharge;
         BigDecimal odaChargeDelta = finalOdaCharge.subtract(priced.odaCharge());
-        BigDecimal gstOnOdaChargeDelta = percentOf(odaChargeDelta, bookingGstPercentage());
+        BigDecimal gstOnOdaChargeDelta = percentOf(odaChargeDelta, gstRate);
         BigDecimal finalInsuranceCharge = insuranceApplicable
                 ? safeFovAmount : priced.insuranceCharge();
         BigDecimal insuranceChargeDelta = finalInsuranceCharge.subtract(priced.insuranceCharge());
-        BigDecimal gstOnInsuranceChargeDelta = percentOf(insuranceChargeDelta, bookingGstPercentage());
+        BigDecimal gstOnInsuranceChargeDelta = percentOf(insuranceChargeDelta, gstRate);
         BigDecimal totalBeforeRoundOff = priced.netAmount().subtract(priced.roundOff())
-                .add(safeOtherCharges).add(gstOnOtherCharges(safeOtherCharges, bookingBranch))
+                .add(safeOtherCharges).add(percentOf(safeOtherCharges, gstRate))
                 .add(odaChargeDelta).add(gstOnOdaChargeDelta).add(freightDelta).add(gstOnFreightDelta)
                 .add(safeAppointmentDeliveryCharge).add(safeDoorDeliveryCharge).add(gstOnDoorDeliveryCharge)
                 .add(insuranceChargeDelta).add(gstOnInsuranceChargeDelta)

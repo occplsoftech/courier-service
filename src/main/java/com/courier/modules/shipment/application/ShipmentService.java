@@ -99,6 +99,9 @@ public interface ShipmentService {
     /** Whether a shipment of the company already has this shipment number. No {@code @PreAuthorize}: the portal checks a customer's own. */
     boolean isShipmentNumberInUse(UUID companyId, String shipmentNumber);
 
+    /** The package type {@link #createFromPortalBooking} files a parcel or documents under; null when none is set up. */
+    UUID portalPackageTypeId(UUID companyId, boolean document);
+
     /**
      * The next number of a business customer's own series, {@code <CUSTOMER_CODE><4-digit serial>} (e.g. VIWA0001, V224), skipping one already
      * used. Null when the customer has no code or it is too long for a shipment number (the monthly number is used then).
@@ -291,6 +294,21 @@ public interface ShipmentService {
      * a recorded payment and a final amount typed by hand.
      */
     ChargeRecalculation recalculateCreditCharges(UUID shipmentId, boolean apply, String reason);
+
+    /**
+     * As {@link #recalculateCreditCharges}, but only for what rounding the weight up to the next full kg changes (owner,
+     * 2026-12-29). A booking is changed only when today's rates on its weight before the round-off still give the amount it
+     * was booked at, so the whole difference is the round-off. Otherwise something else changed since (the rate card, a
+     * charge, GST, a minimum weight) and it is skipped, saying so.
+     */
+    ChargeRecalculation recalculateForRoundOff(UUID shipmentId, boolean apply, String reason);
+
+    /**
+     * As {@link #recalculateCreditCharges}, but only the ODA charge: today's ODA rates on the booking's pincode and weight, with
+     * its GST and the net amount rounded again (owner, 2026-12-29). Freight, fuel, FOV and every other charge stay as booked, and
+     * so does the weight. No rate card is needed. Skipped, saying so, when no ODA rates apply or the ODA pincode has no distance.
+     */
+    ChargeRecalculation recalculateForOda(UUID shipmentId, boolean apply, String reason);
 
     /**
      * {@code COMPANY_ADMIN} only: sets the Rate/KG of a still-{@code BOOKED} shipment and

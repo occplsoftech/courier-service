@@ -84,6 +84,26 @@ class AllRateCalculatorServiceTest {
         when(zoneService.resolve(any(), any(), any())).thenReturn(Optional.empty());
         when(zoneTariff.price(any(), any(), any(), any(), any(), anyInt(), any(), any(), any())).thenReturn(Optional.empty());
         when(rateStructure.quote(any(), any(), any(), any(), any())).thenReturn(Optional.empty());
+        when(zoneTariff.priceReversePickup(any(), any(), any(), any(), any(), anyInt(), any(), any(), any())).thenReturn(Optional.empty());
+    }
+
+    @Test
+    @DisplayName("a customer's minimum chargeable weight for the service prices a lighter parcel; not without a customer")
+    void customerMinimumWeight() {
+        BookingChargeService charges = org.mockito.Mockito.mock(BookingChargeService.class);
+        service.setBookingCharges(charges);
+        when(charges.minWeight(CUSTOMER, air.getId(), parcel.getId())).thenReturn(new BigDecimal("10"));
+        when(charges.resolve(any(), any(), any(), any(), any(), any(), anyInt(), any())).thenReturn(
+                new BookingChargeService.Resolved(BigDecimal.ZERO, BigDecimal.ZERO, List.of()));
+        when(zoneTariff.price(any(), any(), eq(air.getId()), any(), any(), anyInt(), any(), any(), any()))
+                .thenReturn(Optional.of(new ZoneTariffPort.TariffPrice("Card", "Fixed", new BigDecimal("100"), BigDecimal.ZERO, true)));
+
+        assertThat(service.calculate(new AllRateCalculatorService.Input("490006", "560052", new BigDecimal("2.3"), null, CUSTOMER, null))
+                .rows().get(1).chargeableWeight()).isEqualByComparingTo("10");
+        assertThat(service.calculate(new AllRateCalculatorService.Input("490006", "560052", new BigDecimal("12"), null, CUSTOMER, null))
+                .rows().get(1).chargeableWeight()).isEqualByComparingTo("12");
+        assertThat(service.calculate(new AllRateCalculatorService.Input("490006", "560052", new BigDecimal("2.3"), null, null, null))
+                .rows().get(1).chargeableWeight()).isEqualByComparingTo("3");
     }
 
     @AfterEach
@@ -100,14 +120,14 @@ class AllRateCalculatorServiceTest {
                 .thenReturn(Optional.of(new ZoneTariffPort.TariffPrice("Zone tariff CUST-PUNE", "Fixed", new BigDecimal("1800"), BigDecimal.ZERO, true)));
         List<BookingChargeService.Picked> picked = List.of(new BookingChargeService.Picked(BookingChargeCode.PICKUP, null),
                 new BookingChargeService.Picked(BookingChargeCode.DELIVERY, null));
-        when(charges.withCustomerCharges(CUSTOMER, air.getId(), List.of(), null, true)).thenReturn(picked);
-        when(charges.resolve(eq(CUSTOMER), eq(air.getId()), eq(picked), any(), any(), eq(1), any())).thenReturn(
+        when(charges.withCustomerCharges(CUSTOMER, air.getId(), parcel.getId(), List.of(), null, true)).thenReturn(picked);
+        when(charges.resolve(eq(CUSTOMER), eq(air.getId()), eq(parcel.getId()), eq(picked), any(), any(), eq(1), any())).thenReturn(
                 new BookingChargeService.Resolved(BigDecimal.ZERO, new BigDecimal("150"), List.of(
                         new BookingChargeService.Line(BookingChargeCode.PICKUP, "Pick up Charges", new BigDecimal("50")),
                         new BookingChargeService.Line(BookingChargeCode.DELIVERY, "Delivery Charges", new BigDecimal("100")))));
-        when(charges.fov(CUSTOMER, air.getId(), new BigDecimal("10000"))).thenReturn(new BigDecimal("50"));
+        when(charges.fov(CUSTOMER, air.getId(), parcel.getId(), new BigDecimal("10000"))).thenReturn(new BigDecimal("50"));
         // Fuel comes last, on everything before it: 1800 + 150 + 50.
-        when(charges.fuel(eq(CUSTOMER), eq(air.getId()), any(), org.mockito.ArgumentMatchers.argThat(t -> t != null && t.compareTo(new BigDecimal("2000")) == 0)))
+        when(charges.fuel(eq(CUSTOMER), eq(air.getId()), eq(parcel.getId()), any(), org.mockito.ArgumentMatchers.argThat(t -> t != null && t.compareTo(new BigDecimal("2000")) == 0)))
                 .thenReturn(new BigDecimal("200"));
 
         var row = service.calculate(new AllRateCalculatorService.Input("490006", "560052", new BigDecimal("5"), null, CUSTOMER,
@@ -121,6 +141,24 @@ class AllRateCalculatorServiceTest {
         var cash = service.calculate(new AllRateCalculatorService.Input("490006", "560052", new BigDecimal("5"), null, null, null)).rows().get(1);
         assertThat(cash.customerCharges()).isEmpty();
         assertThat(cash.otherCharges()).isEqualByComparingTo("0");
+    }
+
+    @Test
+    @DisplayName("Reverse pickup: every rate source is asked for the way back")
+    void reversePickupPricedTheOtherWay() {
+        var durg = new PincodeCoverageLookupPort.CoverageRef(UUID.randomUUID(), "490006", true, false, UUID.randomUUID(), "DRG", "Durg",
+                true, "Durg", UUID.randomUUID());
+        when(coverageLookup.findByPincode("490006")).thenReturn(Optional.of(durg));
+        when(zoneTariff.priceReversePickup(eq("490006"), eq("560052"), eq(air.getId()), any(), any(), anyInt(), any(), any(), eq(CUSTOMER)))
+                .thenReturn(Optional.of(new ZoneTariffPort.TariffPrice("Zone tariff CUST-PUNE", "Fixed", new BigDecimal("1800"), BigDecimal.ZERO, true)));
+
+        var r = service.calculate(new AllRateCalculatorService.Input("490006", "560052", new BigDecimal("5"), null, CUSTOMER, null, true));
+        assertThat(r.rows().get(1).freight()).isEqualByComparingTo("1800");
+        org.mockito.Mockito.verify(rateStructure).quote(eq(CUSTOMER), eq(air.getId()), eq("560052"), eq("490006"), any());
+        org.mockito.Mockito.verify(zoneService, org.mockito.Mockito.atLeastOnce()).resolve(CUSTOMER, durg.districtId(), durg.cityId());
+
+        var plain = service.calculate(new AllRateCalculatorService.Input("490006", "560052", new BigDecimal("5"), null, CUSTOMER, null));
+        assertThat(plain.rows().get(1).error()).isNotNull();
     }
 
     @Test
@@ -175,5 +213,21 @@ class AllRateCalculatorServiceTest {
         s.setName(name);
         s.setDisplayOrder(order);
         return s;
+    }
+
+    @Test
+    @DisplayName("the ODA rates' charge is one of the other charges, taxed, on the calculator too")
+    void odaRates() {
+        var oda = org.mockito.Mockito.mock(com.courier.modules.oda.application.OdaChargeService.class);
+        service.setOdaCharges(oda);
+        when(oda.charge(any())).thenReturn(Optional.of(new com.courier.modules.oda.application.OdaChargeService.OdaCharge(true, "560052", 60,
+                new BigDecimal("300"), "60 km")));
+        when(zoneTariff.price(any(), any(), eq(air.getId()), any(), any(), anyInt(), any(), any(), any()))
+                .thenReturn(Optional.of(new ZoneTariffPort.TariffPrice("Zone tariff", "Fixed", new BigDecimal("200"), new BigDecimal("20"))));
+        var row = service.calculate(new AllRateCalculatorService.Input("411001", "560052", new BigDecimal("12"), null, null, null)).rows().get(1);
+        assertThat(row.customerCharges()).extracting(AllRateCalculatorService.ChargeAmount::name).containsExactly("ODA Charge");
+        assertThat(row.otherCharges()).isEqualByComparingTo("320");
+        assertThat(row.gst()).isEqualByComparingTo("93.60");
+        assertThat(row.total()).isEqualByComparingTo("613.60");
     }
 }

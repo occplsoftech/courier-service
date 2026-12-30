@@ -39,6 +39,9 @@ public record FreightCalculationResponse(
                 + "allows credit bookings without one: the amounts are zero and the booking is saved as rate pending")
         boolean ratePending,
         @Schema(description = "Why there is no rate; null unless ratePending")
-        String ratePendingReason
+        String ratePendingReason,
+        @Schema(description = "How the ODA charge was worked out from the ODA rates, or why an ODA pincode has none; "
+                + "null when they do not apply")
+        String odaNote
 ) {
 }

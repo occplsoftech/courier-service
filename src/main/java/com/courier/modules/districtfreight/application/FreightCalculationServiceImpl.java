@@ -90,6 +90,26 @@ public class FreightCalculationServiceImpl implements FreightCalculationService 
         this.companySettings = companySettings;
     }
 
+    /** ODA rates by distance and weight; optional for hand-built instances (tests). */
+    private com.courier.modules.oda.application.OdaChargeService odaCharges;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setOdaCharges(com.courier.modules.oda.application.OdaChargeService odaCharges) {
+        this.odaCharges = odaCharges;
+    }
+
+    /** The ODA rates set the ODA charge when there are any for this booking; else the rate card's own stays. */
+    private FreightCalculationResult withOdaRates(FreightCalculationResult priced, UUID customerId, TariffInput tariff) {
+        if (odaCharges == null || tariff == null || tariff.serviceTypeId() == null) {
+            return priced;
+        }
+        return odaCharges.charge(new com.courier.modules.oda.application.OdaChargeService.Shipment(customerId, tariff.serviceTypeId(),
+                        odaCharges.isDocument(tariff.packageTypeId()), tariff.originPincode(), priced.destinationPincode(),
+                        priced.chargeableWeight(), tariff.reversePickup()))
+                .map(o -> priced.withOda(o.oda(), o.amount(), o.note()))
+                .orElse(priced);
+    }
+
     @Override
     @Transactional(readOnly = true)
     @PreAuthorize(READ)
@@ -157,7 +177,7 @@ public class FreightCalculationServiceImpl implements FreightCalculationService 
             FreightCalculationResult priced = price(companyId, branch, coverage, chargeableWeight, businessCustomerId,
                     declaredValue, tariff, pincodeOda, tatHours);
             if (businessCustomerId == null || priced.totalFreight().signum() > 0 || !bookingWithoutRateAllowed()) {
-                return priced;
+                return withOdaRates(priced, businessCustomerId, tariff);
             }
             noRate = "The rate for this destination and weight is zero.";
         } catch (RateNotFoundException e) {
@@ -173,6 +193,14 @@ public class FreightCalculationServiceImpl implements FreightCalculationService 
                 null, zero, tatHours, false, null, noRate);
     }
 
+    /** Tells a reverse pickup also by its service type (RVSP). Absent in tests built by hand. */
+    private com.courier.modules.charge.application.BookingChargeService bookingCharges;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setBookingCharges(com.courier.modules.charge.application.BookingChargeService bookingCharges) {
+        this.bookingCharges = bookingCharges;
+    }
+
     private boolean bookingWithoutRateAllowed() {
         return companySettings != null && companySettings.get().isAllowBookingWithoutRate();
     }
@@ -185,11 +213,14 @@ public class FreightCalculationServiceImpl implements FreightCalculationService 
         // A Business Customer is priced from the sender's pincode first, then the booking branch's (their card may not
         // cover the sender's region, e.g. a PUNE card and a Purandhar sender booked at a Pune branch).
         List<String> customerOrigins = businessCustomerId == null ? List.of() : customerOrigins(tariff, branch, companyId);
+        // A reverse pickup is priced the other way: from the delivery pincode to the sender's, whatever the rate comes from.
+        PincodeCoverageLookupPort.CoverageRef pickup = businessCustomerId == null ? null : reversePickupPlace(tariff);
+        PincodeCoverageLookupPort.CoverageRef rateTo = pickup == null ? coverage : pickup;
         if (businessCustomerId != null && rateStructure != null && tariff != null && tariff.serviceTypeId() != null) {
             // The customer's imported rate structure (V177) for this service, when they have one.
-            for (String origin : customerOrigins) {
+            for (String origin : pickup == null ? customerOrigins : List.of(coverage.pincodeCode())) {
                 FreightCalculationResult structured = rateStructure.quote(businessCustomerId, tariff.serviceTypeId(), origin,
-                                coverage.pincodeCode(), chargeableWeight)
+                                rateTo.pincodeCode(), chargeableWeight)
                         .map(q -> new FreightCalculationResult(null, branch.branchId(), branch.branchCode(), branch.branchName(),
                                 coverage.districtId(), coverage.districtCode(), coverage.districtName(), coverage.pincodeId(),
                                 coverage.pincodeCode(), coverage.cityName(), q.chargeableWeight(), q.label(), q.ratePerKg(),
@@ -202,7 +233,7 @@ public class FreightCalculationServiceImpl implements FreightCalculationService 
             }
         }
         if (businessCustomerId != null) {
-            FreightCalculationResult zonePriced = priceFromCustomerZone(businessCustomerId, branch, coverage,
+            FreightCalculationResult zonePriced = priceFromCustomerZone(businessCustomerId, branch, coverage, rateTo,
                     chargeableWeight, declaredValue, tariff == null ? null : tariff.serviceTypeId(), pincodeOda,
                     tariff == null ? null : tariff.pieces());
             if (zonePriced != null) {
@@ -213,6 +244,17 @@ public class FreightCalculationServiceImpl implements FreightCalculationService 
         List<String> origins = tariff == null || tariff.serviceTypeId() == null || tariff.packageTypeId() == null ? List.of()
                 : businessCustomerId != null ? ownCardFirst(customerOrigins, coverage.pincodeCode(), tariff.bookingDate(), businessCustomerId)
                 : branchLookup.findPostalCode(branch.branchId(), companyId).map(List::of).orElse(List.of());
+        if (pickup != null && tariff.serviceTypeId() != null && tariff.packageTypeId() != null) {
+            ZoneTariffPort.TariffPrice back = zoneTariff.priceReversePickup(pickup.pincodeCode(),
+                            reverseCardPlace(pickup.pincodeCode(), coverage.pincodeCode(), branch, companyId, tariff.bookingDate(), businessCustomerId),
+                            tariff.serviceTypeId(), tariff.packageTypeId(), chargeableWeight, tariff.pieces(), declaredValue,
+                            tariff.bookingDate(), businessCustomerId)
+                    .orElse(null);
+            if (back != null) {
+                return fromTariff(back, branch, coverage, chargeableWeight).withTatHours(tatHours)
+                        .withDefaultRate(!back.customerCard());
+            }
+        }
         // The next origin is tried only when no card applies at this one. A card that applies but has no rate for this
         // lane is the answer (its refusal says why): a credit client is never priced from another city's cash card.
         for (String originPincode : origins) {
@@ -229,11 +271,11 @@ public class FreightCalculationServiceImpl implements FreightCalculationService 
         }
 
         DistrictLevelFreight freight = repository
-                .findByCompanyIdAndBranchIdAndDistrictId(companyId, branch.branchId(), coverage.districtId())
+                .findByCompanyIdAndBranchIdAndDistrictId(companyId, branch.branchId(), rateTo.districtId())
                 .filter(row -> row.getStatus() == DistrictFreightStatus.ACTIVE)
                 .orElseThrow(() -> new RateNotFoundException(
                         "No District Level Freight configuration exists for %s -> %s. "
-                                .formatted(branch.branchCode(), coverage.districtName())
+                                .formatted(branch.branchCode(), rateTo.districtName())
                                 + "Set one up under District Level Freight before booking this lane."));
 
         DistrictLevelFreight.SlabMatch slab = freight.matchWeightSlab(chargeableWeight)
@@ -286,19 +328,45 @@ public class FreightCalculationServiceImpl implements FreightCalculationService 
         return List.of(origins.get(1), origins.get(0));
     }
 
+    /** Where a reverse pickup is collected, which is where its rate goes to; null when the booking is not one, or the sender's pincode is not on file. */
+    private PincodeCoverageLookupPort.CoverageRef reversePickupPlace(TariffInput tariff) {
+        if (tariff == null || tariff.originPincode() == null || !tariff.originPincode().trim().matches("\\d{6}")
+                || !(bookingCharges == null ? tariff.reversePickup()
+                        : bookingCharges.isReversePickup(tariff.reversePickup(), tariff.serviceTypeId()))) {
+            return null;
+        }
+        return coverageLookup.findByPincode(tariff.originPincode().trim()).orElse(null);
+    }
+
+    /**
+     * The pincode a reverse pickup's rate starts from: the delivery's, or the booking branch's when only that one is where
+     * the customer's card starts (as {@link #ownCardFirst} does for the way out).
+     */
+    private String reverseCardPlace(String pickup, String delivery, BranchLookupPort.BranchRef branch, UUID companyId,
+                                    java.time.LocalDate bookingDate, UUID customerId) {
+        if (zoneTariff.hasReverseCard(pickup, delivery, bookingDate, customerId)
+                || zoneTariff.hasCustomerCard(delivery, bookingDate, customerId)
+                || zoneTariff.hasCustomerCard(pickup, bookingDate, customerId)) {
+            return delivery;
+        }
+        return branchLookup.findPostalCode(branch.branchId(), companyId)
+                .filter(p -> zoneTariff.hasReverseCard(pickup, p, bookingDate, customerId)).orElse(delivery);
+    }
+
     /** The customer's zone rate card for this destination, or null when no ACTIVE zone of
      *  theirs covers it (the caller then falls back to District Level Freight). */
     private FreightCalculationResult priceFromCustomerZone(UUID customerId, BranchLookupPort.BranchRef branch,
                                                            PincodeCoverageLookupPort.CoverageRef coverage,
+                                                           PincodeCoverageLookupPort.CoverageRef rateTo,
                                                            BigDecimal chargeableWeight, BigDecimal declaredValue,
                                                            UUID serviceTypeId, boolean pincodeOda, Integer pieces) {
-        PricingZoneView zone = zoneService.resolve(customerId, coverage.districtId(), coverage.cityId())
+        PricingZoneView zone = zoneService.resolve(customerId, rateTo.districtId(), rateTo.cityId())
                 .orElse(null);
         if (zone == null) {
             return null;
         }
         ZoneRateService.Quote quote = zoneRateService.calculate(new ZoneRateService.QuoteCommand(
-                customerId, coverage.districtId(), coverage.cityId(), chargeableWeight, declaredValue,
+                customerId, rateTo.districtId(), rateTo.cityId(), chargeableWeight, declaredValue,
                 pincodeOda, null, serviceTypeId, pieces));
         BigDecimal oda = quote.odaCharge().setScale(MONEY_SCALE, RoundingMode.HALF_UP);
         BigDecimal extras = quote.docketCharge().add(quote.mathadiCharge()).add(quote.packCharge())

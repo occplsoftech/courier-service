@@ -97,6 +97,14 @@ public class FinanceBranchScope {
                 .orElse("Unknown user");
     }
 
+    /** {@link #displayName} of many users in one query. A user not found or without a name is left out. */
+    public java.util.Map<UUID, String> displayNames(java.util.Collection<UUID> userIds, UUID companyId) {
+        return branchDirectory.findUsers(userIds, companyId).stream()
+                .filter(u -> u.displayName() != null && !u.displayName().isBlank())
+                .collect(java.util.stream.Collectors.toMap(BranchDirectoryPort.UserRef::userId,
+                        BranchDirectoryPort.UserRef::displayName, (a, b) -> a));
+    }
+
     /** Active company admins of the company, by name (V235). */
     public java.util.List<com.courier.modules.finance.domain.BranchDirectoryPort.UserRef> activeCompanyAdmins(UUID companyId) {
         return branchDirectory.usersWithAnyRole(companyId, null, java.util.Set.of(Roles.COMPANY_ADMIN)).stream().distinct()

@@ -34,6 +34,9 @@ public record FreightCalculationRequest(
         LocalDate bookingDate,
         @Schema(description = "Consignor (sender) pincode. With businessCustomerId, the customer's rates price from "
                 + "it instead of the booking branch's pincode.")
-        @Pattern(regexp = "\\d{6}", message = "Enter a 6-digit pincode") String originPincode
+        @Pattern(regexp = "\\d{6}", message = "Enter a 6-digit pincode") String originPincode,
+        @Schema(description = "A Reverse Shipment (return pickup) for businessCustomerId: priced as the same parcel the other way, "
+                + "from destinationPincode to originPincode. The ODA charge goes by originPincode, where it is picked up. Default false.")
+        Boolean reversePickup
 ) {
 }

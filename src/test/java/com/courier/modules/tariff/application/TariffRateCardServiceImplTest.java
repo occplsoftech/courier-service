@@ -792,6 +792,56 @@ class TariffRateCardServiceImplTest {
                 new SlabInput(new BigDecimal("0.001"), new BigDecimal("5"), SlabRateType.FIXED, new BigDecimal("90"), null))));
         service.activate(direct.getId());
         assertThat(quotes.quote(back.apply(surface.getId(), CUSTOMER)).price().freight().amount()).isEqualByComparingTo("90");
+
+        // Marked as a reverse pickup it costs what the way out costs, that cash rate or not.
+        TariffQuoteService.QuoteInput marked = new TariffQuoteService.QuoteInput("462001", "411030", surface.getId(), nondoc.getId(),
+                new BigDecimal("2"), null, null, null, null, null, false, LocalDate.of(2025, 6, 1), CUSTOMER, true);
+        assertThat(quotes.quote(marked).price().total()).isEqualByComparingTo(out.price().total());
+        own.setReversePickup(false);
+        assertThat(quotes.quote(marked).price().freight().amount()).isEqualByComparingTo("90");
+    }
+
+    @Test
+    @DisplayName("reverse pickup for any customer, own card or not: the company's rate of the way out; the way out keeps its own (owner, 2026-12-29)")
+    void reversePickupWithoutOwnCard() {
+        TariffZone mumbai = zone("MUMBAI", ZoneUsage.BOTH);
+        TariffRateCard puneCash = service.create(cardInput("PUNE_CASH", pune, LocalDate.of(2025, 4, 1), null)).card();
+        service.saveLane(puneCash.getId(), new LaneInput(central.getId(), surface.getId(), nondoc.getId(), List.of(
+                new SlabInput(new BigDecimal("0.001"), new BigDecimal("5"), SlabRateType.FIXED, new BigDecimal("600"), null))));
+        service.activate(puneCash.getId());
+        service.saveLane(puneCash.getId(), new LaneInput(mumbai.getId(), surface.getId(), nondoc.getId(), List.of(
+                new SlabInput(new BigDecimal("0.001"), new BigDecimal("5"), SlabRateType.FIXED, new BigDecimal("620"), null))));
+        TariffRateCard mumbaiCash = service.create(cardInput("MUMBAI_CASH", mumbai, LocalDate.of(2025, 4, 1), null)).card();
+        service.saveLane(mumbaiCash.getId(), new LaneInput(pune.getId(), surface.getId(), nondoc.getId(), List.of(
+                new SlabInput(new BigDecimal("0.001"), new BigDecimal("5"), SlabRateType.FIXED, new BigDecimal("300"), null))));
+        service.activate(mumbaiCash.getId());
+        pincodes();
+        TariffZone centralFrom = zone("CENTRAL_FROM", ZoneUsage.BOTH); // no card starts there
+        when(zoneService.resolve(eq("462001"), eq(ZoneUsage.FROM))).thenReturn(Optional.of(resolution(centralFrom, MP)));
+        when(zoneService.resolve(eq("411030"), any())).thenReturn(Optional.of(resolution(pune, MAHARASHTRA)));
+        when(zoneService.resolve(eq("400001"), any())).thenReturn(Optional.of(resolution(mumbai, MAHARASHTRA)));
+        for (String pin : List.of("411030", "400001")) {
+            when(pincodeService.location(pin)).thenReturn(Optional.of(new PincodeLocation(UUID.randomUUID(), null, null, null,
+                    true, true, false)));
+        }
+        for (boolean ownRates : new boolean[] {false, true}) {
+            businessRates(ownRates);
+            // No card starts at the pickup: with or without the mark.
+            assertThat(freight("462001", "411030", CUSTOMER, true)).isEqualByComparingTo("600");
+            assertThat(freight("462001", "411030", CUSTOMER, false)).isEqualByComparingTo("600");
+            // Both ends have a cash card: each way out keeps its own rate; a reverse pickup takes the other way's.
+            assertThat(freight("411030", "400001", CUSTOMER, false)).isEqualByComparingTo("620");
+            assertThat(freight("400001", "411030", CUSTOMER, false)).isEqualByComparingTo("300");
+            assertThat(freight("400001", "411030", CUSTOMER, true)).isEqualByComparingTo("620");
+            assertThat(freight("411030", "400001", CUSTOMER, true)).isEqualByComparingTo("300");
+        }
+        // Never for a cash booking.
+        assertThatThrownBy(() -> freight("462001", "411030", null, true)).isInstanceOf(BusinessRuleException.class);
+    }
+
+    private BigDecimal freight(String from, String to, UUID customer, boolean reversePickup) {
+        return quotes.quote(new TariffQuoteService.QuoteInput(from, to, surface.getId(), nondoc.getId(), new BigDecimal("2"), null, null,
+                null, null, null, false, LocalDate.of(2025, 6, 1), customer, reversePickup)).price().freight().amount();
     }
 
     @Test

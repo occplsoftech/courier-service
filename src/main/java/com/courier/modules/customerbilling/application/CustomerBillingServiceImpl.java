@@ -143,6 +143,29 @@ public class CustomerBillingServiceImpl implements CustomerBillingService {
     }
 
     @Override
+    @Transactional
+    @PreAuthorize(ADMIN)
+    public InvoiceView generate(UUID customerId, LocalDate from, LocalDate asOf, java.util.Set<UUID> shipmentIds) {
+        if (shipmentIds == null) {
+            return generate(customerId, from, asOf);
+        }
+        if (shipmentIds.isEmpty()) {
+            throw new BusinessRuleException("Choose at least one shipment to bill.");
+        }
+        UUID company = requireCompany();
+        CustomerInvoice invoice = generator.generate(customerId, from, asOf == null ? today() : asOf, InvoiceSource.MANUAL,
+                shipmentIds, null).orElse(null);
+        int billed = invoice == null ? 0 : invoice.getShipmentsCount();
+        if (billed != shipmentIds.size()) {
+            // Thrown inside the transaction: the proforma for the others is not kept.
+            throw new BusinessRuleException(("%d of the %d chosen shipments can no longer be billed (already on an invoice, "
+                    + "cancelled or without a rate). Refresh the list and choose again.")
+                    .formatted(shipmentIds.size() - billed, shipmentIds.size()));
+        }
+        return view(company, invoice);
+    }
+
+    @Override
     @PreAuthorize(ADMIN)
     public int runCycleNow() {
         requireCompany();
@@ -467,15 +490,20 @@ public class CustomerBillingServiceImpl implements CustomerBillingService {
         return view(company, invoice);
     }
 
-    /** The next running number in a financial year: after the highest used, and not below the number set in the settings. */
+    /**
+     * The next running number in a financial year: one a cancelled invoice gave back, else after the highest used and not
+     * below the number set in the settings.
+     */
     private int nextSeriesNo(UUID company, String fy) {
-        Integer used = invoices.maxSeriesNo(TimeOrderedUuid.toBytes(company), fy);
-        int next = used == null ? 1 : used + 1;
+        byte[] c = TimeOrderedUuid.toBytes(company);
+        int from = 1;
         CustomerInvoiceSettings s = settingsRepository.findForCompany(company).orElse(null);
         if (s != null && fy.equals(s.getNextInvoiceFy() == null ? InvoiceTax.financialYear(today()) : s.getNextInvoiceFy())) {
-            next = Math.max(next, s.getNextInvoiceNo());
+            from = Math.max(from, s.getNextInvoiceNo());
         }
-        return next;
+        List<Integer> released = invoices.cancelledNumbers(c, fy + "/%").stream()
+                .map(InvoiceTax::releasedNo).flatMap(java.util.Optional::stream).toList();
+        return InvoiceTax.nextNo(invoices.seriesNumbers(c, fy), released, from);
     }
 
     /** After a final invoice takes a number, the settings' next number moves past it (same financial year). */
@@ -577,6 +605,16 @@ public class CustomerBillingServiceImpl implements CustomerBillingService {
             return view(company, invoice);
         }
         invoice.cancel();
+        String number = invoice.getInvoiceNumber();
+        if (invoice.getSeriesNo() != null) {
+            // The next final invoice takes this number again; this one stays on record as "... (cancelled)".
+            byte[] c = TimeOrderedUuid.toBytes(company);
+            int nth = 1;
+            while (invoices.countNumber(c, InvoiceTax.cancelledNumber(number, nth)) > 0) {
+                nth++;
+            }
+            invoice.releaseNumber(InvoiceTax.cancelledNumber(number, nth));
+        }
         invoices.save(invoice);
         UUID actor = SecurityUtils.getCurrentUserId().orElse(null);
         // Free the shipments: a cancelled invoice's lines no longer count as "billed".
@@ -584,9 +622,9 @@ public class CustomerBillingServiceImpl implements CustomerBillingService {
             line.softDelete(actor);
             lines.save(line);
         }
-        log.warn("Invoice {} cancelled in company {} by {}", invoice.getInvoiceNumber(), company, actor());
+        log.warn("Invoice {} cancelled in company {} by {}", number, company, actor());
         auditService.record(AuditAction.CUSTOMER_INVOICE_CANCELLED, ENTITY, invoice.getId(),
-                Map.of("invoiceNumber", invoice.getInvoiceNumber()));
+                Map.of("invoiceNumber", number));
         return new InvoiceView(invoice, invoice.balance(), customerInfo(company, invoice.getCustomerId()), List.of(),
                 payments.findByInvoice(company, invoice.getId()));
     }

@@ -29,6 +29,7 @@ public class PricingController {
 
     private final PricingEngine pricingEngine;
     private final PricingMapper mapper;
+    private final com.courier.modules.customerbilling.application.CustomerGst customerGst;
 
     @PostMapping("/calculate")
     @Operation(summary = "Calculate a shipment's charges", description = "Validates the "
@@ -36,7 +37,7 @@ public class PricingController {
             + "runs every enabled charge calculator; returns the full breakup. Prices "
             + "without booking — no data is persisted.")
     public ApiResponse<PricingResponse> calculate(@Valid @RequestBody PricingRequest request) {
-        var command = mapper.toCommand(request);
+        var command = mapper.toCommand(request, customerGst.percent(request.businessCustomerId()));
         var result = pricingEngine.calculate(command);
         return ApiResponse.success(mapper.toResponse(command, result), "Price calculated");
     }

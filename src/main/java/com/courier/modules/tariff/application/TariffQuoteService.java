@@ -64,11 +64,20 @@ public interface TariffQuoteService {
     /**
      * {@code bookingDate} null means today (India time). Dimensions per piece in cm, optional. {@code customerId}: the
      * business customer booked for, or null; when that customer uses business rates, a lane on their own rate card
-     * (V183) prices before the company's card.
+     * (V183) prices before the company's card. {@code reversePickup}: a return pickup for that customer. It costs what the
+     * same parcel costs the other way, from the delivery pincode to the pickup, for every service (owner, 2026-12-29).
      */
     record QuoteInput(String originPincode, String destinationPincode, UUID serviceTypeId, UUID packageTypeId,
                       BigDecimal actualWeightKg, BigDecimal lengthCm, BigDecimal widthCm, BigDecimal heightCm,
-                      Integer pieces, BigDecimal declaredValue, boolean cod, LocalDate bookingDate, UUID customerId) {
+                      Integer pieces, BigDecimal declaredValue, boolean cod, LocalDate bookingDate, UUID customerId,
+                      boolean reversePickup) {
+
+        public QuoteInput(String originPincode, String destinationPincode, UUID serviceTypeId, UUID packageTypeId,
+                          BigDecimal actualWeightKg, BigDecimal lengthCm, BigDecimal widthCm, BigDecimal heightCm,
+                          Integer pieces, BigDecimal declaredValue, boolean cod, LocalDate bookingDate, UUID customerId) {
+            this(originPincode, destinationPincode, serviceTypeId, packageTypeId, actualWeightKg, lengthCm, widthCm,
+                    heightCm, pieces, declaredValue, cod, bookingDate, customerId, false);
+        }
 
         public QuoteInput(String originPincode, String destinationPincode, UUID serviceTypeId, UUID packageTypeId,
                           BigDecimal actualWeightKg, BigDecimal lengthCm, BigDecimal widthCm, BigDecimal heightCm,

@@ -90,7 +90,7 @@ public class PricingEngineImpl implements PricingEngine {
             context.actualWeight(actualWeight);
             context.volumetricWeight(volumetricWeight);
             context.chargeableWeight(chargeableWeight);
-            context.gstPercentage(settings.getGstPercentage());
+            context.gstPercentage(gstPercentage(command, settings));
 
             PricingStrategy strategy = pricingFactory.resolve(context);
             return strategy.price(context);
@@ -185,7 +185,8 @@ public class PricingEngineImpl implements PricingEngine {
                 .reduce(BigDecimal.ZERO, BigDecimal::add)
                 .setScale(2, RoundingMode.HALF_UP);
         BigDecimal taxableSubtotal = chargesSubtotal.add(applicableCharges);
-        BigDecimal gstAmount = taxableSubtotal.multiply(settings.getGstPercentage())
+        BigDecimal gstPercentage = gstPercentage(command, settings);
+        BigDecimal gstAmount = taxableSubtotal.multiply(gstPercentage)
                 .divide(new BigDecimal(100), 2, RoundingMode.HALF_UP);
         BigDecimal preRoundNetAmount = taxableSubtotal.add(gstAmount);
         BigDecimal netAmount = resolveRoundingRule(settings).apply(preRoundNetAmount);
@@ -193,7 +194,12 @@ public class PricingEngineImpl implements PricingEngine {
         return new PricingResult(null, null, actualWeight, volumetricWeight, chargeableWeight,
                 chargesSubtotal, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO,
                 applicableCharges, applicableChargeLines, gstAmount, BigDecimal.ZERO, roundOff,
-                netAmount, effectiveFactor);
+                netAmount, effectiveFactor, gstPercentage);
+    }
+
+    /** The command's own GST % (a business customer's), else the company's booking GST %. */
+    private static BigDecimal gstPercentage(PricingCommand command, CompanySettings settings) {
+        return command.gstPercentage() != null ? command.gstPercentage() : settings.getGstPercentage();
     }
 
     /** {@link ApplicableChargesCalculator} needs only service type, booking/delivery

@@ -270,4 +270,11 @@ public class CustomerInvoice extends CompanyOwnedEntity {
         }
         this.status = InvoiceStatus.CANCELLED;
     }
+
+    /** Gives a cancelled final invoice's number back to the series: it is kept here marked, as {@code 2026-27/DEC/001 (cancelled)}. */
+    public void releaseNumber(String marked) {
+        this.invoiceNumber = marked;
+        this.seriesFy = null;
+        this.seriesNo = null;
+    }
 }

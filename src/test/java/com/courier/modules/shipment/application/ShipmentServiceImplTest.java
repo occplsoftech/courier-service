@@ -332,6 +332,9 @@ class ShipmentServiceImplTest {
         assertThat(parcel.getShipmentType()).isEqualTo(com.courier.modules.shipment.domain.ShipmentType.NON_DOCUMENT);
         assertThat(papers.getPackageTypeId()).isEqualTo(doc.getId());
         assertThat(papers.getShipmentType()).isEqualTo(com.courier.modules.shipment.domain.ShipmentType.DOCUMENT);
+        // quoted at 0.5 kg: a parcel is kept at the next full kg, a document at its grams
+        assertThat(parcel.getChargeableWeight()).isEqualByComparingTo("1");
+        assertThat(papers.getChargeableWeight()).isEqualByComparingTo("0.5");
     }
 
     @Test
@@ -1844,6 +1847,34 @@ class ShipmentServiceImplTest {
         assertThat(captor.getValue().getGstAmount()).isEqualByComparingTo("20.70");
     }
 
+    @Test
+    @DisplayName("a business customer's booking is priced at the customer's GST %, also on the charges added on top")
+    void bookingGstFollowsTheBusinessCustomer() {
+        UUID customer = UUID.randomUUID();
+        var customerGst = mock(com.courier.modules.customerbilling.application.CustomerGst.class);
+        when(customerGst.percent(customer)).thenReturn(new BigDecimal("12.00"));
+        service.setCustomerGst(customerGst);
+        when(freightCalculationService.calculate(any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(freightCalculationResult(new BigDecimal("125.00"), BigDecimal.ZERO));
+        when(companySettingsService.get()).thenReturn(com.courier.modules.company.domain.CompanySettings.builder()
+                .toPayCharge(BigDecimal.ZERO).gstPercentage(BigDecimal.ZERO).build());
+        // The engine answers with the rate it was asked for: 100.00 freight + 12.00 GST.
+        when(pricingEngine.calculate(any())).thenAnswer(call -> {
+            BigDecimal gst = call.<com.courier.modules.pricing.application.command.PricingCommand>getArgument(0).gstPercentage();
+            BigDecimal z = BigDecimal.ZERO;
+            return new PricingResult(null, null, z, z, z, new BigDecimal("100.00"), z, z, z, z, z, List.of(), gst, z, z,
+                    new BigDecimal("100.00").add(gst), null, gst);
+        });
+
+        service.create(withCod(command(), "0", customer));
+
+        org.mockito.ArgumentCaptor<com.courier.modules.shipment.domain.ShipmentCharge> captor =
+                org.mockito.ArgumentCaptor.forClass(com.courier.modules.shipment.domain.ShipmentCharge.class);
+        verify(chargeRepository).save(captor.capture());
+        assertThat(captor.getValue().getFreight()).isEqualByComparingTo("125.00");
+        assertThat(captor.getValue().getGstAmount()).isEqualByComparingTo("15.00"); // 12% of 125, company rate 0
+    }
+
     private com.courier.modules.shipment.domain.ShipmentCharge bookAndCaptureCharge() {
         service.create(command());
         org.mockito.ArgumentCaptor<com.courier.modules.shipment.domain.ShipmentCharge> captor =
@@ -2061,7 +2092,7 @@ class ShipmentServiceImplTest {
     @DisplayName("V195: a customer's fuel % of the total rides as Other Charges with GST and is kept as a FUEL line")
     void customerFuelOnTotal() {
         UUID customerId = UUID.randomUUID();
-        var row = com.courier.modules.charge.domain.CustomerBookingSetting.of(customerId, null);
+        var row = com.courier.modules.charge.domain.CustomerBookingSetting.of(customerId, null, null);
         row.setFuelPercent(new BigDecimal("10"));
         row.setFuelOn("TOTAL");
         when(bookingSettings.findForCustomer(any(), org.mockito.ArgumentMatchers.eq(customerId))).thenReturn(List.of(row));
@@ -2081,6 +2112,62 @@ class ShipmentServiceImplTest {
     }
 
     @Test
+    @DisplayName("V306: a booking takes the customer's fuel % of its own package type, not another's")
+    void customerFuelPerPackageType() {
+        UUID customerId = UUID.randomUUID();
+        var all = com.courier.modules.charge.domain.CustomerBookingSetting.of(customerId, null, null);
+        all.setFuelPercent(new BigDecimal("10"));
+        var other = com.courier.modules.charge.domain.CustomerBookingSetting.of(customerId, null, UUID.randomUUID());
+        other.setFuelPercent(new BigDecimal("50"));
+        var own = com.courier.modules.charge.domain.CustomerBookingSetting.of(customerId, null, command().packageTypeId());
+        own.setFuelPercent(new BigDecimal("20"));
+        when(bookingSettings.findForCustomer(any(), org.mockito.ArgumentMatchers.eq(customerId))).thenReturn(List.of(all, other));
+        allowWallet();
+        org.mockito.ArgumentCaptor<com.courier.modules.charge.domain.ShipmentBookingCharge> line =
+                org.mockito.ArgumentCaptor.forClass(com.courier.modules.charge.domain.ShipmentBookingCharge.class);
+
+        service.create(withCustomer(command(), customerId));
+        when(bookingSettings.findForCustomer(any(), org.mockito.ArgumentMatchers.eq(customerId))).thenReturn(List.of(all, other, own));
+        service.create(withCustomer(command(), customerId));
+
+        verify(bookingChargeLines, org.mockito.Mockito.times(2)).save(line.capture());
+        assertThat(line.getAllValues().get(0).getAmount()).isPositive();
+        assertThat(line.getAllValues().get(1).getAmount())
+                .isEqualByComparingTo(line.getAllValues().get(0).getAmount().multiply(new BigDecimal("2")));
+    }
+
+    @Test
+    @DisplayName("V305: a business customer's minimum weight for the service is charged and stored; not on a document, nor without the customer")
+    void customerMinimumWeightAtBooking() {
+        UUID customerId = UUID.randomUUID();
+        var all = com.courier.modules.charge.domain.CustomerBookingSetting.of(customerId, null, null);
+        all.setMinChargeableWeight(new BigDecimal("50"));
+        var own = com.courier.modules.charge.domain.CustomerBookingSetting.of(customerId, command().serviceTypeId(), null);
+        own.setMinChargeableWeight(new BigDecimal("80"));
+        when(bookingSettings.findForCustomer(any(), org.mockito.ArgumentMatchers.eq(customerId))).thenReturn(List.of(all, own));
+        allowWallet();
+
+        Shipment booked = service.create(withCustomer(command(), customerId));
+        assertThat(booked.getActualWeight()).isLessThan(new BigDecimal("80"));
+        assertThat(booked.getChargeableWeight()).isEqualByComparingTo("80");
+        assertThat(booked.getMinWeightApplied()).isEqualByComparingTo("80");
+        // The freight is worked out on it too.
+        verify(freightCalculationService).calculate(any(), any(), any(),
+                org.mockito.ArgumentMatchers.argThat(kg -> kg != null && kg.compareTo(new BigDecimal("80")) == 0), any(), any(), any());
+
+        Shipment cash = service.create(command());
+        assertThat(cash.getChargeableWeight()).isLessThan(new BigDecimal("80"));
+        assertThat(cash.getMinWeightApplied()).isNull();
+
+        PackageType document = packageType(null);
+        document.setDocumentType(true);
+        when(packageTypeService.getById(PACKAGE_TYPE)).thenReturn(document);
+        Shipment papers = service.create(withCustomer(command(), customerId));
+        assertThat(papers.getChargeableWeight()).isLessThan(new BigDecimal("80"));
+        assertThat(papers.getMinWeightApplied()).isNull();
+    }
+
+    @Test
     @DisplayName("Business customer: their own charges and FOV rule are added without ticking, on TBB and on Paid; not without a customer")
     void customerBookingAddsCustomerChargesAndFov() {
         UUID customerId = UUID.randomUUID();
@@ -2094,7 +2181,7 @@ class ShipmentServiceImplTest {
                 customerId, com.courier.modules.charge.domain.BookingChargeCode.REVERSE_PACKING);
         packing.set(com.courier.modules.charge.domain.BookingChargeCalc.FIXED, new BigDecimal("30"), null, true);
         when(bookingChargeRates.findCustomerRates(any(), org.mockito.ArgumentMatchers.eq(customerId))).thenReturn(List.of(pickup, reverse, packing));
-        var row = com.courier.modules.charge.domain.CustomerBookingSetting.of(customerId, null);
+        var row = com.courier.modules.charge.domain.CustomerBookingSetting.of(customerId, null, null);
         row.setFovPercent(new BigDecimal("0.2"));
         row.setFovMin(new BigDecimal("150"));
         when(bookingSettings.findForCustomer(any(), org.mockito.ArgumentMatchers.eq(customerId))).thenReturn(List.of(row));
@@ -2141,7 +2228,7 @@ class ShipmentServiceImplTest {
     @DisplayName("Cash / Credit Booking: a typed FOV and fuel surcharge replace the system's; typed with no fuel % still applies")
     void typedFovAndFuelReplaceTheSystems() {
         UUID customerId = UUID.randomUUID();
-        var row = com.courier.modules.charge.domain.CustomerBookingSetting.of(customerId, null);
+        var row = com.courier.modules.charge.domain.CustomerBookingSetting.of(customerId, null, null);
         row.setFuelPercent(new BigDecimal("10"));
         row.setFovPercent(new BigDecimal("0.2"));
         row.setFovMin(new BigDecimal("150"));
@@ -5537,7 +5624,7 @@ class ShipmentServiceImplTest {
         Branch branch = Branch.builder().branchCode("PUNE").commissionOnBasicFreight(new BigDecimal("20.00"))
                 .companyServiceChargePercentage(new BigDecimal("10.00")).build();
 
-        service.applyFinalAmount(charge, new BigDecimal("441.00"), " regular customer ", branch);
+        service.applyFinalAmount(charge, new BigDecimal("441.00"), " regular customer ", branch, new BigDecimal("18"));
 
         // -59 = -50 freight (59 × 100 / 118) and -9 GST.
         assertThat(charge.getNetAmount()).isEqualByComparingTo("441");
@@ -5718,6 +5805,213 @@ class ShipmentServiceImplTest {
         assertThat(s.getChargeableWeight()).isEqualByComparingTo("3");
     }
 
+    /** Freight at {@code rate} for each kg charged, so the weight the booking is priced on shows in its amount. */
+    private void freightPerKg(String rate) {
+        when(freightCalculationService.calculate(any(), any(), any(), any(), any(), any(), any())).thenAnswer(i ->
+                freightCalculationResult(new BigDecimal(rate).multiply(i.getArgument(3, BigDecimal.class)).setScale(2), BigDecimal.ZERO));
+    }
+
+    @Test
+    @DisplayName("Round-off only: changed when the round-off is the whole difference, before or after the weight itself was rounded")
+    void roundOffOnlyChangesAPureRoundOff() {
+        freightPerKg("100");
+        var stored = com.courier.modules.shipment.domain.ShipmentCharge.builder().netAmount(BigDecimal.ONE).build();
+        Shipment s = creditBooking(UUID.randomUUID(), stored);
+        s.setActualWeight(new BigDecimal("2.500"));
+        s.setChargeableWeight(new BigDecimal("2.500"));
+        BigDecimal booked = com.courier.modules.pricing.domain.ChargeableWeightCalculator.beforeRoundOff(new BigDecimal("2.5"),
+                () -> service.recalculateCreditCharges(s.getId(), false, null).newNet());
+        stored.setNetAmount(booked);
+
+        for (String saved : List.of("2.500", "3.000")) {   // 3.000: after the data fix rounded the shipment's weight
+            s.setChargeableWeight(new BigDecimal(saved));
+            var preview = service.recalculateForRoundOff(s.getId(), false, null);
+            assertThat(preview.outcome()).isEqualTo(ShipmentService.ChargeRecalculation.CHANGES);
+            assertThat(preview.previousNet()).isEqualByComparingTo(booked);
+            assertThat(preview.newNet()).isGreaterThan(booked);
+            assertThat(preview.notes()).containsOnlyOnce("Chargeable weight rounded up from 2.5 to 3 kg.");
+        }
+        verify(chargeRepository, never()).save(any());
+
+        assertThat(service.recalculateForRoundOff(s.getId(), true, "Weight round-off").outcome())
+                .isEqualTo(ShipmentService.ChargeRecalculation.CHANGED);
+        assertThat(s.getChargeableWeight()).isEqualByComparingTo("3");
+        verify(chargeRepository).save(any());
+    }
+
+    @Test
+    @DisplayName("Round-off only: a booking made without GST stays without it, though the customer's bookings carry GST today")
+    void roundOffOnlyKeepsABookingWithoutGst() {
+        freightPerKg("100");
+        var customerGst = mock(com.courier.modules.customerbilling.application.CustomerGst.class);
+        when(customerGst.percent(any())).thenReturn(new BigDecimal("18.00"));
+        service.setCustomerGst(customerGst);
+        // The engine answers with the rate it was asked for, on a freight of 100.00.
+        when(pricingEngine.calculate(any())).thenAnswer(call -> {
+            BigDecimal gst = call.<com.courier.modules.pricing.application.command.PricingCommand>getArgument(0).gstPercentage();
+            BigDecimal z = BigDecimal.ZERO;
+            return new PricingResult(null, null, z, z, z, new BigDecimal("100.00"), z, z, z, z, z, List.of(), gst, z, z,
+                    new BigDecimal("100.00").add(gst), null, gst);
+        });
+        var stored = com.courier.modules.shipment.domain.ShipmentCharge.builder().freight(new BigDecimal("250"))
+                .gstAmount(BigDecimal.ZERO).netAmount(new BigDecimal("250")).build();
+        Shipment s = creditBooking(UUID.randomUUID(), stored);
+        s.setActualWeight(new BigDecimal("2.500"));
+        s.setChargeableWeight(new BigDecimal("3.000"));
+
+        var done = service.recalculateForRoundOff(s.getId(), true, "Weight round-off");
+        assertThat(done.outcome()).as(done.message()).isEqualTo(ShipmentService.ChargeRecalculation.CHANGED);
+        assertThat(done.newNet()).isEqualByComparingTo("300");
+        assertThat(service.recalculateCreditCharges(s.getId(), false, null).newNet()).isEqualByComparingTo("355");   // Everything adds it
+    }
+
+    @Test
+    @DisplayName("Round-off only: left alone when the rates changed too, or when the weight was never rounded")
+    void roundOffOnlyLeavesOtherChangesAlone() {
+        freightPerKg("100");
+        var stored = com.courier.modules.shipment.domain.ShipmentCharge.builder().netAmount(new BigDecimal("50.00")).build();
+        Shipment s = creditBooking(UUID.randomUUID(), stored);
+        s.setActualWeight(new BigDecimal("2.500"));
+        s.setChargeableWeight(new BigDecimal("2.500"));
+
+        var rateChanged = service.recalculateForRoundOff(s.getId(), true, "Weight round-off");
+        assertThat(rateChanged.outcome()).isEqualTo(ShipmentService.ChargeRecalculation.SKIPPED);
+        assertThat(rateChanged.message()).contains("also changed since it was booked").contains("booked at 50");
+        assertThat(rateChanged.newNet()).isEqualByComparingTo("50");
+
+        s.setActualWeight(new BigDecimal("3.000"));
+        s.setChargeableWeight(new BigDecimal("3.000"));
+        assertThat(service.recalculateForRoundOff(s.getId(), true, "Weight round-off").message()).contains("not rounded off");
+        verify(chargeRepository, never()).save(any());
+    }
+
+    private com.courier.modules.oda.application.OdaChargeService odaIs(com.courier.modules.oda.application.OdaChargeService.OdaCharge oda) {
+        var odaCharges = mock(com.courier.modules.oda.application.OdaChargeService.class);
+        when(odaCharges.charge(any())).thenReturn(Optional.ofNullable(oda));
+        service.setOdaCharges(odaCharges);
+        return odaCharges;
+    }
+
+    private static com.courier.modules.oda.application.OdaChargeService.OdaCharge oda(String amount) {
+        return new com.courier.modules.oda.application.OdaChargeService.OdaCharge(true, "413130", 121, new BigDecimal(amount), "121 km, 8 kg, company ODA rates");
+    }
+
+    @Test
+    @DisplayName("ODA only: the ODA charge and its GST are added, corrected or left; freight, other charges, commission and weight stay")
+    void odaOnlyChangesNothingElse() {
+        var stored = com.courier.modules.shipment.domain.ShipmentCharge.builder().freight(new BigDecimal("490"))
+                .otherCharges(new BigDecimal("10")).codCharge(new BigDecimal("100")).docketCharge(new BigDecimal("10"))
+                .gstAmount(new BigDecimal("108")).netAmount(new BigDecimal("708"))
+                .commissionOnBasicFreight(new BigDecimal("49")).totalCommission(new BigDecimal("49")).build();
+        Shipment s = creditBooking(UUID.randomUUID(), stored);
+        s.setActualWeight(new BigDecimal("7.500"));
+        s.setChargeableWeight(new BigDecimal("7.500"));
+        BigDecimal gst = companySettingsService.get().getGstPercentage();
+        BigDecimal rate = gst == null ? BigDecimal.ZERO : gst;
+        var odaCharges = odaIs(oda("300.00"));
+
+        var preview = service.recalculateForOda(s.getId(), false, null);
+        assertThat(preview.outcome()).isEqualTo(ShipmentService.ChargeRecalculation.CHANGES);
+        assertThat(preview.notes()).containsExactly("ODA: 121 km, 8 kg, company ODA rates");
+        assertThat(stored.getOdaCharge()).isEqualByComparingTo("0");   // a preview changes nothing
+        assertThat(stored.getNetAmount()).isEqualByComparingTo("708");
+        verify(chargeRepository, never()).save(any());
+
+        assertThat(service.recalculateForOda(s.getId(), true, "ODA charge").outcome()).isEqualTo(ShipmentService.ChargeRecalculation.CHANGED);
+        BigDecimal odaGst = new BigDecimal("300").multiply(rate).movePointLeft(2);
+        assertThat(stored.getOdaCharge()).isEqualByComparingTo("300");
+        assertThat(stored.getGstAmount()).isEqualByComparingTo(new BigDecimal("108").add(odaGst));
+        assertThat(stored.getNetAmount()).isEqualByComparingTo(preview.newNet());
+        assertThat(stored.getNetAmount().subtract(stored.getRoundOff())).isEqualByComparingTo(new BigDecimal("1008").add(odaGst));
+        assertThat(stored.getFreight()).isEqualByComparingTo("490");
+        assertThat(stored.getOtherCharges()).isEqualByComparingTo("10");
+        assertThat(stored.getDocketCharge()).isEqualByComparingTo("10");
+        assertThat(stored.getCodCharge()).isEqualByComparingTo("100");
+        assertThat(stored.getTotalCommission()).isEqualByComparingTo("49");
+        assertThat(s.getChargeableWeight()).isEqualByComparingTo("7.5");
+        org.mockito.ArgumentCaptor<com.courier.modules.oda.application.OdaChargeService.Shipment> asked =
+                org.mockito.ArgumentCaptor.forClass(com.courier.modules.oda.application.OdaChargeService.Shipment.class);
+        verify(odaCharges, org.mockito.Mockito.atLeastOnce()).charge(asked.capture());
+        assertThat(asked.getValue().chargeableKg()).isEqualByComparingTo("8");   // charged on the next full kg, as a booking
+        verify(freightCalculationService, never()).calculate(any(), any(), any(), any(), any(), any(), any());   // no rate card needed
+
+        // Run again: already right. Lower ODA rates bring it down.
+        assertThat(service.recalculateForOda(s.getId(), true, "ODA charge").outcome()).isEqualTo(ShipmentService.ChargeRecalculation.UNCHANGED);
+        odaIs(oda("0.00"));
+        assertThat(service.recalculateForOda(s.getId(), true, "ODA charge").notes()).contains("Lower than before.");
+        assertThat(stored.getOdaCharge()).isEqualByComparingTo("0");
+        assertThat(stored.getGstAmount()).isEqualByComparingTo("108");
+        assertThat(stored.getNetAmount().subtract(stored.getRoundOff())).isEqualByComparingTo("708");
+    }
+
+    @Test
+    @DisplayName("ODA only: its GST is the customer's own percentage, as at booking")
+    void odaOnlyTakesTheCustomersGst() {
+        var stored = com.courier.modules.shipment.domain.ShipmentCharge.builder().freight(new BigDecimal("500"))
+                .gstAmount(new BigDecimal("60")).netAmount(new BigDecimal("560")).build();
+        Shipment s = creditBooking(UUID.randomUUID(), stored);
+        var customerGst = mock(com.courier.modules.customerbilling.application.CustomerGst.class);
+        when(customerGst.percent(s.getBusinessCustomerId())).thenReturn(new BigDecimal("12.00"));
+        service.setCustomerGst(customerGst);
+        odaIs(oda("300.00"));
+
+        service.recalculateForOda(s.getId(), true, "ODA charge");
+        assertThat(stored.getGstAmount()).isEqualByComparingTo("96");
+        assertThat(stored.getNetAmount().subtract(stored.getRoundOff())).isEqualByComparingTo("896");
+    }
+
+    @Test
+    @DisplayName("ODA only: skipped without ODA rates, without a distance, while the rate is pending and for a typed final amount")
+    void odaOnlySkips() {
+        var stored = com.courier.modules.shipment.domain.ShipmentCharge.builder().odaCharge(new BigDecimal("50")).netAmount(new BigDecimal("500")).build();
+        Shipment s = creditBooking(UUID.randomUUID(), stored);
+
+        assertThat(service.recalculateForOda(s.getId(), true, "x").message()).contains("No ODA rates");
+        odaIs(null);
+        assertThat(service.recalculateForOda(s.getId(), true, "x").message()).contains("No ODA rates");
+        odaIs(new com.courier.modules.oda.application.OdaChargeService.OdaCharge(true, "413130", null, new BigDecimal("0.00"), "no distance", true));
+        assertThat(service.recalculateForOda(s.getId(), true, "x").message()).contains("413130").contains("no distance");
+        odaIs(oda("300.00"));
+        s.setRatePending(true);
+        assertThat(service.recalculateForOda(s.getId(), true, "x").message()).contains("rate is not set up");
+        s.setRatePending(false);
+        stored.setFinalAmountReason("Agreed on call");
+        assertThat(service.recalculateForOda(s.getId(), true, "x").message()).contains("typed by hand");
+        verify(chargeRepository, never()).save(any());
+        assertThat(stored.getOdaCharge()).isEqualByComparingTo("50");
+    }
+
+    @Test
+    @DisplayName("Recalculate charges: the customer's minimum weight raises it, and lowering or removing the minimum brings it back")
+    void recalculateFollowsTheCustomersMinimum() {
+        UUID customerId = UUID.randomUUID();
+        var stored = com.courier.modules.shipment.domain.ShipmentCharge.builder().netAmount(new BigDecimal("50.00")).build();
+        Shipment s = creditBooking(customerId, stored);
+        s.setActualWeight(new BigDecimal("2.300"));
+        s.setVolumetricWeight(BigDecimal.ZERO);
+        s.setChargeableWeight(new BigDecimal("3.000"));
+        var row = com.courier.modules.charge.domain.CustomerBookingSetting.of(customerId, null, null);
+        row.setMinChargeableWeight(new BigDecimal("10"));
+        when(bookingSettings.findForCustomer(COMPANY, customerId)).thenReturn(List.of(row));
+
+        assertThat(service.recalculateCreditCharges(s.getId(), true, "Minimum set").notes())
+                .anyMatch(n -> n.contains("from 3 to 10 kg: the customer's minimum"));
+        assertThat(s.getChargeableWeight()).isEqualByComparingTo("10");
+        assertThat(s.getMinWeightApplied()).isEqualByComparingTo("10");
+
+        stored.setNetAmount(new BigDecimal("50.00"));   // another total, so there is something to write
+        row.setMinChargeableWeight(new BigDecimal("5"));
+        service.recalculateCreditCharges(s.getId(), true, "Minimum lowered");
+        assertThat(s.getChargeableWeight()).isEqualByComparingTo("5");
+
+        stored.setNetAmount(new BigDecimal("50.00"));   // another total, so there is something to write
+        row.setMinChargeableWeight(null);
+        assertThat(service.recalculateCreditCharges(s.getId(), true, "Minimum removed").notes())
+                .anyMatch(n -> n.contains("no longer applies"));
+        assertThat(s.getChargeableWeight()).isEqualByComparingTo("3");
+        assertThat(s.getMinWeightApplied()).isNull();
+    }
+
     @Test
     @DisplayName("Recalculate charges: a document keeps its grams, by its package type even when saved as NON_DOCUMENT")
     void recalculateKeepsADocumentInGrams() {
@@ -5743,7 +6037,7 @@ class ShipmentServiceImplTest {
                 customerId, com.courier.modules.charge.domain.BookingChargeCode.REVERSE_PICKUP);
         reverse.set(com.courier.modules.charge.domain.BookingChargeCalc.FIXED, new BigDecimal("300"), null, true);
         when(bookingChargeRates.findCustomerRates(any(), org.mockito.ArgumentMatchers.eq(customerId))).thenReturn(List.of(reverse));
-        var row = com.courier.modules.charge.domain.CustomerBookingSetting.of(customerId, null);
+        var row = com.courier.modules.charge.domain.CustomerBookingSetting.of(customerId, null, null);
         row.setFovPercent(new BigDecimal("0.2"));
         row.setFovMin(new BigDecimal("150"));
         when(bookingSettings.findForCustomer(any(), org.mockito.ArgumentMatchers.eq(customerId))).thenReturn(List.of(row));

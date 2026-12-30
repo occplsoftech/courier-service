@@ -26,6 +26,12 @@ public record ProviderRate(String serviceCode,
         this(serviceCode, serviceName, transportMode, etaMinDays, etaMaxDays, chargeableWeightKg, charges, providerQuoteRef, validUntil, null);
     }
 
+    /** The same option with other charge lines. */
+    public ProviderRate withCharges(List<ChargeLine> lines) {
+        return new ProviderRate(serviceCode, serviceName, transportMode, etaMinDays, etaMaxDays, chargeableWeightKg, lines,
+                providerQuoteRef, validUntil, note);
+    }
+
     public BigDecimal providerTotal() {
         return charges.stream().map(ChargeLine::amount).reduce(BigDecimal.ZERO, BigDecimal::add);
     }

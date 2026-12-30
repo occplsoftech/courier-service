@@ -17,6 +17,7 @@ import com.courier.modules.shipment.api.dto.ShipmentSummaryStatsResponse;
 import com.courier.modules.shipment.api.dto.UpdateShipmentRequest;
 import com.courier.modules.shipment.application.ShipmentService;
 import com.courier.modules.shipment.domain.Shipment;
+import com.courier.modules.shipment.domain.ShipmentStatus;
 import com.courier.shared.api.ApiResponse;
 import com.courier.shared.api.PageResponse;
 import com.courier.shared.exception.BusinessRuleException;
@@ -84,7 +85,7 @@ public class ShipmentController {
             Map.entry("createdDate", "createdAt"),
             Map.entry("createdAt", "createdAt"));
 
-    private static final int MAX_PAGE_SIZE = 100;
+    private static final int MAX_PAGE_SIZE = 500;
 
     private final ShipmentService shipmentService;
     private final ShipmentMapper mapper;
@@ -332,7 +333,7 @@ public class ShipmentController {
             description = """
                     Paged, sorted, filtered, searchable. Sort: `shipmentNumber`,
                     `trackingNumber`, `bookingDate`, `status`, `chargeableWeight`,
-                    `createdDate`. `size` capped at 100.
+                    `createdDate`. `size` capped at 500, for reports that read every page.
                     """)
     public ApiResponse<PageResponse<ShipmentSummaryResponse>> list(
             @Valid @ParameterObject ShipmentSearchRequest search,
@@ -348,13 +349,16 @@ public class ShipmentController {
         Map<UUID, String> ewayBillNumbers = shipmentService.ewayBillNumbersFor(ids);
         Map<UUID, List<com.courier.modules.shipment.domain.ShipmentItem>> items = shipmentService.itemsFor(ids);
         Map<UUID, com.courier.modules.shipment.application.ShipmentService.DeliveryPlace> places = shipmentService.deliveryPlacesFor(ids);
+        Map<UUID, ShipmentService.Handlers> handlers = shipmentService.handlersFor(page.getContent().stream()
+                .filter(s -> s.getStatus() == ShipmentStatus.DELIVERED).map(Shipment::getId).toList());
         return ApiResponse.success(PageResponse.from(page,
                 s -> {
                     var place = places.get(s.getId());
+                    var who = handlers.get(s.getId());
                     return mapper.toSummary(s, netAmounts.get(s.getId()), charges.get(s.getId()), deliveredAt.get(s.getId()),
                             invoiceNumbers.get(s.getId()), receivedAt.get(s.getId()), ewayBillNumbers.get(s.getId()),
                             items.getOrDefault(s.getId(), List.of()), place == null ? null : place.district(),
-                            place == null ? null : place.state());
+                            place == null ? null : place.state(), who == null ? null : who.deliveredBy());
                 }));
     }
 

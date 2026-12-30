@@ -114,9 +114,13 @@ public class DeliveryCollectionService {
 
     /** The rule itself, for callers that already hold the net charge (the User Performance Report loads them in bulk). */
     public static BigDecimal amountToCollect(Shipment s, PaymentKind kind, BigDecimal netCharge) {
+        return amountToCollect(s.getCodAmount(), kind, netCharge);
+    }
+
+    public static BigDecimal amountToCollect(BigDecimal codAmount, PaymentKind kind, BigDecimal netCharge) {
         BigDecimal net = netCharge == null ? BigDecimal.ZERO : netCharge;
-        if (kind == PaymentKind.COD && s.getCodAmount() != null && s.getCodAmount().signum() > 0) {
-            return s.getCodAmount();
+        if (kind == PaymentKind.COD && codAmount != null && codAmount.signum() > 0) {
+            return codAmount;
         }
         if (kind == PaymentKind.COD || kind == PaymentKind.TO_PAY) {
             return net;
@@ -129,14 +133,21 @@ public class DeliveryCollectionService {
      * credit (To Be Billed) booking with a collection amount. The freight of a credit booking is still billed.
      */
     public static boolean collectsForCustomer(Shipment s, PaymentMode mode) {
-        return (mode.isCashOnDelivery() || mode.isRequiresCreditAccount())
-                && s.getCodAmount() != null && s.getCodAmount().signum() > 0;
+        return collectsForCustomer(s.getCodAmount(), mode);
+    }
+
+    private static boolean collectsForCustomer(BigDecimal codAmount, PaymentMode mode) {
+        return (mode.isCashOnDelivery() || mode.isRequiresCreditAccount()) && codAmount != null && codAmount.signum() > 0;
     }
 
     /** How the shipment is collected at the door: a credit booking with a collection amount is collected as COD. */
     public static PaymentKind kindOf(Shipment s, PaymentMode mode) {
+        return kindOf(s.getCodAmount(), mode);
+    }
+
+    public static PaymentKind kindOf(BigDecimal codAmount, PaymentMode mode) {
         PaymentKind kind = kindOf(mode);
-        return kind == PaymentKind.CREDIT && collectsForCustomer(s, mode) ? PaymentKind.COD : kind;
+        return kind == PaymentKind.CREDIT && collectsForCustomer(codAmount, mode) ? PaymentKind.COD : kind;
     }
 
     public static PaymentKind kindOf(PaymentMode mode) {

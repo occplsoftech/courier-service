@@ -285,7 +285,7 @@ app:
       # shape as the rest of this block.
       webhook-secret: ${RAZORPAY_WEBHOOK_SECRET:}
       api-base-url: ${RAZORPAY_API_URL:https://api.razorpay.com/v1}
-      merchant-name: ${RAZORPAY_MERCHANT_NAME:Courier SaaS}
+      merchant-name: ${RAZORPAY_MERCHANT_NAME:OCCPL Logistics Pvt Ltd}
       connect-timeout: 5s
       read-timeout: 15s
 

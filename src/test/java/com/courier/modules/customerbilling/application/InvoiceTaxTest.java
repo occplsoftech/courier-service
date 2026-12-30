@@ -89,6 +89,25 @@ class InvoiceTaxTest {
     }
 
     @Test
+    void theGstOfTheBookingsIsTakenAsItIsAndOnlyBookingsWithoutGstAreTaxed() {
+        CustomerInvoice invoice = CustomerInvoice.builder().invoiceNumber("PF/2026-27/0002").build();
+        // 152 + 27.36 GST, rounded at booking to 180: the invoice asks for exactly 180, not 18% of 152.64 again.
+        CustomerInvoiceGenerator.applyTotals(invoice, List.of(line("180.00", "27.36", "0.00", false)),
+                new CustomerInvoiceGenerator.TaxContext(new BigDecimal("18.00"), "27", "07", "DELHI"));
+        assertThat(invoice.getIgstAmount()).isEqualByComparingTo("27.36");
+        assertThat(invoice.getTaxableAmount()).isEqualByComparingTo("152.64");
+        assertThat(invoice.getTotalAmount()).isEqualByComparingTo("180.00");
+
+        // With an older booking of 100 without GST: 18.00 is added for that one only.
+        CustomerInvoiceGenerator.applyTotals(invoice, List.of(line("180.00", "27.36", "0.00", false), line("100.00", "0.00", "0.00", false)),
+                new CustomerInvoiceGenerator.TaxContext(new BigDecimal("18.00"), "27", "27", "MAHARASHTRA"));
+        assertThat(invoice.getCgstAmount()).isEqualByComparingTo("22.68");
+        assertThat(invoice.getSgstAmount()).isEqualByComparingTo("22.68");
+        assertThat(invoice.getIgstAmount()).isEqualByComparingTo("0");
+        assertThat(invoice.getTotalAmount()).isEqualByComparingTo("298.00");
+    }
+
+    @Test
     void unknownCustomerStateIsTakenAsTheCompanysState() {
         assertThat(new CustomerInvoiceGenerator.TaxContext(new BigDecimal("18"), "27", null, null).intraState()).isTrue();
         assertThat(new CustomerInvoiceGenerator.TaxContext(new BigDecimal("18"), "27", "27", "MAHARASHTRA").intraState()).isTrue();

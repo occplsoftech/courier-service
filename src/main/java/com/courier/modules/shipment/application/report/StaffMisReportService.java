@@ -15,6 +15,7 @@ import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.xssf.streaming.SXSSFWorkbook;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -79,8 +80,9 @@ public class StaffMisReportService {
     /** Money columns a credit row still shows to everyone: what the goods are worth and the COD to collect, not charges. */
     static final java.util.Set<String> NOT_CHARGES = java.util.Set.of("cod", "invoiceValue", "valueCargo");
 
-    /** The reports, one per sheet of the sample workbook. */
-    public enum Report { MIS, ACCOUNT, SHIPMENT }
+    /** The reports, one per sheet of the sample workbook. UNBILLED is the Account MIS of only the business customers'
+     *  shipments that are on no invoice yet (company admin only), to choose from and bill. */
+    public enum Report { MIS, ACCOUNT, SHIPMENT, UNBILLED }
 
     /** {@code type}: text, date, number or money, for alignment and Excel formatting. */
     public record Column(String key, String header, String type) {
@@ -106,6 +108,10 @@ public class StaffMisReportService {
 
     /** {@code more}: there are further values than the {@value #MAX_VALUES} listed. */
     public record ColumnValues(List<ColumnValue> values, boolean more) {
+    }
+
+    /** A shipment of the UNBILLED report that can be billed. {@code bookedOn}: the day billing counts it on (IST day it was entered). */
+    public record Billable(UUID shipmentId, UUID customerId, String customer, LocalDate bookedOn, BigDecimal amount) {
     }
 
     /** Totals over the whole filtered range, not just the page: shipments, chargeable weight (kg), grand total and GST. */
@@ -186,14 +192,13 @@ public class StaffMisReportService {
             (SELECT v.%s FROM customer_invoice_lines l JOIN customer_invoices v ON v.id = l.invoice_id AND v.deleted = FALSE
               WHERE l.shipment_id = s.id AND l.deleted = FALSE ORDER BY v.invoice_date DESC LIMIT 1)""";
     private static final String DELIVERED_AT = "(SELECT MAX(da.delivered_at) FROM delivery_assignment da WHERE da.shipment_id = s.id AND da.deleted = FALSE)";
-    /** CGST + SGST when the company and the customer are in one state (GSTIN state codes, else the booking branch's and the
-     *  customer's billing state), IGST otherwise; a walk-in booking (no business customer) is taxed within the state. */
-    private static final String SAME_STATE = """
-            (CASE WHEN COALESCE(cu.gst_number, '') <> '' AND COALESCE(co.gst_number, '') <> ''
-                       THEN LEFT(cu.gst_number, 2) = LEFT(co.gst_number, 2)
-                  WHEN COALESCE(cu.billing_state, '') <> '' AND COALESCE(NULLIF(b.state, ''), co.state, '') <> ''
-                       THEN LOWER(TRIM(cu.billing_state)) = LOWER(TRIM(COALESCE(NULLIF(b.state, ''), co.state)))
-                  ELSE TRUE END)""";
+    /** CGST + SGST when the company and the customer are in one state, IGST otherwise, by the invoice's own rule: the GSTIN's
+     *  state code, else the state's name (the company's GSTIN is the one the invoice prints). An unknown state, or a walk-in
+     *  booking (no business customer), is taxed within the state. */
+    private static final String SAME_STATE = "COALESCE("
+            + com.courier.modules.customerbilling.application.InvoiceTax.stateCodeSql("cu.gst_number", "cu.billing_state") + " = "
+            + com.courier.modules.customerbilling.application.InvoiceTax.stateCodeSql(
+                    "COALESCE(NULLIF(TRIM(cis.gst_number), ''), co.gst_number)", "co.state") + ", TRUE)";
 
     /** The delivery pincode's state, from the pincode master sheet. */
     private static final String STATE = "(SELECT ps.state FROM pincode_master_sheet ps WHERE ps.pincode = s.delivery_pincode ORDER BY ps.row_no LIMIT 1)";
@@ -205,6 +210,8 @@ public class StaffMisReportService {
               (SELECT d.name FROM master_pincodes p JOIN master_areas a ON a.id = p.area_id JOIN master_cities ci ON ci.id = a.city_id
                  JOIN master_districts d ON d.id = ci.district_id
                 WHERE p.code = s.delivery_pincode AND p.deleted = FALSE ORDER BY p.created_at LIMIT 1))""";
+    /** Columns holding a city as the booking saved it, shown in one spelling. */
+    static final java.util.Set<String> CITIES = java.util.Set.of("receiverCity", "origin", "destination", "pickupCity", "deliveryCity");
     private static final String TO_CITY = com.courier.modules.shipment.domain.DestinationCity.SQL;
     /** The receiver's whole address in one cell: street, city (unless the street is only its name), district (unless it is
      *  the city), state and pincode (once). */
@@ -212,7 +219,16 @@ public class StaffMisReportService {
             + "NULLIF(" + DISTRICT + ", s.to_city), " + STATE + ", CASE WHEN COALESCE(s.receiver_address, '') LIKE CONCAT('%', s.delivery_pincode, '%') "
             + "THEN NULL ELSE s.delivery_pincode END)";
     private static final String USER = "COALESCE(NULLIF(TRIM(u.display_name), ''), NULLIF(TRIM(CONCAT_WS(' ', u.first_name, u.last_name)), ''), u.username)";
-    private static final String GST = "COALESCE(c.gst_amount, 0)";
+    /**
+     * The GST of a shipment: what the booking was charged. A business customer's booking without any (made before bookings
+     * carried the customer's GST) shows what its invoice adds: the invoice's own GST %, else the customer's, else the
+     * company's Credit customer GST %. Not for shipments of the old software, which are not billed here.
+     */
+    private static final String GST = "(CASE WHEN COALESCE(c.gst_amount, 0) <> 0 OR s.business_customer_id IS NULL"
+            + " OR s.legacy_order_id IS NOT NULL THEN COALESCE(c.gst_amount, 0) ELSE ROUND(GREATEST(COALESCE(c.net_amount, 0), 0)"
+            + " * COALESCE(" + INVOICE.formatted("gst_percent") + ", cu.gst_percentage, csc.customer_gst_percentage, 18) / 100, 2) END)";
+    /** The booking's net amount, with the GST above when the booking did not have it yet. */
+    private static final String GRAND_TOTAL = "(c.net_amount + " + GST + " - COALESCE(c.gst_amount, 0))";
 
     /**
      * The clerk's Charges Master lines of a shipment ({@code shipment_booking_charges}), one sum per code, joined as {@code bl}.
@@ -325,7 +341,7 @@ public class StaffMisReportService {
             Map.entry("cgst", "ROUND(" + GST + " * IF(" + SAME_STATE + ", 1, 0) / 2, 2)"),
             Map.entry("sgst", "ROUND(" + GST + " * IF(" + SAME_STATE + ", 1, 0) / 2, 2)"),
             Map.entry("igst", "ROUND(" + GST + " * IF(" + SAME_STATE + ", 0, 1), 2)"),
-            Map.entry("grandTotal", "c.net_amount"),
+            Map.entry("grandTotal", GRAND_TOTAL),
             Map.entry("branch", "b.branch_name"));
 
     /** What each Shipment report column shows; its heading's filter works on the same expression. */
@@ -390,12 +406,17 @@ public class StaffMisReportService {
 
     private static final String MIS_SELECT = selectOf(MIS_COLUMNS, MIS_CELLS);
     private static final String ACCOUNT_SELECT = selectOf(ACCOUNT_COLUMNS, ACCOUNT_CELLS);
+    /** The Account MIS columns, plus what ticking a row needs: which shipment it is and whether it still waits for a rate. */
+    private static final String UNBILLED_SELECT = ACCOUNT_SELECT + ", s.id AS `__id`, s.rate_pending AS `__pending`\n";
+    /** What the billing itself would take ({@code CustomerInvoiceGenerator}), and those still waiting for a rate. */
+    private static final String UNBILLED_ONLY = " AND s.business_customer_id IS NOT NULL AND s.legacy_order_id IS NULL"
+            + " AND NOT EXISTS (SELECT 1 FROM customer_invoice_lines l WHERE l.shipment_id = s.id AND l.deleted = FALSE)";
     private static final String SHIPMENT_SELECT = selectOf(SHIPMENT_COLUMNS, SHIPMENT_CELLS);
 
     static Map<String, String> cells(Report report) {
         return switch (report) {
             case MIS -> MIS_CELLS;
-            case ACCOUNT -> ACCOUNT_CELLS;
+            case ACCOUNT, UNBILLED -> ACCOUNT_CELLS;
             case SHIPMENT -> SHIPMENT_CELLS;
         };
     }
@@ -405,6 +426,8 @@ public class StaffMisReportService {
             LEFT JOIN shipment_charges c ON c.shipment_id = s.id AND c.deleted = FALSE
             LEFT JOIN customers cu ON cu.id = s.business_customer_id
             LEFT JOIN companies co ON co.id = s.company_id
+            LEFT JOIN customer_invoice_settings cis ON cis.company_id = s.company_id AND cis.deleted = FALSE
+            LEFT JOIN company_settings_config csc ON csc.company_id = s.company_id
             LEFT JOIN master_service_types st ON st.id = s.service_type_id
             LEFT JOIN master_payment_modes pm ON pm.id = s.payment_mode_id
             LEFT JOIN master_package_types pt ON pt.id = s.package_type_id
@@ -417,7 +440,7 @@ public class StaffMisReportService {
     static List<Column> columns(Report report) {
         return switch (report) {
             case MIS -> MIS_COLUMNS;
-            case ACCOUNT -> ACCOUNT_COLUMNS;
+            case ACCOUNT, UNBILLED -> ACCOUNT_COLUMNS;
             case SHIPMENT -> SHIPMENT_COLUMNS;
         };
     }
@@ -426,6 +449,7 @@ public class StaffMisReportService {
         return switch (report) {
             case MIS -> MIS_SELECT;
             case ACCOUNT -> ACCOUNT_SELECT;
+            case UNBILLED -> UNBILLED_SELECT;
             case SHIPMENT -> SHIPMENT_SELECT;
         };
     }
@@ -438,6 +462,7 @@ public class StaffMisReportService {
         return switch (report) {
             case MIS -> "MIS";
             case ACCOUNT -> "account mis";
+            case UNBILLED -> "unbilled shipments";
             case SHIPMENT -> "shipment report";
         };
     }
@@ -449,14 +474,33 @@ public class StaffMisReportService {
         int p = Math.max(0, page);
         Query q = query(report, filter);
         boolean hide = hideCredit();
-        Summary summary = summary(q, hide);
+        Summary summary = summary(report, q, hide);
         long total = summary.shipments();
         q.params.addValue("limit", s).addValue("offset", (long) p * s);
         List<Column> cols = columns(report);
         long first = (long) p * s;
         List<Map<String, Object>> rows = jdbc.query(sql(report, q.where, " LIMIT :limit OFFSET :offset"), q.params,
-                (rs, i) -> row(rs, cols, first + i + 1, hide));
+                (rs, i) -> {
+                    Map<String, Object> r = row(rs, cols, first + i + 1, hide);
+                    if (report == Report.UNBILLED) {
+                        r.put("shipmentId", uuid(rs, "__id"));
+                        r.put("ratePending", rs.getBoolean("__pending"));
+                    }
+                    return r;
+                });
         return new Table(report.name(), cols, rows, summary, p, s, total, (int) Math.ceil(total / (double) s));
+    }
+
+    /** Every shipment of the UNBILLED report, on all its pages, that can be billed: those without a rate are left out. */
+    @Transactional(readOnly = true)
+    @PreAuthorize(STAFF)
+    public List<Billable> billable(Filter filter) {
+        Query q = query(Report.UNBILLED, filter);
+        return jdbc.query("SELECT s.id AS id, s.business_customer_id AS customer_id, " + CUSTOMER + " AS customer,"
+                        + " DATE(s.created_at + INTERVAL 330 MINUTE) AS booked_on, c.net_amount AS amount " + FROM + q.where
+                        + " AND s.rate_pending = FALSE" + ORDER, q.params,
+                (rs, i) -> new Billable(uuid(rs, "id"), uuid(rs, "customer_id"), rs.getString("customer"),
+                        rs.getDate("booked_on").toLocalDate(), money(zero(rs.getBigDecimal("amount")))));
     }
 
     /** The whole range as an .xlsx with the sample sheet's headers, at most {@value #MAX_EXPORT} rows. */
@@ -476,12 +520,13 @@ public class StaffMisReportService {
     }
 
     /** {@code hideCredit}: the amount and GST totals leave out credit shipments, whose amounts this user does not see. */
-    private Summary summary(Query q, boolean hideCredit) {
+    private Summary summary(Report report, Query q, boolean hideCredit) {
+        boolean account = report == Report.ACCOUNT;
         String charge = hideCredit ? "CASE WHEN COALESCE(pm.requires_credit_account, FALSE) THEN NULL ELSE %s END" : "%s";
         Summary sum = jdbc.queryForObject("SELECT COUNT(*) AS n, SUM(COALESCE(s.chargeable_weight, s.actual_weight)) AS w, SUM("
-                + charge.formatted("c.net_amount") + ") AS a, SUM(" + charge.formatted("c.gst_amount") + ") AS g "
-                + q.from("FROM shipments s LEFT JOIN shipment_charges c ON c.shipment_id = s.id AND c.deleted = FALSE"
-                + " LEFT JOIN master_payment_modes pm ON pm.id = s.payment_mode_id") + q.where, q.params,
+                + charge.formatted(account ? GRAND_TOTAL : "c.net_amount") + ") AS a, SUM(" + charge.formatted(account ? GST : "c.gst_amount") + ") AS g "
+                + (account ? FROM : q.from("FROM shipments s LEFT JOIN shipment_charges c ON c.shipment_id = s.id AND c.deleted = FALSE"
+                + " LEFT JOIN master_payment_modes pm ON pm.id = s.payment_mode_id")) + q.where, q.params,
                 (rs, i) -> new Summary(rs.getLong("n"), zero(rs.getBigDecimal("w")).stripTrailingZeros(),
                         money(zero(rs.getBigDecimal("a"))), money(zero(rs.getBigDecimal("g")))));
         return sum == null ? new Summary(0, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO) : sum;
@@ -508,6 +553,9 @@ public class StaffMisReportService {
     private Query query(Report report, Filter f) {
         UUID companyId = CompanyContext.getCompanyId()
                 .orElseThrow(() -> new BusinessRuleException("No company is bound to this request."));
+        if (report == Report.UNBILLED && !SecurityUtils.requireCurrentUser().hasRole(Roles.COMPANY_ADMIN)) {
+            throw new AccessDeniedException("Only the company admin bills customers.");
+        }
         if (f == null || f.from() == null || f.to() == null) {
             throw new BusinessRuleException("Choose a From and To date.");
         }
@@ -521,7 +569,10 @@ public class StaffMisReportService {
                 .addValue("companyId", bytes(companyId)).addValue("from", f.from()).addValue("to", f.to());
         StringBuilder where = new StringBuilder(
                 " WHERE s.company_id = :companyId AND s.deleted = FALSE AND s.booking_date BETWEEN :from AND :to");
-        if (!f.includeCancelled()) {
+        if (report == Report.UNBILLED) {
+            where.append(UNBILLED_ONLY);
+        }
+        if (!f.includeCancelled() || report == Report.UNBILLED) {
             where.append(" AND s.status <> 'CANCELLED'");
         }
         if (f.branchId() != null) {
@@ -565,7 +616,7 @@ public class StaffMisReportService {
         };
         List<ColumnValue> found = jdbc.query("SELECT cell, COUNT(*) AS n FROM (SELECT " + text(report, col) + " AS cell " + FROM + q.where
                         + ") x GROUP BY cell ORDER BY cell = '', " + order + " LIMIT :limit", q.params,
-                (rs, i) -> new ColumnValue(rs.getString("cell"), rs.getLong("n")));
+                (rs, i) -> new ColumnValue(cell(col, rs.getString("cell")), rs.getLong("n")));
         boolean more = found.size() > MAX_VALUES;
         return new ColumnValues(more ? found.subList(0, MAX_VALUES) : found, more);
     }
@@ -662,10 +713,14 @@ public class StaffMisReportService {
                     long v = rs.getLong(col.key());
                     yield rs.wasNull() ? null : v;
                 }
-                default -> rs.getString(col.key());
+                default -> cell(col, rs.getString(col.key()));
             });
         }
         return r;
+    }
+
+    private static String cell(Column col, String text) {
+        return CITIES.contains(col.key()) ? com.courier.modules.shipment.domain.DestinationCity.spelled(text) : text;
     }
 
     /** OUT_FOR_DELIVERY → Out For Delivery. */

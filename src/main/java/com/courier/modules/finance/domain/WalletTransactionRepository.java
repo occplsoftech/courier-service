@@ -75,53 +75,38 @@ public interface WalletTransactionRepository extends JpaRepository<WalletTransac
     }
 
     /**
-     * Sums settled entries of one direction since a point in time.
+     * Each wallet's credits and debits since a point in time, in one query for all the wallets.
+     * A wallet or direction without entries has no row; the caller reads that as zero.
      *
-     * <p>{@code from} is non-null by contract — "all time" is {@link java.time.Instant#EPOCH},
-     * not null. A nullable bound would need {@code (:from is null or ...)} in the JPQL, and
-     * a null timestamp parameter is exactly the shape Hibernate cannot always infer a type
-     * for; a sum that fails at runtime is worse than a caller passing a floor.
-     *
-     * <p>Returns null when nothing matches ({@code sum} over no rows), which the caller
-     * normalises to zero rather than a {@code coalesce} whose literal type Hibernate has to
-     * reconcile against a {@code DECIMAL}.
-     *
-     * @param from inclusive lower bound on {@code createdAt}
+     * @param from inclusive lower bound on {@code createdAt}; "all time" is {@link java.time.Instant#EPOCH},
+     *             never null, because Hibernate cannot always infer a null timestamp's type
      */
     @Query("""
-            select sum(t.amount) from WalletTransaction t
-            where t.walletId = :walletId and t.companyId = :companyId
-              and t.transactionType = :type
+            select new com.courier.modules.finance.domain.WalletPeriodTotal(
+                t.walletId, t.transactionType, sum(t.amount), count(t), max(t.createdAt))
+            from WalletTransaction t
+            where t.companyId = :companyId and t.walletId in :walletIds
               and t.createdAt >= :from
+            group by t.walletId, t.transactionType
             """)
-    BigDecimal sumSettledSince(@Param("walletId") UUID walletId,
-                               @Param("companyId") UUID companyId,
-                               @Param("type") TransactionType type,
-                               @Param("from") Instant from);
+    List<WalletPeriodTotal> totalsSince(@Param("walletIds") java.util.Collection<UUID> walletIds,
+                                        @Param("companyId") UUID companyId,
+                                        @Param("from") Instant from);
 
+    /** {@link #totalsSince} narrowed to a set of reasons — "today's credit commission" wants only {@code COM}/{@code DRS}. */
     @Query("""
-            select count(t) from WalletTransaction t
-            where t.walletId = :walletId and t.companyId = :companyId
-            """)
-    long countByWallet(@Param("walletId") UUID walletId, @Param("companyId") UUID companyId);
-
-    /**
-     * Same shape as {@link #sumSettledSince}, narrowed to a set of reasons — the wallet
-     * dashboard's "today's credit commission" wants only {@code COM}/{@code DRS}, not every
-     * credit reason {@code sumSettledSince} sums.
-     */
-    @Query("""
-            select sum(t.amount) from WalletTransaction t
-            where t.walletId = :walletId and t.companyId = :companyId
-              and t.transactionType = :type
+            select new com.courier.modules.finance.domain.WalletPeriodTotal(
+                t.walletId, t.transactionType, sum(t.amount), count(t), max(t.createdAt))
+            from WalletTransaction t
+            where t.companyId = :companyId and t.walletId in :walletIds
               and t.subTransactionType in :subTypes
               and t.createdAt >= :from
+            group by t.walletId, t.transactionType
             """)
-    BigDecimal sumSettledSinceForSubTypes(@Param("walletId") UUID walletId,
-                               @Param("companyId") UUID companyId,
-                               @Param("type") TransactionType type,
-                               @Param("subTypes") java.util.Collection<SubTransactionType> subTypes,
-                               @Param("from") Instant from);
+    List<WalletPeriodTotal> totalsSinceForSubTypes(@Param("walletIds") java.util.Collection<UUID> walletIds,
+                                                   @Param("companyId") UUID companyId,
+                                                   @Param("subTypes") java.util.Collection<SubTransactionType> subTypes,
+                                                   @Param("from") Instant from);
 
     /** Newest entries first — the statement head and the dashboard's "recent activity". */
     @Query("""
@@ -158,17 +143,18 @@ public interface WalletTransactionRepository extends JpaRepository<WalletTransac
             @Param("referenceId") String referenceId,
             @Param("companyId") UUID companyId);
 
-    /** Most recent settled entry of one reason — used for "last recharge". */
+    /** Each wallet's most recent entry of one reason — used for "last recharge". Two entries of the same instant both come back. */
     @Query("""
             select t from WalletTransaction t
-            where t.walletId = :walletId and t.companyId = :companyId
+            where t.companyId = :companyId and t.walletId in :walletIds
               and t.subTransactionType = :subType
-            order by t.createdAt desc
+              and t.createdAt = (select max(o.createdAt) from WalletTransaction o
+                                 where o.walletId = t.walletId and o.companyId = :companyId
+                                   and o.subTransactionType = :subType)
             """)
-    List<WalletTransaction> findLatestSettledOfType(@Param("walletId") UUID walletId,
-                                                    @Param("companyId") UUID companyId,
-                                                    @Param("subType") SubTransactionType subType,
-                                                    org.springframework.data.domain.Pageable pageable);
+    List<WalletTransaction> findLatestOfType(@Param("walletIds") java.util.Collection<UUID> walletIds,
+                                             @Param("companyId") UUID companyId,
+                                             @Param("subType") SubTransactionType subType);
 
     // ------------------------------------------------------- daily business summary
     // Company-wide (every wallet of the company, branch wallets included), window is

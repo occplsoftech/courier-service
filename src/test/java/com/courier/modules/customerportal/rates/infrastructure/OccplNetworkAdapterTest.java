@@ -116,6 +116,29 @@ class OccplNetworkAdapterTest {
     }
 
     @Test
+    @DisplayName("a return pickup is priced the other way: the customer's zone of the pickup place, and the tariff's reverse pickup rate")
+    void returnPickupPricedTheOtherWay() {
+        served();
+        UUID pickupDistrict = UUID.randomUUID();
+        when(pincodes.location("411016")).thenReturn(Optional.of(
+                new PincodeLocation(UUID.randomUUID(), UUID.randomUUID(), null, pickupDistrict, true, true, false)));
+        when(zoneRates.calculateEach(any(), any())).thenReturn(List.of());
+        when(tariff.quoteOptions(any(), org.mockito.ArgumentMatchers.eq(false))).thenReturn(List.of());
+
+        RateRequest r = request();
+        adapter.getRates(r);
+        adapter.getRates(new RateRequest(r.companyId(), r.customerId(), r.pickupPincode(), r.deliveryPincode(), r.actualWeightKg(),
+                r.lengthCm(), r.breadthCm(), r.heightCm(), 1, r.declaredValue(), r.paymentMode(), null, false, true));
+
+        var zone = org.mockito.ArgumentCaptor.forClass(ZoneRateService.QuoteCommand.class);
+        org.mockito.Mockito.verify(zoneRates, org.mockito.Mockito.times(2)).calculateEach(zone.capture(), any());
+        assertThat(zone.getAllValues()).extracting(ZoneRateService.QuoteCommand::districtId).containsExactly(DISTRICT, pickupDistrict);
+        var card = org.mockito.ArgumentCaptor.forClass(TariffQuoteService.QuoteInput.class);
+        org.mockito.Mockito.verify(tariff, org.mockito.Mockito.times(2)).quoteOptions(card.capture(), org.mockito.ArgumentMatchers.eq(false));
+        assertThat(card.getAllValues()).extracting(TariffQuoteService.QuoteInput::reversePickup).containsExactly(false, true);
+    }
+
+    @Test
     @DisplayName("a card with a minimum chargeable weight above 1 kg carries a note saying so, whatever the parcel weighs")
     void minimumChargeableWeightNote() {
         served();
@@ -914,12 +937,17 @@ class OccplNetworkAdapterTest {
         var surface = new com.courier.modules.master.domain.ServiceType();
         surface.setVolumetricDivisor(4000);
 
-        assertThat(adapter.volumetricKg(r, null)).isEqualByComparingTo("25.6");
-        assertThat(adapter.volumetricKg(r, surface)).isEqualByComparingTo("32");
+        assertThat(adapter.volumetricKg(r, null, null)).isEqualByComparingTo("25.6");
+        assertThat(adapter.volumetricKg(r, surface, null)).isEqualByComparingTo("32");
 
         var charges = mock(com.courier.modules.charge.application.BookingChargeService.class);
-        when(charges.cft(any(), any(), org.mockito.ArgumentMatchers.anyBoolean())).thenReturn(2000);
+        when(charges.cft(any(), any(), any(), org.mockito.ArgumentMatchers.anyBoolean())).thenReturn(2000);
         adapter.setBookingCharges(charges);
-        assertThat(adapter.volumetricKg(r, surface)).isEqualByComparingTo("64");
+        assertThat(adapter.volumetricKg(r, surface, null)).isEqualByComparingTo("64");
+
+        // The customer's minimum counts when it is more than the volumetric weight.
+        assertThat(adapter.volumetricKg(r, surface, null)).isEqualByComparingTo("64");
+        when(charges.minWeight(any(), any(), any())).thenReturn(new BigDecimal("80"));
+        assertThat(adapter.volumetricKg(r, surface, null)).isEqualByComparingTo("80");
     }
 }

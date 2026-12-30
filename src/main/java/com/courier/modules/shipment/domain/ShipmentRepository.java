@@ -22,7 +22,7 @@ import java.util.UUID;
  * {@code trackingNumber} from {@link CompanyShipmentSequenceRepository}.
  */
 public interface ShipmentRepository extends JpaRepository<Shipment, UUID>,
-        JpaSpecificationExecutor<Shipment> {
+        JpaSpecificationExecutor<Shipment>, ShipmentTotalsQueries {
 
     /** Cancelled shipments give their number back (see V100); the column is
      *  {@code updatable = false} on the entity, so the rename goes through SQL. */
@@ -129,11 +129,19 @@ public interface ShipmentRepository extends JpaRepository<Shipment, UUID>,
             @Param("companyId") UUID companyId, @Param("branchId") UUID branchId,
             @Param("statuses") Collection<ShipmentStatus> statuses);
 
-    /** One booking branch's still-open shipments in a given set of statuses — the wallet
-     *  dashboard's pending-commission figures walk this to find what hasn't crossed the
-     *  dispatch/delivery trigger yet. */
-    List<Shipment> findAllByCompanyIdAndBookingBranchIdAndStatusIn(
-            UUID companyId, UUID bookingBranchId, Collection<ShipmentStatus> statuses);
+    /** The commission on each booking branch's shipments in a given set of statuses, for the wallet summary. Added up here
+     *  and not from loaded shipments: Hibernate re-checks every loaded row before each later query of the transaction. */
+    @Query("""
+            select new com.courier.modules.shipment.domain.OpenCommission(
+                s.bookingBranchId, s.status, s.paymentModeId,
+                sum(c.commissionOnBasicFreight), sum(c.branchCommissionOnOtherAmount))
+            from Shipment s left join ShipmentCharge c on c.shipmentId = s.id
+            where s.companyId = :companyId and s.bookingBranchId in :branchIds and s.status in :statuses
+            group by s.bookingBranchId, s.status, s.paymentModeId
+            """)
+    List<OpenCommission> sumCommissionByBookingBranch(@Param("companyId") UUID companyId,
+                                                      @Param("branchIds") Collection<UUID> branchIds,
+                                                      @Param("statuses") Collection<ShipmentStatus> statuses);
 
     // -------------------------------------------------------------- cross-tenant
     // Unfiltered on purpose — only ever safe to call from inside a
@@ -590,9 +598,41 @@ public interface ShipmentRepository extends JpaRepository<Shipment, UUID>,
                                   @Param("cancelled") ShipmentStatus cancelled,
                                   @Param("cash") ShipmentPayment.Method cash, @Param("paid") ShipmentPayment.Status paid);
 
-    /** User Performance Report: every shipment a branch booked on the days given (booking date, inclusive). */
-    List<Shipment> findAllByCompanyIdAndBookingBranchIdAndBookingDateBetween(UUID companyId, UUID bookingBranchId,
-                                                                            LocalDate from, LocalDate to);
+    /** What the Petty Cash report reads of a delivered shipment; see {@link #findCollections}. */
+    interface CollectionRow {
+        UUID getId();
+        String getShipmentNumber();
+        UUID getPaymentModeId();
+        Integer getFailedAttempts();
+        BigDecimal getCodAmount();
+    }
+
+    /** User Performance Report: what is collected on these shipments, without loading them. */
+    @Query("select s.id as id, s.shipmentNumber as shipmentNumber, s.paymentModeId as paymentModeId, "
+            + "s.failedAttempts as failedAttempts, s.codAmount as codAmount from Shipment s "
+            + "where s.companyId = :companyId and s.id in :ids")
+    List<CollectionRow> findCollections(@Param("companyId") UUID companyId, @Param("ids") Collection<UUID> ids);
+
+    /** What the Petty Cash report reads of a booking; see {@link #findBookingsOfBranch}. */
+    interface BookingRow {
+        UUID getId();
+        String getShipmentNumber();
+        LocalDate getBookingDate();
+        java.time.Instant getCreatedAt();
+        UUID getCreatedBy();
+        ShipmentStatus getStatus();
+        UUID getPaymentModeId();
+        BigDecimal getChargeableWeight();
+        String getIntlPayBy();
+    }
+
+    /** User Performance Report: every booking of a branch on the days given (booking date, inclusive), without loading the shipments. */
+    @Query("select s.id as id, s.shipmentNumber as shipmentNumber, s.bookingDate as bookingDate, s.createdAt as createdAt, "
+            + "s.createdBy as createdBy, s.status as status, s.paymentModeId as paymentModeId, "
+            + "s.chargeableWeight as chargeableWeight, s.intlPayBy as intlPayBy from Shipment s "
+            + "where s.companyId = :companyId and s.bookingBranchId = :branchId and s.bookingDate between :from and :to")
+    List<BookingRow> findBookingsOfBranch(@Param("companyId") UUID companyId, @Param("branchId") UUID branchId,
+                                          @Param("from") LocalDate from, @Param("to") LocalDate to);
 
     /**
      * Each shipment's delivery district and state: district from the location masters through its delivery area, else

@@ -143,19 +143,34 @@ public class OccplNetworkAdapter implements CourierProviderAdapter,
         this.pricing = pricing;
     }
 
+    /**
+     * What a card is charged on when it is more than the actual weight: the volumetric weight, or the customer's own minimum
+     * chargeable weight on this service type when that is higher. Null for a document, or with neither.
+     */
+    BigDecimal volumetricKg(RateRequest r, com.courier.modules.master.domain.ServiceType type, UUID packageTypeId) {
+        BigDecimal volumetric = sizeKg(r, type, packageTypeId);
+        BigDecimal minimum = minWeight(r, type == null ? null : type.getId(), packageTypeId);
+        return minimum == null || volumetric != null && volumetric.compareTo(minimum) >= 0 ? volumetric : minimum;
+    }
+
     /** L x W x H x packages / the divisor for this service type ({@code null}: an all-services card); null for a document. */
-    BigDecimal volumetricKg(RateRequest r, com.courier.modules.master.domain.ServiceType type) {
+    private BigDecimal sizeKg(RateRequest r, com.courier.modules.master.domain.ServiceType type, UUID packageTypeId) {
         if (r.document() || r.lengthCm() == null || r.breadthCm() == null || r.heightCm() == null) {
             return null;
         }
         boolean air = type != null && (type.getNetwork() == com.courier.modules.master.domain.ServiceNetwork.AIR
                 || type.getNetwork() == com.courier.modules.master.domain.ServiceNetwork.AIR_CARGO);
-        Integer cft = bookingCharges == null ? null : bookingCharges.cft(r.customerId(), type == null ? null : type.getId(), air);
+        Integer cft = bookingCharges == null ? null : bookingCharges.cft(r.customerId(), type == null ? null : type.getId(), packageTypeId, air);
         BigDecimal divisor = com.courier.modules.pricing.domain.VolumetricCalculator.divisor(
                 cft != null ? cft : type == null ? null : type.getVolumetricDivisor(),
                 pricing == null ? BigDecimal.valueOf(5000) : pricing.toConfiguration().volumetricDivisor());
         return com.courier.modules.pricing.domain.VolumetricCalculator.calculate(r.lengthCm(), r.breadthCm(), r.heightCm(), divisor)
                 .multiply(BigDecimal.valueOf(Math.max(1, r.packageCount())));
+    }
+
+    /** The customer's own minimum chargeable weight on this service type; null for a document or without one. */
+    private BigDecimal minWeight(RateRequest r, UUID serviceTypeId, UUID packageTypeId) {
+        return r.document() || bookingCharges == null ? null : bookingCharges.minWeight(r.customerId(), serviceTypeId, packageTypeId);
     }
 
     private void countUnserviceable(String pincode) {
@@ -192,9 +207,13 @@ public class OccplNetworkAdapter implements CourierProviderAdapter,
         if (r.cod() && !delivery.codAvailable()) {
             return unavailable("Cash on delivery is not available at " + r.deliveryPincode() + " on OCCPL network.");
         }
-        List<ZoneRateService.ServiceQuote> cards = zoneRates.calculateEach(new QuoteCommand(r.customerId(), delivery.districtId(),
-                delivery.cityId(), com.courier.modules.pricing.domain.ChargeableWeightCalculator.charged(r.actualWeightKg(), r.document()), r.declaredValue(), delivery.odaApplicable(), LocalDate.now(), null,
-                r.packageCount()), type -> com.courier.modules.pricing.domain.ChargeableWeightCalculator.roundUp(volumetricKg(r, type)));
+        // Priced for the package type the booking will be filed under.
+        UUID packageTypeId = shipmentService.portalPackageTypeId(r.companyId(), r.document());
+        // A return pickup is priced the other way: on the customer's zone of the place it is collected from.
+        PincodeLocation rateTo = r.returnPickup() ? pincodes.location(r.pickupPincode()).filter(l -> l.districtId() != null).orElse(delivery) : delivery;
+        List<ZoneRateService.ServiceQuote> cards = zoneRates.calculateEach(new QuoteCommand(r.customerId(), rateTo.districtId(),
+                rateTo.cityId(), com.courier.modules.pricing.domain.ChargeableWeightCalculator.charged(r.actualWeightKg(), r.document()), r.declaredValue(), delivery.odaApplicable(), LocalDate.now(), null,
+                r.packageCount()), type -> com.courier.modules.pricing.domain.ChargeableWeightCalculator.roundUp(volumetricKg(r, type, packageTypeId)));
         if (cards.isEmpty()) {
             // No zone / no active card / no slab for this weight: the customer has no contract price here.
             log.debug("No OCCPL network rate for customer {} to {}", r.customerId(), r.deliveryPincode());
@@ -202,7 +221,8 @@ public class OccplNetworkAdapter implements CourierProviderAdapter,
         }
         // One option per service type the customer has a card for (AIR, SURFACE...), or one "Standard" option for an
         // all-services card. Service types the customer has no card for are priced at the company's rates.
-        List<ProviderRate> rates = new ArrayList<>(cards.stream().map(OccplNetworkAdapter::businessRate).toList());
+        List<ProviderRate> rates = new ArrayList<>(cards.stream()
+                .map(c -> withOdaRates(businessRate(c, minWeight(r, c.serviceTypeId(), packageTypeId)), c, r)).toList());
         if (cards.stream().noneMatch(c -> c.serviceTypeId() == null)) {
             java.util.Set<String> covered = cards.stream().map(c -> c.serviceTypeCode() == null ? "" : c.serviceTypeCode().toUpperCase())
                     .collect(java.util.stream.Collectors.toSet());
@@ -212,8 +232,30 @@ public class OccplNetworkAdapter implements CourierProviderAdapter,
         return ProviderResult.available(CODE, displayName(), rates);
     }
 
+    /** ODA rates by distance and weight. Absent in tests built by hand. */
+    private com.courier.modules.oda.application.OdaChargeService odaCharges;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setOdaCharges(com.courier.modules.oda.application.OdaChargeService odaCharges) {
+        this.odaCharges = odaCharges;
+    }
+
+    /** The option with the ODA rates' charge in place of the zone card's own; unchanged when none apply. */
+    private ProviderRate withOdaRates(ProviderRate rate, ZoneRateService.ServiceQuote c, RateRequest r) {
+        if (odaCharges == null) {
+            return rate;
+        }
+        return odaCharges.charge(new com.courier.modules.oda.application.OdaChargeService.Shipment(r.customerId(), c.serviceTypeId(),
+                        r.document(), r.pickupPincode(), r.deliveryPincode(), c.quote().chargeableWeight(), r.returnPickup()))
+                .map(o -> {
+                    List<ChargeLine> lines = new ArrayList<>(rate.charges().stream().filter(l -> !"ODA".equals(l.code())).toList());
+                    add(lines, "ODA", "Out-of-delivery-area charge", ChargeComponent.REMOTE_AREA, o.amount());
+                    return rate.withCharges(lines);
+                }).orElse(rate);
+    }
+
     /** An option priced from the customer's own rate card; the {@code BUSINESS_RATE} reference marks it (the bulk upload prefers these). */
-    static ProviderRate businessRate(ZoneRateService.ServiceQuote c) {
+    static ProviderRate businessRate(ZoneRateService.ServiceQuote c, BigDecimal customerMinimum) {
         Quote q = c.quote();
         List<ChargeLine> lines = new ArrayList<>();
         lines.add(new ChargeLine("FREIGHT", "Freight", ChargeComponent.FREIGHT, q.freight()));
@@ -224,8 +266,10 @@ public class OccplNetworkAdapter implements CourierProviderAdapter,
         add(lines, "FUEL", "Fuel surcharge", ChargeComponent.FUEL_SURCHARGE, q.fuelSurcharge());
         add(lines, "FOV", "Risk cover (FOV)", ChargeComponent.INSURANCE, q.fovCharge());
         // A card with a minimum chargeable weight above 1 kg says so (e.g. Cargo: 20 kg), whatever the parcel weighs.
-        String note = q.minChargeableWeight() != null && q.minChargeableWeight().compareTo(BigDecimal.ONE) > 0
-                ? "Minimum chargeable weight " + q.minChargeableWeight().stripTrailingZeros().toPlainString() + " kg" : null;
+        BigDecimal minimum = q.minChargeableWeight() == null ? customerMinimum
+                : customerMinimum == null ? q.minChargeableWeight() : q.minChargeableWeight().max(customerMinimum);
+        String note = minimum != null && minimum.compareTo(BigDecimal.ONE) > 0
+                ? "Minimum chargeable weight " + minimum.stripTrailingZeros().toPlainString() + " kg" : null;
         // A parcel charged the card's minimum freight says so, so a light parcel's price is not a surprise.
         if (q.minFreightApplied()) {
             note = note == null ? "Minimum freight applies" : note + " · minimum freight applies";
@@ -255,7 +299,7 @@ public class OccplNetworkAdapter implements CourierProviderAdapter,
         try {
             TariffQuoteService.QuoteInput input = new TariffQuoteService.QuoteInput(r.pickupPincode(), r.deliveryPincode(), null, null,
                     r.actualWeightKg(), r.lengthCm(), r.breadthCm(), r.heightCm(), r.packageCount(), r.declaredValue(),
-                    r.cod(), null, r.customerId());
+                    r.cod(), null, r.customerId(), r.returnPickup());
             if (r.document()) {
                 // Documents are priced on the tariff's document lanes; a tariff without any prices them as a parcel, as before.
                 List<TariffQuoteService.Quote> documents = tariff.quoteOptions(input, true);
