@@ -105,6 +105,19 @@ public class BookingChargeController {
         return ApiResponse.success(service.saveCustomerChargeRow(customerId, serviceTypeId, packageTypeId, input), "Customer charges saved");
     }
 
+    /** {@code replace} false: a customer with charges of their own stops the copy. */
+    public record CopyRequest(List<UUID> toCustomerIds, boolean replace) {
+    }
+
+    @PostMapping("/customers/{customerId}/copy")
+    @Operation(summary = "Copy a customer's charges to other customers", description = "COMPANY_ADMIN. All or nothing. Every "
+            + "charge and automatic setting, for every service type and package type. With `replace`, what the other customers "
+            + "had goes; without it, a customer that has charges of their own is refused. Later changes are not shared.")
+    public ApiResponse<Integer> copyCustomer(@PathVariable UUID customerId, @RequestBody CopyRequest r) {
+        int copied = service.copyCustomerCharges(customerId, r.toCustomerIds(), r.replace());
+        return ApiResponse.success(copied, "Charges copied");
+    }
+
     @GetMapping("/customers/{customerId}")
     @Operation(summary = "A business customer's charges", description = "Each charge with what applies without an override "
             + "here and the customer's override. `serviceTypeId` omitted = All Modes; given = that service type's overrides "

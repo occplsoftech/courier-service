@@ -141,6 +141,13 @@ All notable changes to this project. Format based on
 - MIS, Account MIS, Shipment Report and Razorpay list: a city saved as "PUNE CITY" or "pune city" shows as "Pune City", in the rows,
   the Excel and the heading filters (`DestinationCity.spelled`). Saved bookings are not changed.
 
+## 2026-12-30 — Copy a customer's charges to other customers
+
+- `POST /api/v1/booking-charges/customers/{customerId}/copy` with `toCustomerIds` and `replace` copies every charge and automatic
+  setting, for every service type and package type, to one or more business customers. All or nothing.
+- A customer who has charges of their own is refused by name unless `replace` is true; then what they had goes.
+- Rates (rate cards, zones) are not copied: that is Copy rates. No migration.
+
 ## 2026-12-28 — City name no longer doubled ("Chiplun, Chiplun")
 
 - A booking saves its destination as "area, city"; when both have the same name it is now saved once. MIS, reports, labels and tracking
