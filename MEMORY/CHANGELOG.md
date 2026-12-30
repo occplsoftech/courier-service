@@ -8,10 +8,33 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-30 — MIS: New Account MIS and New Shipment Booking
+
+- `/api/v1/mis-reports/new_account` (60 columns) and `/new_booking` (34), in the owner's own layouts: same filters, heading filters,
+  totals, Excel export and branch scope as the other MIS sheets. A branch user sees their own branch's shipments.
+- Shared figures come from the Account MIS and the Shipment Report. Billing Wt is the weight charged; Chargeable Wt leaves out a
+  customer's minimum weight. Remark is the delivery remark, or why the shipment is undelivered. Credit reads Credit in Pay Mode.
+- `R__menu_new_mis_reports.sql` adds the two menu entries for User Permissions.
+
+## 2026-12-30 — Customer charges: Insurance as a % of the shipment value
+
+- Insurance can be `PERCENT_OF_VALUE`: a % of the shipment value up to a limit, another % above it, at least a minimum. Per service
+  type and package type like the other customer charges, added on its own to that customer's bookings, separate from FOV.
+- `POST /booking-charges/quote` takes `shipmentValue`; rates and quote lines carry `valueLimit` and `percentAbove`.
+- Migration: `R__booking_charge_percent_of_value.sql` (guarded repeatable, so it does not depend on numbered migrations' order).
+
 ## 2026-12-29 — Shipment Booking report: delivery operator and current branch
 
 - `GET /shipments` rows carry `deliveredBy` (delivery boy, co-loader, vendor or courier partner; null until delivered), as Bulk
   Tracking does. The report shows it, then the branch the shipment is at; once delivered, the last branch that had it.
+
+## 2026-12-30 — Taking a parcel off a loading sheet no longer shows as received
+
+- The removal writes the status the parcel goes back to as a new history line, so the staff Timeline showed Received (and Dispatched
+  as Skipped) for a parcel that never left, and public and customer portal tracking showed a second in-scan or booking.
+- `ShipmentSteps`: public and portal tracking leave out the undone loading sheet and its removal. The staff Timeline does too, and
+  a new loading sheet sets Dispatched, Received and DRS back to pending for the new trip. History and Activity keep every line.
+- Read from the lines already stored: old shipments are right too. No migration.
 
 ## 2026-12-24 — Partner carrier for PIN codes we do not serve
 
@@ -140,6 +163,13 @@ All notable changes to this project. Format based on
 
 - MIS, Account MIS, Shipment Report and Razorpay list: a city saved as "PUNE CITY" or "pune city" shows as "Pune City", in the rows,
   the Excel and the heading filters (`DestinationCity.spelled`). Saved bookings are not changed.
+
+## 2026-12-30 — Copy a customer's charges to other customers
+
+- `POST /api/v1/booking-charges/customers/{customerId}/copy` with `toCustomerIds` and `replace` copies every charge and automatic
+  setting, for every service type and package type, to one or more business customers. All or nothing.
+- A customer who has charges of their own is refused by name unless `replace` is true; then what they had goes.
+- Rates (rate cards, zones) are not copied: that is Copy rates. No migration.
 
 ## 2026-12-28 — City name no longer doubled ("Chiplun, Chiplun")
 

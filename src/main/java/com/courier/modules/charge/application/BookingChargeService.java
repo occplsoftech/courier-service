@@ -18,9 +18,15 @@ import java.util.UUID;
  */
 public interface BookingChargeService {
 
-    /** One charge's setting. */
+    /**
+     * One charge's setting. {@code valueLimit}, {@code percentAbove}: only for a % of the shipment value (Insurance):
+     * {@code value} % up to the limit, {@code percentAbove} % on the rest.
+     */
     record Rate(BookingChargeCode code, String name, BookingChargeCalc calc, BigDecimal value, BigDecimal minAmount,
-                boolean active) {
+                boolean active, BigDecimal valueLimit, BigDecimal percentAbove) {
+        public Rate(BookingChargeCode code, String name, BookingChargeCalc calc, BigDecimal value, BigDecimal minAmount, boolean active) {
+            this(code, name, calc, value, minAmount, active, null, null);
+        }
     }
 
     /**
@@ -33,7 +39,11 @@ public interface BookingChargeService {
         }
     }
 
-    record RateInput(BookingChargeCalc calc, BigDecimal value, BigDecimal minAmount, Boolean active) {
+    record RateInput(BookingChargeCalc calc, BigDecimal value, BigDecimal minAmount, Boolean active, BigDecimal valueLimit,
+                     BigDecimal percentAbove) {
+        public RateInput(BookingChargeCalc calc, BigDecimal value, BigDecimal minAmount, Boolean active) {
+            this(calc, value, minAmount, active, null, null);
+        }
     }
 
     /** A COD slab: {@code percent} of the COD amount when it is from {@code from} up to {@code to}. */
@@ -54,7 +64,7 @@ public interface BookingChargeService {
     /** What an active charge comes to on one booking, for the clerk to tick. */
     /** {@code active} false: not set up (or switched off) in the Charges Master; offered anyway, amount 0, for the clerk to type. */
     record QuoteLine(BookingChargeCode code, String name, BookingChargeCalc calc, BigDecimal value, BigDecimal minAmount,
-                     BigDecimal amount, boolean customerRate, boolean active) {
+                     BigDecimal amount, boolean customerRate, boolean active, BigDecimal valueLimit, BigDecimal percentAbove) {
     }
 
     /** The clerk's charges for a booking, and the customer's automatic settings (effective) for the booking screen. */
@@ -119,26 +129,35 @@ public interface BookingChargeService {
     /** {@code to}'s own charges and settings, for every service and package type, become {@code from}'s. */
     void copyCustomerCharges(UUID from, UUID to);
 
+    /**
+     * {@link #copyCustomerCharges} to several customers at once, all or nothing. Customers with charges of their own are
+     * refused, by name, unless {@code replace}. Gives how many customers got the charges.
+     */
+    int copyCustomerCharges(UUID from, java.util.Collection<UUID> to, boolean replace);
+
     /** The settings a booking uses, field by field from the most specific scope that sets it; null = the system's rule. */
     Settings effectiveSettings(UUID customerId, UUID serviceTypeId, UUID packageTypeId);
 
-    /** Every active charge for this booking (the customer's value where overridden) and the customer's settings. */
+    /**
+     * Every active charge for this booking (the customer's value where overridden) and the customer's settings.
+     * {@code shipmentValue}: what a % of the value is taken on; null counts as 0, so only its minimum applies.
+     */
     Quote quote(UUID customerId, UUID serviceTypeId, UUID packageTypeId, BigDecimal freight, BigDecimal chargeableKg, int pieces, BigDecimal codAmount,
-                boolean returnPickup);
+                boolean returnPickup, BigDecimal shipmentValue);
 
     /**
      * The picked charges on a booking. {@code picked} null (a screen without the Charges Master): only COD, from the
      * master, when there is a COD amount. Otherwise only what was picked; COD only if picked.
      */
     Resolved resolve(UUID customerId, UUID serviceTypeId, UUID packageTypeId, List<Picked> picked, BigDecimal freight, BigDecimal chargeableKg,
-                     int pieces, BigDecimal codAmount);
+                     int pieces, BigDecimal codAmount, BigDecimal shipmentValue);
 
     /**
      * As {@link #resolve} on an edit: a charge already on the booking ({@code booked}) may stay although the Charges Master
      * has since switched it off.
      */
     Resolved resolveOnEdit(UUID customerId, UUID serviceTypeId, UUID packageTypeId, List<Picked> picked, BigDecimal freight, BigDecimal chargeableKg,
-                           int pieces, BigDecimal codAmount, List<Line> booked);
+                           int pieces, BigDecimal codAmount, List<Line> booked, BigDecimal shipmentValue);
 
     /**
      * A credit (TBB) booking's picks with every charge the customer has their own active rate for added (as calculated)

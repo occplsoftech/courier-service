@@ -220,7 +220,8 @@ public class ShipmentPortalQueries {
 
     private PortalTimeline timelineOf(Shipment s, UUID companyId) {
         Map<UUID, String> names = new HashMap<>();
-        List<PortalStep> steps = history.findAllByShipmentIdWithinCompany(s.getId(), companyId).stream()
+        List<PortalStep> steps = com.courier.modules.shipment.domain.ShipmentSteps.withoutUndoneLoadingSheets(
+                        history.findAllByShipmentIdWithinCompany(s.getId(), companyId)).stream()
                 .map(h -> new PortalStep(h.getStatus(), h.getChangedAt(), h.getBranchId() == null ? null
                         : names.computeIfAbsent(h.getBranchId(), id -> branches.findBranch(id, companyId)
                                 .map(BranchLookupPort.BranchRef::branchName).orElse(null))))

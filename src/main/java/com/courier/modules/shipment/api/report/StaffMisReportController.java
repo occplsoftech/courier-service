@@ -38,7 +38,7 @@ public class StaffMisReportController {
 
     @GetMapping("/{report}")
     @Operation(summary = "One page of an MIS report",
-            description = "report: MIS, ACCOUNT, SHIPMENT or UNBILLED (company admin). from/to are booking dates, inclusive, at most a year apart. "
+            description = "report: MIS, ACCOUNT, SHIPMENT, NEW_ACCOUNT, NEW_BOOKING or UNBILLED (company admin). from/to are booking dates, inclusive, at most a year apart. "
                     + "A branch user only sees their own branch's shipments.")
     public ApiResponse<StaffMisReportService.Table> page(@PathVariable String report,
                                                         @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
@@ -103,7 +103,7 @@ public class StaffMisReportController {
 
     private ResponseEntity<byte[]> file(Report r, Filter filter) {
         byte[] file = service.export(r, filter);
-        String name = r.name().toLowerCase(Locale.ROOT) + "-mis-" + filter.from() + "-to-" + filter.to() + ".xlsx";
+        String name = r.name().toLowerCase(Locale.ROOT).replace('_', '-') + "-mis-" + filter.from() + "-to-" + filter.to() + ".xlsx";
         return ResponseEntity.ok()
                 .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + name + "\"")
                 .contentType(MediaType.parseMediaType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
@@ -114,7 +114,7 @@ public class StaffMisReportController {
         try {
             return Report.valueOf(name.toUpperCase(Locale.ROOT));
         } catch (IllegalArgumentException e) {
-            throw new com.courier.shared.exception.BusinessRuleException("Unknown report: choose MIS, ACCOUNT, SHIPMENT or UNBILLED.");
+            throw new com.courier.shared.exception.BusinessRuleException("Unknown report: choose MIS, ACCOUNT, SHIPMENT, NEW_ACCOUNT, NEW_BOOKING or UNBILLED.");
         }
     }
 }

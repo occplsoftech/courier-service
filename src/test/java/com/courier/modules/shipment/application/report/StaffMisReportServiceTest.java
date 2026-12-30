@@ -93,6 +93,47 @@ class StaffMisReportServiceTest {
     }
 
     @Test
+    void newReportsAreHeadedAsTheOwnersFiles() {
+        String[] booking = {"Sr.No.", "Booking Date", "Shipment No.", "Sender", "Sender Address", "Sender City", "Sender Pincode",
+                "Sender Mobile", "Receiver", "Full Address", "Destination", "District", "Destination State", "Dest. Pincode",
+                "Receiver Mobile", "Booking Branch", "User Name", "Delivery Branch", "Delivery Person", "Forwarder No.", "Status",
+                "Remark", "Delivered On", "EDD Date", "Pay Mode", "Topay Amt", "Cod Amt", "Dispatch Mode", "Type",
+                "Product Discription", "Ref No", "Invoice Value", "Qty"};
+        String[] account = {"Actual Wt. (kg)", "Chargeable Wt. (kg)", "Billing Wt. (Kg)", "L x B x H (cm)", "Freight",
+                "Handling Charge", "Pickup Charge", "ODA Charge", "Delivery Charge", "Insurancee", "COD", "AWB Ch", "Other Ch",
+                "Green Tax", "Appt Ch", "Reverse Pickup", "Labour Ch", "Value Cargo", "Special Vehicle", "Fov Charges", "Total",
+                "Fuel Surcharge", "Sub Total", "CGST Tax", "SGST Tax", "IGST Tax", "Grand Total"};
+        assertThat(StaffMisReportService.columns(Report.NEW_BOOKING)).extracting(Column::header)
+                .containsExactly(java.util.stream.Stream.concat(java.util.Arrays.stream(booking), java.util.stream.Stream.of("Billing Wt"))
+                        .toArray(String[]::new)).hasSize(34);
+        assertThat(StaffMisReportService.columns(Report.NEW_ACCOUNT)).extracting(Column::header)
+                .containsExactly(java.util.stream.Stream.concat(java.util.Arrays.stream(booking), java.util.Arrays.stream(account))
+                        .toArray(String[]::new)).hasSize(60);
+        // Every charge, and the city, is worked out as in the Account MIS.
+        for (String key : List.of("destination", "freight", "handlingCharge", "otherCh", "total", "fuelSurcharge", "subTotal", "cgst",
+                "sgst", "igst", "grandTotal")) {
+            assertThat(StaffMisReportService.cells(Report.NEW_ACCOUNT).get(key)).as(key)
+                    .isEqualTo(StaffMisReportService.cells(Report.ACCOUNT).get(key));
+        }
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void aBranchOpensTheNewReportsForItsOwnShipments() {
+        signIn(Roles.BRANCH_MANAGER);
+        UUID branch = UUID.randomUUID();
+        when(jdbc.query(contains("FROM users WHERE id"), any(SqlParameterSource.class), any(RowMapper.class)))
+                .thenReturn(List.of(branch));
+        when(jdbc.queryForObject(anyString(), any(SqlParameterSource.class), any(RowMapper.class))).thenReturn(summary(0));
+        for (Report r : List.of(Report.NEW_ACCOUNT, Report.NEW_BOOKING)) {
+            service.page(r, new Filter(day, day, null, null, false), 0, 50);
+        }
+        ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
+        verify(jdbc, org.mockito.Mockito.times(2)).queryForObject(sql.capture(), any(SqlParameterSource.class), any(RowMapper.class));
+        assertThat(sql.getAllValues()).allSatisfy(q -> assertThat(q).contains("s.booking_branch_id = :own"));
+    }
+
+    @Test
     void accountChargesHaveTheirOwnColumnsNotOtherCh() {
         var cells = StaffMisReportService.cells(Report.ACCOUNT);
         // The clerk's Charges Master lines come out of other_charges into their own columns.
@@ -313,7 +354,7 @@ class StaffMisReportServiceTest {
                 Map<String, Object> row = StaffMisReportService.row(rs, StaffMisReportService.columns(r), 1);
                 assertThat(row.entrySet()).filteredOn(e -> StaffMisReportService.CITIES.contains(e.getKey())).isNotEmpty()
                         .allSatisfy(e -> assertThat(e.getValue()).isEqualTo("Pune City"));
-                assertThat(row.getOrDefault("consignee", row.get("consigneeName"))).isEqualTo(saved); // names stay as typed
+                assertThat(row.getOrDefault("consignee", row.getOrDefault("consigneeName", row.get("receiver")))).isEqualTo(saved); // names stay as typed
             }
         }
     }

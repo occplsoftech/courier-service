@@ -92,4 +92,20 @@ class ShipmentPortalQueriesScopeTest {
         assertThat(q.branchBooked(COMPANY, Set.of(), Instant.EPOCH, Instant.now(), PageRequest.of(0, 20))).isEmpty();
         verifyNoInteractions(untouched);
     }
+
+    @Test
+    @DisplayName("a loading sheet the parcel was taken off again is not among the customer's steps")
+    void removalFromALoadingSheetIsNotAStep() {
+        Shipment s = shipmentOf(SUB);
+        java.time.Instant at = java.time.Instant.parse("2026-12-26T07:00:00Z");
+        when(history.findAllByShipmentIdWithinCompany(s.getId(), COMPANY)).thenReturn(List.of(
+                com.courier.modules.shipment.domain.ShipmentStatusHistory.builder().status(ShipmentStatus.BOOKED).changedAt(at).build(),
+                com.courier.modules.shipment.domain.ShipmentStatusHistory.builder().previousStatus(ShipmentStatus.BOOKED)
+                        .status(ShipmentStatus.MANIFEST_CREATED).changedAt(at.plusSeconds(60)).build(),
+                com.courier.modules.shipment.domain.ShipmentStatusHistory.builder().previousStatus(ShipmentStatus.MANIFEST_CREATED)
+                        .status(ShipmentStatus.BOOKED).remarks("Removed from manifest").changedAt(at.plusSeconds(120)).build()));
+
+        assertThat(queries.timeline(COMPANY, Set.of(SUB), s.getId()))
+                .hasValueSatisfying(t -> assertThat(t.steps()).extracting(step -> step.status()).containsExactly(ShipmentStatus.BOOKED));
+    }
 }

@@ -63,6 +63,14 @@ public class BookingChargeRate extends CompanyOwnedEntity {
     @Column(name = "min_amount", precision = 12, scale = 2)
     private BigDecimal minAmount;
 
+    /** % of the value only: {@code value} applies up to this shipment value; null = on all of it. */
+    @Column(name = "value_limit", precision = 14, scale = 2)
+    private BigDecimal valueLimit;
+
+    /** % of the value only: the % on the part above {@code valueLimit}; null = the same %. */
+    @Column(name = "percent_above", precision = 12, scale = 3)
+    private BigDecimal percentAbove;
+
     @Column(name = "active", nullable = false)
     private boolean active;
 
@@ -84,7 +92,15 @@ public class BookingChargeRate extends CompanyOwnedEntity {
 
     /** Sets the calculation; COD is always % of the COD amount, and only COD may be. */
     public void set(BookingChargeCalc calc, BigDecimal value, BigDecimal minAmount, boolean active) {
+        set(calc, value, minAmount, null, null, active);
+    }
+
+    public void set(BookingChargeCalc calc, BigDecimal value, BigDecimal minAmount, BigDecimal valueLimit, BigDecimal percentAbove,
+                    boolean active) {
         check(code, calc, value, minAmount);
+        checkTiers(code, calc, valueLimit, percentAbove);
+        this.valueLimit = valueLimit == null || valueLimit.signum() == 0 ? null : valueLimit;
+        this.percentAbove = percentAbove;
         this.calcMethod = calc;
         this.value = value;
         this.minAmount = minAmount == null || minAmount.signum() == 0 ? null : minAmount;
@@ -100,10 +116,14 @@ public class BookingChargeRate extends CompanyOwnedEntity {
                     ? "COD is a % of the COD amount, with a minimum."
                     : "Only COD is a % of the COD amount.");
         }
+        if (calc == BookingChargeCalc.PERCENT_OF_VALUE && code != BookingChargeCode.INSURANCE) {
+            throw new BusinessRuleException("Only Insurance is a % of the shipment value.");
+        }
         if (value == null || value.signum() < 0) {
             throw new BusinessRuleException("%s needs a value of 0 or more.".formatted(code.label()));
         }
-        boolean percent = calc == BookingChargeCalc.PERCENT_OF_FREIGHT || calc == BookingChargeCalc.PERCENT_OF_COD;
+        boolean percent = calc == BookingChargeCalc.PERCENT_OF_FREIGHT || calc == BookingChargeCalc.PERCENT_OF_COD
+                || calc == BookingChargeCalc.PERCENT_OF_VALUE;
         if (percent && value.compareTo(HUNDRED) > 0) {
             throw new BusinessRuleException("%s cannot be more than 100%%.".formatted(code.label()));
         }
@@ -112,10 +132,44 @@ public class BookingChargeRate extends CompanyOwnedEntity {
         }
     }
 
+    private static void checkTiers(BookingChargeCode code, BookingChargeCalc calc, BigDecimal valueLimit, BigDecimal percentAbove) {
+        if (valueLimit == null && percentAbove == null) {
+            return;
+        }
+        if (calc != BookingChargeCalc.PERCENT_OF_VALUE) {
+            throw new BusinessRuleException("A value limit is only for a % of the shipment value.");
+        }
+        if (valueLimit != null && valueLimit.signum() < 0) {
+            throw new BusinessRuleException("The value limit cannot be negative.");
+        }
+        if (percentAbove != null && (percentAbove.signum() < 0 || percentAbove.compareTo(HUNDRED) > 0)) {
+            throw new BusinessRuleException("%s above the limit must be between 0 and 100%%.".formatted(code.label()));
+        }
+        if (percentAbove != null && (valueLimit == null || valueLimit.signum() == 0)) {
+            throw new BusinessRuleException("Set the value limit that the % above starts from.");
+        }
+    }
+
+    /**
+     * {@code percent} of a shipment's value up to {@code limit}, {@code percentAbove} (null: the same) on the rest, at least
+     * {@code min}. No limit (null or 0): {@code percent} of all of it. Rounded to the paisa.
+     */
+    public static BigDecimal percentOfValue(BigDecimal percent, BigDecimal limit, BigDecimal percentAbove, BigDecimal min,
+                                            BigDecimal shipmentValue) {
+        BigDecimal v = nz(shipmentValue);
+        BigDecimal raw = limit == null || limit.signum() == 0 || v.compareTo(limit) <= 0 ? pct(v, percent)
+                : pct(limit, percent).add(pct(v.subtract(limit), percentAbove == null ? percent : percentAbove));
+        return (min != null && raw.compareTo(min) < 0 ? min : raw).setScale(2, RoundingMode.HALF_UP);
+    }
+
+    private static BigDecimal pct(BigDecimal amount, BigDecimal percent) {
+        return amount.multiply(percent).divide(HUNDRED, 4, RoundingMode.HALF_UP);
+    }
+
     /**
      * The amount for one booking: the calculation, then the minimum. {@code freight} for % of freight, {@code chargeableKg}
      * (rounded up to whole kg) for per kg, {@code pieces} for per piece, {@code codAmount} for COD — no COD amount, no COD
-     * charge. Rounded to the paisa.
+     * charge. Rounded to the paisa. A % of the shipment value is {@link #percentOfValue}.
      */
     public static BigDecimal amount(BookingChargeCalc calc, BigDecimal value, BigDecimal minAmount, BigDecimal freight,
                                     BigDecimal chargeableKg, int pieces, BigDecimal codAmount) {
@@ -131,6 +185,7 @@ public class BookingChargeRate extends CompanyOwnedEntity {
                 }
                 yield codAmount.multiply(v).divide(HUNDRED, 4, RoundingMode.HALF_UP);
             }
+            case PERCENT_OF_VALUE -> throw new IllegalArgumentException("Use percentOfValue");
         };
         if (raw == null) {
             return BigDecimal.ZERO.setScale(2);

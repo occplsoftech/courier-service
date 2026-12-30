@@ -2168,7 +2168,7 @@ public class ShipmentServiceImpl implements ShipmentService {
                           BigDecimal typedFov, BigDecimal typedFuel) {
         BigDecimal freight = effectiveFreight(freightCalc, ratePerKgOverride);
         com.courier.modules.charge.application.BookingChargeService.Resolved masterCharges = bookingChargeService.resolveOnEdit(
-                customerId, serviceTypeId, packageTypeId, picked, freight, chargeableWeight, pieces, codAmount, booked);
+                customerId, serviceTypeId, packageTypeId, picked, freight, chargeableWeight, pieces, codAmount, booked, fovValue);
         BigDecimal otherCharges = nz(typedOther).add(masterCharges.othersTotal());
         BigDecimal codCharge = masterCharges.codCharge();
         // V195: the customer's FOV rule (else 0.2%, min 100), then their fuel surcharge last — % of freight, or of the
@@ -3730,7 +3730,8 @@ public class ShipmentServiceImpl implements ShipmentService {
             shipment.transitionTo(ShipmentStatus.IN_SCAN);
             Shipment saved = shipmentRepository.save(shipment);
             appendHistory(saved, companyId, previous, ShipmentStatus.IN_SCAN,
-                    "Removed from manifest, back at this branch for delivery");
+                    com.courier.modules.shipment.domain.ShipmentSteps.REMOVED_PREFIX
+                            + ", back at this branch for delivery");
             return saved;
         }
         // A shipment still sitting at its own booking branch reverts to BOOKED, same as
@@ -3744,7 +3745,7 @@ public class ShipmentServiceImpl implements ShipmentService {
         shipment.setManifestId(null);
         shipment.transitionTo(revertTo);
         Shipment saved = shipmentRepository.save(shipment);
-        appendHistory(saved, companyId, previous, revertTo, "Removed from manifest");
+        appendHistory(saved, companyId, previous, revertTo, com.courier.modules.shipment.domain.ShipmentSteps.REMOVED_PREFIX);
         return saved;
     }
 
@@ -5161,7 +5162,7 @@ public class ShipmentServiceImpl implements ShipmentService {
             var resolved = bookingChargeService.resolve(shipment.getBusinessCustomerId(), shipment.getServiceTypeId(), shipment.getPackageTypeId(),
                     List.of(new com.courier.modules.charge.application.BookingChargeService.Picked(
                             com.courier.modules.charge.domain.BookingChargeCode.INSTALLATION, null)),
-                    nz(charge.getFreight()), shipment.getChargeableWeight(), Math.max(1, shipment.getNumberOfPackages() == null ? 1 : shipment.getNumberOfPackages()), null);
+                    nz(charge.getFreight()), shipment.getChargeableWeight(), Math.max(1, shipment.getNumberOfPackages() == null ? 1 : shipment.getNumberOfPackages()), null, null);
             return resolved.othersTotal();
         } catch (BusinessRuleException notActive) {
             log.warn("Shipment {} was installed but Installation Charges are not active in the Charges Master: nothing charged",
@@ -5996,10 +5997,8 @@ public class ShipmentServiceImpl implements ShipmentService {
         requireOwnDeliveryIfDeliveryPerson(shipmentId, companyId);
         Shipment shipment = loadOrThrow(shipmentId, companyId);
         requireOwnBranchIfCreatedRole(shipment);
-        Map<ShipmentStatus, ShipmentStatusHistory> reached = historyRepository
-                .findAllByShipmentIdWithinCompany(shipmentId, companyId).stream()
-                .collect(Collectors.toMap(ShipmentStatusHistory::getStatus, h -> h,
-                        (first, second) -> second));
+        Map<ShipmentStatus, ShipmentStatusHistory> reached = com.courier.modules.shipment.domain.ShipmentSteps.reached(
+                historyRepository.findAllByShipmentIdWithinCompany(shipmentId, companyId));
 
         List<TimelineStep> steps = new ArrayList<>(TIMELINE_ORDER.size());
         for (ShipmentStatus status : TIMELINE_ORDER) {
@@ -6827,7 +6826,7 @@ public class ShipmentServiceImpl implements ShipmentService {
                     .map(com.courier.modules.charge.application.BookingChargeService.Line::amount)
                     .findFirst().orElse(BigDecimal.ZERO);
         }
-        return bookingChargeService.resolve(customerId, null, null, null, BigDecimal.ZERO, BigDecimal.ZERO, 1, codAmount).codCharge();
+        return bookingChargeService.resolve(customerId, null, null, null, BigDecimal.ZERO, BigDecimal.ZERO, 1, codAmount, null).codCharge();
     }
 
     /** 2% of the COD collection amount or {@link #COD_MINIMUM}, whichever is higher; zero when it is not COD. */
