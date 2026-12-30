@@ -91,7 +91,7 @@ class BookingChargeServiceImplTest {
     @Test
     @DisplayName("a company without a COD row keeps today's COD: 2% of the COD amount, at least 100")
     void codDefault() {
-        Resolved r = service.resolve(null, null, null, null, d("250"), d("4"), 1, d("8000"));
+        Resolved r = service.resolve(null, null, null, null, d("250"), d("4"), 1, d("8000"), null);
         assertThat(r.codCharge()).isEqualByComparingTo("160");
         assertThat(r.othersTotal()).isEqualByComparingTo("0");
         assertThat(r.lines()).isEmpty();
@@ -101,7 +101,7 @@ class BookingChargeServiceImplTest {
     @DisplayName("the quote always lists the 8 booking charges (not set = inactive, 0, to type), the customer's override first")
     void quote() {
         customer.add(rate(CUSTOMER, BookingChargeCode.AWB, BookingChargeCalc.FIXED, "0", null, true));
-        var lines = service.quote(CUSTOMER, null, null, d("250"), d("4"), 1, null, true).lines();
+        var lines = service.quote(CUSTOMER, null, null, d("250"), d("4"), 1, null, true, null).lines();
         assertThat(lines).extracting(BookingChargeService.QuoteLine::code).containsExactly(BookingChargeCode.HANDLING,
                 BookingChargeCode.PICKUP, BookingChargeCode.DELIVERY, BookingChargeCode.AWB, BookingChargeCode.GREEN_TAX,
                 BookingChargeCode.REVERSE_PICKUP, BookingChargeCode.REVERSE_PACKING, BookingChargeCode.COD, BookingChargeCode.OTHER);
@@ -118,30 +118,30 @@ class BookingChargeServiceImplTest {
     @DisplayName("picked charges: amounts as calculated or as typed; COD only when picked and only on COD")
     void picked() {
         Resolved r = service.resolve(null, null, null, List.of(new Picked(BookingChargeCode.HANDLING, null),
-                new Picked(BookingChargeCode.PICKUP, d("80")), new Picked(BookingChargeCode.COD, d("1"))), d("250"), d("4"), 1, d("8000"));
+                new Picked(BookingChargeCode.PICKUP, d("80")), new Picked(BookingChargeCode.COD, d("1"))), d("250"), d("4"), 1, d("8000"), null);
         assertThat(r.othersTotal()).isEqualByComparingTo("130");
         assertThat(r.codCharge()).isEqualByComparingTo("160");
         assertThat(r.lines()).extracting(BookingChargeService.Line::amount).map(BigDecimal::toPlainString)
                 .containsExactly("50.00", "80.00", "160.00");
 
-        Resolved unticked = service.resolve(null, null, null, List.of(new Picked(BookingChargeCode.PICKUP, null)), d("250"), d("4"), 1, d("8000"));
+        Resolved unticked = service.resolve(null, null, null, List.of(new Picked(BookingChargeCode.PICKUP, null)), d("250"), d("4"), 1, d("8000"), null);
         assertThat(unticked.codCharge()).isEqualByComparingTo("0");
     }
 
     @Test
     @DisplayName("an untyped charge not set in the master, one outside the 8, a repeat or COD-without-COD is refused; typed is kept")
     void refused() {
-        assertThatThrownBy(() -> service.resolve(null, null, null, List.of(new Picked(BookingChargeCode.GREEN_TAX, null)), d("1"), d("1"), 1, null))
+        assertThatThrownBy(() -> service.resolve(null, null, null, List.of(new Picked(BookingChargeCode.GREEN_TAX, null)), d("1"), d("1"), 1, null, null))
                 .isInstanceOf(BusinessRuleException.class).hasMessageContaining("Type the amount for Green Tax");
-        assertThatThrownBy(() -> service.resolve(null, null, null, List.of(new Picked(BookingChargeCode.INSURANCE, d("10"))), d("1"), d("1"), 1, null))
+        assertThatThrownBy(() -> service.resolve(null, null, null, List.of(new Picked(BookingChargeCode.INSURANCE, d("10"))), d("1"), d("1"), 1, null, null))
                 .isInstanceOf(BusinessRuleException.class).hasMessageContaining("not active");
         Resolved typed = service.resolve(null, null, null, List.of(new Picked(BookingChargeCode.GREEN_TAX, d("30")),
-                new Picked(BookingChargeCode.DELIVERY, d("45.5"))), d("1"), d("1"), 1, null);
+                new Picked(BookingChargeCode.DELIVERY, d("45.5"))), d("1"), d("1"), 1, null, null);
         assertThat(typed.othersTotal()).isEqualByComparingTo("75.5");
         assertThatThrownBy(() -> service.resolve(null, null, null, List.of(new Picked(BookingChargeCode.AWB, null),
-                new Picked(BookingChargeCode.AWB, null)), d("1"), d("1"), 1, null))
+                new Picked(BookingChargeCode.AWB, null)), d("1"), d("1"), 1, null, null))
                 .isInstanceOf(BusinessRuleException.class).hasMessageContaining("twice");
-        assertThatThrownBy(() -> service.resolve(null, null, null, List.of(new Picked(BookingChargeCode.COD, null)), d("1"), d("1"), 1, null))
+        assertThatThrownBy(() -> service.resolve(null, null, null, List.of(new Picked(BookingChargeCode.COD, null)), d("1"), d("1"), 1, null, null))
                 .isInstanceOf(BusinessRuleException.class).hasMessageContaining("Cash on Delivery");
     }
 
@@ -249,9 +249,9 @@ class BookingChargeServiceImplTest {
         p.set(BookingChargeCalc.FIXED, d("150"), null, true);
         customer.add(p);
         var picks = List.of(new Picked(BookingChargeCode.AWB, null));
-        assertThat(service.resolve(CUSTOMER, premium, null, picks, d("1"), d("1"), 1, null).othersTotal()).isEqualByComparingTo("150");
-        assertThat(service.resolve(CUSTOMER, UUID.randomUUID(), null, picks, d("1"), d("1"), 1, null).othersTotal()).isEqualByComparingTo("100");
-        assertThat(service.resolve(null, premium, null, picks, d("1"), d("1"), 1, null).othersTotal()).isEqualByComparingTo("50");
+        assertThat(service.resolve(CUSTOMER, premium, null, picks, d("1"), d("1"), 1, null, null).othersTotal()).isEqualByComparingTo("150");
+        assertThat(service.resolve(CUSTOMER, UUID.randomUUID(), null, picks, d("1"), d("1"), 1, null, null).othersTotal()).isEqualByComparingTo("100");
+        assertThat(service.resolve(null, premium, null, picks, d("1"), d("1"), 1, null, null).othersTotal()).isEqualByComparingTo("50");
     }
 
     @Test
@@ -261,10 +261,10 @@ class BookingChargeServiceImplTest {
                 + "{\"from\":200,\"to\":9999,\"percent\":30}]");
         company.add(rate(null, BookingChargeCode.COD, BookingChargeCalc.PERCENT_OF_COD, "2", "10", true));
         var cod = List.of(new Picked(BookingChargeCode.COD, null));
-        assertThat(service.resolve(CUSTOMER, null, null, cod, d("1"), d("1"), 1, d("150")).codCharge()).isEqualByComparingTo("30");
-        assertThat(service.resolve(CUSTOMER, null, null, cod, d("1"), d("1"), 1, d("50")).codCharge()).isEqualByComparingTo("10"); // 5, min 10
-        assertThat(service.resolve(CUSTOMER, null, null, cod, d("1"), d("1"), 1, d("20000")).codCharge()).isEqualByComparingTo("6000");
-        assertThat(service.resolve(null, null, null, cod, d("1"), d("1"), 1, d("150")).codCharge()).isEqualByComparingTo("10"); // 2% = 3, min 10
+        assertThat(service.resolve(CUSTOMER, null, null, cod, d("1"), d("1"), 1, d("150"), null).codCharge()).isEqualByComparingTo("30");
+        assertThat(service.resolve(CUSTOMER, null, null, cod, d("1"), d("1"), 1, d("50"), null).codCharge()).isEqualByComparingTo("10"); // 5, min 10
+        assertThat(service.resolve(CUSTOMER, null, null, cod, d("1"), d("1"), 1, d("20000"), null).codCharge()).isEqualByComparingTo("6000");
+        assertThat(service.resolve(null, null, null, cod, d("1"), d("1"), 1, d("150"), null).codCharge()).isEqualByComparingTo("10"); // 2% = 3, min 10
     }
 
     @Test
@@ -296,7 +296,7 @@ class BookingChargeServiceImplTest {
                 .containsExactlyInAnyOrder(BookingChargeCode.HANDLING, BookingChargeCode.REVERSE_PICKUP);
         assertThat(picks.stream().filter(p -> p.code() == BookingChargeCode.HANDLING).findFirst().orElseThrow().amount())
                 .isEqualByComparingTo("120");   // the clerk's typed amount stays
-        BookingChargeService.Resolved r = service.resolve(CUSTOMER, null, null, picks, d("1000"), d("10"), 1, null);
+        BookingChargeService.Resolved r = service.resolve(CUSTOMER, null, null, picks, d("1000"), d("10"), 1, null, null);
         assertThat(r.othersTotal()).isEqualByComparingTo("420");
     }
 
@@ -313,14 +313,14 @@ class BookingChargeServiceImplTest {
         assertThat(service.withCustomerCharges(CUSTOMER, null, null, List.of(new BookingChargeService.Picked(BookingChargeCode.REVERSE_PICKUP, d("300"))),
                 null, false)).extracting(BookingChargeService.Picked::code).containsExactly(BookingChargeCode.HANDLING);
         List<BookingChargeService.Picked> back = service.withCustomerCharges(CUSTOMER, null, null, List.of(), null, true);
-        assertThat(service.resolve(CUSTOMER, null, null, back, d("1800"), d("5"), 1, null).othersTotal()).isEqualByComparingTo("530");
+        assertThat(service.resolve(CUSTOMER, null, null, back, d("1800"), d("5"), 1, null, null).othersTotal()).isEqualByComparingTo("530");
 
         // The booking screen is offered the same.
-        assertThat(service.quote(CUSTOMER, null, null, d("1800"), d("5"), 1, null, false).lines()).extracting(BookingChargeService.QuoteLine::code)
+        assertThat(service.quote(CUSTOMER, null, null, d("1800"), d("5"), 1, null, false, null).lines()).extracting(BookingChargeService.QuoteLine::code)
                 .doesNotContain(BookingChargeCode.REVERSE_PICKUP, BookingChargeCode.REVERSE_PACKING);
-        assertThat(service.quote(CUSTOMER, null, null, d("1800"), d("5"), 1, null, true).lines()).extracting(BookingChargeService.QuoteLine::code)
+        assertThat(service.quote(CUSTOMER, null, null, d("1800"), d("5"), 1, null, true, null).lines()).extracting(BookingChargeService.QuoteLine::code)
                 .contains(BookingChargeCode.REVERSE_PICKUP, BookingChargeCode.REVERSE_PACKING);
-        assertThat(service.quote(null, null, null, d("1800"), d("5"), 1, null, false).lines()).extracting(BookingChargeService.QuoteLine::code)
+        assertThat(service.quote(null, null, null, d("1800"), d("5"), 1, null, false, null).lines()).extracting(BookingChargeService.QuoteLine::code)
                 .contains(BookingChargeCode.REVERSE_PICKUP).doesNotContain(BookingChargeCode.REVERSE_PACKING);
 
         // The Reverse Pick Up service type is a reverse pickup by itself.
@@ -467,7 +467,7 @@ class BookingChargeServiceImplTest {
     }
 
     private String awb(UUID serviceTypeId, UUID packageTypeId) {
-        return service.quote(CUSTOMER, serviceTypeId, packageTypeId, d("250"), d("4"), 1, null, false).lines().stream()
+        return service.quote(CUSTOMER, serviceTypeId, packageTypeId, d("250"), d("4"), 1, null, false, null).lines().stream()
                 .filter(l -> l.code() == BookingChargeCode.AWB).findFirst().orElseThrow().amount().toPlainString();
     }
 
@@ -493,7 +493,7 @@ class BookingChargeServiceImplTest {
 
         // The clerk does not tick it: a credit booking takes it at the same amount.
         var picked = service.withCustomerCharges(CUSTOMER, air, document, List.of(), null, false);
-        assertThat(service.resolve(CUSTOMER, air, document, picked, d("250"), d("4"), 1, null).othersTotal()).isEqualByComparingTo("10");
+        assertThat(service.resolve(CUSTOMER, air, document, picked, d("250"), d("4"), 1, null, null).othersTotal()).isEqualByComparingTo("10");
     }
 
     @Test
@@ -554,5 +554,51 @@ class BookingChargeServiceImplTest {
         service.resetCustomerRate(CUSTOMER, air, document, BookingChargeCode.AWB);
         assertThat(saved.getValue().isDeleted()).isTrue();
         assertThat(airAll.isDeleted()).isFalse();
+    }
+
+    // ---- insurance: % of the shipment value ------------------------------------------------------------------------
+
+    private BookingChargeRate insurance(UUID serviceTypeId, String percent, String limit, String above, String min) {
+        BookingChargeRate r = BookingChargeRate.of(CUSTOMER, serviceTypeId, null, BookingChargeCode.INSURANCE);
+        r.set(BookingChargeCalc.PERCENT_OF_VALUE, d(percent), min == null ? null : d(min), limit == null ? null : d(limit),
+                above == null ? null : d(above), true);
+        return r;
+    }
+
+    private BigDecimal insuranceOn(UUID serviceTypeId, String value) {
+        List<Picked> picks = service.withCustomerCharges(CUSTOMER, serviceTypeId, null, List.of(), null, false);
+        return service.resolve(CUSTOMER, serviceTypeId, null, picks, d("100"), d("1"), 1, null, value == null ? null : d(value)).othersTotal();
+    }
+
+    @Test
+    void insuranceIsAPercentOfTheValueWithALimitAPercentAboveAndAMinimum() {
+        UUID air = UUID.randomUUID();
+        customer.add(insurance(null, "0.5", "50000", "0.3", "200"));
+        customer.add(insurance(air, "1", null, null, null));
+
+        assertThat(insuranceOn(null, "60000")).isEqualByComparingTo("280");   // 250 + 30
+        assertThat(insuranceOn(null, "50000")).isEqualByComparingTo("250");
+        assertThat(insuranceOn(null, "10000")).isEqualByComparingTo("200");   // 50, min 200
+        assertThat(insuranceOn(null, null)).isEqualByComparingTo("200");
+        assertThat(insuranceOn(air, "60000")).isEqualByComparingTo("600");    // the service type's own rule, taken whole
+        assertThat(insuranceOn(air, null)).isEqualByComparingTo("0");
+
+        var line = service.quote(CUSTOMER, null, null, d("100"), d("1"), 1, null, false, d("60000")).lines().stream()
+                .filter(l -> l.code() == BookingChargeCode.INSURANCE).findFirst().orElseThrow();
+        assertThat(line.amount()).isEqualByComparingTo("280");
+        assertThat(line.customerRate()).isTrue();
+        assertThat(line.valueLimit()).isEqualByComparingTo("50000");
+        assertThat(line.percentAbove()).isEqualByComparingTo("0.3");
+        assertThat(service.fov(CUSTOMER, null, null, d("60000"))).isNull();   // FOV is a rule of its own
+    }
+
+    @Test
+    void aPercentOfTheValueIsRefusedWhereItCannotApply() {
+        BookingChargeRate awb = BookingChargeRate.of(CUSTOMER, BookingChargeCode.AWB);
+        assertThatThrownBy(() -> awb.set(BookingChargeCalc.PERCENT_OF_VALUE, d("1"), null, true)).hasMessageContaining("Only Insurance");
+        assertThatThrownBy(() -> awb.set(BookingChargeCalc.FIXED, d("1"), null, d("100"), null, true)).hasMessageContaining("value limit");
+        assertThatThrownBy(() -> insurance(null, "101", null, null, null)).hasMessageContaining("100%");
+        assertThatThrownBy(() -> insurance(null, "1", "100", "101", null)).hasMessageContaining("100%");
+        assertThatThrownBy(() -> insurance(null, "1", null, "0.5", null)).hasMessageContaining("Set the value limit");
     }
 }

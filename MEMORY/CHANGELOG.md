@@ -8,6 +8,13 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-30 — Customer charges: Insurance as a % of the shipment value
+
+- Insurance can be `PERCENT_OF_VALUE`: a % of the shipment value up to a limit, another % above it, at least a minimum. Per service
+  type and package type like the other customer charges, added on its own to that customer's bookings, separate from FOV.
+- `POST /booking-charges/quote` takes `shipmentValue`; rates and quote lines carry `valueLimit` and `percentAbove`.
+- Migration: `R__booking_charge_percent_of_value.sql` (guarded repeatable, so it does not depend on numbered migrations' order).
+
 ## 2026-12-29 — Shipment Booking report: delivery operator and current branch
 
 - `GET /shipments` rows carry `deliveredBy` (delivery boy, co-loader, vendor or courier partner; null until delivered), as Bulk

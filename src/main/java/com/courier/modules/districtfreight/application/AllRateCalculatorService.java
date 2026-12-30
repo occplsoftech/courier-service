@@ -135,7 +135,7 @@ public class AllRateCalculatorService {
             return List.copyOf(out);
         }
         BookingChargeService.Resolved own = bookingCharges.resolve(customerId, serviceTypeId, packageTypeId,
-                bookingCharges.withCustomerCharges(customerId, serviceTypeId, packageTypeId, List.of(), null, reversePickup), freight, kg, 1, null);
+                bookingCharges.withCustomerCharges(customerId, serviceTypeId, packageTypeId, List.of(), null, reversePickup), freight, kg, 1, null, declaredValue);
         own.lines().forEach(l -> out.add(new ChargeAmount(l.name(), l.amount())));
         BigDecimal fov = bookingCharges.fov(customerId, serviceTypeId, packageTypeId, declaredValue);
         if (fov != null && fov.signum() > 0) {

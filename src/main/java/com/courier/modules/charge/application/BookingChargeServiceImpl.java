@@ -96,7 +96,8 @@ public class BookingChargeServiceImpl implements BookingChargeService {
     }
 
     private static Rate toRate(BookingChargeRate r) {
-        return new Rate(r.getCode(), r.getCode().label(), r.getCalcMethod(), r.getValue(), r.getMinAmount(), r.isActive());
+        return new Rate(r.getCode(), r.getCode().label(), r.getCalcMethod(), r.getValue(), r.getMinAmount(), r.isActive(),
+                r.getValueLimit(), r.getPercentAbove());
     }
 
     // ---- company rates --------------------------------------------------------------------------------------------
@@ -373,7 +374,7 @@ public class BookingChargeServiceImpl implements BookingChargeService {
         settings.saveAllAndFlush(oldSettings);
         rates.saveAllAndFlush(rates.findCustomerRates(companyId, from).stream().map(r -> {
             BookingChargeRate n = BookingChargeRate.of(to, r.getServiceTypeId(), r.getPackageTypeId(), r.getCode());
-            n.set(r.getCalcMethod(), r.getValue(), r.getMinAmount(), r.isActive());
+            n.set(r.getCalcMethod(), r.getValue(), r.getMinAmount(), r.getValueLimit(), r.getPercentAbove(), r.isActive());
             return n;
         }).toList());
         settings.saveAllAndFlush(settings.findForCustomer(companyId, from).stream().map(s -> {
@@ -518,7 +519,11 @@ public class BookingChargeServiceImpl implements BookingChargeService {
     }
 
     /** A charge's amount; COD by the customer's COD slabs when they have them. */
-    private static BigDecimal amount(Rate r, Settings s, BigDecimal freight, BigDecimal kg, int pieces, BigDecimal codAmount) {
+    private static BigDecimal amount(Rate r, Settings s, BigDecimal freight, BigDecimal kg, int pieces, BigDecimal codAmount,
+                                     BigDecimal shipmentValue) {
+        if (r.calc() == BookingChargeCalc.PERCENT_OF_VALUE) {
+            return BookingChargeRate.percentOfValue(r.value(), r.valueLimit(), r.percentAbove(), r.minAmount(), shipmentValue);
+        }
         if (r.code() == BookingChargeCode.COD && s.codSlabs() != null && !s.codSlabs().isEmpty()) {
             if (codAmount == null || codAmount.signum() <= 0) {
                 return BigDecimal.ZERO.setScale(2);
@@ -534,7 +539,7 @@ public class BookingChargeServiceImpl implements BookingChargeService {
     @Transactional(readOnly = true)
     @PreAuthorize(READ)
     public Quote quote(UUID customerId, UUID serviceTypeId, UUID packageTypeId, BigDecimal freight, BigDecimal chargeableKg, int pieces,
-                       BigDecimal codAmount, boolean returnPickup) {
+                       BigDecimal codAmount, boolean returnPickup, BigDecimal shipmentValue) {
         UUID companyId = requireCompany();
         boolean reverse = isReversePickup(returnPickup, serviceTypeId);
         Set<BookingChargeCode> owned = new HashSet<>();
@@ -551,8 +556,8 @@ public class BookingChargeServiceImpl implements BookingChargeService {
                 continue;
             }
             out.add(new QuoteLine(c, c.label(), r.calc(), r.value(), r.minAmount(),
-                    r.active() ? amount(r, s, freight, chargeableKg, pieces, codAmount) : BigDecimal.ZERO,
-                    owned.contains(c) && r.active(), r.active()));
+                    r.active() ? amount(r, s, freight, chargeableKg, pieces, codAmount, shipmentValue) : BigDecimal.ZERO,
+                    owned.contains(c) && r.active(), r.active(), r.valueLimit(), r.percentAbove()));
         }
         return new Quote(out, s);
     }
@@ -560,20 +565,21 @@ public class BookingChargeServiceImpl implements BookingChargeService {
     @Override
     @Transactional(readOnly = true)
     public Resolved resolve(UUID customerId, UUID serviceTypeId, UUID packageTypeId, List<Picked> picked, BigDecimal freight,
-                            BigDecimal chargeableKg, int pieces, BigDecimal codAmount) {
-        return resolveOnEdit(customerId, serviceTypeId, packageTypeId, picked, freight, chargeableKg, pieces, codAmount, List.of());
+                            BigDecimal chargeableKg, int pieces, BigDecimal codAmount, BigDecimal shipmentValue) {
+        return resolveOnEdit(customerId, serviceTypeId, packageTypeId, picked, freight, chargeableKg, pieces, codAmount, List.of(), shipmentValue);
     }
 
     @Override
     @Transactional(readOnly = true)
     public Resolved resolveOnEdit(UUID customerId, UUID serviceTypeId, UUID packageTypeId, List<Picked> picked, BigDecimal freight,
-                                  BigDecimal chargeableKg, int pieces, BigDecimal codAmount, List<Line> booked) {
+                                  BigDecimal chargeableKg, int pieces, BigDecimal codAmount, List<Line> booked,
+                                  BigDecimal shipmentValue) {
         UUID companyId = requireCompany();
         Map<BookingChargeCode, Rate> effective = effectiveRates(companyId, customerId, serviceTypeId, packageTypeId, new HashSet<>());
         Settings s = effectiveSettings(customerId, serviceTypeId, packageTypeId);
         Rate cod = effective.get(BookingChargeCode.COD);
         if (picked == null) {
-            BigDecimal codCharge = cod.active() ? amount(cod, s, freight, chargeableKg, pieces, codAmount) : BigDecimal.ZERO;
+            BigDecimal codCharge = cod.active() ? amount(cod, s, freight, chargeableKg, pieces, codAmount, shipmentValue) : BigDecimal.ZERO;
             return new Resolved(codCharge, BigDecimal.ZERO, List.of());
         }
         Set<BookingChargeCode> seen = new HashSet<>();
@@ -598,7 +604,7 @@ public class BookingChargeServiceImpl implements BookingChargeService {
                 throw new BusinessRuleException("Type the amount for %s: it is not set in the Charges Master.".formatted(p.code().label()));
             }
             BigDecimal calculated = typedOnly ? p.amount().setScale(2, RoundingMode.HALF_UP)
-                    : amount(r, s, freight, chargeableKg, pieces, codAmount);
+                    : amount(r, s, freight, chargeableKg, pieces, codAmount, shipmentValue);
             if (p.code() == BookingChargeCode.COD) {
                 if (codAmount == null || codAmount.signum() <= 0) {
                     throw new BusinessRuleException("The COD charge needs a Cash on Delivery booking with its COD amount.");
@@ -677,19 +683,7 @@ public class BookingChargeServiceImpl implements BookingChargeService {
         if (s.fovPercent() == null) {
             return null;
         }
-        BigDecimal v = value == null ? BigDecimal.ZERO : value;
-        BigDecimal limit = s.fovValueLimit();
-        BigDecimal raw;
-        if (limit == null || limit.signum() == 0 || v.compareTo(limit) <= 0) {
-            raw = pct(v, s.fovPercent());
-        } else {
-            BigDecimal above = s.fovPercentAbove() == null ? s.fovPercent() : s.fovPercentAbove();
-            raw = pct(limit, s.fovPercent()).add(pct(v.subtract(limit), above));
-        }
-        if (s.fovMin() != null && raw.compareTo(s.fovMin()) < 0) {
-            raw = s.fovMin();
-        }
-        return raw.setScale(2, RoundingMode.HALF_UP);
+        return BookingChargeRate.percentOfValue(s.fovPercent(), s.fovValueLimit(), s.fovPercentAbove(), s.fovMin(), value);
     }
 
     @Override
@@ -772,7 +766,7 @@ public class BookingChargeServiceImpl implements BookingChargeService {
         }
         BookingChargeCalc calc = row.getCode() == BookingChargeCode.COD && input.calc() == null
                 ? BookingChargeCalc.PERCENT_OF_COD : input.calc();
-        row.set(calc, input.value(), input.minAmount(), input.active() == null || input.active());
+        row.set(calc, input.value(), input.minAmount(), input.valueLimit(), input.percentAbove(), input.active() == null || input.active());
     }
 
     private static Map<String, Object> details(BookingChargeCode code, UUID customerId, UUID serviceTypeId, UUID packageTypeId, BookingChargeRate r) {
@@ -786,6 +780,10 @@ public class BookingChargeServiceImpl implements BookingChargeService {
         d.put("calc", r.getCalcMethod().name());
         d.put("value", r.getValue().toPlainString());
         d.put("minAmount", r.getMinAmount() == null ? "" : r.getMinAmount().toPlainString());
+        if (r.getCalcMethod() == BookingChargeCalc.PERCENT_OF_VALUE) {
+            d.put("valueLimit", r.getValueLimit() == null ? "" : r.getValueLimit().toPlainString());
+            d.put("percentAbove", r.getPercentAbove() == null ? "" : r.getPercentAbove().toPlainString());
+        }
         d.put("active", r.isActive());
         return d;
     }
