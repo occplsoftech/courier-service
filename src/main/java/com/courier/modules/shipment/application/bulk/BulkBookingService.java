@@ -338,7 +338,7 @@ public class BulkBookingService {
         }
         // COD charge on a row with an amount to collect, as the booking screen adds it: only when COD is active in the Charges Master.
         if (codAmount != null && bookingCharges.quote(credit ? customer.getId() : null, service.getId(), pkg.getId(), BigDecimal.ZERO,
-                weight, pieces, codAmount, false).lines().stream().anyMatch(q -> q.code() == BookingChargeCode.COD)) {
+                weight, pieces, codAmount, false, null).lines().stream().anyMatch(q -> q.code() == BookingChargeCode.COD)) {
             charges.add(new BookingChargeService.Picked(BookingChargeCode.COD, null));
         }
         Boolean fov = f.get(FOV) == null ? Boolean.FALSE : yesNo(f.get(FOV));

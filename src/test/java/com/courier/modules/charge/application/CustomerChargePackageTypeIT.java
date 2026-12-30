@@ -65,6 +65,8 @@ class CustomerChargePackageTypeIT {
         save(from, null, null, "50", "10");
         save(from, air, null, "40", null);
         save(from, air, document, "25", "5");
+        charges.saveCustomerRate(from, air, null, BookingChargeCode.INSURANCE, new RateInput(BookingChargeCalc.PERCENT_OF_VALUE,
+                new BigDecimal("0.5"), new BigDecimal("200"), true, new BigDecimal("50000"), new BigDecimal("0.3")));
         charges.copyCustomerCharges(from, to);
         em.flush();
         em.clear();
@@ -74,6 +76,9 @@ class CustomerChargePackageTypeIT {
             assertThat(awb(c, air, UUID.randomUUID())).isEqualByComparingTo("40");
             assertThat(awb(c, UUID.randomUUID(), document)).isEqualByComparingTo("50");
             assertThat(charges.effectiveSettings(c, air, document).fuelPercent()).isEqualByComparingTo("5");
+            assertThat(charges.quote(c, air, document, BigDecimal.TEN, BigDecimal.ONE, 1, null, false, new BigDecimal("60000")).lines())
+                    .filteredOn(l -> l.code() == BookingChargeCode.INSURANCE).singleElement()
+                    .satisfies(l -> assertThat(l.amount()).isEqualByComparingTo("280"));
             assertThat(charges.effectiveSettings(c, air, null).fuelPercent()).isEqualByComparingTo("10");
         }
         assertThat(charges.customerChargeRows()).hasSize(6);
@@ -97,7 +102,7 @@ class CustomerChargePackageTypeIT {
     }
 
     private BigDecimal awb(UUID customer, UUID service, UUID packageType) {
-        return charges.quote(customer, service, packageType, BigDecimal.TEN, BigDecimal.ONE, 1, null, false).lines().stream()
+        return charges.quote(customer, service, packageType, BigDecimal.TEN, BigDecimal.ONE, 1, null, false, null).lines().stream()
                 .filter(l -> l.code() == BookingChargeCode.AWB).findFirst().orElseThrow().amount();
     }
 

@@ -50,7 +50,9 @@ public class BookingChargeController {
     public record QuoteRequest(UUID customerId, UUID serviceTypeId, UUID packageTypeId, BigDecimal freight, BigDecimal chargeableWeight,
                                Integer pieces, BigDecimal codAmount,
                                /** Booked as a Reverse Shipment: its reverse pick up and packing charges apply. */
-                               Boolean returnPickup) {
+                               Boolean returnPickup,
+                               /** What a % of the value (Insurance) is taken on; omitted = 0, so only its minimum applies. */
+                               BigDecimal shipmentValue) {
     }
 
     @GetMapping
@@ -62,7 +64,8 @@ public class BookingChargeController {
 
     @PutMapping("/{code}")
     @Operation(summary = "Set a company charge", description = "COMPANY_ADMIN. `calc`: FIXED, PER_KG, PER_PIECE, "
-            + "PERCENT_OF_FREIGHT (PERCENT_OF_COD for COD only); `minAmount` optional.")
+            + "PERCENT_OF_FREIGHT (PERCENT_OF_COD for COD only); `minAmount` optional. Insurance may be PERCENT_OF_VALUE: `value` % of the shipment value "
+            + "up to `valueLimit`, `percentAbove` % on the rest.")
     public ApiResponse<Rate> saveCompany(@PathVariable BookingChargeCode code, @RequestBody RateInput input) {
         return ApiResponse.success(service.saveCompanyRate(code, input), "Charge saved");
     }
@@ -184,7 +187,7 @@ public class BookingChargeController {
             + "and the customer's effective automatic settings, for the booking screen.")
     public ApiResponse<Quote> quote(@RequestBody QuoteRequest r) {
         return ApiResponse.success(service.quote(r.customerId(), r.serviceTypeId(), r.packageTypeId(), r.freight(), r.chargeableWeight(),
-                r.pieces() == null ? 1 : r.pieces(), r.codAmount(), Boolean.TRUE.equals(r.returnPickup())));
+                r.pieces() == null ? 1 : r.pieces(), r.codAmount(), Boolean.TRUE.equals(r.returnPickup()), r.shipmentValue()));
     }
 
     @GetMapping("/shipments/{shipmentId}")
