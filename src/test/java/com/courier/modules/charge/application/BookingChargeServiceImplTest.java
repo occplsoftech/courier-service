@@ -583,7 +583,7 @@ class BookingChargeServiceImplTest {
         assertThatThrownBy(() -> service.copyCustomerCharges(CUSTOMER, List.of(), false)).hasMessageContaining("at least one");
         assertThatThrownBy(() -> service.copyCustomerCharges(CUSTOMER, List.of(beta, CUSTOMER), true)).hasMessageContaining("different");
         assertThatThrownBy(() -> service.copyCustomerCharges(CUSTOMER, List.of(beta, gamma), false))
-                .hasMessage("Already with charges of their own: Gamma. Confirm to replace them.");
+                .hasMessage("Already have their own charges: Gamma. Confirm to replace them.");
         org.mockito.Mockito.verify(rates, org.mockito.Mockito.never()).saveAllAndFlush(any());
 
         assertThat(service.copyCustomerCharges(CUSTOMER, List.of(beta, gamma, beta), true)).isEqualTo(2);

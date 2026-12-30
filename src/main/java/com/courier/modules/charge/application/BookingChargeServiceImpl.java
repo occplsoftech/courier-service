@@ -416,7 +416,7 @@ public class BookingChargeServiceImpl implements BookingChargeService {
             }
         }
         if (!taken.isEmpty()) {
-            throw new BusinessRuleException("Already with charges of their own: %s. Confirm to replace them."
+            throw new BusinessRuleException("Already have their own charges: %s. Confirm to replace them."
                     .formatted(String.join(", ", taken)));
         }
         for (UUID id : targets) {
