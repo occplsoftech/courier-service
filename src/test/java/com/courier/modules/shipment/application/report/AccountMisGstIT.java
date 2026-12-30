@@ -79,6 +79,24 @@ class AccountMisGstIT {
         assertThat(table.summary().gst()).isEqualByComparingTo("75.36");
         assertThat(table.summary().amount()).isEqualByComparingTo("828.00");
         assertThat(service.values(Report.ACCOUNT, new Filter(day, day, null, null, false), "igst", "").values()).hasSize(3);
+        // New Account MIS: the same money, row by row and in total; every heading of both new reports can be filtered.
+        Filter all = new Filter(day, day, null, null, false);
+        StaffMisReportService.Table fresh = service.page(Report.NEW_ACCOUNT, all, 0, 50);
+        assertThat(fresh.summary()).isEqualTo(table.summary());
+        assertThat(fresh.rows()).hasSameSizeAs(table.rows());
+        for (int i = 0; i < fresh.rows().size(); i++) {
+            Map<String, Object> was = table.rows().get(i);
+            assertThat(fresh.rows().get(i).entrySet()).filteredOn(e -> was.containsKey(e.getKey()) && !"chargeableWeight".equals(e.getKey()))
+                    .hasSizeGreaterThan(25).allSatisfy(e -> assertThat(e.getValue()).as(e.getKey()).isEqualTo(was.get(e.getKey())));
+        }
+        for (Report r : java.util.List.of(Report.NEW_ACCOUNT, Report.NEW_BOOKING)) {
+            for (StaffMisReportService.Column c : StaffMisReportService.columns(r)) {
+                if (!"srNo".equals(c.key())) {
+                    assertThat(service.values(r, all, c.key(), "").values()).as(r + " " + c.key()).isNotEmpty();
+                }
+            }
+            assertThat(service.export(r, all)).isNotEmpty();
+        }
         // The other sheets keep the booked amounts.
         assertThat(service.page(Report.MIS, new Filter(day, day, null, null, false), 0, 50).summary().amount()).isEqualByComparingTo("780.00");
     }

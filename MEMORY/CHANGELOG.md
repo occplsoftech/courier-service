@@ -8,6 +8,14 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-30 — MIS: New Account MIS and New Shipment Booking
+
+- `/api/v1/mis-reports/new_account` (60 columns) and `/new_booking` (34), in the owner's own layouts: same filters, heading filters,
+  totals, Excel export and branch scope as the other MIS sheets. A branch user sees their own branch's shipments.
+- Shared figures come from the Account MIS and the Shipment Report. Billing Wt is the weight charged; Chargeable Wt leaves out a
+  customer's minimum weight. Remark is the delivery remark, or why the shipment is undelivered. Credit reads Credit in Pay Mode.
+- `R__menu_new_mis_reports.sql` adds the two menu entries for User Permissions.
+
 ## 2026-12-29 — Shipment Booking report: delivery operator and current branch
 
 - `GET /shipments` rows carry `deliveredBy` (delivery boy, co-loader, vendor or courier partner; null until delivered), as Bulk
