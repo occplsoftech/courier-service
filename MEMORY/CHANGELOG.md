@@ -8,6 +8,11 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-29 — Shipment Booking report: delivery operator and current branch
+
+- `GET /shipments` rows carry `deliveredBy` (delivery boy, co-loader, vendor or courier partner; null until delivered), as Bulk
+  Tracking does. The report shows it, then the branch the shipment is at; once delivered, the last branch that had it.
+
 ## 2026-12-30 — Taking a parcel off a loading sheet no longer shows as received
 
 - The removal writes the status the parcel goes back to as a new history line, so the staff Timeline showed Received (and Dispatched
@@ -15,11 +20,6 @@ All notable changes to this project. Format based on
 - `ShipmentSteps`: public and portal tracking leave out the undone loading sheet and its removal. The staff Timeline does too, and
   a new loading sheet sets Dispatched, Received and DRS back to pending for the new trip. History and Activity keep every line.
 - Read from the lines already stored: old shipments are right too. No migration.
-
-## 2026-12-29 — Shipment Booking report: delivery operator and current branch
-
-- `GET /shipments` rows carry `deliveredBy` (delivery boy, co-loader, vendor or courier partner; null until delivered), as Bulk
-  Tracking does. The report shows it, then the branch the shipment is at; once delivered, the last branch that had it.
 
 ## 2026-12-24 — Partner carrier for PIN codes we do not serve
 
