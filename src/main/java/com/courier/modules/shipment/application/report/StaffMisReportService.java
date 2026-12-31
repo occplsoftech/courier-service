@@ -146,7 +146,7 @@ public class StaffMisReportService {
      *  (2026-12-08): no Network column, and To Be Billed reads Credit in Bill Type. */
     static final List<Column> ACCOUNT_COLUMNS = List.of(
             c("srNo", "SrNo", "int"), c("date", "Booking Date", "date"), c("awb", "Shipment No", "text"), c("invoiceNo", "Invoice No", "text"),
-            c("mode", "Mode", "text"), c("type", "Type", "text"), c("fwdNo", "FWD No.", "text"),
+            c("mode", "Mode", "text"), c("type", "Type", "text"), c("fwdNo", "FWD No.", "text"), c("forwarderName", "Forwarder Name", "text"),
             c("origin", "Orgin", "text"), c("destination", "Destination", "text"), c("district", "District", "text"),
             c("customer", "Customer", "text"),
             c("consigner", "Consigner", "text"), c("consignee", "Consignee", "text"), c("senderAddress", "Sender Address", "text"),
@@ -171,7 +171,7 @@ public class StaffMisReportService {
     static final List<Column> SHIPMENT_COLUMNS = List.of(
             c("bookingDate", "Booking Date", "date"),
             c("invoiceDate", "Invoice Date", "date"), c("orderId", "Shipment No", "text"), c("referenceId", "Reference ID", "text"),
-            c("forwardingNumber", "Forwarding Number", "text"), c("customerName", "Customer Name", "text"),
+            c("forwardingNumber", "Forwarding Number", "text"), c("forwarderName", "Forwarder Name", "text"), c("customerName", "Customer Name", "text"),
             c("pickupAddress", "Pickup Address", "text"), c("pickupCity", "Pickup City", "text"), c("fromPincode", "From Pincode", "text"),
             c("pickupContact", "Pickup Contact", "text"), c("consigneeName", "Consignee Name", "text"),
             c("deliveryAddress", "Delivery Address", "text"), c("fullAddress", "Delivery Full Address", "text"),
@@ -195,7 +195,8 @@ public class StaffMisReportService {
             c("district", "District", "text"), c("state", "Destination State", "text"), c("receiverPincode", "Dest. Pincode", "text"),
             c("receiverMobile", "Receiver Mobile", "text"), c("bookingBranch", "Booking Branch", "text"),
             c("user", "User Name", "text"), c("deliveryBranch", "Delivery Branch", "text"),
-            c("deliveryPerson", "Delivery Person", "text"), c("forwardingNo", "Forwarder No.", "text"), c("status", "Status", "text"),
+            c("deliveryPerson", "Delivery Person", "text"), c("forwardingNo", "Forwarder No.", "text"),
+            c("forwarderName", "Forwarder Name", "text"), c("status", "Status", "text"),
             c("remark", "Remark", "text"), c("deliveredOn", "Delivered On", "datetime"), c("eddDate", "EDD Date", "date"),
             c("payMode", "Pay Mode", "text"), c("toPayAmount", "Topay Amt", "money"), c("codAmount", "Cod Amt", "money"),
             c("mode", "Dispatch Mode", "text"), c("type", "Type", "text"), c("product", "Product Discription", "text"),
@@ -222,6 +223,25 @@ public class StaffMisReportService {
     private static final String CUSTOMER = "COALESCE(NULLIF(TRIM(cu.company_name), ''), NULLIF(TRIM(CONCAT_WS(' ', cu.first_name, cu.last_name)), ''))";
     private static final String NOP = "(SELECT COALESCE(SUM(i.quantity), 0) FROM shipment_items i WHERE i.shipment_id = s.id AND i.deleted = FALSE)";
     private static final String FORWARDING_NO = "COALESCE(NULLIF(s.forwarder_number, ''), NULLIF(s.forward_awb, ''), NULLIF(m.forwarding_number, ''))";
+    private static final String DRS_CO_LOADER = """
+            (SELECT dc.name FROM delivery_assignment da JOIN co_loaders dc ON dc.id = da.co_loader_id
+              WHERE da.shipment_id = s.id AND da.deleted = FALSE ORDER BY da.assigned_at DESC LIMIT 1)""";
+    /**
+     * The outside courier the shipment was forwarded to, for the number above. A number of our own (typed on the DRS or the
+     * tracking page): the courier Shipway tracks it with, else the DRS's co-loader, else the courier its delivery user stands
+     * for ("Dns Bluedart"), as the tracking page names it. Otherwise the courier partner booked at the hub, an international
+     * booking's courier, then the manifest's or the DRS's co-loader. An ordinary delivery person is never a forwarder.
+     */
+    private static final String FORWARDER_NAME = "COALESCE(CASE WHEN COALESCE(s.forwarder_number, '') <> '' THEN COALESCE("
+            + """
+            (SELECT NULLIF(TRIM(t.courier), '') FROM shipway_tracking t
+              WHERE t.company_id = s.company_id AND t.shipment_id = s.id AND t.deleted = FALSE LIMIT 1), """
+            + DRS_CO_LOADER + ", "
+            + """
+            (SELECT NULLIF(TRIM(uc.carrier_name), '') FROM delivery_assignment da
+               JOIN shipway_user_couriers uc ON uc.company_id = da.company_id AND uc.user_id = da.delivery_user_id AND uc.deleted = FALSE
+              WHERE da.shipment_id = s.id AND da.deleted = FALSE ORDER BY da.assigned_at DESC LIMIT 1)) END,"""
+            + " NULLIF(s.forward_provider, ''), NULLIF(s.intl_courier_name, ''), cl.name, " + DRS_CO_LOADER + ")";
     private static final String INVOICE = """
             (SELECT v.%s FROM customer_invoice_lines l JOIN customer_invoices v ON v.id = l.invoice_id AND v.deleted = FALSE
               WHERE l.shipment_id = s.id AND l.deleted = FALSE ORDER BY v.invoice_date DESC LIMIT 1)""";
@@ -319,7 +339,7 @@ public class StaffMisReportService {
                     (SELECT GROUP_CONCAT(e.eway_bill_number ORDER BY e.created_at SEPARATOR ', ') FROM eway_bill e
                       WHERE e.shipment_id = s.id AND e.deleted = FALSE AND e.eway_bill_number IS NOT NULL)"""),
             Map.entry("forwardingNo", FORWARDING_NO),
-            Map.entry("forwarderName", "COALESCE(NULLIF(s.forward_provider, ''), cl.name)"));
+            Map.entry("forwarderName", FORWARDER_NAME));
 
     /** What each Account MIS column shows (SrNo is the row's place, not a cell); its heading's filter works on the same
      *  expression. CGST + SGST when in one state, IGST otherwise. */
@@ -330,6 +350,7 @@ public class StaffMisReportService {
             Map.entry("mode", "st.name"),
             Map.entry("type", "pt.name"),
             Map.entry("fwdNo", FORWARDING_NO),
+            Map.entry("forwarderName", FORWARDER_NAME),
             Map.entry("origin", "s.from_city"),
             Map.entry("destination", TO_CITY),
             Map.entry("district", DISTRICT),
@@ -386,6 +407,7 @@ public class StaffMisReportService {
             Map.entry("orderId", "s.shipment_number"),
             Map.entry("referenceId", "COALESCE(NULLIF(s.u_code, ''), NULLIF(s.legacy_order_id, ''), NULLIF(s.forward_order_ref, ''))"),
             Map.entry("forwardingNumber", FORWARDING_NO),
+            Map.entry("forwarderName", FORWARDER_NAME),
             Map.entry("customerName", CUSTOMER),
             Map.entry("pickupAddress", "s.sender_address"),
             Map.entry("pickupCity", "s.from_city"),

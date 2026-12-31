@@ -32,6 +32,13 @@ All notable changes to this project. Format based on
   customer's minimum weight. Remark is the delivery remark, or why the shipment is undelivered. Credit reads Credit in Pay Mode.
 - `R__menu_new_mis_reports.sql` adds the two menu entries for User Permissions.
 
+## 2026-12-31 — MIS: Forwarder Name in every report
+
+- Forwarder Name now stands after the forwarding number in the Account MIS, Unbilled, Shipment Report, New Account MIS and New Shipment
+  Booking too, not only in the MIS sheet.
+- It is no longer blank for a number typed on a DRS or the tracking page: the courier Shipway tracks it with, else the DRS's co-loader,
+  else the courier the delivery user stands for; otherwise the courier partner, the international courier, or the manifest's co-loader.
+
 ## 2026-12-30 — Customer charges: Insurance as a % of the shipment value
 
 - Insurance can be `PERCENT_OF_VALUE`: a % of the shipment value up to a limit, another % above it, at least a minimum. Per service
