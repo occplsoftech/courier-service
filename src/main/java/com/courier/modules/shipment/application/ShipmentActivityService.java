@@ -148,6 +148,28 @@ public class ShipmentActivityService {
     @PersistenceContext
     private EntityManager em;
 
+    /** Where a manifest goes: its delivery branch, else the vendor it goes out with, else the city it was made for.
+     *  Reads aliases {@code m} (manifests), {@code mb} (delivery branch) and {@code mv} (vendor branch). */
+    private static final String MANIFEST_TO = "COALESCE(mb.branch_name, mv.branch_name, NULLIF(TRIM(m.destination_city), ''), "
+            + "CASE WHEN m.delivery_mode = 'DIRECT_COMPANY_DELIVERY' THEN 'Direct Company Delivery' END)";
+    private static final String MANIFEST_TO_JOINS = "LEFT JOIN branches mb ON mb.id = m.delivery_branch_id "
+            + "LEFT JOIN branches mv ON mv.id = m.vendor_branch_id";
+
+    /** Where each of these manifests goes, by manifest id; one with no known place is left out. Read for whoever may track
+     *  the shipment: tracking is open to every branch, the manifests themselves are not. */
+    public Map<UUID, String> manifestDestinations(java.util.Collection<UUID> manifestIds) {
+        Map<UUID, String> out = new java.util.HashMap<>();
+        List<byte[]> ids = manifestIds.stream().filter(java.util.Objects::nonNull).distinct().map(TimeOrderedUuid::toBytes).toList();
+        if (ids.isEmpty()) return out;
+        byte[] c = TimeOrderedUuid.toBytes(CompanyContext.getCompanyId()
+                .orElseThrow(() -> new BusinessRuleException("No company is bound to this request.")));
+        safely("manifest destinations", () -> rows("SELECT m.id, " + MANIFEST_TO + " FROM manifests m " + MANIFEST_TO_JOINS
+                + " WHERE m.company_id = :c AND m.id IN (:ids)", Map.of("c", c, "ids", ids), r -> {
+            if (r[1] != null) out.put(TimeOrderedUuid.fromBytes((byte[]) r[0]), str(r[1]));
+        }));
+        return out;
+    }
+
     // Not one transaction: a source that fails (and marks a transaction rollback-only) must not fail the others.
     @PreAuthorize(STAFF)
     public List<Activity> activity(UUID shipmentId) {
@@ -165,11 +187,11 @@ public class ShipmentActivityService {
         safely("audit log", () -> audit(c, s, out, riders, riderIds, origins, hideAmounts));
         safely("rejected delivery attempts", () -> rejectedAttempts(c, shipment.getId(), out));
         safely("hub out-scans", () -> rows("""
-                SELECT h.scanned_at, hb.branch_name, m.manifest_number, %s
+                SELECT h.scanned_at, hb.branch_name, m.manifest_number, %s, %s
                 FROM hub_out_scans h LEFT JOIN branches hb ON hb.id = h.hub_branch_id LEFT JOIN manifests m ON m.id = h.manifest_id
-                LEFT JOIN users u ON u.id = h.scanned_by
-                WHERE h.company_id = :c AND h.shipment_id = :s AND h.deleted = 0""".formatted(name("u")), c, s,
-                r -> out.add(new Activity(at(r[0]), "MOVEMENT", "Hub out-scan", null, str(r[3]), str(r[1]), str(r[2]), null))));
+                %s LEFT JOIN users u ON u.id = h.scanned_by
+                WHERE h.company_id = :c AND h.shipment_id = :s AND h.deleted = 0""".formatted(name("u"), MANIFEST_TO, MANIFEST_TO_JOINS), c, s,
+                r -> out.add(new Activity(at(r[0]), "MOVEMENT", "Hub out-scan", r[4] == null ? null : "To: " + r[4], str(r[3]), str(r[1]), str(r[2]), null))));
         safely("hub exceptions", () -> rows("""
                 SELECT e.raised_at, e.exception_type, e.remarks, %s, hb.branch_name, e.resolved_at, e.resolution_remarks, %s
                 FROM shipment_exceptions e LEFT JOIN branches hb ON hb.id = e.hub_branch_id
@@ -292,11 +314,11 @@ public class ShipmentActivityService {
     private void history(byte[] c, byte[] s, List<Activity> out) {
         rows("""
                 SELECT h.changed_at, h.status, h.previous_status, h.remarks, h.manual_override, b.branch_name, m.manifest_number,
-                       v.vehicle_number, COALESCE(%s, CONCAT(HEX(h.changed_by), '|'))
+                       v.vehicle_number, COALESCE(%s, CONCAT(HEX(h.changed_by), '|')), %s
                 FROM shipment_status_history h LEFT JOIN branches b ON b.id = h.branch_id LEFT JOIN manifests m ON m.id = h.manifest_id
-                LEFT JOIN vehicles v ON v.id = h.vehicle_id LEFT JOIN users u ON u.id = h.changed_by
+                %s LEFT JOIN vehicles v ON v.id = h.vehicle_id LEFT JOIN users u ON u.id = h.changed_by
                 WHERE h.company_id = :c AND h.shipment_id = :s AND h.deleted = 0 AND h.superseded = 0
-                ORDER BY h.changed_at, h.id""".formatted(name("u")), c, s, r -> {
+                ORDER BY h.changed_at, h.id""".formatted(name("u"), MANIFEST_TO, MANIFEST_TO_JOINS), c, s, r -> {
             String status = str(r[1]);
             String remarks = str(r[3]);
             String title = STATUS_TITLES.getOrDefault(status, humanise(status));
@@ -314,6 +336,9 @@ public class ShipmentActivityService {
                 remarks = remarks.contains("local delivery") ? "Local delivery from the booking branch" : null;
             } else if (remarks != null && GENERIC_REMARKS.contains(remarks.trim().toLowerCase(Locale.ROOT))) {
                 remarks = null;   // says no more than the title
+            }
+            if (r[9] != null && ("MANIFEST_CREATED".equals(status) || "DISPATCHED".equals(status))) {
+                remarks = join(" · ", "To: " + r[9], remarks);
             }
             out.add(new Activity(at(r[0]), kindOf(status), title, remarks, str(r[8]), str(r[5]), reference, str(r[7])));
         });

@@ -467,7 +467,9 @@ public class ShipmentController {
     @GetMapping("/{id}/history")
     @Operation(summary = "Fetch a shipment's status timeline", description = "Oldest first, append-only.")
     public ApiResponse<List<ShipmentStatusHistoryResponse>> getHistory(@PathVariable UUID id) {
-        return ApiResponse.success(mapper.toHistory(shipmentService.getHistory(id)));
+        List<com.courier.modules.shipment.domain.ShipmentStatusHistory> history = shipmentService.getHistory(id);
+        return ApiResponse.success(mapper.toHistory(history, activityService.manifestDestinations(
+                history.stream().map(com.courier.modules.shipment.domain.ShipmentStatusHistory::getManifestId).toList())));
     }
 
     @GetMapping("/{id}/activity")
