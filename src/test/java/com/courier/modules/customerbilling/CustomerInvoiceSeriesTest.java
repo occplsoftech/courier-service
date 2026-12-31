@@ -114,6 +114,57 @@ class CustomerInvoiceSeriesTest {
     }
 
     @Test
+    void theIrnAndAckAreTypedOnTheProformaAndStayOnTheFinalInvoice() {
+        String irn = "a5c12dca80e743321740b001fd70953e8738d109865d28ba4013750f2046f229";
+        service.updateProforma(proforma.getId(), new CustomerBillingService.ProformaEdit(null, DEC_5, null, null, null, null, null,
+                " " + irn.substring(0, 32) + "\n" + irn.substring(32) + " ", " 112010036563310 ", LocalDate.of(2026, 12, 5), " aaa.bb-b.c_c\n"));
+        assertThat(proforma.getIrn()).isEqualTo(irn);
+
+        CustomerInvoice done = service.approve(proforma.getId()).invoice();
+        assertThat(done.getIrn()).isEqualTo(irn);
+        assertThat(done.getAckNo()).isEqualTo("112010036563310");
+        assertThat(done.getSignedQr()).isEqualTo("aaa.bb-b.c_c");
+        assertThat(done.getAckDate()).isEqualTo(LocalDate.of(2026, 12, 5));
+    }
+
+    @Test
+    void theIrnAndAckCanBeCleared() {
+        proforma.setIrn("abc");
+        proforma.setAckNo("1");
+        proforma.setAckDate(DEC_5);
+        proforma.setSignedQr("a.b.c");
+        service.updateProforma(proforma.getId(), new CustomerBillingService.ProformaEdit(null, DEC_5, null, null, null, null, null,
+                " ", "", null, " "));
+        assertThat(proforma.getIrn()).isNull();
+        assertThat(proforma.getAckNo()).isNull();
+        assertThat(proforma.getAckDate()).isNull();
+        assertThat(proforma.getSignedQr()).isNull();
+    }
+
+    @Test
+    void theSignedQrIsThePortalsThreePartText() {
+        var v = jakarta.validation.Validation.buildDefaultValidatorFactory().getValidator();
+        for (String ok : new String[]{null, "", " ", "aaa.bb-b.c_c", " a.b.c\n"}) {
+            assertThat(v.validateValue(com.courier.modules.customerbilling.api.CustomerBillingDtos.ProformaRequest.class, "signedQr", ok)).isEmpty();
+        }
+        for (String bad : new String[]{"https://example.com/pay?x=1", "a.b", "a.b.c.d", "a.b." + "c".repeat(2900)}) {
+            assertThat(v.validateValue(com.courier.modules.customerbilling.api.CustomerBillingDtos.ProformaRequest.class, "signedQr", bad)).isNotEmpty();
+        }
+    }
+
+    @Test
+    void anIrnIsAtMost64LettersAndNumbers() {
+        var v = jakarta.validation.Validation.buildDefaultValidatorFactory().getValidator();
+        String irn = "a5c12dca80e743321740b001fd70953e8738d109865d28ba4013750f2046f229";
+        for (String ok : new String[]{null, "", " ", irn, " " + irn + "\n"}) {
+            assertThat(v.validateValue(com.courier.modules.customerbilling.api.CustomerBillingDtos.ProformaRequest.class, "irn", ok)).isEmpty();
+        }
+        for (String bad : new String[]{irn + "0", "IRN: 123"}) {
+            assertThat(v.validateValue(com.courier.modules.customerbilling.api.CustomerBillingDtos.ProformaRequest.class, "irn", bad)).isNotEmpty();
+        }
+    }
+
+    @Test
     void aChosenNumberMustMatchTheDateAndBeFree() {
         assertThatThrownBy(() -> service.updateProforma(proforma.getId(),
                 new CustomerBillingService.ProformaEdit("2026-27/NOV/110", DEC_5, null, null, null, null, null)))

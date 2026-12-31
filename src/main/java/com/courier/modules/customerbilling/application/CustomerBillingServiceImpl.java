@@ -332,6 +332,11 @@ public class CustomerBillingServiceImpl implements CustomerBillingService {
         invoice.setPoNumber(cut(blankToNull(edit.poNumber()), 50));
         invoice.setPoDate(edit.poDate());
         invoice.setVendorCode(cut(blankToNull(edit.vendorCode()), 50));
+        // The IRN is one unbroken code: spaces and line breaks come from copying it out of the portal or a PDF.
+        invoice.setIrn(edit.irn() == null ? null : blankToNull(edit.irn().replaceAll("\\s+", "")));
+        invoice.setAckNo(blankToNull(edit.ackNo()));
+        invoice.setAckDate(edit.ackDate());
+        invoice.setSignedQr(edit.signedQr() == null ? null : blankToNull(edit.signedQr().strip()));
         if (edit.creditDays() != null) {
             invoice.setCreditDays(edit.creditDays());
         }
@@ -688,9 +693,9 @@ public class CustomerBillingServiceImpl implements CustomerBillingService {
     static final List<String> DEFAULT_TERMS = List.of(
             "In case of any discrepancy in the bill, you shall report the matter to {company} in writing to their billing department within 5 days of receipt of the bill.",
             "All bills should be settled within 7 days from the date of receipt of bills at your end.",
-            "Cheques should be drawn in favour of {company} duly mentioning A/C payee.",
-            "In case of dishonour of cheques a dishonour charge @ Rs. 500/- per cheque shall be charged.",
-            "The company reserves its right to charge interest @ 24% p.a. on all such amounts, which are not paid within 7 days from the date of receipt of the bills.");
+            "Cheques should be drawn in favour of {company}, duly mentioning A/C Payee.",
+            "In case of dishonour of cheques, a dishonour charge @ Rs. 500/- per cheque shall be charged.",
+            "The company reserves its right to charge interest @ 24% p.a. on all such amounts which are not paid within 7 days from the date of receipt of the bills.");
 
     private CustomerInvoice load(UUID id, UUID company) {
         return invoices.findByIdWithinCompany(id, company).orElseThrow(() -> new ResourceNotFoundException(ENTITY, id));

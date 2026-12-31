@@ -156,8 +156,8 @@ public class InvoiceEmailSender {
         return b.isEmpty() ? "" : "<br><span style=\"color:#666;font-size:11px\">" + b + "</span>";
     }
 
-    /** Taxable value and CGST/SGST or IGST, for invoices with the GST worked out on the invoice (V272). */
-    private static String taxLines(CustomerInvoice i) {
+    /** Taxable value and SGST then CGST (as on the printed invoice) or IGST, for invoices with the GST worked out on the invoice (V272). */
+    static String taxLines(CustomerInvoice i) {
         if (i.getTaxableAmount() == null) {
             return "";
         }
@@ -167,8 +167,8 @@ public class InvoiceEmailSender {
         if (i.getIgstAmount() != null && i.getIgstAmount().signum() > 0) {
             b.append("IGST ").append(pct).append("%: ₹").append(money(i.getIgstAmount())).append("<br/>");
         } else {
-            b.append("CGST ").append(half).append("%: ₹").append(money(i.getCgstAmount())).append("<br/>")
-                    .append("SGST ").append(half).append("%: ₹").append(money(i.getSgstAmount())).append("<br/>");
+            b.append("SGST ").append(half).append("%: ₹").append(money(i.getSgstAmount())).append("<br/>")
+                    .append("CGST ").append(half).append("%: ₹").append(money(i.getCgstAmount())).append("<br/>");
         }
         if (i.getExpenseAmount() != null && i.getExpenseAmount().signum() > 0) {
             b.append("Additional charges (no GST): ₹").append(money(i.getExpenseAmount())).append("<br/>");
