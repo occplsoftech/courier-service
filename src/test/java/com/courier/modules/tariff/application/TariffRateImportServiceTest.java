@@ -108,6 +108,7 @@ class TariffRateImportServiceTest {
         when(zones.search(eq(COMPANY), any(), any(), any())).thenReturn(List.of(pune, central, south, kerala, exPune));
         when(serviceTypeService.search(any(), any())).thenReturn(new PageImpl<>(List.of(air, surface)));
         when(packageTypeService.search(any(), any())).thenReturn(new PageImpl<>(List.of(doc, nondoc)));
+        when(slabs.findLaneAt(any(), any(), any(), any(), any(), any(), any())).thenCallRealMethod();
         when(slabs.findLane(any(), any(), any(), any(), any())).thenReturn(List.of());
     }
 
@@ -239,6 +240,66 @@ class TariffRateImportServiceTest {
         assertThatThrownBy(() -> service.importFile(card.getId(), sheet(row(1, "PUNE", "NOWHERE", null, "BY AIR", "Document", 0.001, 1, 100, "Fixed"))))
                 .isInstanceOf(BusinessRuleException.class).hasMessageContaining("nothing was imported");
         verify(rateCardService, times(2)).saveLane(any(), any());
+    }
+
+    private static Object[] place(String to, String state, String city, double rate) {
+        return new Object[]{1, "SELF", "PUNE", to, state, city, "SURFACE", "Non Document", "01-04-2025", 0.001, 9999, rate, "Fixed", "-->"};
+    }
+
+    @Test
+    @DisplayName("State and City columns: city, state or zone rate; two districts with one city name need the district; unknown names are refused")
+    void statesAndCities() throws IOException {
+        UUID maharashtra = UUID.randomUUID();
+        PlaceNamePort places = org.mockito.Mockito.mock(PlaceNamePort.class);
+        when(places.states()).thenReturn(java.util.Map.of(maharashtra, "Maharashtra", UUID.randomUUID(), "Central"));
+        when(places.citiesOf(maharashtra)).thenReturn(List.of(
+                new PlaceNamePort.CityPlace(UUID.randomUUID(), "Osmanabad", "Osmanabad", maharashtra),
+                new PlaceNamePort.CityPlace(UUID.randomUUID(), "Osmanabad", "Latur", maharashtra),
+                new PlaceNamePort.CityPlace(UUID.randomUUID(), "Shirur", "Pune", maharashtra),
+                new PlaceNamePort.CityPlace(UUID.randomUUID(), "Shirur", "Beed", maharashtra)));
+        service.setPlaceNames(places);
+
+        TariffRateImportService.Result ok = service.preview(card.getId(), sheet(
+                place("SOUTH", "MAHARASHTRA", "OSMANABAD", 1), place("SOUTH", "MAHARASHTRA", "Shirur (Beed)", 2),
+                place("SOUTH", "MAHARASHTRA", null, 3), place("CENTRAL", "CENTRAL", null, 4), place("CENTRAL", "CENTRAL (STATE)", null, 5)));
+
+        assertThat(ok.errors()).isEmpty();
+        assertThat(ok.lanes()).extracting(TariffRateImportService.LanePreview::toZoneCode, TariffRateImportService.LanePreview::stateName,
+                TariffRateImportService.LanePreview::cityName).containsExactly(
+                org.assertj.core.groups.Tuple.tuple("SOUTH", "Maharashtra", "Osmanabad"),
+                org.assertj.core.groups.Tuple.tuple("SOUTH", "Maharashtra", "Shirur"),
+                org.assertj.core.groups.Tuple.tuple("SOUTH", "Maharashtra", null),
+                org.assertj.core.groups.Tuple.tuple("CENTRAL", null, null),
+                org.assertj.core.groups.Tuple.tuple("CENTRAL", "Central", null));
+        assertThat(ok.warnings()).extracting(TariffRateImportService.Issue::message)
+                .anySatisfy(m -> assertThat(m).contains("whole state (Maharashtra, Central)"));
+
+        assertThat(service.preview(card.getId(), sheet(place("SOUTH", "MAHARASHTRA", "SHIRUR", 1), place("SOUTH", "MAHARASHTRA", "ATLANTIS", 1),
+                place("SOUTH", "NOLAND", "OSMANABAD", 1), place("SOUTH", null, "OSMANABAD", 1), place("NOWHERE", "MAHARASHTRA", "OSMANABAD", 1)))
+                .errors()).extracting(TariffRateImportService.Issue::message).satisfiesExactly(
+                m -> assertThat(m).contains("more than one city").contains("Shirur (Pune) or Shirur (Beed)"),
+                m -> assertThat(m).contains("No city in Maharashtra").contains("ATLANTIS"),
+                m -> assertThat(m).contains("No state").contains("NOLAND"),
+                m -> assertThat(m).contains("Write the State of city"),
+                m -> assertThat(m).contains("No active to zone matches \"NOWHERE\""));
+    }
+
+    @Test
+    @DisplayName("PUNE is Pune City and NAGPUR is Nagpur (Urban); a city the master splits otherwise is refused with its names")
+    void splitCities() throws IOException {
+        UUID maharashtra = UUID.randomUUID();
+        PlaceNamePort places = org.mockito.Mockito.mock(PlaceNamePort.class);
+        when(places.states()).thenReturn(java.util.Map.of(maharashtra, "Maharashtra"));
+        when(places.citiesOf(maharashtra)).thenReturn(java.util.stream.Stream.of("Pune City:Pune", "Nagpur (Rural):Nagpur",
+                "Nagpur (Urban):Nagpur", "Solapur North:Solapur", "Solapur South:Solapur").map(n -> n.split(":"))
+                .map(n -> new PlaceNamePort.CityPlace(UUID.randomUUID(), n[0], n[1], maharashtra)).toList());
+        service.setPlaceNames(places);
+
+        assertThat(service.preview(card.getId(), sheet(place("SOUTH", "MAHARASHTRA", "PUNE", 1), place("SOUTH", "MAHARASHTRA", "NAGPUR", 2),
+                place("SOUTH", "MAHARASHTRA", "Nagpur (Rural)", 3))).lanes())
+                .extracting(TariffRateImportService.LanePreview::cityName).containsExactly("Pune City", "Nagpur (Urban)", "Nagpur (Rural)");
+        assertThat(service.preview(card.getId(), sheet(place("SOUTH", "MAHARASHTRA", "SOLAPUR", 1))).errors())
+                .singleElement().satisfies(e -> assertThat(e.message()).contains("Did you mean Solapur North or Solapur South?"));
     }
 
     @Test

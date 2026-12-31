@@ -38,8 +38,9 @@ import java.util.UUID;
 @SQLRestriction("deleted = false")
 public class TariffRateSlab extends CompanyOwnedEntity {
 
-    /** Largest gap allowed between one slab's upper weight and the next one's lower weight (the sheet's 0.25 → 0.251). */
-    static final BigDecimal MAX_GAP_KG = new BigDecimal("0.001");
+    /** Largest gap allowed between one slab's upper weight and the next one's lower weight (the sheets' 0.25 → 0.251 and
+     *  20 → 20.01). A weight inside it is priced by the heavier slab. */
+    static final BigDecimal MAX_GAP_KG = new BigDecimal("0.01");
 
     @JdbcTypeCode(SqlTypes.BINARY)
     @Column(name = "rate_card_id", columnDefinition = "BINARY(16)", nullable = false, updatable = false)
@@ -48,6 +49,16 @@ public class TariffRateSlab extends CompanyOwnedEntity {
     @JdbcTypeCode(SqlTypes.BINARY)
     @Column(name = "to_zone_id", columnDefinition = "BINARY(16)", nullable = false, updatable = false)
     private UUID toZoneId;
+
+    /** Null: the rate is for the whole to zone. Set without a city: for this state only. */
+    @JdbcTypeCode(SqlTypes.BINARY)
+    @Column(name = "to_state_id", columnDefinition = "BINARY(16)", updatable = false)
+    private UUID toStateId;
+
+    /** Set: the rate is for this city (a taluka of the geography master) only; its state is set too. */
+    @JdbcTypeCode(SqlTypes.BINARY)
+    @Column(name = "to_city_id", columnDefinition = "BINARY(16)", updatable = false)
+    private UUID toCityId;
 
     @JdbcTypeCode(SqlTypes.BINARY)
     @Column(name = "service_type_id", columnDefinition = "BINARY(16)", nullable = false, updatable = false)
@@ -74,6 +85,21 @@ public class TariffRateSlab extends CompanyOwnedEntity {
     /** PER_EXTRA_KG only: the weight each {@code rate} buys, 1 kg unless set otherwise. Null for FIXED. */
     @Column(name = "step_kg", precision = 6, scale = 3)
     private BigDecimal stepKg;
+
+    /** For the whole to zone, not one state or city. */
+    public boolean isZoneRate() {
+        return toStateId == null && toCityId == null;
+    }
+
+    public boolean isStateRate() {
+        return toStateId != null && toCityId == null;
+    }
+
+    /** The lane this slab belongs to: its city, else its state, else its to zone, with the service and package type. */
+    public String laneKey() {
+        String place = toCityId != null ? "CITY-" + toCityId : toStateId != null ? "STATE-" + toStateId : String.valueOf(toZoneId);
+        return place + ":" + serviceTypeId + ":" + packageTypeId;
+    }
 
     public boolean isFixed() {
         return rateType == SlabRateType.FIXED;
@@ -112,7 +138,7 @@ public class TariffRateSlab extends CompanyOwnedEntity {
     }
 
     /**
-     * Checks one lane's slabs together: each slab valid, sorted by weight, no overlap, no gap above 1 g, and every
+     * Checks one lane's slabs together: each slab valid, sorted by weight, no overlap, no gap above 10 g, and every
      * PER_EXTRA_KG slab has a FIXED slab before it to start from (the lightest slab is FIXED or PER_BOX). Returns them sorted.
      */
     public static List<TariffRateSlab> validateLane(List<TariffRateSlab> slabs) {

@@ -45,8 +45,9 @@ public final class TariffRateCardDtos {
                               @NotNull @DecimalMin("0") BigDecimal rate, BigDecimal stepKg) {
     }
 
+    /** {@code toCityId}: rates for that city only; {@code toStateId} alone: for that state only; neither: for the to zone. */
     public record LaneRequest(@NotNull UUID toZoneId, @NotNull UUID serviceTypeId, @NotNull UUID packageTypeId,
-                              @NotEmpty @Size(max = 50) @Valid List<SlabRequest> slabs) {
+                              @NotEmpty @Size(max = 50) @Valid List<SlabRequest> slabs, UUID toStateId, UUID toCityId) {
     }
 
     public record ChargeRequest(
@@ -67,9 +68,10 @@ public final class TariffRateCardDtos {
                                BigDecimal rate, BigDecimal stepKg) {
     }
 
-    /** A lane is every slab of one to zone × service type × package type. */
+    /** A lane is every slab of one city, state or to zone × service type × package type. */
     public record LaneResponse(UUID toZoneId, String toZoneCode, UUID serviceTypeId, String serviceTypeCode,
-                               UUID packageTypeId, String packageTypeCode, List<SlabResponse> slabs) {
+                               UUID packageTypeId, String packageTypeCode, List<SlabResponse> slabs,
+                               UUID toStateId, String toStateName, UUID toCityId, String toCityName) {
     }
 
     public record ChargeResponse(UUID id, String code, String name, UUID toZoneId, String toZoneCode, UUID serviceTypeId,
@@ -139,6 +141,8 @@ public final class TariffRateCardDtos {
                                 BigDecimal freight, String freightBasis, List<ChargeLineResponse> charges,
                                 BigDecimal taxableAmount, List<TaxLineResponse> taxes, BigDecimal taxTotal,
                                 BigDecimal nonTaxableAmount, BigDecimal roundOff, BigDecimal total,
-                                Integer tatHours) {
+                                Integer tatHours,
+                                /** The city or state whose own rate priced it; null when a zone's rate did. */
+                                String ratePlace) {
     }
 }

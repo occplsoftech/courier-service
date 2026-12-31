@@ -80,6 +80,14 @@ public class CustomerTariffWorkbookService {
     private final PackageTypeService packageTypeService;
     private final CustomerPortalLookup customers;
 
+    /** States and cities; optional so hand-built instances (tests) that price zones only still work. */
+    private PlaceNamePort placeNames;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setPlaceNames(PlaceNamePort placeNames) {
+        this.placeNames = placeNames;
+    }
+
     /** The blank upload sheet with example rows and the lists of what it may name. */
     @Transactional(readOnly = true)
     @PreAuthorize("isAuthenticated()")
@@ -117,7 +125,9 @@ public class CustomerTariffWorkbookService {
                     {"Column", "What to write"},
                     {"From Zone", "The zone the customer books from (see Lists). One card per from zone."},
                     {"To Zone", "A to zone code or name (see Lists)."},
-                    {"State / City", "Leave blank, or name a state or city that has its own to zone."},
+                    {"State / City", "Blank = the rate for the whole to zone. State only = the rate for that whole state. State and City = the rate "
+                            + "for that city only. A delivery takes the city's rate first, then the state's, then the to zone's. A city name found in two districts: write SHIRUR (PUNE). A state named like the to "
+                            + "zone is that zone's rate; write MAHARASHTRA (STATE) for the whole state."},
                     {"Mode", "A service type code or name (see Lists), e.g. SURFACE, BY AIR."},
                     {"Product", "A package type code or name (see Lists), e.g. DOCUMENT, NON DOCUMENT."},
                     {"Applicable From", "dd-MM-yyyy. The first upload's card starts on this date."},
@@ -219,14 +229,19 @@ public class CustomerTariffWorkbookService {
                 TariffZone fromZone = zone.apply(card.getFromZoneId());
                 String fromCode = fromZone == null ? null : fromZone.getCode();
                 List<TariffRateSlab> lanes = new ArrayList<>(slabs.findByCard(companyId, card.getId()));
+                Map<UUID, String> states = placeNames == null ? Map.of() : placeNames.stateNames(placeIds(lanes, TariffRateSlab::getToStateId));
+                Map<UUID, String> cities = cityNames(lanes);
                 lanes.sort(Comparator.comparing((TariffRateSlab s) -> codeOf(zone.apply(s.getToZoneId())))
+                        .thenComparing(s -> s.getToStateId() == null ? "" : states.getOrDefault(s.getToStateId(), ""))
+                        .thenComparing(s -> s.getToCityId() == null ? "" : cities.getOrDefault(s.getToCityId(), ""))
                         .thenComparing(s -> nameOrEmpty(modes.get(s.getServiceTypeId())))
                         .thenComparing(s -> nameOrEmpty(products.get(s.getPackageTypeId())))
                         .thenComparing(TariffRateSlab::getWeightFromKg));
                 for (TariffRateSlab s : lanes) {
                     TariffZone to = zone.apply(s.getToZoneId());
                     write(rates.createRow(rateRow++), st, new Object[] {++sr, "", fromCode, to == null ? null : to.getCode(),
-                            "", "", nameOrEmpty(modes.get(s.getServiceTypeId())), nameOrEmpty(products.get(s.getPackageTypeId())),
+                            s.getToStateId() == null ? "" : stateText(states.get(s.getToStateId()), s, to),
+                            s.getToCityId() == null ? "" : cities.get(s.getToCityId()), nameOrEmpty(modes.get(s.getServiceTypeId())), nameOrEmpty(products.get(s.getPackageTypeId())),
                             date(card.getEffectiveFrom()), s.getWeightFromKg(), s.getWeightToKg(), s.getRate(),
                             rateTypeText(s.getRateType(), s.getStepKg()), s.getStepKg(), custName, custCode, card.getCode(),
                             text(card.getStatus()), date(card.getEffectiveTo()), to == null ? null : to.getName()});
@@ -255,6 +270,28 @@ public class CustomerTariffWorkbookService {
         } catch (IOException e) {
             throw new IllegalStateException("The rates could not be written", e);
         }
+    }
+
+    /** A whole state named like its to zone is written "Maharashtra (State)", so the upload does not take it for the zone. */
+    private static String stateText(String state, TariffRateSlab s, TariffZone to) {
+        if (state == null) {
+            return "";
+        }
+        return s.isStateRate() && to != null && TariffRateImportService.key(state).equals(TariffRateImportService.key(to.getCode()))
+                ? state + TariffRateImportService.WHOLE_STATE : state;
+    }
+
+    /** Each city as the upload finds it again: with its district. */
+    private Map<UUID, String> cityNames(List<TariffRateSlab> lanes) {
+        Map<UUID, String> names = new HashMap<>();
+        for (UUID id : placeIds(lanes, TariffRateSlab::getToCityId)) {
+            placeNames.city(id).ifPresent(c -> names.put(id, c.sheetName()));
+        }
+        return names;
+    }
+
+    private static java.util.Set<UUID> placeIds(List<TariffRateSlab> lanes, Function<TariffRateSlab, UUID> id) {
+        return lanes.stream().map(id).filter(java.util.Objects::nonNull).collect(java.util.stream.Collectors.toSet());
     }
 
     /** The upload's words for a band: Fixed, Per Box, "Addition 500GM" (a 0.5 kg step) or Per Kg. */

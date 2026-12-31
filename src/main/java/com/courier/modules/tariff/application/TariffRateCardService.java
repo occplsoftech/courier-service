@@ -44,7 +44,12 @@ public interface TariffRateCardService {
     /** Replaces every slab of one lane. */
     RateCardDetail saveLane(UUID cardId, LaneInput lane);
 
-    RateCardDetail deleteLane(UUID cardId, UUID toZoneId, UUID serviceTypeId, UUID packageTypeId);
+    default RateCardDetail deleteLane(UUID cardId, UUID toZoneId, UUID serviceTypeId, UUID packageTypeId) {
+        return deleteLane(cardId, toZoneId, null, null, serviceTypeId, packageTypeId);
+    }
+
+    /** The city's lane when {@code toCityId} is given, else the state's when {@code toStateId} is, else the to zone's. */
+    RateCardDetail deleteLane(UUID cardId, UUID toZoneId, UUID toStateId, UUID toCityId, UUID serviceTypeId, UUID packageTypeId);
 
     RateCardDetail addCharge(UUID cardId, ChargeInput input);
 
@@ -65,7 +70,14 @@ public interface TariffRateCardService {
     record SlabInput(BigDecimal weightFromKg, BigDecimal weightToKg, SlabRateType rateType, BigDecimal rate, BigDecimal stepKg) {
     }
 
-    record LaneInput(UUID toZoneId, UUID serviceTypeId, UUID packageTypeId, List<SlabInput> slabs) {
+    /**
+     * {@code toCityId}: the rates are for that city only, {@code toStateId} alone: for that state only, neither: for the
+     * whole to zone. A delivery takes the narrowest: city, state, then the zones.
+     */
+    record LaneInput(UUID toZoneId, UUID toStateId, UUID toCityId, UUID serviceTypeId, UUID packageTypeId, List<SlabInput> slabs) {
+        public LaneInput(UUID toZoneId, UUID serviceTypeId, UUID packageTypeId, List<SlabInput> slabs) {
+            this(toZoneId, null, null, serviceTypeId, packageTypeId, slabs);
+        }
     }
 
     record ChargeInput(String code, String name, UUID toZoneId, UUID serviceTypeId, UUID packageTypeId,
@@ -73,7 +85,7 @@ public interface TariffRateCardService {
                        BigDecimal maxAmount, Boolean taxable, Integer displayOrder, TariffStatus status) {
     }
 
-    /** {@code labels}: code of every zone, service type and package type the card mentions, by id. */
+    /** {@code labels}: code of every zone, service type and package type, and name of every state and city, the card mentions, by id. */
     record RateCardDetail(TariffRateCard card, List<TariffRateSlab> slabs, List<TariffChargeRule> charges,
                           Map<UUID, String> labels) {
     }

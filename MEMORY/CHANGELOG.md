@@ -66,6 +66,21 @@ All notable changes to this project. Format based on
   a new loading sheet sets Dispatched, Received and DRS back to pending for the new trip. History and Activity keep every line.
 - Read from the lines already stored: old shipments are right too. No migration.
 
+## 2026-12-29 — Rates for one city or one state on a rate card
+
+- A rate row may name a state, or a state and a city, next to its to zone, as the old software's sheet does. A delivery takes the
+  narrowest rate the card has: city, state, the Region's zone (VIDHARBHA), the Zone (CENTRAL). Each service falls through on its own.
+  The customer's own card is still tried whole before the company's. Cards without such rows price as before.
+- Upload Rates and the rate card import read the State and City columns. A city is a taluka of the geography master, not its district.
+  "PUNE" finds "Pune City" and "NAGPUR" finds "Nagpur (Urban)"; other split cities (Solapur North / South) must be named as they are.
+  A city name in two districts is written "SHIRUR (PUNE)"; a state named like its to zone is the zone's rate unless written
+  "MAHARASHTRA (STATE)". The export writes both columns, so it uploads again unchanged.
+- **Changed:** a row with a State or City used to go to the to zone of that name; now it is the state's or city's own rate, and only
+  a name the master does not know goes to such a zone. Weight bands may be 10 g apart (20, then 20.01) instead of 1 g.
+- API: `toStateId`, `toCityId` on lanes (save, delete, card), `ratePlace` on quotes, `toState` / `toCity` in the partner API's rates.
+- Migration: V307 (after V306, customer charges by package type). Release with courier-web `feat/city-state-rates`:
+  an older rate card screen would save an edited city rate as its zone's rate. See `modules/zone-tariff.md`.
+
 ## 2026-12-24 — Partner carrier for PIN codes we do not serve
 
 - `POST /api/v1/carrier-quotes`: for a delivery PIN code none of our services delivers to, the connected couriers' services with

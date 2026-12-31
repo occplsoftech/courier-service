@@ -141,7 +141,7 @@ public class TariffRateCardController {
                 p.chargeableWeightKg(), p.freight().amount(), p.freight().basis(),
                 p.charges().stream().map(c -> new ChargeLineResponse(c.code(), c.name(), c.amount(), c.taxable(), c.basis())).toList(),
                 p.taxableAmount(), p.taxes().stream().map(t -> new TaxLineResponse(t.code(), t.percent(), t.amount())).toList(),
-                p.taxTotal(), p.nonTaxableAmount(), p.roundOff(), p.total(), q.tatHours());
+                p.taxTotal(), p.nonTaxableAmount(), p.roundOff(), p.total(), q.tatHours(), q.ratePlace());
     }
 
     @GetMapping("/{id}")
@@ -195,9 +195,10 @@ public class TariffRateCardController {
     @PutMapping("/{id}/lanes")
     @Operation(summary = "Save the rates of one lane", description = "Replaces every weight slab of the to zone × service "
             + "type × package type. The lightest slab is FIXED; PER_EXTRA_KG adds `rate` per `stepKg` (default 1) above "
-            + "the fixed slab before it. Slabs may not overlap or leave a gap above 1 g.")
+            + "the fixed slab before it. Slabs may not overlap or leave a gap above 10 g. `toCityId` "
+            + "or `toStateId` make them the rates of that city or state only, used before the to zone's.")
     public ApiResponse<CardResponse> saveLane(@PathVariable UUID id, @Valid @RequestBody LaneRequest r) {
-        return ApiResponse.success(toResponse(service.saveLane(id, new LaneInput(r.toZoneId(), r.serviceTypeId(), r.packageTypeId(),
+        return ApiResponse.success(toResponse(service.saveLane(id, new LaneInput(r.toZoneId(), r.toStateId(), r.toCityId(), r.serviceTypeId(), r.packageTypeId(),
                 r.slabs().stream().map(s -> new SlabInput(s.weightFromKg(), s.weightToKg(), s.rateType(), s.rate(), s.stepKg())).toList()))),
                 "Rates saved");
     }
@@ -205,8 +206,10 @@ public class TariffRateCardController {
     @DeleteMapping("/{id}/lanes")
     @Operation(summary = "Remove the rates of one lane")
     public ApiResponse<CardResponse> deleteLane(@PathVariable UUID id, @RequestParam UUID toZoneId,
-                                                @RequestParam UUID serviceTypeId, @RequestParam UUID packageTypeId) {
-        return ApiResponse.success(toResponse(service.deleteLane(id, toZoneId, serviceTypeId, packageTypeId)), "Rates removed");
+                                                @RequestParam UUID serviceTypeId, @RequestParam UUID packageTypeId,
+                                                @RequestParam(required = false) UUID toStateId,
+                                                @RequestParam(required = false) UUID toCityId) {
+        return ApiResponse.success(toResponse(service.deleteLane(id, toZoneId, toStateId, toCityId, serviceTypeId, packageTypeId)), "Rates removed");
     }
 
     @PostMapping("/{id}/charges")
@@ -246,14 +249,14 @@ public class TariffRateCardController {
     private static CardResponse toResponse(RateCardDetail d) {
         Map<UUID, String> labels = d.labels();
         Map<String, List<TariffRateSlab>> byLane = new LinkedHashMap<>();
-        d.slabs().forEach(s -> byLane.computeIfAbsent(s.getToZoneId() + ":" + s.getServiceTypeId() + ":" + s.getPackageTypeId(),
-                k -> new ArrayList<>()).add(s));
+        d.slabs().forEach(s -> byLane.computeIfAbsent(s.laneKey(), k -> new ArrayList<>()).add(s));
         List<LaneResponse> lanes = byLane.values().stream().map(slabs -> {
             TariffRateSlab f = slabs.get(0);
             return new LaneResponse(f.getToZoneId(), labels.get(f.getToZoneId()), f.getServiceTypeId(),
                     labels.get(f.getServiceTypeId()), f.getPackageTypeId(), labels.get(f.getPackageTypeId()),
                     slabs.stream().map(s -> new SlabResponse(s.getId(), s.getWeightFromKg(), s.getWeightToKg(),
-                            s.getRateType(), s.getRate(), s.getStepKg())).toList());
+                            s.getRateType(), s.getRate(), s.getStepKg())).toList(),
+                    f.getToStateId(), label(labels, f.getToStateId()), f.getToCityId(), label(labels, f.getToCityId()));
         }).toList();
         List<ChargeResponse> charges = d.charges().stream().map(c -> charge(c, labels)).toList();
         return card(d.card(), labels.get(d.card().getFromZoneId()), lanes.size(), charges.size(), lanes, charges);

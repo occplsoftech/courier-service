@@ -121,6 +121,7 @@ class CustomerTariffWorkbookServiceTest {
         when(zones.search(eq(COMPANY), any(), any(), any())).thenReturn(List.of(pune, central));
         when(serviceTypeService.search(any(), any())).thenReturn(new PageImpl<>(List.of(surface)));
         when(packageTypeService.search(any(), any())).thenReturn(new PageImpl<>(List.of(nondoc)));
+        when(slabs.findLaneAt(any(), any(), any(), any(), any(), any(), any())).thenCallRealMethod();
         when(slabs.findLane(any(), any(), any(), any(), any())).thenReturn(List.of());
         when(slabs.findByCard(COMPANY, card.getId())).thenReturn(List.of(
                 slab("1.001", "999", SlabRateType.PER_EXTRA_KG, "30", "0.5"),
