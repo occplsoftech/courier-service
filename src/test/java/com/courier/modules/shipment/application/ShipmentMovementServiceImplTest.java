@@ -2045,6 +2045,44 @@ class ShipmentMovementServiceImplTest {
         assertThat(steps).allMatch(s -> !s.completed());
     }
 
+    private static com.courier.modules.shipment.domain.ShipmentStatusHistory line(ShipmentStatus previous, ShipmentStatus status,
+                                                                                   String remarks, int hour) {
+        return com.courier.modules.shipment.domain.ShipmentStatusHistory.builder().previousStatus(previous).status(status)
+                .remarks(remarks).changedAt(java.time.Instant.parse("2026-12-20T00:00:00Z").plusSeconds(3600L * hour)).build();
+    }
+
+    private List<ShipmentStatus> completedSteps(ShipmentStatus now, List<com.courier.modules.shipment.domain.ShipmentStatusHistory> lines) {
+        Shipment shipment = shipment(now);
+        when(shipmentRepository.findByIdWithinCompany(shipment.getId(), COMPANY)).thenReturn(Optional.of(shipment));
+        when(historyRepository.findAllByShipmentIdWithinCompany(shipment.getId(), COMPANY)).thenReturn(lines);
+        return service.timeline(shipment.getId()).stream().filter(s -> s.completed()).map(s -> s.status()).toList();
+    }
+
+    @Test
+    @DisplayName("timeline: taken off a loading sheet and put on another is not received, and its dispatch is still to come")
+    void timelineIgnoresARemovalFromALoadingSheet() {
+        var imported = line(null, ShipmentStatus.IN_SCAN, "Imported from the old software", 1);
+        var first = line(ShipmentStatus.IN_SCAN, ShipmentStatus.MANIFEST_CREATED, "Sent on from this branch: added to manifest", 2);
+        var removed = line(ShipmentStatus.MANIFEST_CREATED, ShipmentStatus.IN_SCAN,
+                "Removed from manifest, back at this branch for delivery", 3);
+        var second = line(ShipmentStatus.IN_SCAN, ShipmentStatus.MANIFEST_CREATED, "Sent on from this branch: added to manifest", 4);
+
+        assertThat(completedSteps(ShipmentStatus.IN_SCAN, List.of(imported, first, removed))).containsExactly(ShipmentStatus.IN_SCAN);
+        assertThat(completedSteps(ShipmentStatus.MANIFEST_CREATED, List.of(imported, first, removed, second)))
+                .containsExactly(ShipmentStatus.MANIFEST_CREATED);
+    }
+
+    @Test
+    @DisplayName("timeline: a normal trip keeps every step it reached")
+    void timelineKeepsANormalTrip() {
+        assertThat(completedSteps(ShipmentStatus.DELIVERED, List.of(line(null, ShipmentStatus.BOOKED, null, 1),
+                line(ShipmentStatus.BOOKED, ShipmentStatus.MANIFEST_CREATED, null, 2),
+                line(ShipmentStatus.MANIFEST_CREATED, ShipmentStatus.DISPATCHED, null, 3),
+                line(ShipmentStatus.DISPATCHED, ShipmentStatus.IN_SCAN, "In scan", 4),
+                line(ShipmentStatus.IN_SCAN, ShipmentStatus.OUT_FOR_DELIVERY, null, 5),
+                line(ShipmentStatus.OUT_FOR_DELIVERY, ShipmentStatus.DELIVERED, null, 6)))).hasSize(6);
+    }
+
     // ---------------------------------------------------------------------- helpers
 
     private static Shipment shipment(ShipmentStatus status) {

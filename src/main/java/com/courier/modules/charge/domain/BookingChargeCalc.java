@@ -11,5 +11,7 @@ public enum BookingChargeCalc {
     /** Value % of the freight. */
     PERCENT_OF_FREIGHT,
     /** Value % of the COD amount (COD only). */
-    PERCENT_OF_COD
+    PERCENT_OF_COD,
+    /** Value % of the shipment's value up to a limit, another % above it (Insurance only). */
+    PERCENT_OF_VALUE
 }

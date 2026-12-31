@@ -78,11 +78,12 @@ public class StaffMisReportService {
     }
 
     /** Money columns a credit row still shows to everyone: what the goods are worth and the COD to collect, not charges. */
-    static final java.util.Set<String> NOT_CHARGES = java.util.Set.of("cod", "invoiceValue", "valueCargo");
+    static final java.util.Set<String> NOT_CHARGES = java.util.Set.of("cod", "codAmount", "invoiceValue", "valueCargo");
 
     /** The reports, one per sheet of the sample workbook. UNBILLED is the Account MIS of only the business customers'
-     *  shipments that are on no invoice yet (company admin only), to choose from and bill. */
-    public enum Report { MIS, ACCOUNT, SHIPMENT, UNBILLED }
+     *  shipments that are on no invoice yet (company admin only), to choose from and bill. NEW_ACCOUNT and NEW_BOOKING are
+     *  the owner's own layouts of 2026-12-30 (New Account MIS, New Shipment Booking), beside the first three. */
+    public enum Report { MIS, ACCOUNT, SHIPMENT, UNBILLED, NEW_ACCOUNT, NEW_BOOKING }
 
     /** {@code type}: text, date, number or money, for alignment and Excel formatting. */
     public record Column(String key, String header, String type) {
@@ -185,6 +186,39 @@ public class StaffMisReportService {
             c("timeToDeliver", "Time to Deliver", "text"), c("deliveryPerson", "Delivery Person", "text"), c("branch", "Branch", "text"),
             c("outscanDate", "Outscan Date", "datetime"), c("updationDate", "Updation Date", "datetime"));
 
+    /** What both reports of 2026-12-30 start with, headed as the owner's sample files. */
+    private static final List<Column> NEW_COMMON = List.of(
+            c("srNo", "Sr.No.", "int"), c("bookingDate", "Booking Date", "date"), c("awb", "Shipment No.", "text"),
+            c("sender", "Sender", "text"), c("senderAddress", "Sender Address", "text"), c("senderCity", "Sender City", "text"),
+            c("senderPincode", "Sender Pincode", "text"), c("senderMobile", "Sender Mobile", "text"),
+            c("receiver", "Receiver", "text"), c("fullAddress", "Full Address", "text"), c("destination", "Destination", "text"),
+            c("district", "District", "text"), c("state", "Destination State", "text"), c("receiverPincode", "Dest. Pincode", "text"),
+            c("receiverMobile", "Receiver Mobile", "text"), c("bookingBranch", "Booking Branch", "text"),
+            c("user", "User Name", "text"), c("deliveryBranch", "Delivery Branch", "text"),
+            c("deliveryPerson", "Delivery Person", "text"), c("forwardingNo", "Forwarder No.", "text"), c("status", "Status", "text"),
+            c("remark", "Remark", "text"), c("deliveredOn", "Delivered On", "datetime"), c("eddDate", "EDD Date", "date"),
+            c("payMode", "Pay Mode", "text"), c("toPayAmount", "Topay Amt", "money"), c("codAmount", "Cod Amt", "money"),
+            c("mode", "Dispatch Mode", "text"), c("type", "Type", "text"), c("product", "Product Discription", "text"),
+            c("refNo", "Ref No", "text"), c("invoiceValue", "Invoice Value", "money"), c("qty", "Qty", "int"));
+
+    /** "New Account MIS": the booking columns, the weights and sizes, then every charge head as in the Account MIS. */
+    static final List<Column> NEW_ACCOUNT_COLUMNS = concat(NEW_COMMON, List.of(
+            c("actualWeight", "Actual Wt. (kg)", "number"), c("chargeableWeight", "Chargeable Wt. (kg)", "number"),
+            c("billingWeight", "Billing Wt. (Kg)", "number"), c("lxwxh", "L x B x H (cm)", "text")),
+            ACCOUNT_COLUMNS.subList(keyAt(ACCOUNT_COLUMNS, "freight"), keyAt(ACCOUNT_COLUMNS, "grandTotal") + 1));
+
+    /** "New Shipment Booking": the booking columns and the weight billed. */
+    static final List<Column> NEW_BOOKING_COLUMNS = concat(NEW_COMMON, List.of(c("billingWeight", "Billing Wt", "number")));
+
+    @SafeVarargs
+    private static List<Column> concat(List<Column>... parts) {
+        return Arrays.stream(parts).flatMap(List::stream).toList();
+    }
+
+    private static int keyAt(List<Column> cols, String key) {
+        return cols.stream().map(Column::key).toList().indexOf(key);
+    }
+
     private static final String CUSTOMER = "COALESCE(NULLIF(TRIM(cu.company_name), ''), NULLIF(TRIM(CONCAT_WS(' ', cu.first_name, cu.last_name)), ''))";
     private static final String NOP = "(SELECT COALESCE(SUM(i.quantity), 0) FROM shipment_items i WHERE i.shipment_id = s.id AND i.deleted = FALSE)";
     private static final String FORWARDING_NO = "COALESCE(NULLIF(s.forwarder_number, ''), NULLIF(s.forward_awb, ''), NULLIF(m.forwarding_number, ''))";
@@ -211,7 +245,7 @@ public class StaffMisReportService {
                  JOIN master_districts d ON d.id = ci.district_id
                 WHERE p.code = s.delivery_pincode AND p.deleted = FALSE ORDER BY p.created_at LIMIT 1))""";
     /** Columns holding a city as the booking saved it, shown in one spelling. */
-    static final java.util.Set<String> CITIES = java.util.Set.of("receiverCity", "origin", "destination", "pickupCity", "deliveryCity");
+    static final java.util.Set<String> CITIES = java.util.Set.of("receiverCity", "origin", "destination", "pickupCity", "deliveryCity", "senderCity");
     private static final String TO_CITY = com.courier.modules.shipment.domain.DestinationCity.SQL;
     /** The receiver's whole address in one cell: street, city (unless the street is only its name), district (unless it is
      *  the city), state and pincode (once). */
@@ -397,6 +431,56 @@ public class StaffMisReportService {
                       m.dispatched_at)"""),
             Map.entry("updationDate", "s.updated_at"));
 
+    /**
+     * What each column of New Account MIS and New Shipment Booking shows: the same figures as the Account MIS and the Shipment
+     * Report wherever they have the column, so the reports agree. Billing Wt is the weight charged; Chargeable Wt is the same
+     * but for a customer's minimum weight, which only raises the billing weight. Remark is what was noted at the delivery, or
+     * why the shipment is undelivered.
+     */
+    private static final Map<String, String> NEW_CELLS = newCells();
+
+    private static Map<String, String> newCells() {
+        Map<String, String> m = new java.util.HashMap<>(ACCOUNT_CELLS);
+        m.putAll(Map.ofEntries(
+                Map.entry("bookingDate", "s.booking_date"),
+                Map.entry("sender", "s.sender_name"),
+                Map.entry("senderCity", "s.from_city"),
+                Map.entry("senderMobile", "s.sender_contact"),
+                Map.entry("receiver", "s.receiver_name"),
+                Map.entry("receiverMobile", "s.receiver_contact"),
+                Map.entry("bookingBranch", "CONCAT(b.branch_name, ' (', b.branch_code, ')')"),
+                Map.entry("user", USER),
+                Map.entry("deliveryBranch", "(SELECT CONCAT(x.branch_name, ' (', x.branch_code, ')') FROM branches x WHERE x.id = s.delivery_branch_id)"),
+                Map.entry("deliveryPerson", """
+                        (SELECT COALESCE(NULLIF(TRIM(du.display_name), ''), NULLIF(TRIM(CONCAT_WS(' ', du.first_name, du.last_name)), ''), du.username,
+                                         dc.name, dv.branch_name)
+                           FROM delivery_assignment da LEFT JOIN users du ON du.id = da.delivery_user_id
+                           LEFT JOIN co_loaders dc ON dc.id = da.co_loader_id LEFT JOIN branches dv ON dv.id = da.vendor_branch_id
+                          WHERE da.shipment_id = s.id AND da.deleted = FALSE ORDER BY da.assigned_at DESC LIMIT 1)"""),
+                Map.entry("forwardingNo", FORWARDING_NO),
+                Map.entry("remark", """
+                        CASE WHEN s.status = 'DELIVERED' THEN (SELECT NULLIF(TRIM(da.delivery_remarks), '') FROM delivery_assignment da
+                               WHERE da.shipment_id = s.id AND da.deleted = FALSE ORDER BY da.assigned_at DESC LIMIT 1)
+                             ELSE NULLIF(CONCAT_WS(': ', CONCAT(LEFT(s.undelivered_reason, 1), LOWER(REPLACE(SUBSTRING(s.undelivered_reason, 2), '_', ' '))),
+                               NULLIF(TRIM(s.undelivered_note), '')), '') END"""),
+                Map.entry("deliveredOn", DELIVERED_AT),
+                Map.entry("payMode", ACCOUNT_CELLS.get("billType")),
+                // What the receiver pays, as DeliveryCollectionService: To Pay the freight, COD its amount (else the freight),
+                // and a credit booking only its collection amount.
+                Map.entry("toPayAmount", "CASE WHEN pm.collect_at_delivery AND NOT pm.is_cash_on_delivery THEN c.net_amount END"),
+                Map.entry("codAmount", "CASE WHEN (pm.is_cash_on_delivery OR pm.requires_credit_account) AND s.cod_amount > 0 THEN s.cod_amount"
+                        + " WHEN pm.is_cash_on_delivery THEN c.net_amount END"),
+                Map.entry("product", SHIPMENT_CELLS.get("packageDescription")),
+                Map.entry("refNo", SHIPMENT_CELLS.get("referenceId")),
+                Map.entry("invoiceValue", "s.invoice_value"),
+                Map.entry("qty", NOP),
+                Map.entry("chargeableWeight", "CASE WHEN s.min_weight_applied IS NULL THEN COALESCE(s.chargeable_weight, s.actual_weight)"
+                        + " ELSE CEILING(GREATEST(s.actual_weight, COALESCE(s.volumetric_weight, 0))) END"),
+                Map.entry("billingWeight", "COALESCE(s.chargeable_weight, s.actual_weight)"),
+                Map.entry("lxwxh", SHIPMENT_CELLS.get("lxwxh"))));
+        return Map.copyOf(m);
+    }
+
     /** SELECT of every column but SrNo (numbered as the rows are read). */
     private static String selectOf(List<Column> cols, Map<String, String> cells) {
         return cols.stream().filter(col -> cells.containsKey(col.key()))
@@ -413,8 +497,12 @@ public class StaffMisReportService {
             + " AND NOT EXISTS (SELECT 1 FROM customer_invoice_lines l WHERE l.shipment_id = s.id AND l.deleted = FALSE)";
     private static final String SHIPMENT_SELECT = selectOf(SHIPMENT_COLUMNS, SHIPMENT_CELLS);
 
+    private static final String NEW_ACCOUNT_SELECT = selectOf(NEW_ACCOUNT_COLUMNS, NEW_CELLS);
+    private static final String NEW_BOOKING_SELECT = selectOf(NEW_BOOKING_COLUMNS, NEW_CELLS);
+
     static Map<String, String> cells(Report report) {
         return switch (report) {
+            case NEW_ACCOUNT, NEW_BOOKING -> NEW_CELLS;
             case MIS -> MIS_CELLS;
             case ACCOUNT, UNBILLED -> ACCOUNT_CELLS;
             case SHIPMENT -> SHIPMENT_CELLS;
@@ -442,6 +530,8 @@ public class StaffMisReportService {
             case MIS -> MIS_COLUMNS;
             case ACCOUNT, UNBILLED -> ACCOUNT_COLUMNS;
             case SHIPMENT -> SHIPMENT_COLUMNS;
+            case NEW_ACCOUNT -> NEW_ACCOUNT_COLUMNS;
+            case NEW_BOOKING -> NEW_BOOKING_COLUMNS;
         };
     }
 
@@ -451,6 +541,8 @@ public class StaffMisReportService {
             case ACCOUNT -> ACCOUNT_SELECT;
             case UNBILLED -> UNBILLED_SELECT;
             case SHIPMENT -> SHIPMENT_SELECT;
+            case NEW_ACCOUNT -> NEW_ACCOUNT_SELECT;
+            case NEW_BOOKING -> NEW_BOOKING_SELECT;
         };
     }
 
@@ -464,6 +556,8 @@ public class StaffMisReportService {
             case ACCOUNT -> "account mis";
             case UNBILLED -> "unbilled shipments";
             case SHIPMENT -> "shipment report";
+            case NEW_ACCOUNT -> "new account mis";
+            case NEW_BOOKING -> "new shipment booking";
         };
     }
 
@@ -521,7 +615,7 @@ public class StaffMisReportService {
 
     /** {@code hideCredit}: the amount and GST totals leave out credit shipments, whose amounts this user does not see. */
     private Summary summary(Report report, Query q, boolean hideCredit) {
-        boolean account = report == Report.ACCOUNT;
+        boolean account = report == Report.ACCOUNT || report == Report.NEW_ACCOUNT;
         String charge = hideCredit ? "CASE WHEN COALESCE(pm.requires_credit_account, FALSE) THEN NULL ELSE %s END" : "%s";
         Summary sum = jdbc.queryForObject("SELECT COUNT(*) AS n, SUM(COALESCE(s.chargeable_weight, s.actual_weight)) AS w, SUM("
                 + charge.formatted(account ? GRAND_TOTAL : "c.net_amount") + ") AS a, SUM(" + charge.formatted(account ? GST : "c.gst_amount") + ") AS g "
