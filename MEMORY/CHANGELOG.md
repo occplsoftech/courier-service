@@ -81,6 +81,12 @@ All notable changes to this project. Format based on
 - Migration: V307 (after V306, customer charges by package type). Release with courier-web `feat/city-state-rates`:
   an older rate card screen would save an edited city rate as its zone's rate. See `modules/zone-tariff.md`.
 
+## 2026-12-31 — Zone Tariff: cash bookings to Mumbai use the METRO rate
+
+- The company's card prices a delivery to Mumbai (district or city Mumbai) on its METRO lane first, as customers' cards already do for
+  every metro city. A service METRO has no rate for keeps the MAHARASHTRA rate. Other metro cities on the company's card are unchanged.
+- Zone METRO still has no places: adding Mumbai there would also move pickups and the customer cards without a METRO rate.
+
 ## 2026-12-24 — Partner carrier for PIN codes we do not serve
 
 - `POST /api/v1/carrier-quotes`: for a delivery PIN code none of our services delivers to, the connected couriers' services with
