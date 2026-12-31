@@ -117,7 +117,11 @@ public final class CustomerBillingDtos {
 
     public record ProformaRequest(@Size(max = 40) String invoiceNumber, LocalDate invoiceDate, @Size(max = 50) String poNumber,
                                   LocalDate poDate, @Size(max = 50) String vendorCode, Integer creditDays,
-                                  @Size(max = 255) String remarks) {
+                                  @Size(max = 255) String remarks,
+                                  @Pattern(regexp = "^\\s*(?:[0-9A-Za-z]\\s*){0,64}$",
+                                          message = "The IRN can have letters and numbers only, at most 64") String irn,
+                                  @Size(max = 30, message = "The Ack No. can have at most 30 characters") String ackNo,
+                                  LocalDate ackDate) {
     }
 
     public record NextNumberResponse(String invoiceNumber) {
@@ -163,7 +167,9 @@ public final class CustomerBillingDtos {
             String remarks,
             boolean proforma, String proformaNumber, String plannedInvoiceNumber, String suggestedInvoiceNumber,
             String seriesFy, Integer seriesNo, Instant finalizedAt, String poNumber, LocalDate poDate, String vendorCode,
-            int creditDays, LocalDate dueDate, TaxResponse tax, IssuerResponse issuer) {
+            int creditDays, LocalDate dueDate, TaxResponse tax, IssuerResponse issuer,
+            /** e-Invoice details typed on the proforma. */
+            String irn, String ackNo, LocalDate ackDate) {
     }
 
     public record UnbilledResponse(UUID customerId, int shipments, int quantity, BigDecimal weight,

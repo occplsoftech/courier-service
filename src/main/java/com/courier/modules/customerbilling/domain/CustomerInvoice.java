@@ -101,6 +101,16 @@ public class CustomerInvoice extends CompanyOwnedEntity {
     @Column(name = "vendor_code", length = 50)
     private String vendorCode;
 
+    /** e-Invoice details from the GST portal, typed on the proforma: invoice reference number, acknowledgement no. and date. */
+    @Column(name = "irn", length = 64)
+    private String irn;
+
+    @Column(name = "ack_no", length = 30)
+    private String ackNo;
+
+    @Column(name = "ack_date")
+    private LocalDate ackDate;
+
     /** The final number chosen on the proforma's Edit; used, if still free, when the final invoice is created. */
     @Column(name = "planned_invoice_number", length = 40)
     private String plannedInvoiceNumber;

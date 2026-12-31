@@ -123,10 +123,11 @@ public class CustomerBillingController {
 
     @org.springframework.web.bind.annotation.PutMapping("/{id}")
     @Operation(summary = "Edit a proforma invoice", description = "The final number and date it will take (FY/MON/n, matching the "
-            + "date), PO number and date, vendor code, credit period and remarks. Its lines are refreshed from the bookings.")
+            + "date), PO number and date, vendor code, credit period, remarks, and the e-invoice IRN, Ack No. and Ack Date. Its lines are refreshed from the bookings.")
     public ApiResponse<InvoiceResponse> updateProforma(@PathVariable UUID id, @Valid @RequestBody ProformaRequest r) {
         return ApiResponse.success(toResponse(service.updateProforma(id, new CustomerBillingService.ProformaEdit(r.invoiceNumber(),
-                r.invoiceDate(), r.poNumber(), r.poDate(), r.vendorCode(), r.creditDays(), r.remarks()))), "Proforma updated");
+                r.invoiceDate(), r.poNumber(), r.poDate(), r.vendorCode(), r.creditDays(), r.remarks(),
+                r.irn(), r.ackNo(), r.ackDate()))), "Proforma updated");
     }
 
     @PostMapping("/{id}/refresh")
@@ -275,7 +276,8 @@ public class CustomerBillingController {
                         i.getIgstAmount() == null || i.getIgstAmount().signum() == 0,
                         i.getCgstAmount(), i.getSgstAmount(), i.getIgstAmount(), i.getGstAmount(), i.getRoundOff(),
                         i.getTotalAmount(), i.getSupplyState(), i.getSupplyStateCode()),
-                v.issuer() == null ? null : toIssuer(v.issuer()));
+                v.issuer() == null ? null : toIssuer(v.issuer()),
+                i.getIrn(), i.getAckNo(), i.getAckDate());
     }
 
     private static IssuerResponse toIssuer(CustomerBillingService.Issuer s) {

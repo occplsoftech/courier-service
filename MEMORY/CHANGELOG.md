@@ -8,6 +8,12 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-30 — Billing: IRN, Ack No. and Ack Date on the proforma
+
+- `PUT /customer-invoices/{id}` takes `irn` (letters and numbers, at most 64; spaces are dropped), `ackNo` and `ackDate`. They stay on
+  the final invoice and come back on `GET`. Like the other fields, they are edited on a proforma only.
+- Migration: `R__customer_invoices_irn.sql` (guarded repeatable).
+
 ## 2026-12-30 — Billing: GST listed as SGST, CGST, IGST
 
 - The invoice e-mail lists SGST before CGST, like the printed invoice, cash bill and Billing Report in the staff app.
