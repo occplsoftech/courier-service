@@ -70,6 +70,23 @@ public class MasterPlaceNameDirectory implements PlaceNamePort {
 
     @Override
     @Transactional(readOnly = true)
+    public Map<UUID, String> districtsOf(UUID stateId) {
+        return CompanyContext.runAs(PLATFORM, () -> {
+            Map<UUID, String> found = new LinkedHashMap<>();
+            districts.findByCompanyIdAndStateIdOrderByDisplayOrderAscNameAsc(PLATFORM, stateId).forEach(d -> found.put(d.getId(), d.getName()));
+            return found;
+        });
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Optional<DistrictPlace> district(UUID districtId) {
+        return CompanyContext.runAs(PLATFORM, () -> districts.findByIdWithinCompany(districtId, PLATFORM)
+                .map(d -> new DistrictPlace(d.getId(), d.getName(), d.getStateId())));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
     public List<CityPlace> citiesOf(UUID stateId) {
         return CompanyContext.runAs(PLATFORM, () -> {
             Map<UUID, District> byId = districts.findByCompanyIdAndStateIdOrderByDisplayOrderAscNameAsc(PLATFORM, stateId).stream()

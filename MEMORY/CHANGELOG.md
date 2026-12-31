@@ -8,6 +8,15 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-31 — Zone Tariff: district rates
+
+- A rate card can price one whole district. Order for a delivery: city, district, state, Region, Zone (owner, 2026-12-31).
+- Rate sheets take an optional District column: District alone = the whole district; District and City = that city of that district only.
+  Sheets without the column work as before. The template and the export have the column.
+- API: `toDistrictId` on `PUT` and `DELETE /tariff-rate-cards/{id}/lanes`, `toDistrictId`/`toDistrictName` on lanes, `districtName` in import
+  previews, `toDistrict` in the partner API's rate cards. All are additions.
+- Migration: `V308__district_rates.sql` (`tariff_rate_slabs.to_district_id`). Prices do not change until a district rate is entered.
+
 ## 2026-12-31 — Zone Tariff: one sheet row for every city of the same or a similar name
 
 - Rate sheets: a City is every city of the state with that name or a part of it. DELHI is each Delhi, New Delhi, South Delhi…;

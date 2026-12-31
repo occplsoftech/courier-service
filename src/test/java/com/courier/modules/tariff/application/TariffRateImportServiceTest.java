@@ -108,7 +108,7 @@ class TariffRateImportServiceTest {
         when(zones.search(eq(COMPANY), any(), any(), any())).thenReturn(List.of(pune, central, south, kerala, exPune));
         when(serviceTypeService.search(any(), any())).thenReturn(new PageImpl<>(List.of(air, surface)));
         when(packageTypeService.search(any(), any())).thenReturn(new PageImpl<>(List.of(doc, nondoc)));
-        when(slabs.findLaneAt(any(), any(), any(), any(), any(), any(), any())).thenCallRealMethod();
+        when(slabs.findLaneAt(any(), any(), any(), any(), any(), any(), any(), any())).thenCallRealMethod();
         when(slabs.findLane(any(), any(), any(), any(), any())).thenReturn(List.of());
     }
 
@@ -123,7 +123,7 @@ class TariffRateImportServiceTest {
             Sheet s = wb.createSheet("Sheet1");
             s.createRow(0).createCell(0).setCellValue("Admin");
             String[] header = {"Sr.", "Courier", "from zone", "to zone", "State", "City", "Mode", "Product", "Applicable From",
-                    "Weight From", "Weight To", "Rate", "Rate Type", "Action"};
+                    "Weight From", "Weight To", "Rate", "Rate Type", "Action", "District"};
             Row h = s.createRow(1);
             for (int i = 0; i < header.length; i++) {
                 h.createCell(i).setCellValue(header[i]);
@@ -301,6 +301,41 @@ class TariffRateImportServiceTest {
                 .containsExactly("Solapur North (Solapur)=1", "Solapur South (Solapur)=1");
         assertThat(service.preview(card.getId(), sheet(place("SOUTH", "MAHARASHTRA", "SOLA", 1))).errors())
                 .singleElement().satisfies(e -> assertThat(e.message()).contains("Did you mean Solapur North or Solapur South?"));
+    }
+
+    private static Object[] inDistrict(String to, String state, String district, String city, double rate) {
+        Object[] r = java.util.Arrays.copyOf(place(to, state, city, rate), 15);
+        r[14] = district;
+        return r;
+    }
+
+    @Test
+    @DisplayName("District column: alone it is the whole district's rate, with a City that city of the district only")
+    void districts() throws IOException {
+        UUID maharashtra = UUID.randomUUID();
+        UUID akola = UUID.randomUUID();
+        PlaceNamePort places = org.mockito.Mockito.mock(PlaceNamePort.class);
+        when(places.states()).thenReturn(java.util.Map.of(maharashtra, "Maharashtra"));
+        when(places.districtsOf(maharashtra)).thenReturn(java.util.Map.of(akola, "Akola", UUID.randomUUID(), "Ahmed Nagar", UUID.randomUUID(), "South"));
+        when(places.citiesOf(maharashtra)).thenReturn(java.util.stream.Stream.of("Akola:Akola", "Akola:Ahmed Nagar", "Balapur:Akola")
+                .map(n -> n.split(":")).map(n -> new PlaceNamePort.CityPlace(UUID.randomUUID(), n[0], n[1], maharashtra)).toList());
+        service.setPlaceNames(places);
+
+        TariffRateImportService.Result r = service.preview(card.getId(), sheet(inDistrict("SOUTH", "MAHARASHTRA", "AKOLA", null, 1),
+                inDistrict("SOUTH", "MAHARASHTRA", "AHMEDNAGAR", "AKOLA", 2), place("SOUTH", "MAHARASHTRA", "AKOLA", 3),
+                inDistrict("SOUTH", "MAHARASHTRA", "SOUTH", null, 4), place("SOUTH", "MAHARASHTRA", null, 5)));
+        assertThat(r.errors()).isEmpty();
+        assertThat(r.lanes()).extracting(l -> l.districtName() + "/" + l.cityName() + "=" + l.summary().replaceAll(".* ", ""))
+                .containsExactlyInAnyOrder("Akola/null=1", "null/Akola=2", "null/Akola (Akola)=3", "South/null=4", "null/null=5");
+
+        assertThat(service.preview(card.getId(), sheet(inDistrict("SOUTH", "MAHARASHTRA", "AKO", null, 1),
+                inDistrict("SOUTH", "MAHARASHTRA", "AHMEDNAGAR", "BALAPUR", 1), inDistrict("SOUTH", null, "AKOLA", null, 1),
+                inDistrict("SOUTH", "MAHARASHTRA", "AKOLA", null, 1), inDistrict("SOUTH", "MAHARASHTRA", "AKOLA", null, 2))).errors())
+                .extracting(TariffRateImportService.Issue::message).satisfiesExactly(
+                m -> assertThat(m).contains("No district in Maharashtra is named \"AKO\"").contains("Did you mean Akola?"),
+                m -> assertThat(m).contains("No city in Ahmed Nagar district, Maharashtra is named \"BALAPUR\""),
+                m -> assertThat(m).contains("Write the State of district \"AKOLA\""),
+                m -> assertThat(m).contains("Akola district").contains("rate 2 FIXED here but 1 FIXED"));
     }
 
     private static List<String> cityRates(TariffRateImportService.Result r) {

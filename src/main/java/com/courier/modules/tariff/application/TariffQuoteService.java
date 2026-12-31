@@ -90,7 +90,7 @@ public interface TariffQuoteService {
     /**
      * {@code deliveryDays}: from the delivery pincode's TAT for the network this lane runs on when the pincode master
      * has one ({@code tatHours}, rounded up to whole days), else the service type's own delivery days.
-     * {@code ratePlace}: the city or state whose own rate priced it; null when a zone's rate did.
+     * {@code ratePlace}: the city, district or state whose own rate priced it; null when a zone's rate did.
      */
     record Quote(TariffRateCard card, TariffZoneService.Resolution from, TariffZoneService.Resolution to,
                  UUID serviceTypeId, String serviceTypeCode, String serviceTypeName, Integer deliveryDays,

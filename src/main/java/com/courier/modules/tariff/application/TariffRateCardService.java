@@ -45,11 +45,12 @@ public interface TariffRateCardService {
     RateCardDetail saveLane(UUID cardId, LaneInput lane);
 
     default RateCardDetail deleteLane(UUID cardId, UUID toZoneId, UUID serviceTypeId, UUID packageTypeId) {
-        return deleteLane(cardId, toZoneId, null, null, serviceTypeId, packageTypeId);
+        return deleteLane(cardId, toZoneId, null, null, null, serviceTypeId, packageTypeId);
     }
 
-    /** The city's lane when {@code toCityId} is given, else the state's when {@code toStateId} is, else the to zone's. */
-    RateCardDetail deleteLane(UUID cardId, UUID toZoneId, UUID toStateId, UUID toCityId, UUID serviceTypeId, UUID packageTypeId);
+    /** The city's lane when {@code toCityId} is given, else the district's, else the state's when {@code toStateId} is, else the to zone's. */
+    RateCardDetail deleteLane(UUID cardId, UUID toZoneId, UUID toStateId, UUID toDistrictId, UUID toCityId,
+                              UUID serviceTypeId, UUID packageTypeId);
 
     RateCardDetail addCharge(UUID cardId, ChargeInput input);
 
@@ -71,12 +72,13 @@ public interface TariffRateCardService {
     }
 
     /**
-     * {@code toCityId}: the rates are for that city only, {@code toStateId} alone: for that state only, neither: for the
-     * whole to zone. A delivery takes the narrowest: city, state, then the zones.
+     * {@code toCityId}: the rates are for that city only, {@code toDistrictId}: for that district only, {@code toStateId} alone: for that state only, neither: for the
+     * whole to zone. A delivery takes the narrowest: city, district, state, then the zones.
      */
-    record LaneInput(UUID toZoneId, UUID toStateId, UUID toCityId, UUID serviceTypeId, UUID packageTypeId, List<SlabInput> slabs) {
+    record LaneInput(UUID toZoneId, UUID toStateId, UUID toDistrictId, UUID toCityId, UUID serviceTypeId, UUID packageTypeId,
+                     List<SlabInput> slabs) {
         public LaneInput(UUID toZoneId, UUID serviceTypeId, UUID packageTypeId, List<SlabInput> slabs) {
-            this(toZoneId, null, null, serviceTypeId, packageTypeId, slabs);
+            this(toZoneId, null, null, null, serviceTypeId, packageTypeId, slabs);
         }
     }
 
