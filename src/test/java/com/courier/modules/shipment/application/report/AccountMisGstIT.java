@@ -28,7 +28,7 @@ import java.util.stream.Collectors;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * The GST of the Account MIS against a real MySQL. Runs only when a datasource is given
+ * The GST of the Account MIS, and the forwarder named in every report, against a real MySQL. Runs only when a datasource is given
  * ({@code -Dspring.datasource.url=...}); rolled back afterwards.
  */
 @SpringBootTest(classes = CourierApplication.class)
@@ -99,6 +99,61 @@ class AccountMisGstIT {
         }
         // The other sheets keep the booked amounts.
         assertThat(service.page(Report.MIS, new Filter(day, day, null, null, false), 0, 50).summary().amount()).isEqualByComparingTo("780.00");
+    }
+
+    @Test
+    void theForwarderIsNamedInEveryReport() {
+        CompanyContext.setCompanyId(company);
+        AuthenticatedUser admin = new AuthenticatedUser(UUID.randomUUID(), company, "a@x.test", Set.of(Roles.COMPANY_ADMIN), "jti");
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken(admin, null, admin.authorities()));
+        jdbc.execute("SET FOREIGN_KEY_CHECKS = 0");
+        UUID anjani = UUID.randomUUID();
+        UUID bluedartUser = UUID.randomUUID();
+        UUID boy = UUID.randomUUID();
+        insert("co_loaders", Map.of("id", bytes(anjani), "company_id", bytes(company), "name", "Shree Anjani"));
+        insert("shipway_user_couriers", Map.of("company_id", bytes(company), "user_id", bytes(bluedartUser), "carrier_name", "Blue Dart"));
+        drs(forwarded("A-COLOADER", Map.of("forwarder_number", "F1")), Map.of("co_loader_id", bytes(anjani)));
+        drs(forwarded("B-USER", Map.of("forwarder_number", "F2")), Map.of("delivery_user_id", bytes(bluedartUser)));
+        drs(forwarded("C-OWN-BOY", Map.of("forwarder_number", "F3")), Map.of("delivery_user_id", bytes(boy)));   // not a courier
+        UUID tracked = forwarded("D-SHIPWAY", Map.of("forwarder_number", "F4"));
+        drs(tracked, Map.of("co_loader_id", bytes(anjani)));
+        insert("shipway_tracking", Map.of("company_id", bytes(company), "shipment_id", bytes(tracked), "courier", "Shree Anjani Courier"));
+        drs(forwarded("E-PARTNER", Map.of("forward_awb", "F5", "forward_provider", "DELHIVERY")), Map.of("co_loader_id", bytes(anjani)));
+        UUID manifest = UUID.randomUUID();
+        insert("manifests", Map.of("id", bytes(manifest), "company_id", bytes(company), "co_loader_id", bytes(anjani), "forwarding_number", "F6"));
+        forwarded("F-MANIFEST", Map.of("manifest_id", bytes(manifest)));
+        forwarded("G-INTL", Map.of("forwarder_number", "F7", "intl_courier_name", "DHL"));
+        drs(forwarded("H-NO-NUMBER", Map.of()), Map.of("co_loader_id", bytes(anjani)));
+        drs(forwarded("I-LOCAL", Map.of()), Map.of("delivery_user_id", bytes(boy)));
+
+        Filter all = new Filter(day, day, null, null, false);
+        Map<Report, String> number = Map.of(Report.MIS, "awbNo", Report.SHIPMENT, "orderId");
+        for (Report r : java.util.List.of(Report.MIS, Report.ACCOUNT, Report.SHIPMENT, Report.NEW_ACCOUNT, Report.NEW_BOOKING)) {
+            assertThat(service.page(r, all, 0, 50).rows()).as(r.name())
+                    .extracting(x -> x.get(number.getOrDefault(r, "awb")) + ": " + x.get("forwarderName"))
+                    .containsExactlyInAnyOrder("A-COLOADER: Shree Anjani", "B-USER: Blue Dart", "C-OWN-BOY: null", "D-SHIPWAY: Shree Anjani Courier",
+                            "E-PARTNER: DELHIVERY", "F-MANIFEST: Shree Anjani", "G-INTL: DHL", "H-NO-NUMBER: Shree Anjani", "I-LOCAL: null");
+            assertThat(service.values(r, all, "forwarderName", "").values()).as(r.name()).isNotEmpty();
+            assertThat(service.export(r, all)).isNotEmpty();
+        }
+    }
+
+    private UUID forwarded(String number, Map<String, Object> more) {
+        UUID id = UUID.randomUUID();
+        Map<String, Object> v = new HashMap<>(Map.of("id", bytes(id), "company_id", bytes(company), "shipment_number", number,
+                "tracking_number", number, "status", "OUT_FOR_DELIVERY", "booking_date", day, "actual_weight", 1, "chargeable_weight", 1,
+                "number_of_packages", 1));
+        v.putAll(more);
+        insert("shipments", v);
+        insert("shipment_charges", Map.of("company_id", bytes(company), "shipment_id", bytes(id), "net_amount", 100));
+        return id;
+    }
+
+    private void drs(UUID shipment, Map<String, Object> holder) {
+        Map<String, Object> v = new HashMap<>(Map.of("company_id", bytes(company), "shipment_id", bytes(shipment)));
+        v.putAll(holder);
+        insert("delivery_assignment", v);
     }
 
     private UUID customer(String code, Map<String, Object> more) {

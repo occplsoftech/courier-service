@@ -73,10 +73,10 @@ class StaffMisReportServiceTest {
                 "State", "Mode", "Pay Mode", "Bill Generated", "Amount", "NOP", "Actual Weight",
                 "Volumetric Weight", "Chargeable Weight", "Branch Name", "User", "Eway No",
                 "Forwarding No", "Forwarder Name");
-        assertThat(StaffMisReportService.ACCOUNT_COLUMNS).hasSize(51).extracting(Column::header).doesNotContain("Network")
+        assertThat(StaffMisReportService.ACCOUNT_COLUMNS).hasSize(52).extracting(Column::header).doesNotContain("Network")
                 .startsWith("SrNo", "Booking Date").contains("State", "District", "Receiver Full Address");
-        assertThat(StaffMisReportService.ACCOUNT_COLUMNS.get(50).header()).isEqualTo("Branch");
-        assertThat(StaffMisReportService.SHIPMENT_COLUMNS).hasSize(36).extracting(Column::header)
+        assertThat(StaffMisReportService.ACCOUNT_COLUMNS.get(51).header()).isEqualTo("Branch");
+        assertThat(StaffMisReportService.SHIPMENT_COLUMNS).hasSize(37).extracting(Column::header)
                 .startsWith("Booking Date").contains("Shipment No", "LxWxH", "State", "District", "Delivery Full Address").doesNotContain("Order ID", "Dimension")
                 .endsWith("Updation Date");
         // The number of pieces, then the three weights, stand together in every sheet.
@@ -84,6 +84,12 @@ class StaffMisReportServiceTest {
                 StaffMisReportService.SHIPMENT_COLUMNS)) {
             assertThat(sheet).extracting(StaffMisReportService.Column::header)
                     .containsSequence(sheet == StaffMisReportService.SHIPMENT_COLUMNS ? "No of Parcels" : "NOP", "Actual Weight", "Volumetric Weight", "Chargeable Weight").doesNotContain("Weight");
+        }
+        // The forwarder's name stands right after its number in every report, worked out one way.
+        for (Report r : Report.values()) {
+            List<String> keys = StaffMisReportService.columns(r).stream().map(Column::key).toList();
+            assertThat(keys.get(keys.indexOf("forwarderName") - 1)).as(r.name()).isIn("forwardingNo", "fwdNo", "forwardingNumber");
+            assertThat(StaffMisReportService.cells(r).get("forwarderName")).isEqualTo(StaffMisReportService.cells(Report.MIS).get("forwarderName"));
         }
         // Every column but SrNo can be filtered on its heading, in all three sheets.
         for (Report r : Report.values()) {
@@ -96,7 +102,7 @@ class StaffMisReportServiceTest {
     void newReportsAreHeadedAsTheOwnersFiles() {
         String[] booking = {"Sr.No.", "Booking Date", "Shipment No.", "Sender", "Sender Address", "Sender City", "Sender Pincode",
                 "Sender Mobile", "Receiver", "Full Address", "Destination", "District", "Destination State", "Dest. Pincode",
-                "Receiver Mobile", "Booking Branch", "User Name", "Delivery Branch", "Delivery Person", "Forwarder No.", "Status",
+                "Receiver Mobile", "Booking Branch", "User Name", "Delivery Branch", "Delivery Person", "Forwarder No.", "Forwarder Name", "Status",
                 "Remark", "Delivered On", "EDD Date", "Pay Mode", "Topay Amt", "Cod Amt", "Dispatch Mode", "Type",
                 "Product Discription", "Ref No", "Invoice Value", "Qty"};
         String[] account = {"Actual Wt. (kg)", "Chargeable Wt. (kg)", "Billing Wt. (Kg)", "L x B x H (cm)", "Freight",
@@ -105,10 +111,10 @@ class StaffMisReportServiceTest {
                 "Fuel Surcharge", "Sub Total", "CGST Tax", "SGST Tax", "IGST Tax", "Grand Total"};
         assertThat(StaffMisReportService.columns(Report.NEW_BOOKING)).extracting(Column::header)
                 .containsExactly(java.util.stream.Stream.concat(java.util.Arrays.stream(booking), java.util.stream.Stream.of("Billing Wt"))
-                        .toArray(String[]::new)).hasSize(34);
+                        .toArray(String[]::new)).hasSize(35);
         assertThat(StaffMisReportService.columns(Report.NEW_ACCOUNT)).extracting(Column::header)
                 .containsExactly(java.util.stream.Stream.concat(java.util.Arrays.stream(booking), java.util.Arrays.stream(account))
-                        .toArray(String[]::new)).hasSize(60);
+                        .toArray(String[]::new)).hasSize(61);
         // Every charge, and the city, is worked out as in the Account MIS.
         for (String key : List.of("destination", "freight", "handlingCharge", "otherCh", "total", "fuelSurcharge", "subTotal", "cgst",
                 "sgst", "igst", "grandTotal")) {
@@ -182,7 +188,7 @@ class StaffMisReportServiceTest {
         assertThat(t.totalElements()).isEqualTo(3);
         assertThat(t.summary().amount()).isEqualByComparingTo("500");
         assertThat(sql.getValue()).contains("s.status <> 'CANCELLED'").doesNotContain(":own");
-        assertThat(t.columns()).hasSize(51);
+        assertThat(t.columns()).hasSize(52);
         verify(jdbc, never()).query(contains("FROM users WHERE id"), any(SqlParameterSource.class), any(RowMapper.class));
     }
 
