@@ -59,8 +59,9 @@ import java.util.stream.Collectors;
  *   <li>Names are matched loosely: case, spaces and punctuation are ignored, against codes and names. "EX PUNE" finds
  *       zone EXPUNE; "BY AIR" finds a service type coded AIR or named "By Air"; "Document" finds DOC.</li>
  *   <li>A row with a City is that city's own rate, a row with a State alone that state's; both price before the to zone's
- *       (owner, 2026-12-29). Cities are the geography master's talukas; one name in two districts is told apart as "SHIRUR
- *       (PUNE)". A State or City named like the row's own to zone is that zone's rate, and one the master does not know
+ *       (owner, 2026-12-29). Cities are the geography master's talukas. A name is every city of the state with that name
+ *       or a part of it: DELHI is each Delhi, New Delhi and South Delhi, SOLAPUR both Solapur North and South (owner,
+ *       2026-12-31); "SHIRUR (PUNE)" is the one in that district. The row that names a city most closely wins there. A State or City named like the row's own to zone is that zone's rate, and one the master does not know
  *       goes to the to zone of that name, when there is one.</li>
  *   <li>Rows for another from zone than the card's are skipped with a warning. Identical repeated rows count once; two
  *       different rates for the same weight band are an error.</li>
@@ -80,6 +81,10 @@ public class TariffRateImportService {
     private static final int HEADER_SEARCH_ROWS = 15;
     /** After a state's name: the whole state, even when its to zone has the same name. */
     static final String WHOLE_STATE = " (State)";
+    /** What the city master adds to a city's name for a part of it, as {@link #key} leaves it: New Delhi, Solapur North,
+     *  Pune City, Nagpur (Urban). Not Rural: that is the country around the city. */
+    private static final java.util.regex.Pattern CITY_PART = java.util.regex.Pattern.compile(
+            "^(?:NEW|NORTH|SOUTH|EAST|WEST|CENTRAL)+|(?:NORTH|SOUTH|EAST|WEST|CENTRAL|CITY|URBAN)+$");
     private static final List<DateTimeFormatter> DATES = List.of(
             DateTimeFormatter.ofPattern("dd-MM-yyyy"), DateTimeFormatter.ofPattern("d-M-yyyy"),
             DateTimeFormatter.ofPattern("dd/MM/yyyy"), DateTimeFormatter.ofPattern("d/M/yyyy"),
@@ -160,19 +165,26 @@ public class TariffRateImportService {
                             String applicableFrom, BigDecimal weightFrom, BigDecimal weightTo, BigDecimal rate, String rateType) {
     }
 
-    /** The state or city a row is for; all null for the whole to zone. {@code problem}: why it cannot be used. */
-    record RowPlace(TariffZone toZone, UUID stateId, String stateName, UUID cityId, String cityName, String problem) {
+    /** How closely a row names a city, closest first: with its district, by its name, or as a part of the city named. */
+    enum Match { DISTRICT, NAME, PART }
+
+    /**
+     * The state or city a row is for; all null for the whole to zone. {@code problem}: why it cannot be used.
+     * {@code written}: the city as the sheet has it.
+     */
+    record RowPlace(TariffZone toZone, UUID stateId, String stateName, UUID cityId, String cityName, String problem, Match match,
+                    String written) {
         static RowPlace zone(TariffZone toZone) {
-            return new RowPlace(toZone, null, null, null, null, null);
+            return new RowPlace(toZone, null, null, null, null, null, Match.DISTRICT, null);
         }
 
         static RowPlace refused(String problem) {
-            return new RowPlace(null, null, null, null, null, problem);
+            return new RowPlace(null, null, null, null, null, problem, Match.DISTRICT, null);
         }
 
         /** "AMRAVATI", "MAHARASHTRA (state)" or the to zone's code. */
         String label() {
-            return cityId != null ? cityName : stateId != null ? stateName + " (state)" : toZone.getCode();
+            return cityId != null ? written : stateId != null ? stateName + " (state)" : toZone.getCode();
         }
     }
 
@@ -248,6 +260,7 @@ public class TariffRateImportService {
         Set<String> otherFromZones = new LinkedHashSet<>();
         Set<String> dates = new LinkedHashSet<>();
         Set<Integer> halfKgRows = new LinkedHashSet<>();
+        Map<String, String> severalCities = new LinkedHashMap<>();
         for (SheetRow r : rows) {
             String fromKey = key(r.fromZone());
             if (!fromKey.equals(cardFromKey) && !fromKey.equals(cardFromNameKey)) {
@@ -258,12 +271,16 @@ public class TariffRateImportService {
             if (r.applicableFrom() != null && !r.applicableFrom().isBlank()) {
                 dates.add(r.applicableFrom().trim());
             }
-            RowPlace place = places.of(r);
-            if (place.problem() != null) {
-                plan.errors.add(new Issue(r.row(), place.problem()));
+            List<RowPlace> rowPlaces = places.of(r);
+            if (rowPlaces.get(0).problem() != null) {
+                plan.errors.add(new Issue(r.row(), rowPlaces.get(0).problem()));
                 continue;
             }
-            TariffZone toZone = place.toZone();
+            if (rowPlaces.size() > 1) {
+                severalCities.putIfAbsent(rowPlaces.get(0).stateId() + key(r.city()), "\"%s\" covers %d cities of %s: %s. Write the district too, for example %s, for one of them only."
+                        .formatted(r.city().trim(), rowPlaces.size(), rowPlaces.get(0).stateName(),
+                                rowPlaces.stream().map(RowPlace::cityName).collect(Collectors.joining(", ")), rowPlaces.get(0).cityName()));
+            }
             ModeMatch mode = matchMode(services, packages, r.mode());
             MasterDataEntity service = mode == null ? null : mode.service();
             if (service == null) {
@@ -290,22 +307,38 @@ public class TariffRateImportService {
             }
 
             String band = r.weightFrom().stripTrailingZeros().toPlainString() + "-" + r.weightTo().stripTrailingZeros().toPlainString();
-            TariffRateSlab slab = TariffRateSlab.builder().rateCardId(plan.card.getId()).toZoneId(toZone.getId())
-                    .toStateId(place.stateId()).toCityId(place.cityId())
-                    .serviceTypeId(service.getId()).packageTypeId(pkg.getId()).weightFromKg(r.weightFrom()).weightToKg(r.weightTo())
-                    .rateType(type).rate(r.rate())
-                    .stepKg(type != SlabRateType.PER_EXTRA_KG ? null : addition ? options.additionStepKg() : BigDecimal.ONE).build();
-            PlannedLane lane = plan.lanes.computeIfAbsent(slab.laneKey(), k -> new PlannedLane(place, service, pkg));
-            TariffRateSlab seen = lane.byBand.get(band);
-            if (seen == null) {
-                lane.byBand.put(band, slab);
-                lane.bandRow.put(band, r.row());
-            } else if (seen.getRateType() == slab.getRateType() && seen.getRate().compareTo(slab.getRate()) == 0) {
+            boolean repeated = false;
+            Issue conflict = null;
+            for (RowPlace place : rowPlaces) {
+                TariffRateSlab slab = TariffRateSlab.builder().rateCardId(plan.card.getId()).toZoneId(place.toZone().getId())
+                        .toStateId(place.stateId()).toCityId(place.cityId())
+                        .serviceTypeId(service.getId()).packageTypeId(pkg.getId()).weightFromKg(r.weightFrom()).weightToKg(r.weightTo())
+                        .rateType(type).rate(r.rate())
+                        .stepKg(type != SlabRateType.PER_EXTRA_KG ? null : addition ? options.additionStepKg() : BigDecimal.ONE).build();
+                PlannedLane lane = plan.lanes.get(slab.laneKey());
+                if (lane != null && lane.place.match().compareTo(place.match()) < 0) {
+                    continue; // rows that name this city more closely price it
+                }
+                if (lane == null || lane.place.match() != place.match()) {
+                    lane = new PlannedLane(place, service, pkg);
+                    plan.lanes.put(slab.laneKey(), lane);
+                }
+                TariffRateSlab seen = lane.byBand.get(band);
+                if (seen == null) {
+                    lane.byBand.put(band, slab);
+                    lane.bandRow.put(band, r.row());
+                } else if (seen.getRateType() == slab.getRateType() && seen.getRate().compareTo(slab.getRate()) == 0) {
+                    repeated = true;
+                } else if (conflict == null) {
+                    conflict = new Issue(r.row(), "%s · %s · %s, %s kg: rate %s %s here but %s %s on row %d.".formatted(place.label(),
+                            service.getCode(), pkg.getCode(), band, plain(slab.getRate()), slab.getRateType(), plain(seen.getRate()),
+                            seen.getRateType(), lane.bandRow.get(band)));
+                }
+            }
+            if (conflict != null) {
+                plan.errors.add(conflict);
+            } else if (repeated) {
                 plan.duplicates++;
-            } else {
-                plan.errors.add(new Issue(r.row(), "%s · %s · %s, %s kg: rate %s %s here but %s %s on row %d.".formatted(place.label(),
-                        service.getCode(), pkg.getCode(), band, plain(slab.getRate()), slab.getRateType(), plain(seen.getRate()),
-                        seen.getRateType(), lane.bandRow.get(band))));
             }
         }
 
@@ -314,7 +347,7 @@ public class TariffRateImportService {
             if (options.strict()) {
                 List<Issue> swapped = swappedRateTypes(lane, name);
                 if (!swapped.isEmpty()) {
-                    plan.errors.addAll(swapped);
+                    swapped.stream().filter(i -> !plan.errors.contains(i)).forEach(plan.errors::add); // once, not per city
                     lane.slabs = new ArrayList<>(lane.byBand.values());
                     continue;
                 }
@@ -322,13 +355,17 @@ public class TariffRateImportService {
             try {
                 lane.slabs = TariffRateSlab.validateLane(new ArrayList<>(lane.byBand.values()));
             } catch (BusinessRuleException invalid) {
-                plan.errors.add(new Issue(null, name + ": " + invalid.getMessage()));
+                Issue issue = new Issue(null, name + ": " + invalid.getMessage());
+                if (!plan.errors.contains(issue)) {
+                    plan.errors.add(issue);
+                }
                 lane.slabs = new ArrayList<>(lane.byBand.values());
             }
             lane.replaces = plan.card.getId() != null && !slabs.findLaneAt(companyId, plan.card.getId(), lane.toZone.getId(),
                     lane.place.stateId(), lane.place.cityId(), lane.serviceType.getId(), lane.packageType.getId()).isEmpty();
         }
 
+        severalCities.values().forEach(m -> plan.warnings.add(new Issue(null, m)));
         String wholeStates = plan.lanes.values().stream().filter(l -> l.place.stateId() != null && l.place.cityId() == null)
                 .map(l -> l.place.stateName()).distinct().collect(Collectors.joining(", "));
         if (!wholeStates.isEmpty()) {
@@ -368,37 +405,34 @@ public class TariffRateImportService {
             this.toZones = toZones;
         }
 
-        RowPlace of(SheetRow r) {
+        /** Where a row's rate goes: one place, or each city its name fits. */
+        List<RowPlace> of(SheetRow r) {
             boolean city = !blank(r.city());
             String name = city ? r.city().trim() : blank(r.state()) ? null : r.state().trim();
             TariffZone toZone = zone(toZones, r.toZone());
             if (name == null || key(name).equals(key(r.toZone()))) {
-                return toZone != null ? RowPlace.zone(toZone) : RowPlace.refused(
-                        "No active to zone matches \"%s\". Create it (code or name %s) or correct the sheet.".formatted(r.toZone(), r.toZone()));
+                return List.of(toZone != null ? RowPlace.zone(toZone) : RowPlace.refused(
+                        "No active to zone matches \"%s\". Create it (code or name %s) or correct the sheet.".formatted(r.toZone(), r.toZone())));
             }
             Map.Entry<UUID, String> state = state(r.state());
             List<PlaceNamePort.CityPlace> found = city && state != null ? cities(state.getKey(), name) : List.of();
             if (city ? found.isEmpty() : state == null) {
                 TariffZone named = zone(toZones, name);
-                return named != null ? RowPlace.zone(named) : RowPlace.refused(!city || (state == null && !blank(r.state()))
+                return List.of(named != null ? RowPlace.zone(named) : RowPlace.refused(!city || (state == null && !blank(r.state()))
                         ? "No state is named \"%s\". Correct the State, or create a to zone named %s.".formatted(r.state().trim(), name)
                         : state == null ? "Write the State of city \"%s\".".formatted(name)
                         : "No city in %s is named \"%s\".%s Write it as in Masters → Cities, or create a to zone named %s."
-                                .formatted(state.getValue(), name, suggestion(state.getKey(), name), name));
+                                .formatted(state.getValue(), name, suggestion(state.getKey(), name), name)));
             }
             if (toZone == null) {
-                return RowPlace.refused("No active to zone matches \"%s\". Create it (code or name %s) or correct the sheet."
-                        .formatted(r.toZone(), r.toZone()));
+                return List.of(RowPlace.refused("No active to zone matches \"%s\". Create it (code or name %s) or correct the sheet."
+                        .formatted(r.toZone(), r.toZone())));
             }
             if (!city) {
-                return new RowPlace(toZone, state.getKey(), state.getValue(), null, null, null);
+                return List.of(new RowPlace(toZone, state.getKey(), state.getValue(), null, null, null, Match.DISTRICT, null));
             }
-            if (found.size() > 1) {
-                return RowPlace.refused("%s has more than one city named \"%s\". Write its district too, for example %s.".formatted(
-                        state.getValue(), name, found.stream().map(PlaceNamePort.CityPlace::sheetName).collect(Collectors.joining(" or "))));
-            }
-            PlaceNamePort.CityPlace c = found.get(0);
-            return new RowPlace(toZone, state.getKey(), state.getValue(), c.id(), c.name(), null);
+            return found.stream().map(c -> new RowPlace(toZone, state.getKey(), state.getValue(), c.id(),
+                    found.size() == 1 ? c.name() : c.sheetName(), null, match(c, name), name)).toList();
         }
 
         private Map.Entry<UUID, String> state(String name) {
@@ -411,21 +445,26 @@ public class TariffRateImportService {
             return states.get(key(name.replaceFirst("(?i)\\s*\\(state\\)\\s*$", "")));
         }
 
-        /** The cities a name fits: "SHIRUR (PUNE)" by district; else by name, the one its own district is named after first. */
+        /** The cities a name fits: "SHIRUR (PUNE)" the one in that district; else each of that name and each part of it. */
         private List<PlaceNamePort.CityPlace> cities(UUID stateId, String name) {
-            List<PlaceNamePort.CityPlace> all = cities.computeIfAbsent(stateId, placeNames::citiesOf);
-            String k = key(name);
-            List<PlaceNamePort.CityPlace> exact = all.stream().filter(c -> key(c.sheetName()).equals(k)).toList();
-            if (!exact.isEmpty()) {
-                return exact;
+            List<PlaceNamePort.CityPlace> fits = cities.computeIfAbsent(stateId, placeNames::citiesOf).stream()
+                    .filter(c -> match(c, name) != null).toList();
+            List<PlaceNamePort.CityPlace> exact = fits.stream().filter(c -> match(c, name) == Match.DISTRICT).toList();
+            return exact.isEmpty() ? fits : exact;
+        }
+
+        /** Null when the name is not this city's. Only a plain name has parts: "West Delhi" is not "North West Delhi". */
+        private static Match match(PlaceNamePort.CityPlace c, String name) {
+            String wanted = key(name);
+            String has = key(c.name());
+            if (key(c.sheetName()).equals(wanted)) {
+                return Match.DISTRICT;
             }
-            List<PlaceNamePort.CityPlace> named = all.stream().filter(c -> key(c.name()).equals(k)).toList();
-            List<PlaceNamePort.CityPlace> headquarters = named.stream().filter(c -> key(c.districtName()).equals(k)).toList();
-            if (!named.isEmpty()) {
-                return headquarters.isEmpty() ? named : headquarters;
+            if (has.equals(wanted)) {
+                return Match.NAME;
             }
-            // The master's name for the town itself where it splits a city: "Pune City", "Nagpur (Urban)".
-            return all.stream().filter(c -> key(c.name()).equals(k + "CITY") || key(c.name()).equals(k + "URBAN")).toList();
+            return !wanted.isEmpty() && CITY_PART.matcher(wanted).replaceAll("").equals(wanted)
+                    && CITY_PART.matcher(has).replaceAll("").equals(wanted) ? Match.PART : null;
         }
 
         /** " Did you mean Solapur North or Solapur South?", or nothing when no city starts with the name. */
