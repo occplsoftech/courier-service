@@ -8,6 +8,10 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-30 — Billing: GST listed as SGST, CGST, IGST
+
+- The invoice e-mail lists SGST before CGST, like the printed invoice, cash bill and Billing Report in the staff app.
+
 ## 2026-12-30 — MIS: New Account MIS and New Shipment Booking
 
 - `/api/v1/mis-reports/new_account` (60 columns) and `/new_booking` (34), in the owner's own layouts: same filters, heading filters,
