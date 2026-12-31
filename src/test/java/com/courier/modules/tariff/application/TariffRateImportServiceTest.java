@@ -247,7 +247,7 @@ class TariffRateImportServiceTest {
     }
 
     @Test
-    @DisplayName("State and City columns: city, state or zone rate; two districts with one city name need the district; unknown names are refused")
+    @DisplayName("State and City columns: city, state or zone rate; a name with its district is that city alone; unknown names are refused")
     void statesAndCities() throws IOException {
         UUID maharashtra = UUID.randomUUID();
         PlaceNamePort places = org.mockito.Mockito.mock(PlaceNamePort.class);
@@ -260,7 +260,7 @@ class TariffRateImportServiceTest {
         service.setPlaceNames(places);
 
         TariffRateImportService.Result ok = service.preview(card.getId(), sheet(
-                place("SOUTH", "MAHARASHTRA", "OSMANABAD", 1), place("SOUTH", "MAHARASHTRA", "Shirur (Beed)", 2),
+                place("SOUTH", "MAHARASHTRA", "Osmanabad (Latur)", 1), place("SOUTH", "MAHARASHTRA", "Shirur (Beed)", 2),
                 place("SOUTH", "MAHARASHTRA", null, 3), place("CENTRAL", "CENTRAL", null, 4), place("CENTRAL", "CENTRAL (STATE)", null, 5)));
 
         assertThat(ok.errors()).isEmpty();
@@ -274,10 +274,9 @@ class TariffRateImportServiceTest {
         assertThat(ok.warnings()).extracting(TariffRateImportService.Issue::message)
                 .anySatisfy(m -> assertThat(m).contains("whole state (Maharashtra, Central)"));
 
-        assertThat(service.preview(card.getId(), sheet(place("SOUTH", "MAHARASHTRA", "SHIRUR", 1), place("SOUTH", "MAHARASHTRA", "ATLANTIS", 1),
+        assertThat(service.preview(card.getId(), sheet(place("SOUTH", "MAHARASHTRA", "ATLANTIS", 1),
                 place("SOUTH", "NOLAND", "OSMANABAD", 1), place("SOUTH", null, "OSMANABAD", 1), place("NOWHERE", "MAHARASHTRA", "OSMANABAD", 1)))
                 .errors()).extracting(TariffRateImportService.Issue::message).satisfiesExactly(
-                m -> assertThat(m).contains("more than one city").contains("Shirur (Pune) or Shirur (Beed)"),
                 m -> assertThat(m).contains("No city in Maharashtra").contains("ATLANTIS"),
                 m -> assertThat(m).contains("No state").contains("NOLAND"),
                 m -> assertThat(m).contains("Write the State of city"),
@@ -285,7 +284,7 @@ class TariffRateImportServiceTest {
     }
 
     @Test
-    @DisplayName("PUNE is Pune City and NAGPUR is Nagpur (Urban); a city the master splits otherwise is refused with its names")
+    @DisplayName("PUNE is Pune City and NAGPUR is Nagpur (Urban); SOLAPUR is both its parts, a rural part only when named")
     void splitCities() throws IOException {
         UUID maharashtra = UUID.randomUUID();
         PlaceNamePort places = org.mockito.Mockito.mock(PlaceNamePort.class);
@@ -298,8 +297,47 @@ class TariffRateImportServiceTest {
         assertThat(service.preview(card.getId(), sheet(place("SOUTH", "MAHARASHTRA", "PUNE", 1), place("SOUTH", "MAHARASHTRA", "NAGPUR", 2),
                 place("SOUTH", "MAHARASHTRA", "Nagpur (Rural)", 3))).lanes())
                 .extracting(TariffRateImportService.LanePreview::cityName).containsExactly("Pune City", "Nagpur (Urban)", "Nagpur (Rural)");
-        assertThat(service.preview(card.getId(), sheet(place("SOUTH", "MAHARASHTRA", "SOLAPUR", 1))).errors())
+        assertThat(cityRates(service.preview(card.getId(), sheet(place("SOUTH", "MAHARASHTRA", "SOLAPUR", 1)))))
+                .containsExactly("Solapur North (Solapur)=1", "Solapur South (Solapur)=1");
+        assertThat(service.preview(card.getId(), sheet(place("SOUTH", "MAHARASHTRA", "SOLA", 1))).errors())
                 .singleElement().satisfies(e -> assertThat(e.message()).contains("Did you mean Solapur North or Solapur South?"));
+    }
+
+    private static List<String> cityRates(TariffRateImportService.Result r) {
+        assertThat(r.errors()).isEmpty();
+        return r.lanes().stream().map(l -> l.cityName() + "=" + l.summary().replaceAll(".* ", "")).toList();
+    }
+
+    @Test
+    @DisplayName("DELHI is every Delhi of the state; a row naming one of them more closely wins there, whichever comes first")
+    void sameAndSimilarNames() throws IOException {
+        UUID delhi = UUID.randomUUID();
+        PlaceNamePort places = org.mockito.Mockito.mock(PlaceNamePort.class);
+        when(places.states()).thenReturn(java.util.Map.of(delhi, "Delhi"));
+        when(places.citiesOf(delhi)).thenReturn(java.util.stream.Stream.of("Delhi:North Delhi", "Delhi:South West Delhi",
+                "New Delhi:New Delhi", "New Delhi:South Delhi", "West Delhi:West Delhi", "North West Delhi:North West Delhi",
+                "Narela:North Delhi").map(n -> n.split(":"))
+                .map(n -> new PlaceNamePort.CityPlace(UUID.randomUUID(), n[0], n[1], delhi)).toList());
+        service.setPlaceNames(places);
+
+        TariffRateImportService.Result all = service.preview(card.getId(), sheet(place("SOUTH", "DELHI", "DELHI", 7), place("SOUTH", "DELHI", "DELHI", 7)));
+        assertThat(cityRates(all)).containsExactlyInAnyOrder("Delhi (North Delhi)=7", "Delhi (South West Delhi)=7", "New Delhi (New Delhi)=7",
+                "New Delhi (South Delhi)=7", "West Delhi (West Delhi)=7", "North West Delhi (North West Delhi)=7");
+        assertThat(all.duplicateRows()).isEqualTo(1);
+        assertThat(all.warnings()).extracting(TariffRateImportService.Issue::message)
+                .filteredOn(m -> m.contains("covers 6 cities")).singleElement().asString().contains("DELHI").contains("New Delhi (South Delhi)");
+
+        Object[] wide = place("SOUTH", "DELHI", "DELHI", 7);
+        Object[] near = place("SOUTH", "DELHI", "NEW DELHI", 8);
+        Object[] one = place("SOUTH", "DELHI", "New Delhi (South Delhi)", 9);
+        String[] expected = {"Delhi (North Delhi)=7", "Delhi (South West Delhi)=7", "New Delhi (New Delhi)=8", "New Delhi=9",
+                "West Delhi (West Delhi)=7", "North West Delhi (North West Delhi)=7"};
+        assertThat(cityRates(service.preview(card.getId(), sheet(wide, near, one)))).containsExactlyInAnyOrder(expected);
+        assertThat(cityRates(service.preview(card.getId(), sheet(one, near, wide)))).containsExactlyInAnyOrder(expected);
+        assertThat(cityRates(service.preview(card.getId(), sheet(place("SOUTH", "DELHI", "WEST DELHI", 5))))).containsExactly("West Delhi=5");
+
+        assertThat(service.preview(card.getId(), sheet(wide, place("SOUTH", "DELHI", "DELHI", 6))).errors())
+                .singleElement().satisfies(e -> assertThat(e.message()).contains("DELHI").contains("rate 6 FIXED here but 7 FIXED on row 3"));
     }
 
     @Test

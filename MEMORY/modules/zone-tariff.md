@@ -105,6 +105,9 @@ Service Type master: `SURFACE`, `AIR`, `PREMIUM`, `CARGO`. Package Type master: 
 - Still no zone: Andaman & Nicobar, Dadra & Nagar Haveli, Daman & Diu is WEST, Lakshadweep none. EXMAHARASHTRA stays empty.
 
 ## City and state rates (V307, 2026-12-29)
+
+- Sheet City (owner, 2026-12-31): every city of the state with that name or a part of it (NEW/NORTH/SOUTH/EAST/WEST/CENTRAL before,
+  a direction/CITY/URBAN after; never RURAL). Closest name wins per lane: "NAME (DISTRICT)", name, part. `TariffRateImportService.Places`.
 - `tariff_rate_slabs.to_state_id` / `to_city_id`: null = the whole to zone's rate; state alone = that state; both = that city. The to
   zone stays on the row (as in the sheet) but does not decide such a lane: one lane per city or state × service × package.
 - Order inside one card (`TariffQuoteServiceImpl.levels`): city, state, METRO (customer cards), Region, Zone. "The card prices this

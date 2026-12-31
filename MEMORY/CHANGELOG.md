@@ -8,6 +8,13 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-31 — Zone Tariff: one sheet row for every city of the same or a similar name
+
+- Rate sheets: a City is every city of the state with that name or a part of it. DELHI is each Delhi, New Delhi, South Delhi…;
+  BANGALORE and SOLAPUR include North and South. It was refused before ("more than one city"). The preview lists the cities.
+- The closest name wins per city, service and package, in any row order: "New Delhi (South Delhi)", then NEW DELHI, then DELHI.
+- "SHIRUR (PUNE)" is still that one city only. No migration, no API change.
+
 ## 2026-12-31 — Billing: e-invoice QR code
 
 - `PUT /customer-invoices/{id}` also takes `signedQr`: the signed QR text the e-invoice portal gives with the IRN (three dot-separated
