@@ -24,6 +24,12 @@ All notable changes to this project. Format based on
 
 - The invoice e-mail lists SGST before CGST, like the printed invoice, cash bill and Billing Report in the staff app.
 
+## 2026-12-31 — Masters: move a pincode to another state, district or area
+
+- Editing a pincode with another `areaId` takes its earlier primary area off the pincode when that area is in a different district, and
+  keeps it as an ordinary area otherwise. Before, both stayed primary. The staff app's pincode edit form can now change the area
+  (602103 was filed under 10TK, Ganganagar, Rajasthan; it belongs to Tiruvallur, Tamil Nadu).
+
 ## 2026-12-30 — MIS: New Account MIS and New Shipment Booking
 
 - `/api/v1/mis-reports/new_account` (60 columns) and `/new_booking` (34), in the owner's own layouts: same filters, heading filters,
