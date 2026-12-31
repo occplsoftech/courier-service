@@ -378,4 +378,12 @@ class InvoiceQaFixesTest {
         assertThat(com.courier.testsupport.PreAuthorizeProbe.allows(svc, "removeLine",
                 java.util.Set.of("BRANCH_MANAGER"), java.util.Set.of("CUSTOMER_BILLING_READ"))).isFalse();
     }
+
+    @Test
+    @DisplayName("the invoice e-mail lists SGST before CGST, as the printed invoice does")
+    void emailListsSgstFirst() {
+        CustomerInvoice i = CustomerInvoice.builder().taxableAmount(new BigDecimal("27330")).gstPercent(new BigDecimal("18"))
+                .sgstAmount(new BigDecimal("2459.70")).cgstAmount(new BigDecimal("2459.70")).build();
+        assertThat(InvoiceEmailSender.taxLines(i)).contains("SGST 9%: ₹2,459.70<br/>CGST 9%: ₹2,459.70<br/>");
+    }
 }

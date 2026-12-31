@@ -8,6 +8,22 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-31 — Billing: e-invoice QR code
+
+- `PUT /customer-invoices/{id}` also takes `signedQr`: the signed QR text the e-invoice portal gives with the IRN (three dot-separated
+  parts, at most 2,900 characters). It is kept exactly, stays on the final invoice and comes back on `GET`; the staff app prints it as
+  the QR code. Column `customer_invoices.signed_qr`, added in `R__customer_invoices_irn.sql`.
+
+## 2026-12-30 — Billing: IRN, Ack No. and Ack Date on the proforma
+
+- `PUT /customer-invoices/{id}` takes `irn` (letters and numbers, at most 64; spaces are dropped), `ackNo` and `ackDate`. They stay on
+  the final invoice and come back on `GET`. Like the other fields, they are edited on a proforma only.
+- Migration: `R__customer_invoices_irn.sql` (guarded repeatable).
+
+## 2026-12-30 — Billing: GST listed as SGST, CGST, IGST
+
+- The invoice e-mail lists SGST before CGST, like the printed invoice, cash bill and Billing Report in the staff app.
+
 ## 2026-12-30 — MIS: New Account MIS and New Shipment Booking
 
 - `/api/v1/mis-reports/new_account` (60 columns) and `/new_booking` (34), in the owner's own layouts: same filters, heading filters,
@@ -16,12 +32,26 @@ All notable changes to this project. Format based on
   customer's minimum weight. Remark is the delivery remark, or why the shipment is undelivered. Credit reads Credit in Pay Mode.
 - `R__menu_new_mis_reports.sql` adds the two menu entries for User Permissions.
 
+## 2026-12-31 — MIS: Forwarder Name in every report
+
+- Forwarder Name now stands after the forwarding number in the Account MIS, Unbilled, Shipment Report, New Account MIS and New Shipment
+  Booking too, not only in the MIS sheet.
+- It is no longer blank for a number typed on a DRS or the tracking page: the courier Shipway tracks it with, else the DRS's co-loader,
+  else the courier the delivery user stands for; otherwise the courier partner, the international courier, or the manifest's co-loader.
+
 ## 2026-12-30 — Customer charges: Insurance as a % of the shipment value
 
 - Insurance can be `PERCENT_OF_VALUE`: a % of the shipment value up to a limit, another % above it, at least a minimum. Per service
   type and package type like the other customer charges, added on its own to that customer's bookings, separate from FOV.
 - `POST /booking-charges/quote` takes `shipmentValue`; rates and quote lines carry `valueLimit` and `percentAbove`.
 - Migration: `R__booking_charge_percent_of_value.sql` (guarded repeatable, so it does not depend on numbered migrations' order).
+
+## 2026-12-31 — Zone Tariff: per-extra-kg slabs run to 9999 kg
+
+- `R__tariff_slabs_top_9999_kg.sql`: OCCPL's lanes whose last slab was "per extra kg" up to 99 kg now go to 9999 kg (company and customer
+  cards), so a weight above 99 kg gets a price. Rates are unchanged; Fixed and Per Box slabs ending at 99 kg are left alone. The changed
+  ids are in `backup_20261231_tariff_slabs_99`.
+- New lanes start with 9999 kg in the staff app's rate card form.
 
 ## 2026-12-29 — Shipment Booking report: delivery operator and current branch
 
