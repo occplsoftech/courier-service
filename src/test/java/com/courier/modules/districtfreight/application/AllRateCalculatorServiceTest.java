@@ -231,4 +231,22 @@ class AllRateCalculatorServiceTest {
         assertThat(row.gst()).isEqualByComparingTo("93.60");
         assertThat(row.total()).isEqualByComparingTo("613.60");
     }
+
+    @Test
+    @DisplayName("a document is priced without the customer zone card's FOV and ODA")
+    void documentOnACustomerZone() {
+        parcel.setDocumentType(true);
+        when(coverageLookup.findByPincode("560052")).thenReturn(Optional.of(new PincodeCoverageLookupPort.CoverageRef(
+                UUID.randomUUID(), "560052", true, true, UUID.randomUUID(), "BLR", "Bangalore", true, "Bangalore", UUID.randomUUID())));
+        when(zoneService.resolve(eq(CUSTOMER), any(), any())).thenReturn(Optional.of(
+                new com.courier.modules.customerpricing.application.PricingZoneView(null, "Acme", List.of(), true)));
+        when(zoneRateService.calculate(any())).thenThrow(new BusinessRuleException("no slab"));
+
+        service.calculate(new AllRateCalculatorService.Input("411001", "560052", BigDecimal.ONE, null, CUSTOMER, new BigDecimal("9000")));
+
+        var asked = org.mockito.ArgumentCaptor.forClass(ZoneRateService.QuoteCommand.class);
+        org.mockito.Mockito.verify(zoneRateService, org.mockito.Mockito.atLeastOnce()).calculate(asked.capture());
+        assertThat(asked.getValue().declaredValue()).isNull();
+        assertThat(asked.getValue().odaApplicable()).isFalse();
+    }
 }

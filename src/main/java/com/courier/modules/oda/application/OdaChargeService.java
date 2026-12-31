@@ -68,10 +68,14 @@ public class OdaChargeService {
 
     /**
      * Empty when no ODA rates are set up for this shipment: the caller then keeps what its own rate card says. Present, also
-     * at zero, it is the ODA charge, in place of any on the rate card.
+     * at zero, it is the ODA charge, in place of any on the rate card. A document is always zero: it has no ODA charge.
      */
     @Transactional(readOnly = true)
     public Optional<OdaCharge> charge(Shipment s) {
+        BigDecimal none = BigDecimal.ZERO.setScale(2);
+        if (s.document()) {
+            return Optional.of(new OdaCharge(false, trim(s.toPincode()), null, none, null));
+        }
         UUID companyId = CompanyContext.getCompanyId().orElse(null);
         if (companyId == null || s.chargeableKg() == null || s.chargeableKg().signum() <= 0) {
             return Optional.empty();
@@ -82,8 +86,7 @@ public class OdaChargeService {
         }
         boolean reverse = bookingCharges.isReversePickup(s.returnPickup(), s.serviceTypeId());
         String code = trim(reverse && trim(s.fromPincode()) != null ? s.fromPincode() : s.toPincode());
-        BigDecimal none = BigDecimal.ZERO.setScale(2);
-        if (s.document() || code == null) {
+        if (code == null) {
             return Optional.of(new OdaCharge(false, code, null, none, null));
         }
         ServiceNetwork network = ServiceNetwork.of(false, s.serviceTypeId() == null ? null

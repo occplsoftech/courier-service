@@ -212,7 +212,8 @@ public class OccplNetworkAdapter implements CourierProviderAdapter,
         // A return pickup is priced the other way: on the customer's zone of the place it is collected from.
         PincodeLocation rateTo = r.returnPickup() ? pincodes.location(r.pickupPincode()).filter(l -> l.districtId() != null).orElse(delivery) : delivery;
         List<ZoneRateService.ServiceQuote> cards = zoneRates.calculateEach(new QuoteCommand(r.customerId(), rateTo.districtId(),
-                rateTo.cityId(), com.courier.modules.pricing.domain.ChargeableWeightCalculator.charged(r.actualWeightKg(), r.document()), r.declaredValue(), delivery.odaApplicable(), LocalDate.now(), null,
+                rateTo.cityId(), com.courier.modules.pricing.domain.ChargeableWeightCalculator.charged(r.actualWeightKg(), r.document()),
+                r.document() ? null : r.declaredValue(), !r.document() && delivery.odaApplicable(), LocalDate.now(), null,   // a document: no FOV, no ODA
                 r.packageCount()), type -> com.courier.modules.pricing.domain.ChargeableWeightCalculator.roundUp(volumetricKg(r, type, packageTypeId)));
         if (cards.isEmpty()) {
             // No zone / no active card / no slab for this weight: the customer has no contract price here.

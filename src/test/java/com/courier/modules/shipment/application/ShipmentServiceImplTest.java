@@ -2263,6 +2263,107 @@ class ShipmentServiceImplTest {
         assertThat(captor.getValue().getInsuranceCharge()).isEqualByComparingTo("150");
     }
 
+    private com.courier.modules.shipment.domain.ShipmentCharge lastSavedCharge() {
+        org.mockito.ArgumentCaptor<com.courier.modules.shipment.domain.ShipmentCharge> captor =
+                org.mockito.ArgumentCaptor.forClass(com.courier.modules.shipment.domain.ShipmentCharge.class);
+        verify(chargeRepository, org.mockito.Mockito.atLeastOnce()).save(captor.capture());
+        return captor.getValue();
+    }
+
+    private void documentPackage() {
+        PackageType document = packageType(null);
+        document.setDocumentType(true);
+        when(packageTypeService.getById(PACKAGE_TYPE)).thenReturn(document);
+    }
+
+    @Test
+    @DisplayName("a document is booked without FOV and ODA: not from the customer's rule, the rate card, a tick or a typed amount")
+    void documentWithoutFovAndOda() {
+        UUID customerId = UUID.randomUUID();
+        var row = com.courier.modules.charge.domain.CustomerBookingSetting.of(customerId, null, null);
+        row.setFovPercent(new BigDecimal("0.2"));
+        row.setFovMin(new BigDecimal("150"));
+        when(bookingSettings.findForCustomer(any(), org.mockito.ArgumentMatchers.eq(customerId))).thenReturn(List.of(row));
+        when(freightCalculationService.calculate(any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(freightCalculationResult(new BigDecimal("170.00"), new BigDecimal("250.00")));
+        allowWallet();
+        documentPackage();
+
+        Shipment booked = service.create(withCustomer(command(), customerId));
+        assertThat(booked.isInsuranceApplicable()).isFalse();
+        assertThat(lastSavedCharge().getInsuranceCharge()).isEqualByComparingTo("0");
+        assertThat(lastSavedCharge().getOdaCharge()).isEqualByComparingTo("0");
+
+        service.create(withTyped(commandWithOdaOverride(new BigDecimal("300.00")), new BigDecimal("75"), null));
+        assertThat(lastSavedCharge().getInsuranceCharge()).isEqualByComparingTo("0");
+        assertThat(lastSavedCharge().getOdaCharge()).isEqualByComparingTo("0");
+
+        // The preview the booking screens show says the same.
+        var preview = service.preview(withTyped(commandWithOdaOverride(new BigDecimal("300.00")), new BigDecimal("75"), null)).charges().charge();
+        assertThat(preview.getInsuranceCharge()).isEqualByComparingTo("0");
+        assertThat(preview.getOdaCharge()).isEqualByComparingTo("0");
+
+        // A parcel is charged both, as before.
+        when(packageTypeService.getById(PACKAGE_TYPE)).thenReturn(packageType(null));
+        service.create(withCustomer(command(), customerId));
+        assertThat(lastSavedCharge().getInsuranceCharge()).isEqualByComparingTo("150");
+        assertThat(lastSavedCharge().getOdaCharge()).isEqualByComparingTo("250");
+    }
+
+    @Test
+    @DisplayName("editing a document re-prices it without FOV and ODA, also when the screen sends the booked ones back")
+    void editedDocumentWithoutFovAndOda() {
+        Shipment existing = existingShipment(ShipmentStatus.BOOKED);
+        when(shipmentRepository.findByIdWithinCompany(existing.getId(), COMPANY)).thenReturn(Optional.of(existing));
+        when(chargeRepository.findByShipmentIdWithinCompany(existing.getId(), COMPANY)).thenReturn(Optional.empty());
+        PricingResult priced = pricingResult(new BigDecimal("200.00"));
+        when(pricingEngine.calculate(any())).thenReturn(priced);
+        documentPackage();
+
+        Shipment saved = service.update(existing.getId(), withFovAndOda(updateCommand(0L), new BigDecimal("250")));
+
+        assertThat(saved.isInsuranceApplicable()).isFalse();
+        assertThat(lastSavedCharge().getInsuranceCharge()).isEqualByComparingTo("0");
+        assertThat(lastSavedCharge().getOdaCharge()).isEqualByComparingTo("0");
+    }
+
+    private static UpdateShipmentCommand withFovAndOda(UpdateShipmentCommand c, BigDecimal oda) {
+        try {
+            var parts = UpdateShipmentCommand.class.getRecordComponents();
+            Object[] values = new Object[parts.length];
+            Class<?>[] types = new Class<?>[parts.length];
+            for (int i = 0; i < parts.length; i++) {
+                values[i] = switch (parts[i].getName()) {
+                    case "insuranceApplicable" -> Boolean.TRUE;
+                    case "odaCharge" -> oda;
+                    default -> parts[i].getAccessor().invoke(c);
+                };
+                types[i] = parts[i].getType();
+            }
+            return UpdateShipmentCommand.class.getDeclaredConstructor(types).newInstance(values);
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    @Test
+    @DisplayName("Recalculate charges: a document's FOV and ODA are taken off")
+    void recalculateDocumentWithoutFovAndOda() {
+        documentPackage();
+        when(freightCalculationService.calculate(any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(freightCalculationResult(new BigDecimal("170.00"), new BigDecimal("250.00")));
+        var stored = com.courier.modules.shipment.domain.ShipmentCharge.builder().netAmount(new BigDecimal("900.00"))
+                .insuranceCharge(new BigDecimal("150")).odaCharge(new BigDecimal("250")).build();
+        Shipment s = creditBooking(UUID.randomUUID(), stored);
+        s.setInsuranceApplicable(true);
+
+        service.recalculateCreditCharges(s.getId(), true, "Documents");
+
+        assertThat(s.isInsuranceApplicable()).isFalse();
+        assertThat(lastSavedCharge().getInsuranceCharge()).isEqualByComparingTo("0");
+        assertThat(lastSavedCharge().getOdaCharge()).isEqualByComparingTo("0");
+    }
+
     private static CreateShipmentCommand withTyped(CreateShipmentCommand c, BigDecimal fov, BigDecimal fuel) {
         try {
             var parts = CreateShipmentCommand.class.getRecordComponents();
