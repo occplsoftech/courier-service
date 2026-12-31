@@ -111,6 +111,10 @@ public class CustomerInvoice extends CompanyOwnedEntity {
     @Column(name = "ack_date")
     private LocalDate ackDate;
 
+    /** The signed QR text the e-invoice portal gave with the IRN, kept exactly: the printed QR code carries it. */
+    @Column(name = "signed_qr", columnDefinition = "TEXT")
+    private String signedQr;
+
     /** The final number chosen on the proforma's Edit; used, if still free, when the final invoice is created. */
     @Column(name = "planned_invoice_number", length = 40)
     private String plannedInvoiceNumber;

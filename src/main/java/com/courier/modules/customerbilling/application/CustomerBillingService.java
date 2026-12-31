@@ -105,10 +105,10 @@ public interface CustomerBillingService {
 
     /** {@code invoiceNumber} = the final number to take (blank = the next in the series when it is created). */
     record ProformaEdit(String invoiceNumber, LocalDate invoiceDate, String poNumber, LocalDate poDate, String vendorCode,
-                        Integer creditDays, String remarks, String irn, String ackNo, LocalDate ackDate) {
+                        Integer creditDays, String remarks, String irn, String ackNo, LocalDate ackDate, String signedQr) {
         public ProformaEdit(String invoiceNumber, LocalDate invoiceDate, String poNumber, LocalDate poDate, String vendorCode,
                             Integer creditDays, String remarks) {
-            this(invoiceNumber, invoiceDate, poNumber, poDate, vendorCode, creditDays, remarks, null, null, null);
+            this(invoiceNumber, invoiceDate, poNumber, poDate, vendorCode, creditDays, remarks, null, null, null, null);
         }
     }
 

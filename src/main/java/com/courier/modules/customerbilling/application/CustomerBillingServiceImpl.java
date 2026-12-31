@@ -336,6 +336,7 @@ public class CustomerBillingServiceImpl implements CustomerBillingService {
         invoice.setIrn(edit.irn() == null ? null : blankToNull(edit.irn().replaceAll("\\s+", "")));
         invoice.setAckNo(blankToNull(edit.ackNo()));
         invoice.setAckDate(edit.ackDate());
+        invoice.setSignedQr(edit.signedQr() == null ? null : blankToNull(edit.signedQr().strip()));
         if (edit.creditDays() != null) {
             invoice.setCreditDays(edit.creditDays());
         }

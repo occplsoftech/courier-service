@@ -121,7 +121,10 @@ public final class CustomerBillingDtos {
                                   @Pattern(regexp = "^\\s*(?:[0-9A-Za-z]\\s*){0,64}$",
                                           message = "The IRN can have letters and numbers only, at most 64") String irn,
                                   @Size(max = 30, message = "The Ack No. can have at most 30 characters") String ackNo,
-                                  LocalDate ackDate) {
+                                  LocalDate ackDate,
+                                  @Size(max = 2900, message = "The QR code text is too long")
+                                  @Pattern(regexp = "^\\s*$|^\\s*[0-9A-Za-z_-]+\\.[0-9A-Za-z_-]+\\.[0-9A-Za-z_-]+\\s*$",
+                                          message = "This is not the signed QR code of the e-invoice portal") String signedQr) {
     }
 
     public record NextNumberResponse(String invoiceNumber) {
@@ -168,8 +171,8 @@ public final class CustomerBillingDtos {
             boolean proforma, String proformaNumber, String plannedInvoiceNumber, String suggestedInvoiceNumber,
             String seriesFy, Integer seriesNo, Instant finalizedAt, String poNumber, LocalDate poDate, String vendorCode,
             int creditDays, LocalDate dueDate, TaxResponse tax, IssuerResponse issuer,
-            /** e-Invoice details typed on the proforma. */
-            String irn, String ackNo, LocalDate ackDate) {
+            /** e-Invoice details entered on the proforma; {@code signedQr} is the text of the QR code to print. */
+            String irn, String ackNo, LocalDate ackDate, String signedQr) {
     }
 
     public record UnbilledResponse(UUID customerId, int shipments, int quantity, BigDecimal weight,

@@ -8,6 +8,12 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2026-12-31 — Billing: e-invoice QR code
+
+- `PUT /customer-invoices/{id}` also takes `signedQr`: the signed QR text the e-invoice portal gives with the IRN (three dot-separated
+  parts, at most 2,900 characters). It is kept exactly, stays on the final invoice and comes back on `GET`; the staff app prints it as
+  the QR code. Column `customer_invoices.signed_qr`, added in `R__customer_invoices_irn.sql`.
+
 ## 2026-12-30 — Billing: IRN, Ack No. and Ack Date on the proforma
 
 - `PUT /customer-invoices/{id}` takes `irn` (letters and numbers, at most 64; spaces are dropped), `ackNo` and `ackDate`. They stay on
