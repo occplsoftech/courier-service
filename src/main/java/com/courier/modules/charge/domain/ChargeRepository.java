@@ -1,6 +1,7 @@
 package com.courier.modules.charge.domain;
 
 import com.courier.shared.domain.TimeOrderedUuid;
+import com.courier.shared.lookup.RememberedInRun;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Query;
@@ -17,6 +18,7 @@ import java.util.UUID;
  * bypasses the Hibernate filter. The name-uniqueness check is native and counts
  * soft-deleted rows, the same reasoning {@code RateRepository.isCodeTaken} documents.
  */
+@RememberedInRun
 public interface ChargeRepository extends JpaRepository<Charge, UUID>, JpaSpecificationExecutor<Charge> {
 
     @Query("select c from Charge c where c.id = :id and c.companyId = :companyId")

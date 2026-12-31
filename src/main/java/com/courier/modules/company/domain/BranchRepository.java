@@ -1,6 +1,7 @@
 package com.courier.modules.company.domain;
 
 import com.courier.shared.domain.TimeOrderedUuid;
+import com.courier.shared.lookup.RememberedInRun;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
@@ -22,6 +23,7 @@ import java.util.UUID;
  * know about {@code deleted}, and MySQL returns {@code BIGINT} for {@code COUNT(*) > 0},
  * so the count is compared in Java.
  */
+@RememberedInRun
 public interface BranchRepository extends JpaRepository<Branch, UUID>,
         JpaSpecificationExecutor<Branch> {
 

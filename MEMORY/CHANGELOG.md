@@ -223,6 +223,14 @@ All notable changes to this project. Format based on
 - A customer who has charges of their own is refused by name unless `replace` is true; then what they had goes.
 - Rates (rate cards, zones) are not copied: that is Copy rates. No migration.
 
+## 2026-12-31 — Recalculate Charges is many times faster
+
+- Applying a run let every booking pile up in the session, so each lookup re-checked all of them: 435 bookings took 490 s. Each
+  booking is now written and let go before the next (5 s for the same run on a copy of dev data).
+- Preview and apply look set-up data (pincodes, zones, rate cards, charges) up once per run: `LookupRun.during` with
+  repositories marked `@RememberedInRun`. About 10 statements a booking instead of 100. Outside a run nothing changes.
+- Same amounts, notes, history and invoices as before, compared row by row on that copy. No migration.
+
 ## 2026-12-28 — City name no longer doubled ("Chiplun, Chiplun")
 
 - A booking saves its destination as "area, city"; when both have the same name it is now saved once. MIS, reports, labels and tracking

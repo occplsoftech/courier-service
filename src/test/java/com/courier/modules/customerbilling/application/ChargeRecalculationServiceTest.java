@@ -247,6 +247,24 @@ class ChargeRecalculationServiceTest {
     }
 
     @Test
+    @DisplayName("each booking is written and let go before the next one, so a long run does not slow down as it goes")
+    void bookingsAreLetGo() {
+        UUID one = UUID.randomUUID(), two = UUID.randomUUID();
+        query("SELECT s.id FROM shipments", List.of(bytes(one), bytes(two)));
+        priced(one, "100.00", "120.00");
+        priced(two, "50.00", "60.00");
+        service.apply(CUSTOMER, FROM, TO, List.of(), "Rate card set up late", ChargeRecalculationService.Scope.EVERYTHING);
+        var order = org.mockito.Mockito.inOrder(em, shipments);
+        for (boolean write : new boolean[]{false, true}) {
+            for (UUID id : List.of(one, two)) {
+                order.verify(shipments).recalculateCreditCharges(eq(id), eq(write), any());
+                order.verify(em).flush();
+                order.verify(em).clear();
+            }
+        }
+    }
+
+    @Test
     @DisplayName("the period must make sense and be at most a year")
     void periodChecks() {
         assertThatThrownBy(() -> service.preview(CUSTOMER, TO, FROM, ChargeRecalculationService.Scope.EVERYTHING)).hasMessageContaining("before");

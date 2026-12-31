@@ -1,5 +1,6 @@
 package com.courier.modules.charge.domain;
 
+import com.courier.shared.lookup.RememberedInRun;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -14,6 +15,7 @@ import java.util.UUID;
  * {@code CompanyContext} being bound. Single-row loads go through
  * {@link #findByIdWithinCompany} — a primary-key load bypasses the Hibernate filter.
  */
+@RememberedInRun
 public interface ChargeSettingRepository extends JpaRepository<ChargeSetting, UUID> {
 
     @Query("select s from ChargeSetting s where s.id = :id and s.companyId = :companyId")
