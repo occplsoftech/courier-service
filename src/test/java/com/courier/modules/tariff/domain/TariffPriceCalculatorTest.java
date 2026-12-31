@@ -205,7 +205,7 @@ class TariffPriceCalculatorTest {
 
         assertThat(TariffPriceCalculator.price(card, AIR_DOC, rules, shipment("1", true, true)).charges()).isEmpty();
 
-        Shipment codOda = new Shipment(BigDecimal.ONE, null, null, null, 1, new BigDecimal("4000"), true, true, true,
+        Shipment codOda = new Shipment(BigDecimal.ONE, null, null, null, 1, new BigDecimal("4000"), true, true, false,
                 CENTRAL, AIR, DOC, true);
         assertThat(TariffPriceCalculator.price(card, AIR_DOC, rules, codOda).charges())
                 .extracting(TariffPriceCalculator.ChargeLine::code, c -> c.amount().toPlainString())
@@ -269,7 +269,7 @@ class TariffPriceCalculatorTest {
     void odaRates() {
         TariffChargeRule own = TariffChargeRule.builder().chargeCode("REMOTE").chargeName("Remote").calcMethod(ChargeCalcMethod.FLAT)
                 .chargeValue(new BigDecimal("75")).appliesWhen(ChargeAppliesWhen.ODA_ONLY).build();
-        Shipment s = new Shipment(new BigDecimal("1"), null, null, null, 1, null, false, true, true, CENTRAL, AIR, DOC, true);
+        Shipment s = new Shipment(new BigDecimal("1"), null, null, null, 1, null, false, true, false, CENTRAL, AIR, DOC, true);
         var card = card(null, TotalRounding.NONE);
         assertThat(TariffPriceCalculator.price(card, AIR_DOC, List.of(own), s).charges()).singleElement()
                 .satisfies(c -> assertThat(c.amount()).isEqualByComparingTo("75"));
@@ -282,5 +282,27 @@ class TariffPriceCalculatorTest {
         assertThat(slab.total()).isEqualByComparingTo("590");
         assertThat(TariffPriceCalculator.price(card, AIR_DOC, List.of(own), s,
                 kg -> java.util.Optional.of(TariffPriceCalculator.ChargeLine.odaRates(BigDecimal.ZERO, null))).charges()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("a document has no FOV and no ODA charge, whatever the rate card's rules say; its other charges and a parcel's stay")
+    void documentWithoutFovAndOda() {
+        TariffChargeRule fov = TariffChargeRule.builder().chargeCode("FOV").chargeName("FOV").calcMethod(ChargeCalcMethod.FLAT)
+                .chargeValue(new BigDecimal("100")).build();
+        TariffChargeRule oda = TariffChargeRule.builder().chargeCode("ODA").chargeName("ODA").calcMethod(ChargeCalcMethod.FLAT)
+                .chargeValue(new BigDecimal("50")).build();
+        TariffChargeRule remote = TariffChargeRule.builder().chargeCode("REMOTE").chargeName("Remote").calcMethod(ChargeCalcMethod.FLAT)
+                .chargeValue(new BigDecimal("75")).appliesWhen(ChargeAppliesWhen.ODA_ONLY).build();
+        TariffChargeRule docket = TariffChargeRule.builder().chargeCode("DOCKET").chargeName("Docket").calcMethod(ChargeCalcMethod.FLAT)
+                .chargeValue(new BigDecimal("20")).build();
+        List<TariffChargeRule> rules = List.of(fov, oda, remote, docket);
+        var card = card(null, TotalRounding.NONE);
+        Shipment papers = new Shipment(new BigDecimal("1"), null, null, null, 1, new BigDecimal("5000"), false, true, true, CENTRAL, AIR, DOC, true);
+        Shipment parcel = new Shipment(new BigDecimal("1"), null, null, null, 1, new BigDecimal("5000"), false, true, false, CENTRAL, AIR, DOC, true);
+
+        assertThat(TariffPriceCalculator.price(card, AIR_DOC, rules, papers).charges())
+                .extracting(TariffPriceCalculator.ChargeLine::code).containsExactly("DOCKET");
+        assertThat(TariffPriceCalculator.price(card, AIR_DOC, rules, parcel).charges())
+                .extracting(TariffPriceCalculator.ChargeLine::code).containsExactlyInAnyOrder("DOCKET", "FOV", "ODA", "REMOTE");
     }
 }

@@ -17,6 +17,15 @@ All notable changes to this project. Format based on
   previews, `toDistrict` in the partner API's rate cards. All are additions.
 - Migration: `V308__district_rates.sql` (`tariff_rate_slabs.to_district_id`). Prices do not change until a district rate is entered.
 
+## 2026-12-31 — Documents have no FOV and no ODA charge
+
+- A package type marked as a document is priced without FOV and ODA everywhere: booking, preview, edit, Recalculate charges, bulk
+  upload, the calculators, the customer portal and the partner API. It holds for the customer's FOV rule (also one set for
+  Document), rate card rules (codes FOV and ODA, and any "only for ODA pincodes" rule), Pricing Zone cards, District Level Freight,
+  a ticked FOV and typed amounts. Docket, fuel, COD and other charges stay. Parcels are unchanged.
+- Saved bookings keep their charges until they are edited or recalculated; a kept (invoiced) price is never touched.
+- `effectiveSettings` for a document has no FOV fields, so the booking screens show none. No migration.
+
 ## 2026-12-31 — Zone Tariff: one sheet row for every city of the same or a similar name
 
 - Rate sheets: a City is every city of the state with that name or a part of it. DELHI is each Delhi, New Delhi, South Delhi…;
