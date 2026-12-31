@@ -23,6 +23,13 @@ All notable changes to this project. Format based on
 - `POST /booking-charges/quote` takes `shipmentValue`; rates and quote lines carry `valueLimit` and `percentAbove`.
 - Migration: `R__booking_charge_percent_of_value.sql` (guarded repeatable, so it does not depend on numbered migrations' order).
 
+## 2026-12-31 — Zone Tariff: per-extra-kg slabs run to 9999 kg
+
+- `R__tariff_slabs_top_9999_kg.sql`: OCCPL's lanes whose last slab was "per extra kg" up to 99 kg now go to 9999 kg (company and customer
+  cards), so a weight above 99 kg gets a price. Rates are unchanged; Fixed and Per Box slabs ending at 99 kg are left alone. The changed
+  ids are in `backup_20261231_tariff_slabs_99`.
+- New lanes start with 9999 kg in the staff app's rate card form.
+
 ## 2026-12-29 — Shipment Booking report: delivery operator and current branch
 
 - `GET /shipments` rows carry `deliveredBy` (delivery boy, co-loader, vendor or courier partner; null until delivered), as Bulk
