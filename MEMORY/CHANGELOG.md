@@ -8,6 +8,16 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2027-01-01 — Customer invoice: the booking date, not the day of entry
+
+- The DATE of a proforma / invoice row is the shipment's booking date. It was the day the shipment was entered here, except for
+  old-software imports, so a booking typed in later or with a corrected date showed the wrong day.
+- The billing period goes by the booking date too: unbilled bookings, rate-pending count, Generate, the billing cycle and "Bill chosen".
+  The created date is unchanged and stays a separate field.
+- Shipments chosen by hand, and those of a recalculated proforma, stay on their invoice whatever their booking date.
+- A booking's default date is today in India (the server's own clock gave yesterday until 05:30).
+- Existing proformas take the booking date on "Refresh from bookings"; final invoices are not changed. No migration, no API change.
+
 ## 2027-01-01 — Edit Shipment: the freight can be typed
 
 - `PUT /shipments/{id}` takes `form.freightAmount`: the freight is saved exactly as typed, GST follows at the booking's rate and the total

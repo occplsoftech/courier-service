@@ -26,7 +26,6 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.nio.ByteBuffer;
 import java.sql.Date;
-import java.sql.Timestamp;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
@@ -55,6 +54,7 @@ public class CustomerInvoiceGenerator {
 
     private static final int NUMBER_ATTEMPTS = 20;
     /** Billing days are India days: a booking at 00:30 IST on the 1st belongs to the 1st, not the day before (UTC). */
+    private static final LocalDate NO_END = LocalDate.of(9999, 12, 31);
     static final java.time.ZoneId BILLING_ZONE = java.time.ZoneId.of("Asia/Kolkata");
 
     private final CustomerInvoiceRepository invoices;
@@ -153,8 +153,9 @@ public class CustomerInvoiceGenerator {
     /**
      * Every booking of the customer booked from {@code from} (inclusive; null = no start) to {@code upTo} (inclusive),
      * not cancelled, not on a live invoice and priced (a "rate pending" booking waits until it has its price, V302).
-     * Days are India days (00:00–24:00 IST). A shipment imported from the old software is billed like any other (owner,
-     * 2027-01-01), on its booking date rather than the day of the import; without an amount it waits for its price.
+     * The day is the shipment's booking date, never the day it was entered here (owner, 2027-01-01): a booking typed in
+     * later or whose date was corrected, and one imported from the old software, belong to the period they were booked in.
+     * An old-software shipment without an amount waits for its price.
      */
     @Transactional(readOnly = true)
     public List<Unbilled> unbilled(UUID customerId, LocalDate from, LocalDate upTo) {
@@ -167,13 +168,12 @@ public class CustomerInvoiceGenerator {
                         + "WHERE s.company_id = :c AND s.deleted = 0 AND s.status <> 'CANCELLED' AND NOT " + WAITS_FOR_RATE
                         + " AND s.business_customer_id = :cid " + bookedIn(from)
                         + "AND NOT EXISTS (SELECT 1 FROM customer_invoice_lines l WHERE l.shipment_id = s.id AND l.deleted = 0) "
-                        + "ORDER BY s.created_at, s.shipment_number")
+                        + "ORDER BY s.booking_date, s.shipment_number")
                 .setParameter("c", TimeOrderedUuid.toBytes(company))
                 .setParameter("cid", TimeOrderedUuid.toBytes(customerId))
-                .setParameter("before", Timestamp.from(upTo.plusDays(1).atStartOfDay(BILLING_ZONE).toInstant()))
                 .setParameter("to", upTo);
         if (from != null) {
-            query.setParameter("after", Timestamp.from(from.atStartOfDay(BILLING_ZONE).toInstant())).setParameter("from", from);
+            query.setParameter("from", from);
         }
         return read(query.getResultList());
     }
@@ -182,10 +182,9 @@ public class CustomerInvoiceGenerator {
     private static final String WAITS_FOR_RATE =
             "(s.rate_pending = TRUE OR (s.legacy_order_id IS NOT NULL AND COALESCE(sc.net_amount, 0) = 0))";
 
-    /** The billing day is in the period: the day of booking here, or an old-software shipment's booking date. */
+    /** The booking date is in the period (null {@code from} = no start). */
     private static String bookedIn(LocalDate from) {
-        return "AND ((s.legacy_order_id IS NULL AND s.created_at < :before" + (from == null ? "" : " AND s.created_at >= :after")
-                + ") OR (s.legacy_order_id IS NOT NULL AND s.booking_date <= :to" + (from == null ? "" : " AND s.booking_date >= :from") + ")) ";
+        return "AND s.booking_date <= :to " + (from == null ? "" : "AND s.booking_date >= :from ");
     }
 
     /** How many of the customer's bookings in that period (null {@code from} = no start) still wait for a rate. */
@@ -197,10 +196,9 @@ public class CustomerInvoiceGenerator {
                         + " AND s.business_customer_id = :cid " + bookedIn(from))
                 .setParameter("c", TimeOrderedUuid.toBytes(requireCompany()))
                 .setParameter("cid", TimeOrderedUuid.toBytes(customerId))
-                .setParameter("before", Timestamp.from(upTo.plusDays(1).atStartOfDay(BILLING_ZONE).toInstant()))
                 .setParameter("to", upTo);
         if (from != null) {
-            query.setParameter("after", Timestamp.from(from.atStartOfDay(BILLING_ZONE).toInstant())).setParameter("from", from);
+            query.setParameter("from", from);
         }
         return ((Number) query.getSingleResult()).intValue();
     }
@@ -214,7 +212,7 @@ public class CustomerInvoiceGenerator {
         UUID company = requireCompany();
         var query = em.createNativeQuery(SELECT
                         + "WHERE s.company_id = :c AND s.deleted = 0 AND s.status <> 'CANCELLED' AND s.id IN (:ids) "
-                        + "ORDER BY s.created_at, s.shipment_number")
+                        + "ORDER BY s.booking_date, s.shipment_number")
                 .setParameter("c", TimeOrderedUuid.toBytes(company))
                 .setParameter("ids", shipmentIds.stream().map(TimeOrderedUuid::toBytes).toList());
         return read(query.getResultList());
@@ -222,7 +220,7 @@ public class CustomerInvoiceGenerator {
 
     /** A booking's invoice columns. TO = the destination city (else the delivery pincode's district); MODE = service type, prefixed LAPTOP- for laptop bookings. */
     private static final String SELECT =
-            "SELECT s.id, s.shipment_number, s.created_at, s.receiver_name, s.delivery_pincode, "
+            "SELECT s.id, s.shipment_number, s.booking_date, s.receiver_name, s.delivery_pincode, "
                     + "s.number_of_packages, s.actual_weight, pm.name, pm.code, sc.gst_amount, sc.net_amount, "
                     + "(SELECT COALESCE(SUM(e.amount), 0) FROM shipment_expenses e WHERE e.shipment_id = s.id AND e.deleted = 0), "
                     + "(SELECT GROUP_CONCAT(CONCAT(e.reason, ' ₹', e.amount) ORDER BY e.created_at SEPARATOR '; ') "
@@ -232,7 +230,7 @@ public class CustomerInvoiceGenerator {
                     + "   WHERE p.code = s.delivery_pincode AND p.deleted = 0 ORDER BY p.created_at LIMIT 1)), "
                     + "CONCAT_WS('-', CASE WHEN UPPER(pt.code) = 'LAPTOP' THEN 'LAPTOP' END, UPPER(COALESCE(st.name, st.code))), "
                     + "sc.freight, sc.docket_charge, sc.mathadi_charge, sc.packing_charge, sc.fuel_charge + COALESCE(sc.card_fuel_charge, 0), sc.insurance_charge + COALESCE(sc.card_fov_charge, 0), sc.oda_charge, "
-                    + "CASE WHEN s.legacy_order_id IS NOT NULL THEN s.booking_date END, sc.round_off "
+                    + "sc.round_off "
                     + "FROM shipments s LEFT JOIN shipment_charges sc ON sc.shipment_id = s.id AND sc.deleted = 0 "
                     + "LEFT JOIN master_payment_modes pm ON pm.id = s.payment_mode_id "
                     + "LEFT JOIN master_service_types st ON st.id = s.service_type_id "
@@ -247,13 +245,12 @@ public class CustomerInvoiceGenerator {
             if (note != null && note.length() > 500) note = note.substring(0, 497) + "...";
             String city = r[13] == null ? null : cut(r[13].toString().trim().toUpperCase(java.util.Locale.ROOT), 100);
             String mode = r[14] == null || r[14].toString().isBlank() ? null : cut(r[14].toString(), 60);
-            LocalDate booked = r.length > 22 && r[22] != null ? ((Date) r[22]).toLocalDate()
-                    : ((Timestamp) r[2]).toInstant().atZone(BILLING_ZONE).toLocalDate();
+            LocalDate booked = ((Date) r[2]).toLocalDate();
             boolean prepaid = "PAID".equals(r[8]);
             BigDecimal net = dec(r[10], 2);
-            if (!prepaid && r.length > 23 && r[23] != null) {
+            if (!prepaid && r.length > 22 && r[22] != null) {
                 net = dec(new BigDecimal(r[10] == null ? "0" : r[10].toString())
-                        .subtract(ShipmentCharge.roundingOnly(new BigDecimal(r[23].toString()))), 2);
+                        .subtract(ShipmentCharge.roundingOnly(new BigDecimal(r[22].toString()))), 2);
             }
             out.add(new Unbilled(uuid(r[0]), String.valueOf(r[1]), booked,
                     r[3] == null ? null : r[3].toString(), r[4] == null ? null : r[4].toString(),
@@ -299,7 +296,8 @@ public class CustomerInvoiceGenerator {
                                               java.util.Set<UUID> shipmentIds, String remarks) {
         UUID company = requireCompany();
         CustomerBillingInfo customer = customerInfo(customerId);
-        List<Unbilled> items = unbilled(customerId, periodFrom, periodTo);
+        // Chosen shipments are billed whatever their booking date: one corrected to a day outside the period stays on its invoice.
+        List<Unbilled> items = shipmentIds == null ? unbilled(customerId, periodFrom, periodTo) : unbilled(customerId, null, NO_END);
         if (shipmentIds != null) {
             items = items.stream().filter(u -> shipmentIds.contains(u.shipmentId())).toList();
         }
