@@ -45,9 +45,9 @@ public final class TariffRateCardDtos {
                               @NotNull @DecimalMin("0") BigDecimal rate, BigDecimal stepKg) {
     }
 
-    /** {@code toCityId}: rates for that city only; {@code toStateId} alone: for that state only; neither: for the to zone. */
+    /** {@code toCityId}: rates for that city only; {@code toDistrictId}: for that district only; {@code toStateId} alone: for that state only; neither: for the to zone. */
     public record LaneRequest(@NotNull UUID toZoneId, @NotNull UUID serviceTypeId, @NotNull UUID packageTypeId,
-                              @NotEmpty @Size(max = 50) @Valid List<SlabRequest> slabs, UUID toStateId, UUID toCityId) {
+                              @NotEmpty @Size(max = 50) @Valid List<SlabRequest> slabs, UUID toStateId, UUID toCityId, UUID toDistrictId) {
     }
 
     public record ChargeRequest(
@@ -68,10 +68,11 @@ public final class TariffRateCardDtos {
                                BigDecimal rate, BigDecimal stepKg) {
     }
 
-    /** A lane is every slab of one city, state or to zone × service type × package type. */
+    /** A lane is every slab of one city, district, state or to zone × service type × package type. */
     public record LaneResponse(UUID toZoneId, String toZoneCode, UUID serviceTypeId, String serviceTypeCode,
                                UUID packageTypeId, String packageTypeCode, List<SlabResponse> slabs,
-                               UUID toStateId, String toStateName, UUID toCityId, String toCityName) {
+                               UUID toStateId, String toStateName, UUID toCityId, String toCityName,
+                               UUID toDistrictId, String toDistrictName) {
     }
 
     public record ChargeResponse(UUID id, String code, String name, UUID toZoneId, String toZoneCode, UUID serviceTypeId,

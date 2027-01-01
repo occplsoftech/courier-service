@@ -79,6 +79,14 @@ public class BookingChargeServiceImpl implements BookingChargeService {
         this.serviceTypes = serviceTypes;
     }
 
+    /** Tells a document package type, which has no FOV. Absent in tests built by hand. */
+    private com.courier.modules.master.domain.PackageTypeRepository packageTypes;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setPackageTypes(com.courier.modules.master.domain.PackageTypeRepository packageTypes) {
+        this.packageTypes = packageTypes;
+    }
+
     @Override
     @Transactional(readOnly = true)
     public boolean isReversePickup(boolean returnPickup, UUID serviceTypeId) {
@@ -441,7 +449,17 @@ public class BookingChargeServiceImpl implements BookingChargeService {
             Settings own = rows.stream().filter(s -> scope.equals(Scope.of(s))).findFirst().map(this::toSettings).orElse(null);
             out = own == null ? out : over(own, out);
         }
-        return out;
+        return isDocument(packageTypeId) ? withoutFov(out) : out;
+    }
+
+    /** Documents have no FOV (owner, 2026-12-31), whatever the customer's settings say. */
+    private static Settings withoutFov(Settings s) {
+        return new Settings(s.fuelPercent(), s.fuelOn(), null, null, null, null, s.cftSurface(), s.cftAir(), s.codSlabs(), s.minChargeableWeight());
+    }
+
+    private boolean isDocument(UUID packageTypeId) {
+        return packageTypes != null && packageTypeId != null
+                && packageTypes.findByIdWithinCompany(packageTypeId, requireCompany()).filter(p -> p.isDocumentType()).isPresent();
     }
 
     /** {@code own} where it sets a field, else {@code all}; fuel and FOV are each taken whole, not field by field. */
@@ -710,6 +728,9 @@ public class BookingChargeServiceImpl implements BookingChargeService {
     @Override
     @Transactional(readOnly = true)
     public BigDecimal fov(UUID customerId, UUID serviceTypeId, UUID packageTypeId, BigDecimal value) {
+        if (isDocument(packageTypeId)) {
+            return BigDecimal.ZERO.setScale(2);
+        }
         return fovAmount(effectiveSettings(customerId, serviceTypeId, packageTypeId), value);
     }
 

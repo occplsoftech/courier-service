@@ -135,7 +135,7 @@ class CustomerTariffImportServiceTest {
         when(zones.search(eq(COMPANY), any(), any(), any())).thenReturn(List.of(pune, central, east, west));
         when(serviceTypeService.search(any(), any())).thenReturn(new PageImpl<>(List.of(air, surface, premium, surfaceCargo, airCargo)));
         when(packageTypeService.search(any(), any())).thenReturn(new PageImpl<>(List.of(doc, nondoc, laptop)));
-        when(slabs.findLaneAt(any(), any(), any(), any(), any(), any(), any())).thenCallRealMethod();
+        when(slabs.findLaneAt(any(), any(), any(), any(), any(), any(), any(), any())).thenCallRealMethod();
         when(slabs.findLane(any(), any(), any(), any(), any())).thenReturn(List.of());
         when(cards.findByCustomer(eq(COMPANY), eq(customer.getId()), any(), any())).thenAnswer(i -> saved.stream()
                 .filter(c -> i.getArgument(2) == null || i.getArgument(2).equals(c.getFromZoneId())).toList());

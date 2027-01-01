@@ -98,6 +98,11 @@ public class FreightCalculationServiceImpl implements FreightCalculationService 
         this.odaCharges = odaCharges;
     }
 
+    /** A document has no FOV and no ODA charge, on any rate card. */
+    private boolean document(TariffInput tariff) {
+        return tariff != null && odaCharges != null && odaCharges.isDocument(tariff.packageTypeId());
+    }
+
     /** The ODA rates set the ODA charge when there are any for this booking; else the rate card's own stays. */
     private FreightCalculationResult withOdaRates(FreightCalculationResult priced, UUID customerId, TariffInput tariff) {
         if (odaCharges == null || tariff == null || tariff.serviceTypeId() == null) {
@@ -163,7 +168,8 @@ public class FreightCalculationServiceImpl implements FreightCalculationService 
             throw new BusinessRuleException("%s service does not deliver to pincode %s."
                     .formatted(network.networkLabel(), coverage.pincodeCode()));
         }
-        boolean pincodeOda = network != null && network.oda() != null ? network.oda() : coverage.odaApplicable();
+        boolean document = document(tariff);
+        boolean pincodeOda = !document && (network != null && network.oda() != null ? network.oda() : coverage.odaApplicable());
         Integer tatHours = network == null ? null : network.tatHours();
         if (!coverage.districtActive()) {
             throw new BusinessRuleException(
@@ -234,7 +240,8 @@ public class FreightCalculationServiceImpl implements FreightCalculationService 
         }
         if (businessCustomerId != null) {
             FreightCalculationResult zonePriced = priceFromCustomerZone(businessCustomerId, branch, coverage, rateTo,
-                    chargeableWeight, declaredValue, tariff == null ? null : tariff.serviceTypeId(), pincodeOda,
+                    chargeableWeight, document(tariff) ? null : declaredValue,   // its FOV is a percentage of the value
+                    tariff == null ? null : tariff.serviceTypeId(), pincodeOda,
                     tariff == null ? null : tariff.pieces());
             if (zonePriced != null) {
                 return zonePriced.withTatHours(tatHours);

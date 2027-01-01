@@ -650,4 +650,32 @@ class BookingChargeServiceImplTest {
         assertThatThrownBy(() -> insurance(null, "1", "100", "101", null)).hasMessageContaining("100%");
         assertThatThrownBy(() -> insurance(null, "1", null, "0.5", null)).hasMessageContaining("Set the value limit");
     }
+
+    @Test
+    @DisplayName("a document package type has no FOV, whatever the customer's settings say; fuel and a parcel's FOV stay")
+    void documentHasNoFov() {
+        UUID document = UUID.randomUUID();
+        UUID parcel = UUID.randomUUID();
+        var packageTypes = mock(com.courier.modules.master.domain.PackageTypeRepository.class);
+        var papers = new com.courier.modules.master.domain.PackageType();
+        papers.setDocumentType(true);
+        when(packageTypes.findByIdWithinCompany(document, COMPANY)).thenReturn(java.util.Optional.of(papers));
+        when(packageTypes.findByIdWithinCompany(parcel, COMPANY))
+                .thenReturn(java.util.Optional.of(new com.courier.modules.master.domain.PackageType()));
+        service.setPackageTypes(packageTypes);
+        var all = com.courier.modules.charge.domain.CustomerBookingSetting.of(CUSTOMER, null, null);
+        all.setFuelPercent(d("10"));
+        all.setFovPercent(d("0.5"));
+        all.setFovMin(d("100"));
+        var own = com.courier.modules.charge.domain.CustomerBookingSetting.of(CUSTOMER, null, document);
+        own.setFovPercent(d("1"));
+        settingList.addAll(List.of(all, own));
+
+        assertThat(service.hasCustomerFov(CUSTOMER, null, document)).isFalse();
+        assertThat(service.fov(CUSTOMER, null, document, d("50000"))).isEqualByComparingTo("0");
+        assertThat(service.effectiveSettings(CUSTOMER, null, document).fovPercent()).isNull();
+        assertThat(service.effectiveSettings(CUSTOMER, null, document).fuelPercent()).isEqualByComparingTo("10");
+        assertThat(service.hasCustomerFov(CUSTOMER, null, parcel)).isTrue();
+        assertThat(service.fov(CUSTOMER, null, parcel, d("50000"))).isEqualByComparingTo("250");
+    }
 }

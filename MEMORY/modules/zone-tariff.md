@@ -104,14 +104,16 @@ Service Type master: `SURFACE`, `AIR`, `PREMIUM`, `CARGO`. Package Type master: 
   left empty on purpose (its towns are also in the old MAHARASHTRA list, and only MAHARASHTRA has Cargo rates).
 - Still no zone: Andaman & Nicobar, Dadra & Nagar Haveli, Daman & Diu is WEST, Lakshadweep none. EXMAHARASHTRA stays empty.
 
-## City and state rates (V307, 2026-12-29)
+## City, district and state rates (V307, 2026-12-29; district V308, 2026-12-31)
 
 - Sheet City (owner, 2026-12-31): every city of the state with that name or a part of it (NEW/NORTH/SOUTH/EAST/WEST/CENTRAL before,
   a direction/CITY/URBAN after; never RURAL). Closest name wins per lane: "NAME (DISTRICT)", name, part. `TariffRateImportService.Places`.
-- `tariff_rate_slabs.to_state_id` / `to_city_id`: null = the whole to zone's rate; state alone = that state; both = that city. The to
-  zone stays on the row (as in the sheet) but does not decide such a lane: one lane per city or state × service × package.
-- Order inside one card (`TariffQuoteServiceImpl.levels`): city, state, METRO (customer cards), Region, Zone. "The card prices this
-  Region, so do not borrow the Zone's rate" looks at whole-zone rates only. Reverse pickup looks up the pickup's city and state.
+- `tariff_rate_slabs.to_state_id` / `to_city_id`: null = the whole to zone's rate; state alone = that state; both = that city;
+  state + `to_district_id` = that whole district (never with a city). The to
+  zone stays on the row (as in the sheet) but does not decide such a lane: one lane per city, district or state × service × package.
+- Order inside one card (`TariffQuoteServiceImpl.levels`): city, district, state, METRO (customer cards), Region, Zone. "The card prices this
+  Region, so do not borrow the Zone's rate" looks at whole-zone rates only. Reverse pickup looks up the pickup's city, district and state.
+- Sheet District column (optional): exact district name, never a to zone of that name; with a City it picks that city of that district.
 - Per-zone charges go by the to zone the delivery really falls in, not the one written on a city's row.
 
 ## A business customer's own card (V183, 2026-11-27)

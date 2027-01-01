@@ -25,7 +25,8 @@ differs; "Same as company" for all services removes the customer's card. Custome
 
 - Empty result = no ODA rates are set up: the rate card's own ODA charge stays. Otherwise its amount, also zero, replaces it.
 - Pincode: the delivery one; on a reverse pickup (Reverse Shipment, or the Reverse Pick Up service) the pickup one.
-- Charged only when the pincode is ODA for the service's network. Documents never.
+- Charged only when the pincode is ODA for the service's network. Documents never, also when no ODA
+  rates are set up: the rate card's own ODA charge is dropped too, and so is a typed one (owner, 2026-12-31; FOV likewise).
 - ODA pincode without `distance_km`: zero, with a note. The Pincode Master Sheet lists them.
 - Per-kg rates use the chargeable weight, a part of a kg counted as a full one. GST is added with the freight's.
 

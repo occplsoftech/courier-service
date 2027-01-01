@@ -227,7 +227,8 @@ public class AllRateCalculatorService {
                 PricingZoneView zone = zoneService.resolve(in.customerId(), rateTo.districtId(), rateTo.cityId()).orElse(null);
                 if (zone != null) {
                     ZoneRateService.Quote q = zoneRateService.calculate(new ZoneRateService.QuoteCommand(in.customerId(),
-                            rateTo.districtId(), rateTo.cityId(), weight, in.declaredValue(), dest.odaApplicable(), null, service.getId()));
+                            rateTo.districtId(), rateTo.cityId(), weight, packageType.isDocumentType() ? null : in.declaredValue(),
+                            !packageType.isDocumentType() && dest.odaApplicable(), null, service.getId()));   // a document: no FOV, no ODA
                     Optional<BigDecimal> odaRates = oda(in, service.getId(), packageType.isDocumentType(), q.chargeableWeight());
                     BigDecimal oda = odaRates.orElse(BigDecimal.ZERO);
                     BigDecimal charges = (odaRates.isPresent() ? BigDecimal.ZERO : q.odaCharge()).add(q.docketCharge()).add(q.mathadiCharge()).add(q.packCharge())

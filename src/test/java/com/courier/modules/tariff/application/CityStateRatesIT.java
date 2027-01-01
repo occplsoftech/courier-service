@@ -59,6 +59,7 @@ class CityStateRatesIT {
     @Autowired private CustomerTariffImportService upload;
     @Autowired private CustomerTariffWorkbookService workbook;
     @Autowired private TariffQuoteService quotes;
+    @Autowired private TariffRateCardService cardService;
     @Autowired private TariffZoneService zones;
     @Autowired private RegionalZoneRepository regions;
     @Autowired private JdbcTemplate jdbc;
@@ -117,7 +118,8 @@ class CityStateRatesIT {
                 row("MAHARASHTRA", "MAHARASHTRA", "LATUR", 20.001, 9999, 10, "Per Kg"));
 
         assertThat(r.sheet().imported()).isTrue();
-        assertThat(r.sheet().lanes()).hasSize(8);
+        // Eight cities; a name covers every city of the state called that (three places named Akola, for one).
+        assertThat(r.sheet().lanes().stream().map(l -> l.cityName().replaceAll(" \\(.*", "")).distinct()).hasSize(8);
         assertThat(freight(AMRAVATI, "5")).isEqualByComparingTo("300");
         assertThat(freight(AMRAVATI, "25")).isEqualByComparingTo("375");
         assertThat(freight("444001", "20")).isEqualByComparingTo("300");
@@ -201,7 +203,67 @@ class CityStateRatesIT {
         assertThat(freight(ACHALPUR, "5")).isEqualByComparingTo("20");
     }
 
+    @Test
+    @DisplayName("a district rate is used after the city's and before the state's, and only inside that district")
+    void districtRate() throws IOException {
+        send(row("VIDHARBHA", "MAHARASHTRA", null, 0.001, 9999, 20, "Fixed"), inDistrict("AMRAVATI", null, 15));
+        assertThat(freight(AMRAVATI, "5")).isEqualByComparingTo("15");
+        assertThat(freight(ACHALPUR, "5")).as("every city of the district").isEqualByComparingTo("15");
+        assertThat(freight(NAGPUR, "5")).as("another district takes the state's").isEqualByComparingTo("20");
+
+        send(row("VIDHARBHA", "MAHARASHTRA", "AMRAVATI", 0.001, 9999, 10, "Fixed"));
+        assertThat(freight(AMRAVATI, "5")).isEqualByComparingTo("10");
+        assertThat(freight(ACHALPUR, "5")).isEqualByComparingTo("15");
+        assertThat(quotes.quoteAll(input(ACHALPUR, "5")).quotes()).singleElement()
+                .satisfies(q -> assertThat(q.price().freight().amount()).isEqualByComparingTo("15"));
+        // The way back from that district.
+        assertThat(quotes.quote(new QuoteInput(ACHALPUR, PUNE, surface, parcel, new BigDecimal("5"), null, null, null, 1, null,
+                false, LocalDate.of(2026, 12, 29), customer)).price().freight().amount()).isEqualByComparingTo("15");
+
+        UploadResult again = upload.importFile(customer, new UploadOptions(null, null),
+                new MockMultipartFile("file", "rates.xlsx", null, workbook.export(customer)));
+        assertThat(again.sheet().lanes()).hasSize(3).allMatch(l -> l.replaces());
+        em.flush();
+        assertThat(freight(ACHALPUR, "5")).isEqualByComparingTo("15");
+        assertThat(freight(NAGPUR, "5")).isEqualByComparingTo("20");
+    }
+
+    @Test
+    @DisplayName("Add a lane: a district's rate is saved, replaced and removed without touching the city's or the state's")
+    void districtLaneByHand() throws IOException {
+        UUID card = send(row("VIDHARBHA", "MAHARASHTRA", null, 0.001, 9999, 20, "Fixed"), row("VIDHARBHA", "MAHARASHTRA", "AMRAVATI", 0.001, 9999, 10, "Fixed"))
+                .cards().get(0).rateCardId();
+        UUID zone = jdbc.queryForObject("SELECT BIN_TO_UUID(id) FROM tariff_zones WHERE company_id = ? AND code = 'VIDHARBHA'", UUID.class, (Object) bytes(company));
+        UUID district = jdbc.queryForObject("SELECT BIN_TO_UUID(id) FROM master_districts WHERE name = 'Amravati' AND deleted = 0", UUID.class);
+        for (String rate : List.of("14", "15")) {
+            cardService.saveLane(card, new TariffRateCardService.LaneInput(zone, null, district, null, surface, parcel, List.of(new TariffRateCardService.SlabInput(
+                    new BigDecimal("0.001"), new BigDecimal("9999"), com.courier.modules.tariff.domain.SlabRateType.FIXED, new BigDecimal(rate), null))));
+            em.flush();
+            assertThat(freight(ACHALPUR, "5")).isEqualByComparingTo(rate);
+        }
+        assertThat(freight(AMRAVATI, "5")).isEqualByComparingTo("10");
+        assertThat(freight(NAGPUR, "5")).isEqualByComparingTo("20");
+        cardService.deleteLane(card, zone, null, district, null, surface, parcel);
+        em.flush();
+        assertThat(freight(ACHALPUR, "5")).isEqualByComparingTo("20");
+        assertThat(freight(AMRAVATI, "5")).isEqualByComparingTo("10");
+    }
+
+    @Test
+    @DisplayName("a district rate alone leaves the other districts to the wide Zone's rate")
+    void districtRateDoesNotHideTheZone() throws IOException {
+        send(inDistrict("AMRAVATI", null, 15), row("CENTRAL", null, null, 0.001, 9999, 40, "Fixed"), row("WEST", null, null, 0.001, 9999, 40, "Fixed"));
+        assertThat(freight(ACHALPUR, "5")).isEqualByComparingTo("15");
+        assertThat(freight(NAGPUR, "5")).isEqualByComparingTo("40");
+    }
+
     // ------------------------------------------------------------------ helpers
+
+    private static Object[] inDistrict(String district, String city, double rate) {
+        Object[] r = java.util.Arrays.copyOf(row("VIDHARBHA", "MAHARASHTRA", city, 0.001, 9999, rate, "Fixed"), 15);
+        r[14] = district;
+        return r;
+    }
 
     private static Object[] row(String to, String state, String city, double from, double upTo, double rate, String type) {
         return new Object[]{1, "SELF", "PUNE", to, state, city, "SURFACE", "Non Document", "01-04-2026", from, upTo, rate, type, "-->"};
@@ -212,7 +274,7 @@ class CityStateRatesIT {
             Sheet s = wb.createSheet("Sheet1");
             s.createRow(0).createCell(0).setCellValue("Admin");
             String[] header = {"Sr.", "Courier", "from zone", "to zone", "State", "City", "Mode", "Product", "Applicable From",
-                    "Weight From", "Weight To", "Rate", "Rate Type", "Action"};
+                    "Weight From", "Weight To", "Rate", "Rate Type", "Action", "District"};
             Row h = s.createRow(1);
             for (int i = 0; i < header.length; i++) {
                 h.createCell(i).setCellValue(header[i]);

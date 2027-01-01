@@ -64,7 +64,7 @@ import java.util.function.Function;
 public class CustomerTariffWorkbookService {
 
     /** The upload's own columns, in its order; the upload finds them by name. */
-    static final List<String> UPLOAD_COLUMNS = List.of("Sr", "Courier", "From Zone", "To Zone", "State", "City", "Mode",
+    static final List<String> UPLOAD_COLUMNS = List.of("Sr", "Courier", "From Zone", "To Zone", "State", "District", "City", "Mode",
             "Product", "Applicable From", "Weight From", "Weight To", "Rate", "Rate Type");
     /** Export only: after Rate Type, so the upload ignores them. */
     static final List<String> EXPORT_DETAIL_COLUMNS = List.of("Step (kg)", "Customer", "Customer Code", "Rate Card",
@@ -80,7 +80,7 @@ public class CustomerTariffWorkbookService {
     private final PackageTypeService packageTypeService;
     private final CustomerPortalLookup customers;
 
-    /** States and cities; optional so hand-built instances (tests) that price zones only still work. */
+    /** States, districts and cities; optional so hand-built instances (tests) that price zones only still work. */
     private PlaceNamePort placeNames;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -109,11 +109,11 @@ public class CustomerTariffWorkbookService {
             Sheet rates = wb.createSheet("Rates");
             header(rates, st, UPLOAD_COLUMNS);
             Object[][] examples = {
-                    {1, "", from, to1, "", "", mode, product, today, 0.001, 0.5, 40, "Fixed"},
-                    {2, "", from, to1, "", "", mode, product, today, 0.501, 1, 60, "Fixed"},
-                    {3, "", from, to1, "", "", mode, product, today, 1.001, 999, 30, "Addition 500GM"},
-                    {4, "", from, to2, "", "", mode, product, today, 0.001, 1, 80, "Fixed"},
-                    {5, "", from, to2, "", "", mode, product, today, 1.001, 999, 50, "Per Kg"}};
+                    {1, "", from, to1, "", "", "", mode, product, today, 0.001, 0.5, 40, "Fixed"},
+                    {2, "", from, to1, "", "", "", mode, product, today, 0.501, 1, 60, "Fixed"},
+                    {3, "", from, to1, "", "", "", mode, product, today, 1.001, 999, 30, "Addition 500GM"},
+                    {4, "", from, to2, "", "", "", mode, product, today, 0.001, 1, 80, "Fixed"},
+                    {5, "", from, to2, "", "", "", mode, product, today, 1.001, 999, 50, "Per Kg"}};
             int r = 1;
             for (Object[] e : examples) {
                 write(rates.createRow(r++), st, e);
@@ -125,8 +125,9 @@ public class CustomerTariffWorkbookService {
                     {"Column", "What to write"},
                     {"From Zone", "The zone the customer books from (see Lists). One card per from zone."},
                     {"To Zone", "A to zone code or name (see Lists)."},
-                    {"State / City", "Blank = the rate for the whole to zone. State only = the rate for that whole state. State and City = the rate "
-                            + "for that city only. A delivery takes the city's rate first, then the state's, then the to zone's. A city name found in two districts: write SHIRUR (PUNE). A state named like the to "
+                    {"State / District / City", "Blank = the rate for the whole to zone. State only = the rate for that whole state. State and District = the "
+                            + "rate for that whole district. State and City = the rate for that city only. A delivery takes the city's rate first, then the district's, the state's, then the to zone's. "
+                            + "A city name found in two districts: write its District too, or SHIRUR (PUNE). A state named like the to "
                             + "zone is that zone's rate; write MAHARASHTRA (STATE) for the whole state."},
                     {"Mode", "A service type code or name (see Lists), e.g. SURFACE, BY AIR."},
                     {"Product", "A package type code or name (see Lists), e.g. DOCUMENT, NON DOCUMENT."},
@@ -230,9 +231,11 @@ public class CustomerTariffWorkbookService {
                 String fromCode = fromZone == null ? null : fromZone.getCode();
                 List<TariffRateSlab> lanes = new ArrayList<>(slabs.findByCard(companyId, card.getId()));
                 Map<UUID, String> states = placeNames == null ? Map.of() : placeNames.stateNames(placeIds(lanes, TariffRateSlab::getToStateId));
+                Map<UUID, String> districts = placeNames == null ? Map.of() : placeNames.districtNames(placeIds(lanes, TariffRateSlab::getToDistrictId));
                 Map<UUID, String> cities = cityNames(lanes);
                 lanes.sort(Comparator.comparing((TariffRateSlab s) -> codeOf(zone.apply(s.getToZoneId())))
                         .thenComparing(s -> s.getToStateId() == null ? "" : states.getOrDefault(s.getToStateId(), ""))
+                        .thenComparing(s -> s.getToDistrictId() == null ? "" : districts.getOrDefault(s.getToDistrictId(), ""))
                         .thenComparing(s -> s.getToCityId() == null ? "" : cities.getOrDefault(s.getToCityId(), ""))
                         .thenComparing(s -> nameOrEmpty(modes.get(s.getServiceTypeId())))
                         .thenComparing(s -> nameOrEmpty(products.get(s.getPackageTypeId())))
@@ -241,6 +244,7 @@ public class CustomerTariffWorkbookService {
                     TariffZone to = zone.apply(s.getToZoneId());
                     write(rates.createRow(rateRow++), st, new Object[] {++sr, "", fromCode, to == null ? null : to.getCode(),
                             s.getToStateId() == null ? "" : stateText(states.get(s.getToStateId()), s, to),
+                            s.getToDistrictId() == null ? "" : districts.get(s.getToDistrictId()),
                             s.getToCityId() == null ? "" : cities.get(s.getToCityId()), nameOrEmpty(modes.get(s.getServiceTypeId())), nameOrEmpty(products.get(s.getPackageTypeId())),
                             date(card.getEffectiveFrom()), s.getWeightFromKg(), s.getWeightToKg(), s.getRate(),
                             rateTypeText(s.getRateType(), s.getStepKg()), s.getStepKg(), custName, custCode, card.getCode(),

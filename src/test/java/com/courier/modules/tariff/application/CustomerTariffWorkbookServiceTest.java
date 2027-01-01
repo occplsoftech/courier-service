@@ -121,7 +121,7 @@ class CustomerTariffWorkbookServiceTest {
         when(zones.search(eq(COMPANY), any(), any(), any())).thenReturn(List.of(pune, central));
         when(serviceTypeService.search(any(), any())).thenReturn(new PageImpl<>(List.of(surface)));
         when(packageTypeService.search(any(), any())).thenReturn(new PageImpl<>(List.of(nondoc)));
-        when(slabs.findLaneAt(any(), any(), any(), any(), any(), any(), any())).thenCallRealMethod();
+        when(slabs.findLaneAt(any(), any(), any(), any(), any(), any(), any(), any())).thenCallRealMethod();
         when(slabs.findLane(any(), any(), any(), any(), any())).thenReturn(List.of());
         when(slabs.findByCard(COMPANY, card.getId())).thenReturn(List.of(
                 slab("1.001", "999", SlabRateType.PER_EXTRA_KG, "30", "0.5"),
@@ -167,12 +167,12 @@ class CustomerTariffWorkbookServiceTest {
         byte[] xlsx = service.export(customerId);
 
         List<List<String>> rates = rows(xlsx, "Rates");
-        assertThat(rates.get(0)).startsWith("Sr", "Courier", "From Zone", "To Zone", "State", "City", "Mode", "Product",
+        assertThat(rates.get(0)).startsWith("Sr", "Courier", "From Zone", "To Zone", "State", "District", "City", "Mode", "Product",
                 "Applicable From", "Weight From", "Weight To", "Rate", "Rate Type", "Step (kg)", "Customer");
         assertThat(rates).hasSize(4);
-        assertThat(rates.get(1)).startsWith("1", "", "EXPUNE", "CENTRAL", "", "", "Surface", "Non Document", "01-12-2026",
+        assertThat(rates.get(1)).startsWith("1", "", "EXPUNE", "CENTRAL", "", "", "", "Surface", "Non Document", "01-12-2026",
                 "0.001", "0.5", "40", "Fixed");
-        assertThat(rates.get(3).subList(9, 17)).containsExactly("1.001", "999", "30", "Addition 500GM", "0.5", "Shree Traders",
+        assertThat(rates.get(3).subList(10, 18)).containsExactly("1.001", "999", "30", "Addition 500GM", "0.5", "Shree Traders",
                 "OCCPL0001", "CUST-OCCPL0001-EXPUNE");
 
         List<List<String>> cardRows = rows(xlsx, "Rate Cards");

@@ -13,6 +13,7 @@ All notable changes to this project. Format based on
 - Creating the final invoice no longer e-mails the business customer. `company_settings.invoice_email_enabled` (default false for every
   company, `R__company_settings_invoice_email.sql`) switches it on again: Company Settings → Notification,
   `PATCH .../settings/notification`. `POST /customer-invoices/{id}/resend-email` still sends one invoice by hand.
+
 ## 2027-01-01 — Billing: shipments of the old software are billed and recalculated here
 
 - Shipments brought in by Import Old Shipments go on the customer's proforma, the Unbilled Shipments report and the business
@@ -21,6 +22,24 @@ All notable changes to this project. Format based on
 - Recalculate Charges prices them from the customer's rate card, for their number of packages. With no freight on the card the
   old amount stays. An edit still keeps their price. Account MIS shows the GST the invoice adds.
 - No migration, no API change.
+
+## 2026-12-31 — Zone Tariff: district rates
+
+- A rate card can price one whole district. Order for a delivery: city, district, state, Region, Zone (owner, 2026-12-31).
+- Rate sheets take an optional District column: District alone = the whole district; District and City = that city of that district only.
+  Sheets without the column work as before. The template and the export have the column.
+- API: `toDistrictId` on `PUT` and `DELETE /tariff-rate-cards/{id}/lanes`, `toDistrictId`/`toDistrictName` on lanes, `districtName` in import
+  previews, `toDistrict` in the partner API's rate cards. All are additions.
+- Migration: `V308__district_rates.sql` (`tariff_rate_slabs.to_district_id`). Prices do not change until a district rate is entered.
+
+## 2026-12-31 — Documents have no FOV and no ODA charge
+
+- A package type marked as a document is priced without FOV and ODA everywhere: booking, preview, edit, Recalculate charges, bulk
+  upload, the calculators, the customer portal and the partner API. It holds for the customer's FOV rule (also one set for
+  Document), rate card rules (codes FOV and ODA, and any "only for ODA pincodes" rule), Pricing Zone cards, District Level Freight,
+  a ticked FOV and typed amounts. Docket, fuel, COD and other charges stay. Parcels are unchanged.
+- Saved bookings keep their charges until they are edited or recalculated; a kept (invoiced) price is never touched.
+- `effectiveSettings` for a document has no FOV fields, so the booking screens show none. No migration.
 
 ## 2026-12-31 — Zone Tariff: one sheet row for every city of the same or a similar name
 
@@ -163,6 +182,7 @@ All notable changes to this project. Format based on
 - A bulk row's price can be booked for 4 hours (`CUSTOMER_PORTAL_BULK_QUOTE_VALIDITY`) instead of 30 minutes, so a long sheet does
   not expire half way. Single bookings keep 30 minutes.
 - No migration. Deploy before e-commerce-business `feat/bulk-upload-no-limit`.
+
 ## 2026-12-29 — Old bookings: chargeable weight rounded up to the next full kg
 
 - Parcels booked before the rounding of 2026-12-28 still showed 2.3 kg in the MIS reports. `R__shipments_chargeable_weight_full_kg.sql`
@@ -220,6 +240,7 @@ All notable changes to this project. Format based on
   super admin's rename updates Company Settings.
 - `R__occpl_company_name.sql` sets OCCPL to "OCCPL Logistics Pvt Ltd" in both; its record still said "OCCPL COURIER".
 - Payment screen default, sample messages and the partner application e-mail use the same name.
+
 ## 2026-12-29 — ODA charges by distance and weight
 
 - New `oda` module and `/api/v1/oda-rates` (company admin): ODA rates as a distance x weight table, for the company or one business
@@ -278,6 +299,7 @@ All notable changes to this project. Format based on
 - `GET /shipments` gives up to 500 rows a page (was 100), so a report that reads every page needs a fifth of the requests.
 - The Petty Cash report (`/branch-wallet/user-performance`) reads only the fields it uses, and all user names in one query.
 - No migration.
+
 ## 2026-12-29 — Customer charges per package type and service type
 
 - A business customer's own charges (AWB, pick up, delivery…) and automatic settings (fuel, FOV, CFT, COD slabs, minimum weight)
@@ -297,6 +319,7 @@ All notable changes to this project. Format based on
 - A PIN code another branch delivers cannot be taken. Removing one, or moving one over from the franchise's hub, is for a company
   admin. See `modules/partner-applications.md`.
 - No migration. Test: `FranchiseAreaServiceTest`.
+
 ## 2026-12-29 — Company GST no. in Invoice settings
 
 - `customer_invoice_settings.gst_number` (`R__invoice_settings_gst.sql`, guarded): the GSTIN printed on proformas and tax
@@ -326,6 +349,7 @@ All notable changes to this project. Format based on
 - Such a booking is left off customer invoices (`/customer-invoices/unbilled` counts them in `ratePending`) until it is priced:
   Recalculate charges, an admin's Rate/KG, or an edit once the rate exists.
 - V302 adds `company_settings_config.allow_booking_without_rate` and `shipments.rate_pending`.
+
 ## 2026-12-28 — Shipway: deliveries made before the DRS are accepted
 
 - When the courier had delivered before our DRS was made, the update was refused every hour ("The delivered date cannot be before the
@@ -345,6 +369,7 @@ All notable changes to this project. Format based on
   Customers stay on the portal. The shipment list still needs the right.
 - Unchanged: a delivery person sees only their own deliveries, and a company-made role only shipments that touch its branch.
 - No migration.
+
 ## 2026-12-29 — A customer's rates also for reverse pickup
 
 - `tariff_rate_cards.reverse_pickup` (`R__tariff_card_reverse_pickup.sql`, guarded; on by default for every customer, can be switched
@@ -372,6 +397,7 @@ All notable changes to this project. Format based on
 - Cash collected at delivery on a credit booking with a collection amount counted on its own day but was left out of the
   opening balance of any later period, so the user seemed to owe less. The opening total now counts it; the freight of a
   credit booking is still billed, never cash. No migration. Tests: `ShipmentUserActivityDirectoryTest`, `DeliveryCashIT` (MySQL).
+
 ## 2026-12-28 — From pincode on a customer
 
 - A customer can have a From pincode apart from the billing pincode (`customers.from_pincode`, `R__customers_from_pincode.sql`). Quick
@@ -397,6 +423,7 @@ All notable changes to this project. Format based on
 - `GET /shipments/{id}/delivery-run` also returns `deliveryPerson`: the name of the delivery user, co-loader or vendor on the
   DRS. Before, only the user id came back, so a role that may not list users, or a co-loader / vendor run, showed no name.
 - No migration. Test: `ShipmentHandlersIT.namesWhoHasTheDeliveryRun` (needs MySQL).
+
 ## 2026-12-28 — Company PAN in Invoice settings, three-digit invoice numbers
 
 - `customer_invoice_settings.pan_number` (`R__invoice_settings_pan.sql`): printed on proformas and tax invoices; blank = the company profile's PAN.
@@ -421,6 +448,7 @@ All notable changes to this project. Format based on
 - **A PIN code taken off one branch can now be given to another.** The unique key on `branch_pincode_mapping` counted removed
   rows, so the second branch was refused.
 - Migration: V292. The website form's API is unchanged.
+
 ## 2026-12-24 — Reports: destination state in bulk tracking, booking date on a DRS
 
 - `POST /api/v1/shipments/track/bulk` rows carry `deliveryDistrict` and `deliveryState`, as the shipment list already does.
@@ -502,6 +530,7 @@ All notable changes to this project. Format based on
   place of supply: the customer's GSTIN, else the pickup pincode's state. A bill keeps its figures when the booking is edited later.
 - Tests: `CashBillTaxTest`, `CashBillServiceTest`, `CashBillRepositoryIT` (real MySQL); unit suite passing.
 ---
+
 ## 2026-12-23 — Copy rates from one business customer to another
 
 - `GET /api/v1/customer-tariff/{id}/copy/preview` and `POST …/copy` (company admin): the customer gets the other's rate cards
@@ -623,28 +652,33 @@ Test: `AreaWriteAccessTest` (3); unit suite 3533 passing.
   (`must_change_password`), as the user list upload already does. Also when the sheet has no Contact Person.
 - The preview and result report carry `defaultPassword` for the screen.
 - Test: `LegacyBranchImportServiceTest.newLoginGetsDefaultPassword`.
+
 ## 2026-12-21 — Appointment charge no longer added on its own
 
 - A business customer's own Appointment rate was added to every credit booking for them, ticked or not. Appointment
   now joins COD, To-Pay and Installation: added only when the clerk ticks it (`BookingChargeServiceImpl.NOT_AUTOMATIC`).
 - Test: `BookingChargeServiceImplTest.appointmentOnlyWhenTicked`.
+
 ## 2026-12-21 — International booking validation and shipments search (QA IS027, IS028)
 
 - IS027: `BookCommand` / `PackageLine` / `Charges` carry Bean Validation (`@NotBlank`, `@NotNull`, `@Size`, `@Pattern`, `@Positive(OrZero)`, `@AssertTrue` for cross-field rules) and `POST /api/v1/international/shipments` is `@Valid`, so a bypassed form gets a 400 with one message per field. `book()` checks the same rules again through the new `IntlBookingRules`.
 - New required fields: content description, consigner pincode (6 digits, not starting with 0) and city, consignee city and phone (7 to 15 digits with the country code; it no longer falls back to the consigner's), and a consignee zip code unless the country is in `IntlBookingRules.NO_POSTCODE` (UAE, Hong Kong, Qatar, Ireland and others). The consigner contact must be a 10-digit Indian mobile (a +91 / 91 / 0 prefix is accepted and stored as the 10 digits). The email and the KYC number are checked when given (Aadhaar 12 digits, PAN, GSTIN, passport 6 to 9, IEC 10).
 - New optional `declaredValue` (rupees) on the request: required (> 0) for a non-document, stored as the shipment's declared value; a document without one keeps the grand total as before. No currency field: the value is in INR.
 - IS028: `ShipmentRepository.searchInternational` now also matches the tracking number, the consignee company and the destination country (name partial, or the exact code), escapes LIKE wildcards (`!`), compares numbers without spaces, and takes a `Pageable`. A search term looks at every booking date (at most 500 rows, newest first); no term keeps the period (default 30 days). No migration.
+
 ## 2026-12-21 — Users screen lists staff only, not customer-portal logins (QA IS020)
 
 - `GET /api/v1/users` (Administration → Users, every tab, its counts and paging, and the staff pickers that use it) now leaves out customer-portal accounts: `UserServiceImpl.search` ANDs `UserSpecifications.staffOnly()` (`customer_id IS NULL`). Those accounts are managed from the Customer screen (`CustomerPortalAccountService`), which reads them by customer and is unchanged.
 - `company.domain.User` maps `customer_id` read-only (`insertable/updatable = false`); `auth.User` still owns it. No migration.
 - "Unlock all locked" still covers every account, customers included.
+
 ## 2026-12-21 — Customer KYC: friendlier "SMS not available" message (QA IS025)
 
 Cause is configuration, not code: KYC mobile codes go through `DirectMessageSender.sendSms`, which needs the tenant company's own SMS channel (Communication > Settings > SMS, enabled, API URL + API key + sender ID) and `COMMUNICATION_SMS_ENABLED=true` for real sends. There is no platform-wide OTP sender (login is password-only; partner applications use the same per-company SMS).
 
 - `KycService.notSentMessage`: a business customer now reads "Phone verification by SMS isn't available yet. Please contact OCCPL support. You can carry on uploading your documents meanwhile." Staff (user/branch KYC) keep the "set up SMS in Communication settings" message.
 - Rules unchanged: uploads and e-mail never depend on SMS; COMPLETE still needs e-mail and mobile verified plus every required document approved.
+
 ## 2026-12-21 — Customer invoice QA: edit a booking from its proforma (IS015), zone card fuel / FOV columns (IS011)
 
 Owner decision on IS015: "Edit booking from invoice" — editing a proforma line changes the booking itself. Migration **V285** (`shipment_charges.card_fuel_charge`, `card_fov_charge`). Built on `feat/qa-invoice` (V280).
@@ -703,6 +737,7 @@ QA sheet IS001 / IS011 / IS016 / IS017 / IS018. Migration **V280** (`shipment_ch
 - **IS016** Bank details come only from Billing → Invoice settings; the settings screen now warns when all four bank fields are empty (the sheet prints "—").
 - **IS017** Company stamp: `PUT/DELETE /api/v1/customer-invoices/settings/stamp` (multipart `file`, PNG/JPEG/WebP ≤ 150 KB via `LogoImages.toDataUrl(bytes, "stamp")`), stored as a data URL in `customer_invoice_settings.stamp_data_url`, returned as `issuer.stampDataUrl`; printed above "Authorised Signature" on proformas and invoices. Upload/replace/remove on Invoice settings.
 - **IS018** Invoice settings → Invoice footer contact (phone, e-mail, website). `issuer()` uses each when set, else the company profile's mobile/e-mail/website. No values seeded: the owner enters them.
+
 ## 2026-12-21 — QA portal fixes: Shipyaari refusal reason, portal package type, Document / Non-Document
 
 From the QA sheet (IS006, IS009, IS012; IS008 and IS013 are portal-side, see e-commerce-bussines `fix/qa-portal`).
@@ -737,14 +772,17 @@ Owner: "sometime delivery operator delivered shipment by mistake… option to un
 ## 2026-12-19 — DRS: an RTO says so
 
 - `assignOneOutForDelivery`: a READY_FOR_MANIFEST shipment that is an RTO now fails with "Being returned to the sender (RTO): put it on a Load Sheet to its booking branch, not a DRS." instead of "Cannot be assigned — currently READY_FOR_MANIFEST." (759493: Return to Sender from Out for Delivery on 18 Dec, then scanned onto a DRS at HO PUNE). Rule unchanged; message only.
+
 ## 2026-12-19 — Dispatch: unpriced parcels no longer stop a manifest
 
 - `ManifestCloseCheckPort.BLOCKS_UNPRICED = false` (owner: "no validation for now"). Dispatch / outscan no longer throws "Manifest … cannot leave" when a co-loader or vendor has no approved rate card for a parcel; it logs a warning and the manifest leaves. The cost estimate's `blocked` is always false.
 - Those parcels are priced later (Cost Lines → price unpriced, after approving the rate card). Set the constant back to true to block again.
+
 ## 2026-12-19 — Daily booking e-mail: .xlsx attached
 
 - The nightly customer booking summary (and Customer → "Send now") attaches `Bookings-dd-MM-yyyy.xlsx` with every booking (no 500-row cap): #, Shipment No., Consignee, Destination, Pieces, Service (the e-mail table's columns).
 - `EmailProvider.EmailMessage` gains `attachments` (SMTP sends them); other e-mails unchanged.
+
 ## 2026-12-19 — Website tracking: partner delivery shows "In transit"
 
 Owner: out for delivery with Anjani, Bluedart or any co-loader / vendor (not our own delivery boy) should show as
@@ -979,6 +1017,7 @@ Test: `CompanyAddressServiceTest` (3); unit suite 3301 passing.
   used by another user"): two accounts on one number cannot sign in with it. Checked only when the number changes,
   so existing shared numbers (e.g. from the user upload) do not block other edits. Create and the upload are unchanged.
 - Checked live: old mobile and old email → 401, new ones → 200; the duplicate is refused on save.
+
 ## 2026-12-15 — Run billing cycle: one customer's invoice took other customers' bookings
 
 ### Fixed
@@ -998,6 +1037,7 @@ Test: `CompanyAddressServiceTest` (3); unit suite 3301 passing.
   The preview returns `olderUnbilled`: unbilled bookings before `from` that this invoice leaves out.
 - Billing days are India days (Asia/Kolkata), for the cycle too: a booking at 00:30 IST on the 1st belongs to the 1st.
   Before, the cut-off was midnight UTC (05:30 IST), so a booking between 00:00 and 05:30 IST went on the previous day.
+
 ## 2026-12-15 — Customer portal: branch-booked shipments, tracking from the list, every POD file
 
 ### Added
@@ -1074,6 +1114,7 @@ Test: `CompanyAddressServiceTest` (3); unit suite 3301 passing.
 - The job takes open DRS rows with a forwarding number handed to a co-loader *or* to a mapped delivery user
   (`DeliveryAssignmentRepository.findOpenUserForwarded`); the applier only acts while the row is still with that user.
 - `partnerStatus` on the shipment page now looks up any delivered-to-DRS shipment with a forwarding number.
+
 ## 2026-12-14 — Several branches for a co-loader, vendor or delivery boy (V265)
 
 ### Added
@@ -1120,12 +1161,14 @@ Test: `CompanyAddressServiceTest` (3); unit suite 3301 passing.
 - `POST /shipment-movement/deliver`: `morePhotoUrls` (at most 9, each from `pod-upload`) besides `photoUrl`; each is
   kept as its own POD photo (blanks, repeats and the main photo skipped). Delivery Updation → Update DRS uploads
   several photos for the run and sends them with every delivered shipment.
+
 ## 2026-12-12 — Attendance report: filter by a card and by each column
 
 ### Added
 - `GET /attendance` and `/attendance/export`: `show` (PRESENT, ABSENT, LATE, EARLY, NOT_IN, NOT_MARKED_OUT) and column
   filters `date`, `name` (or employee ID), `branch`, `department`, `status` narrow the rows. The totals stay those of
   the whole report, so the cards keep their numbers.
+
 ## 2026-12-12 — Self DRS: Verify & Print records who checked and printed it (V262)
 
 - `delivery_assignment.verified_by` / `verified_at` (V262), kept on every row of the run like `drs_number`.
@@ -1134,6 +1177,7 @@ Test: `CompanyAddressServiceTest` (3); unit suite 3301 passing.
 - DRS list and DRS detail return `verifiedBy`, `verifiedByName`, `verifiedAt`.
 - Migration order: V251–V261 are taken by the vendor-billing PRs (#295–#308) and international bookings (#306); this must merge after them,
   or be renumbered.
+
 ## 2026-12-12 — International bookings are shipments (V261)
 
 ### Changed
@@ -1147,6 +1191,7 @@ Test: `CompanyAddressServiceTest` (3); unit suite 3301 passing.
   existing shipment number is copied as `INT<awb>`.
 - The International Shipments API keeps its response shape and adds `shipmentStatus`; cancelling goes through the normal
   shipment cancel. The shipment response has an `international` block. A domestic Edit refuses an international booking.
+
 ## 2026-12-11 — Branch wallet statement: receiver name, area and city of each shipment entry
 
 ### Added
@@ -1195,6 +1240,7 @@ Test: `CompanyAddressServiceTest` (3); unit suite 3301 passing.
   list (totals, receipt print, cancel, CSV) and Masters > International Couriers.
 
 ---
+
 ## 2026-12-10 — Business customer's own charges on every staff booking
 
 ### Fixed
@@ -1206,6 +1252,7 @@ Test: `CompanyAddressServiceTest` (3); unit suite 3301 passing.
   Credit Shipment page adds them for every booking with a client, not only credit ones.
 
 ---
+
 ## 2026-12-09 — Import Fuel Master charges for customers already here
 
 ### Added
@@ -1221,6 +1268,7 @@ Test: `CompanyAddressServiceTest` (3); unit suite 3301 passing.
   with a % in the base column (Medline Healthcare) = the base column's %.
 
 ---
+
 ## 2026-12-09 — Cash given by an admin (Google Pay / PhonePe) adds to the user's outstanding (V247)
 
 ### Added
@@ -1232,6 +1280,7 @@ Test: `CompanyAddressServiceTest` (3); unit suite 3301 passing.
   from its date, never counts as the admin's handover or outstanding; the report row has a new `cashGiven` figure and
   the user's Handovers detail lists it ("Given by … to …"). Voiding it takes the amount off again.
 - The user gets a bell notification "Money received from <admin>".
+
 ## 2026-12-10 — Old Software Status Check: sample file
 
 - `GET /api/v1/legacy-shipments/status-check/template` (company admins): `old-status-check-sample.xlsx` with the columns
@@ -1251,6 +1300,7 @@ Test: `CompanyAddressServiceTest` (3); unit suite 3301 passing.
   may owe — blank = no limit; admin writes, finance reads) and `GET /auto-credit/branches`,
   `PUT /auto-credit/branches/{branchId}` (a branch's own on/off, floor, target; null = the company's). No row = on,
   7,000 / 10,000. Menu item Finance > Wallet Auto Credit. Wallet summary returns `autoCreditDue`.
+
 ## 2026-12-09 — Attendance: shift end, early going, overtime, each person's weekly off (V243)
 
 ### Added
@@ -1265,6 +1315,7 @@ Test: `CompanyAddressServiceTest` (3); unit suite 3301 passing.
 - A shift that ends when it starts is refused.
 
 See `modules/attendance.md`.
+
 ## 2026-12-09 — Fix: handing cash to a colleague failed; User Performance is now Finance > Petty Cash
 
 ### Fixed
@@ -1277,6 +1328,7 @@ See `modules/attendance.md`.
 ### Changed
 - V245: menu item `user-performance-report` is now **Finance > Petty Cash** (`/finance/petty-cash`), same row and code,
   so menu visibility and permissions carry over. The web app redirects the old `/reports/user-performance` address.
+
 ## 2026-12-09 — Petrol and tea expenses approved automatically; handover only to manager / admin / accounts
 
 - An expense for **Petrol / Fuel** or **Tea & Refreshments** is approved the moment it is saved (`ExpenseCategory.autoApproved()`); every other category still waits for the accounts desk or a company admin.
@@ -1285,6 +1337,7 @@ See `modules/attendance.md`.
 - Web (courier-web): the Add expense form says "Approved automatically" for those two and its button reads "Save expense".
 
 ---
+
 ## 2026-12-09 — Live location of all staff
 
 ### Added
@@ -1297,6 +1350,7 @@ See `modules/attendance.md`.
 ### Notes
 - No migration. Distance and waiting time are measured for every tracked session, so the attendance report's distance
   fills in for office staff too. Point volume grows with the number of staff tracked (30-day retention unchanged).
+
 ## 2026-12-09 — Credit (TBB) bookings add the customer's own charges
 
 ### Changed
@@ -1344,6 +1398,7 @@ See `modules/attendance.md`.
   so search, paging and the Excel export use the same rows.
 - **Booking Date is the first column of all three sheets** (before SrNo in Account MIS), and a **State** column
   (the delivery pincode's state from the pincode master) follows the receiver/to pincode.
+
 ## 2026-12-08 — Razorpay Payments list (MIS > Razorpay Payments)
 
 ### Added
@@ -1428,6 +1483,7 @@ See `modules/attendance.md`.
   every run; Maven Central's rate limit (HTTP 429) then failed the image job. The test job now runs `mvn package` (same tests) and is
   the only one to save the cache; the image job reads it and no longer runs `clean`.
 - A changed `pom.xml` starts from the previous cache instead of an empty one.
+
 ## 2026-12-08 — Business customer codes: OCCPL0001 series
 
 ### Changed
@@ -1436,6 +1492,7 @@ See `modules/attendance.md`.
 - Unchanged: a typed code, individual customers (`CUST…`), and the codes of existing customers.
 
 ---
+
 ## 2026-12-08 — TEMPORARY: issue shipment numbers for existing pickup-only portal bookings
 
 - `POST /api/v1/customers/{customerId}/portal-bookings/issue-shipments` (COMPANY_ADMIN; web: customer page → "Portal shipment
@@ -1459,6 +1516,7 @@ shipment was refused, the booking silently became a pickup request with no numbe
 - Bulk `book` results keep that reason on a booked row without a number (also in the results Excel) instead of "Booked".
 - `BranchPincodeMappingService.findBranchInCompany`: a customer may load their home branch (`BranchService.getById` hides branches
   from users not placed at them).
+
 ## 2026-12-08 — Shipment numbers by month: YYMM0001 (V232)
 
 ### Changed
@@ -1467,6 +1525,7 @@ shipment was refused, the booking silently became a pickup request with no numbe
 - One series for all companies: public tracking is not told the company and refuses a number two companies share.
 - A number already typed by hand is skipped. A booking cancelled in the same month gives its number back to the company.
 - Unchanged: existing shipments, typed numbers, a business customer's own bulk series, partner API series, tracking numbers.
+
 ## 2026-12-08 — Edit a shipment on the screen it was booked on
 
 ### Added
@@ -1500,6 +1559,7 @@ shipment was refused, the booking silently became a pickup request with no numbe
 ### Changed
 - Shipment Report: Order ID is headed Shipment No; the raw Dimension column is gone (LxWxH stays).
 - Account MIS: no Network column; To Be Billed (TBB) reads Credit under Bill Type.
+
 ## 2026-12-08 — Sign-in reply lists every role
 
 ### Fixed
@@ -1647,6 +1707,7 @@ shipment was refused, the booking silently became a pickup request with no numbe
   calculator. The admin endpoints stay closed to the website (`TrackingCorsTest`).
 
 ---
+
 ## 2026-12-04 — Enable a disabled customer portal account again
 
 ### Added
@@ -1709,6 +1770,7 @@ shipment was refused, the booking silently became a pickup request with no numbe
   company (`ShipmentService.isShipmentNumberInUse`), and not repeated in the same sheet (the later row fails). A row with one is
   quoted by OCCPL Network only (an outside courier issues its own AWB). At booking a number taken meanwhile refuses the row
   (`SHIPMENT_NUMBER_TAKEN`); with no branch for the pickup pincode the pickup's remarks start "USE SHIPMENT NO …".
+
 ## 2026-12-04 — Join with us: franchise partner applications (phase 1)
 
 ### Added
@@ -1745,6 +1807,7 @@ shipment was refused, the booking silently became a pickup request with no numbe
   paths are untouched.
 - `/customer-portal/wallet/**` and `/customer-portal/invoices/**` are refused (403) for them; the shipments Excel export has
   no Amount column.
+
 ## 2026-12-04 — Public tracking shows sender, receiver and current location
 
 - `GET /api/v1/track/{number}` now returns `parties`: sender and receiver name, address and phone, and the current location
@@ -1840,6 +1903,7 @@ shipment was refused, the booking silently became a pickup request with no numbe
   (`SubTransactionType.INS`, once per booking, may go below zero like RTO) when the booking was paid from it (wallet payment on,
   not To Pay, not a Credit customer); otherwise the charge stays on the shipment for the invoice.
 - `ShipmentResponse.installation` {status, charge, recordedAt}; null when not booked with installation.
+
 ## 2026-12-03 — Customer portal access is active as soon as it is granted (V216)
 
 - `UserProvisioningServiceImpl.provisionCustomerPortalUser`: the account is created ACTIVE, and no activation e-mail is sent
@@ -1927,6 +1991,7 @@ shipment was refused, the booking silently became a pickup request with no numbe
 - Bookings This Month is by booking date, not by when the record was created (imports all counted as "this month").
 - Bookings are matched to the business customer they were made for; a booking without one (older counter bookings) still
   matches on the consignor's mobile.
+
 ## 2026-12-01 — Branch expenses on the User Performance report (V206)
 
 - Owner: a branch manager spends from the cash in hand (petrol, tea). V206 adds `kind` (HANDOVER | EXPENSE) and
@@ -1934,6 +1999,7 @@ shipment was refused, the booking silently became a pickup request with no numbe
   Refreshments, Stationery, Local Conveyance, Repairs & Maintenance, Electricity / Phone, Other (note required).
 - Only a company admin, finance user or ACCOUNTS approves an expense (never their own); ACCOUNTS is notified.
 - User Performance: new Expenses column; outstanding cash = collected − approved handovers − approved expenses.
+
 ## 2026-12-01 — DRS "With / Without Forwarder No." (as on a manifest)
 
 - `POST /shipments/movement/out-for-delivery` takes optional `forwarderNumbers` (shipment id → the co-loader's own
@@ -1957,6 +2023,7 @@ shipment was refused, the booking silently became a pickup request with no numbe
 - `shipments.u_code` (VARCHAR 50, optional). `CreateShipmentRequest.ucode` → saved trimmed (blank = none);
   `ShipmentResponse.ucode`. Typed on the OCCPL booking screen (Domestic CASH / Credit) and printed on DLC 2 in the
   Shipment Booking Report (web). Not editable after booking yet.
+
 ## 2026-11-30 — Shipment list rows: origin pincode and courier partner AWB
 
 - `ShipmentSummaryResponse` adds `pickupPincode`, `forwardProvider`, `forwardAwb` (the hub's courier-partner forward),
@@ -2162,10 +2229,12 @@ shipment was refused, the booking silently became a pickup request with no numbe
   the company's. `CardResponse.customerId` added.
 - Both sheet imports: "LAPTOP-SURFACE", "Cargo SURFACE", plain "Cargo" and "Per Box" are understood.
 - Web: Business Customer → Customer → Upload Rates (Excel); Per Box in the rate card editor.
+
 ## 2026-11-27 — Delivery Updation: Delivered tab photo opens
 
 - The Delivered tab returned the POD photo's stored bucket address, which the private bucket refuses (403), so "View photo"
   showed a broken image. It now goes through `SignedLinks` (1-hour signed link), like every other screen showing an upload.
+
 ## 2026-11-27 — Company admins upload the company logo
 
 - **V182** `companies.logo_data_url` (MEDIUMTEXT): the logo a company admin uploads, as a data: URL (PNG, JPEG or WebP,
@@ -2223,6 +2292,7 @@ shipment was refused, the booking silently became a pickup request with no numbe
   a removal so a parcel can be scanned straight back on (CW#85).
 - Prints: DRS and manifest use the house "Boxed form" header (see AI_CONTEXT → Rules → Print format), QR of the sheet number,
   15 px text, 38 mm DRS rows for stamps.
+
 ## 2026-11-27 — Public tracking shows the Delivery Updation photo
 
 - `POST /api/v1/track/{number}/verify` (receiver's phone, last 4 digits) now returns proof of delivery also when the delivery
@@ -2577,6 +2647,7 @@ shipment was refused, the booking silently became a pickup request with no numbe
 ## 2026-11-06 — Fix: a customer viewing tracking delayed the next OCCPL check by an hour
 
 - The customer's tracking view saved the courier's answer and rescheduled the next background check with the outside-courier interval (1 h), even for OCCPL Network bookings (normally every 2 min), so e.g. a cancellation's wallet refund waited up to an hour. It now keeps the provider's own pace. Found on the live dev test of 10.2.
+
 ## 2026-11-06 — Undelivered queue lists only shipments back at the branch
 
 - `findOpenUndelivered` now also requires status IN_SCAN: a shipment moved on by a manual status override kept a stale open flag and showed in the queue. Found on the live dev test of 10.2.
@@ -2711,6 +2782,7 @@ shipment was refused, the booking silently became a pickup request with no numbe
 ## 2026-11-04 — Phase 7 closed (roadmap)
 
 - Roadmap phase 7 marked done on the code and dev side. Open owner items: 7.4 (keep or remove the old all-services "OCCPL Standard" test rate), 7.7 (rotate the passwords pasted in chat, change or delete the two reset test users), 7.8 (server `.env.bak` / `docker-compose.yml.bak`, infra PR for `claude/courier-s3-env`). Next phase: 8, forwarding to a courier partner from the hub.
+
 ## 2026-11-04 — Phase 7 clean-up: badge follows OCCPL's own steps, slab checks, import by service type name
 
 - **Customer list badge:** a booking on OCCPL's own network is re-checked every 2 minutes (`app.customer-portal.tracking-sync.internal-interval`), not hourly like an external courier, so "Awaiting pickup" follows assigned / picked up / in scan within minutes.
@@ -2729,6 +2801,7 @@ shipment was refused, the booking silently became a pickup request with no numbe
 ## 2026-10-30 — Roadmap for the customer portal and courier forwarding
 
 - New `MEMORY/modules/customer-portal-roadmap.md`: phases 6-13 as tables (done work, stabilise, hub forwarding to couriers, customer quick wins, notifications, money, returns and reports, integrations), with repos, sizes, dependencies and owner decisions. Linked from `BACKLOG.md`, `customer-portal.md` and `AI_CONTEXT.md`.
+
 ## 2026-11-03 — Quote option note and clean service labels (V154)
 
 - `rate_quote_options.note` (V154): a short note shown next to an option's price. A customer rate card with a minimum chargeable weight above 1 kg adds "Minimum chargeable weight N kg" (e.g. Cargo 20 kg), whatever the parcel weighs. `OptionView` and `ProviderRate` carry it.
@@ -2738,6 +2811,7 @@ shipment was refused, the booking silently became a pickup request with no numbe
 
 - A customer rate slab can now be a **fixed** price for the whole slab (`customer_zone_rate_slabs.fixed_rate`): slab 0-10 kg at 100 fixed costs 100 for 1 kg and 100 for 10 kg; the next slab can be per kg again. Per-kg stays the default for every existing slab. The quote carries `fixedRate`, and its `ratePerKg` is then the flat price spread over the chargeable weight.
 - Excel rate import: each slab has a `Slab n Pricing (PER_KG/FIXED)` column (blank = per kg); the template and instructions explain it and show the minimum chargeable weight (e.g. 20 kg for Cargo).
+
 ## 2026-10-31 — Branch manager: suggested partner and partner list no longer admin-only
 
 - Found on dev: a branch manager got "You do not have permission" when assigning a pickup. `GET /pickups/{id}/suggested-partner` was admin-only (now: admin or the manager of the owning branch), and the partner list came from the branch listing, which hides other branches from a branch manager. New `GET /pickups/partners` returns the active pickup partners for the admin and for branch managers; the staff assign dialog uses it.
@@ -2763,6 +2837,7 @@ shipment was refused, the booking silently became a pickup request with no numbe
 - A customer's zone can now hold one rate card per service type (AIR, SURFACE, CARGO, PREMIUM...) plus the existing "all services" card (`customer_zone_rates.service_type_id`, null = all services; every existing card stays that). Endpoints take an optional `serviceTypeId` (`GET/PUT /customer-rates/zone/{id}`, activate, deactivate, delete); `GET /customer-rates/zone/{id}/cards` lists a zone's cards; rate responses carry the service type.
 - Pricing: `calculate` uses the card of the requested service type, else the all-services card; `calculateEach` prices every active card. The branch counter passes the booking's service type.
 - Customer portal: one OCCPL option per service type the customer has a card for (marked `BUSINESS_RATE`), or the single "OCCPL Standard" for an all-services card; service types without a card are priced at the company's rates. Bulk booking prefers the cheapest business-rate option.
+
 ## 2026-10-30 — Geography for all of India (V149) and OCCPL's zones filled with it (V150)
 
 - **V149** loads the rest of India into the global masters: 35 states and union territories, 589 districts, 5,112 talukas (as cities),
@@ -2808,6 +2883,7 @@ shipment was refused, the booking silently became a pickup request with no numbe
 ## 2026-10-30 — Bulk booking: length/breadth/height columns optional
 
 - A sheet may now omit the Length/Breadth/Height columns entirely (blank cells already meant 10 cm each); the other headings are still required.
+
 ## 2026-10-30 — Bulk booking: edit a row on screen
 
 - `POST /api/v1/customer-portal/bulk-bookings/row` re-checks and re-prices one edited row; preview rows now carry their raw `fields` (template headings, in order) so the screen can edit them.
@@ -2816,10 +2892,12 @@ shipment was refused, the booking silently became a pickup request with no numbe
 
 - `/api/v1/customer-portal/bulk-bookings`: `GET /template` (xlsx), `POST /preview` (upload; checks and prices up to 100 rows, books nothing), `POST /book` (the confirmed quote/option pairs). No new tables: each row is an ordinary rate quote and books through `PortalBookingService`, so wallet / To Pay / credit rules are unchanged; idempotency key `bulk-<quoteId>` stops a double confirm booking twice.
 - Row pricing: the customer's business rate when OCCPL Network priced one (service code `OCCPL_BUSINESS_RATE`), else the cheapest courier the customer may use. The per-minute comparison cap is skipped for bulk (batch size is capped instead).
+
 ## 2026-10-30 — Business rates or company rates per customer (V147)
 
 - `customers.use_business_rates` (default off; customers with an active pricing zone are switched on by the migration, so nothing changes for them). Off: the customer's rate card is ignored and the company's rates (zone tariff / district freight) apply, at the counter and in the portal. On: the rate card applies where it covers, company rates otherwise.
 - Gate is `PricingZoneServiceImpl.resolve`. `GET/PUT /api/v1/customer-rates/customer/{id}/source` (write: COMPANY_ADMIN, audited).
+
 ## 2026-10-30 — Customer rate slabs include their upper weight
 
 - A business customer's weight slab now covers the weights above its minimum **up to and including its maximum** (`ZoneRateSlab.covers`).
@@ -4681,6 +4759,7 @@ decoded ashwin's JWT from the real browser session before/after — `permissions
 Finance, Reports, Settings) appeared on next login.
 
 ## Changed 2026-09-19 — Email verification no longer required to log in; JWT roles claim
+
 ## now carries Menu/Permission Management's company roles too
 
 Direct request: "remove email verification after user create it should be optional."
@@ -4710,6 +4789,7 @@ the app's own `canAccess` nav-filter logic against it (11 visible nodes -> 31), 
 confirmed the same in a real browser session (Chrome extension) end to end.
 
 ## Added 2026-09-18 — Menu + Permission Management: menu hierarchy, JWT-carried effective
+
 ## permissions, per-user overrides on top of role defaults
 
 Direct request: unlimited-depth menu/submenu tree, default CRUD permissions per role per
