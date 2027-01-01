@@ -1,5 +1,6 @@
 package com.courier.modules.tariff.domain;
 
+import com.courier.shared.lookup.RememberedInRun;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -9,6 +10,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 /** Rate cards, within a company. */
+@RememberedInRun
 public interface TariffRateCardRepository extends JpaRepository<TariffRateCard, UUID> {
 
     @Query("select c from TariffRateCard c where c.id = :id and c.companyId = :companyId")

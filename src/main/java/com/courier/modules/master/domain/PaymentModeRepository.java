@@ -1,9 +1,11 @@
 package com.courier.modules.master.domain;
 
+import com.courier.shared.lookup.RememberedInRun;
 import java.util.List;
 import java.util.UUID;
 
 /** Payment modes. */
+@RememberedInRun
 public interface PaymentModeRepository extends MasterDataRepository<PaymentMode> {
 
     /** TO_PAY-shaped modes for a company — collects at delivery, but is not cash-on-delivery

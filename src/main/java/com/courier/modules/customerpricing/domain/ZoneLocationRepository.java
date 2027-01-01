@@ -1,5 +1,6 @@
 package com.courier.modules.customerpricing.domain;
 
+import com.courier.shared.lookup.RememberedInRun;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -9,6 +10,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
+@RememberedInRun
 public interface ZoneLocationRepository extends JpaRepository<ZoneLocation, UUID> {
 
     @Query("select l from ZoneLocation l where l.id = :id and l.companyId = :companyId")

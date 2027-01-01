@@ -1,5 +1,6 @@
 package com.courier.modules.tariff.domain;
 
+import com.courier.shared.lookup.RememberedInRun;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -8,6 +9,7 @@ import java.util.List;
 import java.util.UUID;
 
 /** Weight slabs of rate cards, within a company. */
+@RememberedInRun
 public interface TariffRateSlabRepository extends JpaRepository<TariffRateSlab, UUID> {
 
     @Query("select s from TariffRateSlab s where s.companyId = :companyId and s.rateCardId = :cardId"

@@ -1,5 +1,6 @@
 package com.courier.modules.master.domain;
 
+import com.courier.shared.lookup.RememberedInRun;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -13,6 +14,7 @@ import java.util.UUID;
  * <p>The leaf of the hierarchy, so it is only ever counted <i>by</i> an area's delete
  * check, never the one doing the counting.
  */
+@RememberedInRun
 public interface PincodeRepository extends MasterDataRepository<Pincode> {
 
     long countByCompanyIdAndAreaId(UUID companyId, UUID areaId);

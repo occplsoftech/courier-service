@@ -1,10 +1,12 @@
 package com.courier.modules.master.domain;
 
+import com.courier.shared.lookup.RememberedInRun;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
 /** Districts, within a state. */
+@RememberedInRun
 public interface DistrictRepository extends MasterDataRepository<District> {
 
     long countByCompanyIdAndStateId(UUID companyId, UUID stateId);

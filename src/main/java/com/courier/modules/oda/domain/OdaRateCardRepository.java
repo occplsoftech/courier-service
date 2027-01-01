@@ -1,5 +1,6 @@
 package com.courier.modules.oda.domain;
 
+import com.courier.shared.lookup.RememberedInRun;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -7,6 +8,7 @@ import org.springframework.data.repository.query.Param;
 import java.util.List;
 import java.util.UUID;
 
+@RememberedInRun
 public interface OdaRateCardRepository extends JpaRepository<OdaRateCard, UUID> {
 
     /** The company's own cards and every customer's. */
