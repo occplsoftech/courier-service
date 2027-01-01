@@ -81,6 +81,13 @@ public class CustomerBillingServiceImpl implements CustomerBillingService {
     @PersistenceContext
     private EntityManager em;
 
+    private com.courier.modules.company.domain.CompanySettingsRepository companySettings;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setCompanySettings(com.courier.modules.company.domain.CompanySettingsRepository companySettings) {
+        this.companySettings = companySettings;
+    }
+
     /** The booking an edit from a proforma changes (IS015). Lazy: the shipment module is a large graph of its own. */
     private com.courier.modules.shipment.application.ShipmentService shipmentService;
 
@@ -304,7 +311,9 @@ public class CustomerBillingServiceImpl implements CustomerBillingService {
         log.info("Proforma {} became final invoice {} in company {} by {}", proforma, number, company, actor());
         auditService.record(AuditAction.CUSTOMER_INVOICE_APPROVED, ENTITY, invoice.getId(),
                 Map.of("invoiceNumber", number, "proformaNumber", invoice.getProformaNumber()));
-        sendEmail(company, invoice);
+        if (invoiceEmailOn(company)) {
+            sendEmail(company, invoice);
+        }
         return view(company, invoice);
     }
 
@@ -576,6 +585,12 @@ public class CustomerBillingServiceImpl implements CustomerBillingService {
     @Override
     public String proofLink(String storedUrl) {
         return storedUrl == null ? null : storage.presignGet(storedUrl, java.time.Duration.ofHours(1));
+    }
+
+    /** Company Settings → Notification: is the invoice e-mailed when it is made final? Off unless switched on. */
+    private boolean invoiceEmailOn(UUID company) {
+        return companySettings != null && companySettings.findByCompanyId(company)
+                .map(com.courier.modules.company.domain.CompanySettings::isInvoiceEmailEnabled).orElse(false);
     }
 
     /** Best effort: a mail failure never undoes the approval; it is recorded on the invoice for a retry. */

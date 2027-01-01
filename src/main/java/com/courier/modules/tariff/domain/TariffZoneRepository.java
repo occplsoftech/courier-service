@@ -1,5 +1,6 @@
 package com.courier.modules.tariff.domain;
 
+import com.courier.shared.lookup.RememberedInRun;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -10,6 +11,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 /** Tariff zones, within a company. Single-row loads go through {@link #findByIdWithinCompany}. */
+@RememberedInRun
 public interface TariffZoneRepository extends JpaRepository<TariffZone, UUID> {
 
     @Query("select z from TariffZone z where z.id = :id and z.companyId = :companyId")

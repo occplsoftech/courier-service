@@ -61,9 +61,11 @@ public record CompanySettingsCommand(
 
         Boolean podPhotoRequired,
 
-        Boolean allowBookingWithoutRate
+        Boolean allowBookingWithoutRate,
+
+        Boolean invoiceEmailEnabled
 ) {
-    /** The shape before the POD photo and booking-without-a-rate settings: leaves them unchanged. */
+    /** The shape before the POD photo, booking-without-a-rate and invoice e-mail settings: leaves them unchanged. */
     public CompanySettingsCommand(String companyName, String displayName, String supportEmail, String supportMobile,
             String website, String language, String timezone, String currency, String country, String state, String
             city, String awbPrefix, Long awbRunningNumber, String bookingPrefix, String manifestPrefix, String
@@ -96,7 +98,7 @@ public record CompanySettingsCommand(
                 lockDurationMinutes, otpExpiryMinutes, companyLogo, favicon, primaryColor, secondaryColor, theme,
                 invoiceTemplate, labelTemplate, manifestTemplate, receiptTemplate, expectedVersion,
                 forwardMinProfitPercent, upiId, upiPayeeName, bookingSummaryEmailEnabled, bookingSummaryEmailCc,
-                customerGstPercentage, null, null);
+                customerGstPercentage, null, null, null);
     }
 
     /** The shape before the credit-customer GST %: leaves it unchanged. */

@@ -67,7 +67,7 @@ class AccountMisGstIT {
         shipment("D-BOOKED", local, "27.36", "180", null); // GST booked: as it is
         shipment("E-EXEMPT", exempt, "0", "100", null);
         shipment("F-WALKIN", null, "0", "100", null);
-        shipment("G-OLD", local, "0", "100", 7L);          // old software
+        shipment("G-OLD", local, "0", "100", 7L);          // old software: billed here as well, so its GST is the invoice's
 
         StaffMisReportService.Table table = service.page(Report.ACCOUNT, new Filter(day, day, null, null, false), 0, 50);
 
@@ -75,9 +75,9 @@ class AccountMisGstIT {
                 + " " + r.get("grandTotal")).containsExactly(
                 "A-DELHI 0.00 0.00 12.00 112.00", "B-LOCAL 9.00 9.00 0.00 118.00", "C-NAMED 0.00 0.00 18.00 118.00",
                 "D-BOOKED 13.68 13.68 0.00 180.00", "E-EXEMPT 0.00 0.00 0.00 100.00", "F-WALKIN 0.00 0.00 0.00 100.00",
-                "G-OLD 0.00 0.00 0.00 100.00");
-        assertThat(table.summary().gst()).isEqualByComparingTo("75.36");
-        assertThat(table.summary().amount()).isEqualByComparingTo("828.00");
+                "G-OLD 9.00 9.00 0.00 118.00");
+        assertThat(table.summary().gst()).isEqualByComparingTo("93.36");
+        assertThat(table.summary().amount()).isEqualByComparingTo("846.00");
         assertThat(service.values(Report.ACCOUNT, new Filter(day, day, null, null, false), "igst", "").values()).hasSize(3);
         // New Account MIS: the same money, row by row and in total; every heading of both new reports can be filtered.
         Filter all = new Filter(day, day, null, null, false);

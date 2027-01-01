@@ -311,7 +311,8 @@ class StaffMisReportServiceTest {
         service.billable(new Filter(day, day, null, null, true)); // asking for cancelled ones changes nothing
         verify(jdbc).query(sql.capture(), any(SqlParameterSource.class), org.mockito.ArgumentMatchers.<RowMapper<Object>>any());
         assertThat(sql.getValue()).contains("NOT EXISTS (SELECT 1 FROM customer_invoice_lines l", "s.business_customer_id IS NOT NULL",
-                "s.legacy_order_id IS NULL", "s.status <> 'CANCELLED'", "s.rate_pending = FALSE");
+                "s.status <> 'CANCELLED'", "NOT (s.rate_pending OR (s.legacy_order_id IS NOT NULL AND COALESCE(c.net_amount, 0) = 0))")
+                .doesNotContain("AND s.legacy_order_id IS NULL");
     }
 
     @Test

@@ -116,6 +116,41 @@ class OccplNetworkAdapterTest {
     }
 
     @Test
+    @DisplayName("a document is priced without the zone card's FOV and ODA; a parcel with its declared value")
+    void documentWithoutFovAndOda() {
+        served();
+        when(pincodes.location("110001")).thenReturn(Optional.of(
+                new PincodeLocation(UUID.randomUUID(), UUID.randomUUID(), null, DISTRICT, true, true, true)));
+        when(zoneRates.calculateEach(any(), any())).thenReturn(List.of(new ZoneRateService.ServiceQuote(null, null, null, quote("588.00"))));
+        when(tariff.quoteOptions(any(), org.mockito.ArgumentMatchers.anyBoolean())).thenReturn(List.of());
+
+        adapter.getRates(document(request()));
+        adapter.getRates(request());
+
+        var asked = org.mockito.ArgumentCaptor.forClass(ZoneRateService.QuoteCommand.class);
+        org.mockito.Mockito.verify(zoneRates, org.mockito.Mockito.times(2)).calculateEach(asked.capture(), any());
+        assertThat(asked.getAllValues().get(0).declaredValue()).isNull();
+        assertThat(asked.getAllValues().get(0).odaApplicable()).isFalse();
+        assertThat(asked.getAllValues().get(1).declaredValue()).isEqualByComparingTo("5000");
+        assertThat(asked.getAllValues().get(1).odaApplicable()).isTrue();
+    }
+
+    private static RateRequest document(RateRequest r) {
+        try {
+            var parts = RateRequest.class.getRecordComponents();
+            Object[] values = new Object[parts.length];
+            Class<?>[] types = new Class<?>[parts.length];
+            for (int i = 0; i < parts.length; i++) {
+                values[i] = parts[i].getName().equals("document") ? Boolean.TRUE : parts[i].getAccessor().invoke(r);
+                types[i] = parts[i].getType();
+            }
+            return RateRequest.class.getDeclaredConstructor(types).newInstance(values);
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    @Test
     @DisplayName("a return pickup is priced the other way: the customer's zone of the pickup place, and the tariff's reverse pickup rate")
     void returnPickupPricedTheOtherWay() {
         served();

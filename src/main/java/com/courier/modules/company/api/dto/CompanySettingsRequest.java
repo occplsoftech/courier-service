@@ -173,6 +173,10 @@ public record CompanySettingsRequest(
 
         @Schema(description = "Shipment: a credit booking may be saved without a rate, marked rate pending "
                 + "(off: it is refused; omit to keep the stored value)")
-        Boolean allowBookingWithoutRate
+        Boolean allowBookingWithoutRate,
+
+        @Schema(description = "Notification: e-mail the business customer their invoice when it is made final "
+                + "(off: it is sent only with the invoice's own Send e-mail; omit to keep the stored value)")
+        Boolean invoiceEmailEnabled
 ) {
 }

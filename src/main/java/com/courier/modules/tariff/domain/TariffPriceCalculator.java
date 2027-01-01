@@ -26,7 +26,7 @@ import java.util.function.Function;
  *       rate of the fixed slab before it plus {@code rate} for each step (1 kg) or part of a step above that slab;
  *       PER_BOX is its rate times the number of boxes (pieces).</li>
  *   <li>Charges: for each charge code, the most specific active rule that matches the lane and whose condition holds
- *       (COD, ODA); then min / max.</li>
+ *       (COD, ODA); then min / max. A document has no FOV and no ODA charge.</li>
  *   <li>GST on freight plus the taxable charges: CGST + SGST when both ends are in the same state, IGST otherwise.</li>
  *   <li>Non-taxable charges, then the card's rounding.</li>
  * </ol>
@@ -99,9 +99,10 @@ public final class TariffPriceCalculator {
         BigDecimal chargeable = com.courier.modules.pricing.domain.ChargeableWeightCalculator.charged(higher, s.document());
 
         Freight freight = freight(laneSlabs, withinLane(laneSlabs, higher, chargeable), pieces);
-        ChargeLine oda = odaRates.apply(chargeable).orElse(null);
-        List<ChargeLine> charges = charges(oda == null ? rules
-                : rules.stream().filter(r -> r.getAppliesWhen() != ChargeAppliesWhen.ODA_ONLY).toList(), s, pieces, chargeable, freight.amount());
+        ChargeLine oda = s.document() ? null : odaRates.apply(chargeable).orElse(null);
+        List<TariffChargeRule> own = s.document() ? rules.stream().filter(TariffPriceCalculator::onDocuments).toList() : rules;
+        List<ChargeLine> charges = charges(oda == null ? own
+                : own.stream().filter(r -> r.getAppliesWhen() != ChargeAppliesWhen.ODA_ONLY).toList(), s, pieces, chargeable, freight.amount());
         if (oda != null && oda.amount().signum() > 0) {
             charges.add(oda);
         }
@@ -121,6 +122,12 @@ public final class TariffPriceCalculator {
         BigDecimal total = card.getTotalRounding().apply(beforeRounding);
         return new Price(actual, volumetric, chargeable, freight, charges, taxable, taxes, taxTotal, nonTaxable,
                 total.subtract(beforeRounding), total);
+    }
+
+    /** A document has no FOV and no ODA charge (owner, 2026-12-31), however the card's rule for it is written. */
+    private static boolean onDocuments(TariffChargeRule r) {
+        return r.getAppliesWhen() != ChargeAppliesWhen.ODA_ONLY && !"FOV".equalsIgnoreCase(r.getChargeCode())
+                && !"ODA".equalsIgnoreCase(r.getChargeCode());
     }
 
     /** A lane whose rates stop below the rounded-up weight (parcels up to 500 g) prices at its last slab, not "no rate". */

@@ -174,8 +174,8 @@ public class PartnerApiService {
     public record Slab(BigDecimal fromKg, BigDecimal toKg, String rateType, BigDecimal rate, BigDecimal stepKg) {
     }
 
-    /** {@code toCity} / {@code toState}: the rate is for that city or state only and is used before the zone's. */
-    public record Lane(String toZone, String service, String packageType, List<Slab> slabs, String toState, String toCity) {
+    /** {@code toCity} / {@code toDistrict} / {@code toState}: the rate is for that city, district or state only and is used before the zone's. */
+    public record Lane(String toZone, String service, String packageType, List<Slab> slabs, String toState, String toCity, String toDistrict) {
     }
 
     public record ChargeRule(String code, String name, String method, BigDecimal value, BigDecimal min, BigDecimal max) {
@@ -259,6 +259,7 @@ public class PartnerApiService {
             List<TariffRateSlab> cardSlabs = slabs.findByCard(companyId, c.getId());
             if (placeNames != null) {
                 placeName.putAll(placeNames.stateNames(cardSlabs.stream().map(TariffRateSlab::getToStateId).filter(java.util.Objects::nonNull).toList()));
+                placeName.putAll(placeNames.districtNames(cardSlabs.stream().map(TariffRateSlab::getToDistrictId).filter(java.util.Objects::nonNull).toList()));
                 placeName.putAll(placeNames.cityNames(cardSlabs.stream().map(TariffRateSlab::getToCityId).filter(java.util.Objects::nonNull).toList()));
             }
             for (TariffRateSlab s : cardSlabs.stream()
@@ -267,13 +268,14 @@ public class PartnerApiService {
                             .thenComparing(TariffRateSlab::getWeightFromKg)).toList()) {
                 String k = s.laneKey();
                 laneKey.putIfAbsent(k, new String[]{zc.apply(s.getToZoneId()), serviceCode.get(s.getServiceTypeId()),
-                        packageCode.get(s.getPackageTypeId()), placeName.get(s.getToStateId()), placeName.get(s.getToCityId())});
+                        packageCode.get(s.getPackageTypeId()), placeName.get(s.getToStateId()), placeName.get(s.getToCityId()),
+                        placeName.get(s.getToDistrictId())});
                 lanes.computeIfAbsent(k, x -> new ArrayList<>()).add(new Slab(s.getWeightFromKg(), s.getWeightToKg(),
                         s.getRateType() == null ? null : s.getRateType().name(), s.getRate(), s.getStepKg()));
             }
             List<Lane> laneList = lanes.entrySet().stream().map(e -> {
                 String[] k = laneKey.get(e.getKey());
-                return new Lane(k[0], k[1], k[2], e.getValue(), k[3], k[4]);
+                return new Lane(k[0], k[1], k[2], e.getValue(), k[3], k[4], k[5]);
             }).toList();
             List<ChargeRule> rules = chargeRules.findByCard(companyId, c.getId()).stream()
                     .map(r -> new ChargeRule(r.getChargeCode(), r.getChargeName(), r.getCalcMethod() == null ? null : r.getCalcMethod().name(),

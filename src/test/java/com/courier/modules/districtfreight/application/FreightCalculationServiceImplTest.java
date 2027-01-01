@@ -841,4 +841,50 @@ class FreightCalculationServiceImplTest {
         org.mockito.Mockito.verify(oda).charge(org.mockito.ArgumentMatchers.argThat(s -> s.returnPickup() && "411045".equals(s.fromPincode())
                 && serviceType.equals(s.serviceTypeId())));
     }
+
+    @Test
+    @DisplayName("a document is priced without the customer zone card's FOV and ODA; a parcel with them")
+    void documentOnACustomerZone() {
+        var oda = org.mockito.Mockito.mock(com.courier.modules.oda.application.OdaChargeService.class);
+        service.setOdaCharges(oda);
+        UUID document = UUID.randomUUID();
+        UUID parcel = UUID.randomUUID();
+        when(oda.isDocument(document)).thenReturn(true);
+        PincodeCoverageLookupPort.CoverageRef c = withCity();
+        when(coverageLookup.findByPincode(DESTINATION_PINCODE)).thenReturn(Optional.of(new PincodeCoverageLookupPort.CoverageRef(
+                c.pincodeId(), c.pincodeCode(), true, true, c.districtId(), c.districtCode(), c.districtName(), true, c.cityName(), c.cityId())));
+        when(zoneService.resolve(CUSTOMER, DISTRICT, CITY)).thenReturn(Optional.of(new PricingZoneView(null, "Acme", java.util.List.of(), true)));
+        when(zoneRateService.calculate(any())).thenReturn(new ZoneRateService.Quote(UUID.randomUUID(), "Zone A",
+                new BigDecimal("1"), new BigDecimal("1"), new BigDecimal("6.00"), new BigDecimal("120.00"),
+                BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, new BigDecimal("120.00")));
+
+        for (UUID type : java.util.List.of(document, parcel)) {
+            service.calculate(BRANCH, DESTINATION_PINCODE, null, new BigDecimal("1"), CUSTOMER, new BigDecimal("1000"),
+                    new FreightCalculationService.TariffInput(null, type, 1, null));
+        }
+
+        var asked = org.mockito.ArgumentCaptor.forClass(ZoneRateService.QuoteCommand.class);
+        verify(zoneRateService, org.mockito.Mockito.times(2)).calculate(asked.capture());
+        assertThat(asked.getAllValues().get(0).declaredValue()).isNull();   // no value: no FOV
+        assertThat(asked.getAllValues().get(0).odaApplicable()).isFalse();
+        assertThat(asked.getAllValues().get(1).declaredValue()).isEqualByComparingTo("1000");
+        assertThat(asked.getAllValues().get(1).odaApplicable()).isTrue();
+    }
+
+    @Test
+    @DisplayName("a document has no District Level Freight ODA charge")
+    void documentWithoutDistrictOda() {
+        var oda = org.mockito.Mockito.mock(com.courier.modules.oda.application.OdaChargeService.class);
+        service.setOdaCharges(oda);
+        UUID document = UUID.randomUUID();
+        when(oda.isDocument(document)).thenReturn(true);
+        when(coverageLookup.findByPincode(DESTINATION_PINCODE)).thenReturn(Optional.of(SERVICEABLE_ODA));
+        when(repository.findByCompanyIdAndBranchIdAndDistrictId(COMPANY, BRANCH, DISTRICT)).thenReturn(Optional.of(row()));
+
+        FreightCalculationResult r = service.calculate(BRANCH, DESTINATION_PINCODE, null, new BigDecimal("20"), null, null,
+                new FreightCalculationService.TariffInput(null, document, 1, null));
+
+        assertThat(r.odaApplicable()).isFalse();
+        assertThat(r.odaCharge()).isEqualByComparingTo("0");
+    }
 }

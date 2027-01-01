@@ -195,10 +195,10 @@ public class TariffRateCardController {
     @PutMapping("/{id}/lanes")
     @Operation(summary = "Save the rates of one lane", description = "Replaces every weight slab of the to zone × service "
             + "type × package type. The lightest slab is FIXED; PER_EXTRA_KG adds `rate` per `stepKg` (default 1) above "
-            + "the fixed slab before it. Slabs may not overlap or leave a gap above 10 g. `toCityId` "
-            + "or `toStateId` make them the rates of that city or state only, used before the to zone's.")
+            + "the fixed slab before it. Slabs may not overlap or leave a gap above 10 g. `toCityId`, "
+            + "`toDistrictId` or `toStateId` make them the rates of that city, district or state only, used before the to zone's.")
     public ApiResponse<CardResponse> saveLane(@PathVariable UUID id, @Valid @RequestBody LaneRequest r) {
-        return ApiResponse.success(toResponse(service.saveLane(id, new LaneInput(r.toZoneId(), r.toStateId(), r.toCityId(), r.serviceTypeId(), r.packageTypeId(),
+        return ApiResponse.success(toResponse(service.saveLane(id, new LaneInput(r.toZoneId(), r.toStateId(), r.toDistrictId(), r.toCityId(), r.serviceTypeId(), r.packageTypeId(),
                 r.slabs().stream().map(s -> new SlabInput(s.weightFromKg(), s.weightToKg(), s.rateType(), s.rate(), s.stepKg())).toList()))),
                 "Rates saved");
     }
@@ -208,8 +208,9 @@ public class TariffRateCardController {
     public ApiResponse<CardResponse> deleteLane(@PathVariable UUID id, @RequestParam UUID toZoneId,
                                                 @RequestParam UUID serviceTypeId, @RequestParam UUID packageTypeId,
                                                 @RequestParam(required = false) UUID toStateId,
-                                                @RequestParam(required = false) UUID toCityId) {
-        return ApiResponse.success(toResponse(service.deleteLane(id, toZoneId, toStateId, toCityId, serviceTypeId, packageTypeId)), "Rates removed");
+                                                @RequestParam(required = false) UUID toCityId,
+                                                @RequestParam(required = false) UUID toDistrictId) {
+        return ApiResponse.success(toResponse(service.deleteLane(id, toZoneId, toStateId, toDistrictId, toCityId, serviceTypeId, packageTypeId)), "Rates removed");
     }
 
     @PostMapping("/{id}/charges")
@@ -256,7 +257,8 @@ public class TariffRateCardController {
                     labels.get(f.getServiceTypeId()), f.getPackageTypeId(), labels.get(f.getPackageTypeId()),
                     slabs.stream().map(s -> new SlabResponse(s.getId(), s.getWeightFromKg(), s.getWeightToKg(),
                             s.getRateType(), s.getRate(), s.getStepKg())).toList(),
-                    f.getToStateId(), label(labels, f.getToStateId()), f.getToCityId(), label(labels, f.getToCityId()));
+                    f.getToStateId(), label(labels, f.getToStateId()), f.getToCityId(), label(labels, f.getToCityId()),
+                    f.getToDistrictId(), label(labels, f.getToDistrictId()));
         }).toList();
         List<ChargeResponse> charges = d.charges().stream().map(c -> charge(c, labels)).toList();
         return card(d.card(), labels.get(d.card().getFromZoneId()), lanes.size(), charges.size(), lanes, charges);

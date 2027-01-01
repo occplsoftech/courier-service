@@ -430,20 +430,22 @@ public class ShipmentMapper {
     }
 
     /** The timeline, oldest first, each step also saying whether it was a failed attempt, a new try or part of a return. */
-    public List<ShipmentStatusHistoryResponse> toHistory(List<ShipmentStatusHistory> history) {
+    public List<ShipmentStatusHistoryResponse> toHistory(List<ShipmentStatusHistory> history, java.util.Map<UUID, String> manifestTo) {
         List<com.courier.modules.shipment.domain.DeliveryJourney.Step> steps =
                 com.courier.modules.shipment.domain.DeliveryJourney.of(history);
         return java.util.stream.IntStream.range(0, history.size())
-                .mapToObj(i -> toResponse(history.get(i), steps.get(i))).toList();
+                .mapToObj(i -> toResponse(history.get(i), steps.get(i), manifestTo)).toList();
     }
 
     private static ShipmentStatusHistoryResponse toResponse(ShipmentStatusHistory h,
-                                                            com.courier.modules.shipment.domain.DeliveryJourney.Step step) {
+                                                            com.courier.modules.shipment.domain.DeliveryJourney.Step step,
+                                                            java.util.Map<UUID, String> manifestTo) {
         return new ShipmentStatusHistoryResponse(
                 h.getId(), h.getStatus(), h.getPreviousStatus(), h.getRemarks(),
                 h.getBranchId(), h.getManifestId(), h.getVehicleId(),
                 h.getChangedBy(), h.getChangedAt(),
-                step == null ? null : step.kind(), step == null ? null : step.title());
+                step == null ? null : step.kind(), step == null ? null : step.title(),
+                h.getManifestId() == null ? null : manifestTo.get(h.getManifestId()));
     }
 
     public com.courier.modules.shipment.api.dto.BulkMovementResponse toResponse(

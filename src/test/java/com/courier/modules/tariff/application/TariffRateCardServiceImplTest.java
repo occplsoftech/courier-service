@@ -145,7 +145,7 @@ class TariffRateCardServiceImplTest {
         when(slabs.save(any(TariffRateSlab.class))).thenAnswer(i -> keep(savedSlabs, i.getArgument(0)));
         when(slabs.findByCard(eq(COMPANY), any())).thenAnswer(i -> live(savedSlabs).stream()
                 .filter(s -> s.getRateCardId().equals(i.getArgument(1))).toList());
-        when(slabs.findLaneAt(any(), any(), any(), any(), any(), any(), any())).thenCallRealMethod();
+        when(slabs.findLaneAt(any(), any(), any(), any(), any(), any(), any(), any())).thenCallRealMethod();
         when(slabs.findLane(eq(COMPANY), any(), any(), any(), any())).thenAnswer(i -> live(savedSlabs).stream()
                 .filter(s -> s.getRateCardId().equals(i.getArgument(1)) && s.getToZoneId().equals(i.getArgument(2))
                         && s.getServiceTypeId().equals(i.getArgument(3)) && s.getPackageTypeId().equals(i.getArgument(4)))
@@ -929,8 +929,13 @@ class TariffRateCardServiceImplTest {
         service.activate(card.getId());
     }
 
+    private TariffQuoteService.QuoteInput surfaceDoc(String to) {
+        return new TariffQuoteService.QuoteInput("411030", to, surface.getId(), doc.getId(), new BigDecimal("1"),
+                null, null, null, null, null, false, LocalDate.of(2025, 6, 1), CUSTOMER);
+    }
+
     @Test
-    @DisplayName("customer card: a metro city uses its METRO lane before the Region; the company card keeps the Region")
+    @DisplayName("customer card: a metro city uses its METRO lane before the Region; the company card does so for Mumbai only")
     void customerCardMetroFirst() {
         TariffZone maharashtra = zone("MAHARASHTRA", ZoneUsage.TO);
         TariffZone metro = zone("METRO", ZoneUsage.TO);
@@ -939,6 +944,12 @@ class TariffRateCardServiceImplTest {
                 new SlabInput(new BigDecimal("0.001"), new BigDecimal("5"), SlabRateType.FIXED, new BigDecimal("70"), null))));
         service.saveLane(company.card().getId(), new LaneInput(metro.getId(), air.getId(), doc.getId(), List.of(
                 new SlabInput(new BigDecimal("0.001"), new BigDecimal("5"), SlabRateType.FIXED, new BigDecimal("200"), null))));
+        service.saveLane(company.card().getId(), new LaneInput(maharashtra.getId(), surface.getId(), doc.getId(), List.of(
+                new SlabInput(new BigDecimal("0.001"), new BigDecimal("5"), SlabRateType.FIXED, new BigDecimal("70"), null))));
+        service.saveLane(company.card().getId(), new LaneInput(metro.getId(), surface.getId(), doc.getId(), List.of(
+                new SlabInput(new BigDecimal("0.001"), new BigDecimal("5"), SlabRateType.FIXED, new BigDecimal("90"), null))));
+        service.saveLane(company.card().getId(), new LaneInput(maharashtra.getId(), surface.getId(), nondoc.getId(), List.of(
+                new SlabInput(new BigDecimal("0.001"), new BigDecimal("5"), SlabRateType.FIXED, new BigDecimal("60"), null))));
         TariffRateCard own = customerCard("100");
         service.saveLane(own.getId(), new LaneInput(maharashtra.getId(), air.getId(), doc.getId(), List.of(
                 new SlabInput(new BigDecimal("0.001"), new BigDecimal("5"), SlabRateType.FIXED, new BigDecimal("23"), null))));
@@ -963,10 +974,21 @@ class TariffRateCardServiceImplTest {
         assertThat(q.to().zone().getCode()).isEqualTo("METRO");
         assertThat(q.price().freight().amount()).isEqualByComparingTo("28");
 
-        businessRates(false);                                   // the company card: the Region, as the owner set it
-        TariffQuoteService.Quote cash = quotes.quote(toMumbai);
-        assertThat(cash.to().zone().getCode()).isEqualTo("MAHARASHTRA");
-        assertThat(cash.price().freight().amount()).isEqualByComparingTo("70");
+        businessRates(false);                                   // the company card: METRO for Mumbai too
+        assertThat(quotes.quote(surfaceDoc("400001")).to().zone().getCode()).isEqualTo("METRO");
+        assertThat(quotes.quote(surfaceDoc("400001")).price().freight().amount()).isEqualByComparingTo("90");
+        // A service METRO has no rate for keeps the Region's.
+        TariffQuoteService.Quote parcel = quotes.quote(new TariffQuoteService.QuoteInput("411030", "400001", surface.getId(), nondoc.getId(),
+                new BigDecimal("1"), null, null, null, null, null, false, LocalDate.of(2025, 6, 1), CUSTOMER));
+        assertThat(parcel.to().zone().getCode()).isEqualTo("MAHARASHTRA");
+        assertThat(parcel.price().freight().amount()).isEqualByComparingTo("60");
+        // Kolkata is a metro city for a customer's card only.
+        TariffZoneView.LocationView kolkata = new TariffZoneView.LocationView(null, com.courier.modules.tariff.domain.LocationScope.PINCODE,
+                UUID.randomUUID(), "West Bengal", null, "Kolkata", null, "Kolkata", "700001");
+        when(zoneService.resolve(eq("700001"), eq(ZoneUsage.TO))).thenReturn(Optional.of(new TariffZoneService.Resolution(maharashtra, kolkata, kolkata)));
+        when(pincodeService.location("700001")).thenReturn(Optional.of(new PincodeLocation(UUID.randomUUID(), null, null, null,
+                true, true, false, null, null, null, null, "EAST")));
+        assertThat(quotes.quote(surfaceDoc("700001")).to().zone().getCode()).isEqualTo("MAHARASHTRA");
 
         // Not a metro city (Nagpur, same Region): the customer card keeps the Region.
         TariffZoneView.LocationView nagpur = new TariffZoneView.LocationView(null, com.courier.modules.tariff.domain.LocationScope.PINCODE,

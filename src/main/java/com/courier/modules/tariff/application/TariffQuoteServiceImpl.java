@@ -133,21 +133,22 @@ public class TariffQuoteServiceImpl implements TariffQuoteService {
     private enum Lanes { ALL, NAMED, WIDE_ZONE }
 
     /**
-     * One place a card's lanes are looked up for: a city, a state, or a whole to zone (neither id set). {@code zone}: the to
-     * zone the delivery falls in, which the card's per-zone charges go by. {@code ratePlace}: the city's or state's name.
+     * One place a card's lanes are looked up for: a city, a district, a state, or a whole to zone (no id set). {@code zone}: the to
+     * zone the delivery falls in, which the card's per-zone charges go by. {@code ratePlace}: the city's, district's or state's name.
      */
-    private record Level(TariffZoneService.Resolution zone, UUID stateId, UUID cityId, String ratePlace) {
+    private record Level(TariffZoneService.Resolution zone, UUID stateId, UUID districtId, UUID cityId, String ratePlace) {
 
         boolean holds(TariffRateSlab s) {
             return cityId != null ? cityId.equals(s.getToCityId())
+                    : districtId != null ? districtId.equals(s.getToDistrictId())
                     : stateId != null ? s.isStateRate() && stateId.equals(s.getToStateId())
                     : s.isZoneRate() && s.getToZoneId().equals(zone.zone().getId());
         }
     }
 
     /**
-     * The places a source's lanes are looked up for, narrowest first: the city, the state, then the zones ({@link #zonesFor}:
-     * the Region, then the Zone) — owner, 2026-12-29. A card with no city or state rates is priced by its zones as before.
+     * The places a source's lanes are looked up for, narrowest first: the city, the district, the state, then the zones ({@link #zonesFor}:
+     * the Region, then the Zone) — owner, 2026-12-29 and 2026-12-31. A card with no such rates is priced by its zones as before.
      */
     private List<Level> levels(Origin origin, Source source, boolean pricesRegion) {
         TariffZoneService.Resolution to = source.lanesTo().to();
@@ -155,14 +156,17 @@ public class TariffQuoteServiceImpl implements TariffQuoteService {
         List<Level> levels = new ArrayList<>();
         if (source.lanes() != Lanes.WIDE_ZONE && place != null) {
             if (place.cityId() != null) {
-                levels.add(new Level(to, null, place.cityId(), place.cityName()));
+                levels.add(new Level(to, null, null, place.cityId(), place.cityName()));
+            }
+            if (place.districtId() != null) {
+                levels.add(new Level(to, null, place.districtId(), null, place.districtName() + " district"));
             }
             if (place.stateId() != null) {
-                levels.add(new Level(to, place.stateId(), null, place.stateName()));
+                levels.add(new Level(to, place.stateId(), null, null, place.stateName()));
             }
         }
         source.only(zonesFor(origin, source.card(), source.lanesTo(), pricesRegion))
-                .forEach(zone -> levels.add(new Level(zone, null, null, null)));
+                .forEach(zone -> levels.add(new Level(zone, null, null, null, null)));
         return levels;
     }
 
@@ -475,24 +479,35 @@ public class TariffQuoteServiceImpl implements TariffQuoteService {
     /** Metro cities (state Delhi, or these districts / cities, spelled as the geography masters do). */
     private static final java.util.Set<String> METRO_PLACES = java.util.Set.of("MUMBAI", "MUMBAISUBURBAN", "KOLKATA", "CHENNAI",
             "BANGALORE", "BANGALOREURBAN", "BENGALURU", "BENGALURUURBAN", "HYDERABAD", "DELHI", "NEWDELHI");
+    /** The one metro city a company (cash) card prices on its METRO lane. */
+    private static final java.util.Set<String> MUMBAI_PLACES = java.util.Set.of("MUMBAI", "MUMBAISUBURBAN");
 
     static boolean isMetro(TariffZoneView.LocationView place) {
         if (place == null) return false;
-        java.util.function.Function<String, String> key = v -> v == null ? "" : v.toUpperCase(java.util.Locale.ROOT).replaceAll("[^A-Z]", "");
-        return key.apply(place.stateName()).equals("DELHI") || METRO_PLACES.contains(key.apply(place.districtName()))
-                || METRO_PLACES.contains(key.apply(place.cityName()));
+        return placeKey(place.stateName()).equals("DELHI") || METRO_PLACES.contains(placeKey(place.districtName()))
+                || METRO_PLACES.contains(placeKey(place.cityName()));
+    }
+
+    private static boolean isMumbai(TariffZoneView.LocationView place) {
+        return place != null && (MUMBAI_PLACES.contains(placeKey(place.districtName())) || MUMBAI_PLACES.contains(placeKey(place.cityName())));
+    }
+
+    private static String placeKey(String name) {
+        return name == null ? "" : name.toUpperCase(java.util.Locale.ROOT).replaceAll("[^A-Z]", "");
     }
 
     /**
      * The zones a card's lanes are looked up for, in order. The Region first, the pincode's Zone only when the card has
      * no rate to the Region (company cards: "no Air inside Maharashtra"). A customer's own card, as set up in the old
      * software, prices metro cities on its METRO lane: for a delivery to a metro city METRO comes first when that card
-     * has rates to it (owner, 2026-11-30).
+     * has rates to it (owner, 2026-11-30). The company's cash card does so for Mumbai only (owner, 2026-12-31): its other
+     * metro cities keep their Region's or Zone's rate. A service METRO has no rate for is priced as before.
      */
     private List<TariffZoneService.Resolution> zonesFor(Origin origin, TariffRateCard card, Destination destination,
                                                         boolean pricesRegion) {
         List<TariffZoneService.Resolution> zones = destination.zones(pricesRegion);
-        if (!card.isCustomerCard() || !isMetro(destination.to().place())) {
+        TariffZoneView.LocationView place = destination.to().place();
+        if (!(card.isCustomerCard() ? isMetro(place) : isMumbai(place))) {
             return zones;
         }
         return zoneRepository.findActiveByCode(origin.companyId(), "METRO").stream()
@@ -550,7 +565,7 @@ public class TariffQuoteServiceImpl implements TariffQuoteService {
                     && slabs.existsByCardAndToZone(origin.companyId(), card.getId(), lanesTo.to().zone().getId());
             for (Level level : levels(origin, source, pricesRegion)) {
                 List<TariffRateSlab> lane = slabs.findLaneAt(origin.companyId(), card.getId(), level.zone().zone().getId(),
-                        level.stateId(), level.cityId(), serviceType.getId(), packageType.getId());
+                        level.stateId(), level.districtId(), level.cityId(), serviceType.getId(), packageType.getId());
                 if (!lane.isEmpty()) {
                     return price(source, level, destination, in, serviceType, packageType, lane,
                             charges.findByCard(origin.companyId(), card.getId()));

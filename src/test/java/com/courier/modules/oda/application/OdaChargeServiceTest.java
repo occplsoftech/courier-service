@@ -154,6 +154,14 @@ class OdaChargeServiceTest {
     }
 
     @Test
+    @DisplayName("a document is never charged ODA, also when no ODA rates are set up (the rate card's own is then dropped)")
+    void documentNever() {
+        assertThat(service.charge(new Shipment(CUSTOMER, SURFACE, true, null, "496001", BigDecimal.ONE, false)).orElseThrow().amount())
+                .isEqualByComparingTo("0");
+        assertThat(charge(CUSTOMER, SURFACE, "496001")).isEmpty();
+    }
+
+    @Test
     @DisplayName("an ODA pincode without a distance is charged nothing and says why")
     void noDistance() {
         flat(null, null, "100");

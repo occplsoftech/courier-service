@@ -318,6 +318,7 @@ public class CompanySettingsServiceImpl implements CompanySettingsService {
         set(c.whatsappEnabled(), s::setWhatsappEnabled);
         set(c.pushNotificationEnabled(), s::setPushNotificationEnabled);
         set(c.bookingSummaryEmailEnabled(), s::setBookingSummaryEmailEnabled);
+        set(c.invoiceEmailEnabled(), s::setInvoiceEmailEnabled);
         set(c.bookingSummaryEmailCc(), v -> s.setBookingSummaryEmailCc(ccList(v)));
     }
 

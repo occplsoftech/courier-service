@@ -17,6 +17,7 @@ import com.courier.shared.exception.ResourceNotFoundException;
 import com.courier.shared.security.Roles;
 import com.courier.shared.company.CompanyContext;
 import com.courier.shared.domain.TimeOrderedUuid;
+import com.courier.shared.lookup.LookupRun;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
 import lombok.RequiredArgsConstructor;
@@ -127,10 +128,8 @@ public class ChargeRecalculationService {
         UUID company = requireCompany();
         List<UUID> ids = shipmentsOf(company, customerId, from, to);
         Map<UUID, InvoiceRef> onInvoice = invoicesOf(company, ids);
-        List<Row> rows = new ArrayList<>();
-        for (UUID id : ids) {
-            rows.add(new Row(priceSafely(id, scope), onInvoice.get(id)).withInvoiceRule());
-        }
+        List<Row> rows = LookupRun.during(() -> ids.stream()
+                .map(id -> new Row(priceSafely(id, scope), onInvoice.get(id)).withInvoiceRule()).toList());
         Set<String> pending = new LinkedHashSet<>();
         for (Row r : rows) {
             if (ChargeRecalculation.CHANGES.equals(r.shipment().outcome()) && r.invoice() != null) {
@@ -164,17 +163,21 @@ public class ChargeRecalculationService {
         Map<UUID, InvoiceRef> onInvoice = invoicesOf(company, ids);
 
         // 1. What would change: a booking that cannot be priced stops the whole run (fix the rate card, preview again).
-        Map<UUID, Row> planned = new LinkedHashMap<>();
-        for (UUID id : ids) {
-            ChargeRecalculation r;
-            try {
-                r = price(id, false, why, scope);
-            } catch (BusinessRuleException e) {
-                throw new BusinessRuleException("Shipment %s cannot be priced: %s Fix it, or untick it, and preview again."
-                        .formatted(numberOf(id), e.getMessage()));
+        Map<UUID, Row> planned = LookupRun.during(() -> {
+            Map<UUID, Row> plan = new LinkedHashMap<>();
+            for (UUID id : ids) {
+                ChargeRecalculation r;
+                try {
+                    r = price(id, false, why, scope);
+                } catch (BusinessRuleException e) {
+                    throw new BusinessRuleException("Shipment %s cannot be priced: %s Fix it, or untick it, and preview again."
+                            .formatted(numberOf(id), e.getMessage()));
+                }
+                plan.put(id, new Row(r, onInvoice.get(id)).withInvoiceRule());
+                letGo();
             }
-            planned.put(id, new Row(r, onInvoice.get(id)).withInvoiceRule());
-        }
+            return plan;
+        });
 
         // 2. Cancel each pending invoice holding a shipment that changes, remembering all of its shipments.
         Map<UUID, Set<UUID>> cancelled = new LinkedHashMap<>();
@@ -203,12 +206,18 @@ public class ChargeRecalculationService {
         }
 
         // 3. Re-price.
-        Map<UUID, ChargeRecalculation> done = new LinkedHashMap<>();
-        for (Map.Entry<UUID, Row> e : planned.entrySet()) {
-            ChargeRecalculation r = e.getValue().shipment();
-            done.put(e.getKey(), ChargeRecalculation.CHANGES.equals(r.outcome())
-                    ? price(e.getKey(), true, why, scope) : r);
-        }
+        Map<UUID, ChargeRecalculation> done = LookupRun.during(() -> {
+            Map<UUID, ChargeRecalculation> priced = new LinkedHashMap<>();
+            for (Map.Entry<UUID, Row> e : planned.entrySet()) {
+                ChargeRecalculation r = e.getValue().shipment();
+                if (ChargeRecalculation.CHANGES.equals(r.outcome())) {
+                    r = price(e.getKey(), true, why, scope);
+                    letGo();
+                }
+                priced.put(e.getKey(), r);
+            }
+            return priced;
+        });
 
         // 4. Raise each cancelled invoice again with the same shipments, at their new amounts. The generator reads
         //    the amounts and the freed lines with native SQL: write everything above first.
@@ -217,7 +226,9 @@ public class ChargeRecalculationService {
         }
         Map<UUID, String> replacedBy = new HashMap<>();
         for (Map.Entry<UUID, Set<UUID>> e : cancelled.entrySet()) {
-            CustomerInvoice old = cancelledInvoices.get(e.getKey());
+            // Read again: the one from step 2 was let go with the bookings.
+            CustomerInvoice old = invoices.findByIdWithinCompany(e.getKey(), company)
+                    .orElseThrow(() -> new ResourceNotFoundException("CustomerInvoice", e.getKey()));
             String newNumber = generator.generate(customerId, old.getPeriodTo(), InvoiceSource.MANUAL, e.getValue(),
                             "Replaces " + old.getInvoiceNumber() + " (charges recalculated)")
                     .map(CustomerInvoice::getInvoiceNumber).orElse(null);
@@ -319,6 +330,15 @@ public class ChargeRecalculationService {
     }
 
     // ------------------------------------------------------------------ helpers
+
+    /**
+     * Writes what is waiting and lets go of the booking just priced. Kept, every booking of the run would be compared with
+     * its saved state again before each later lookup: a run of a few hundred bookings then took minutes.
+     */
+    private void letGo() {
+        em.flush();
+        em.clear();
+    }
 
     private ChargeRecalculation price(UUID id, boolean apply, String why, Scope scope) {
         return switch (scope) {

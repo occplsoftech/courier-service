@@ -1,6 +1,7 @@
 package com.courier.modules.customer.domain;
 
 import com.courier.shared.domain.TimeOrderedUuid;
+import com.courier.shared.lookup.RememberedInRun;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Modifying;
@@ -18,6 +19,7 @@ import java.util.UUID;
  * bypasses the Hibernate filter. Uniqueness checks are native and (for the code)
  * count soft-deleted rows, the same reasoning {@code BranchRepository} documents.
  */
+@RememberedInRun
 public interface CustomerRepository extends JpaRepository<Customer, UUID>,
         JpaSpecificationExecutor<Customer> {
 

@@ -50,10 +50,15 @@ public class TariffRateSlab extends CompanyOwnedEntity {
     @Column(name = "to_zone_id", columnDefinition = "BINARY(16)", nullable = false, updatable = false)
     private UUID toZoneId;
 
-    /** Null: the rate is for the whole to zone. Set without a city: for this state only. */
+    /** Null: the rate is for the whole to zone. Set without a district or city: for this state only. */
     @JdbcTypeCode(SqlTypes.BINARY)
     @Column(name = "to_state_id", columnDefinition = "BINARY(16)", updatable = false)
     private UUID toStateId;
+
+    /** Set: the rate is for this whole district; its state is set too, a city never. */
+    @JdbcTypeCode(SqlTypes.BINARY)
+    @Column(name = "to_district_id", columnDefinition = "BINARY(16)", updatable = false)
+    private UUID toDistrictId;
 
     /** Set: the rate is for this city (a taluka of the geography master) only; its state is set too. */
     @JdbcTypeCode(SqlTypes.BINARY)
@@ -86,18 +91,18 @@ public class TariffRateSlab extends CompanyOwnedEntity {
     @Column(name = "step_kg", precision = 6, scale = 3)
     private BigDecimal stepKg;
 
-    /** For the whole to zone, not one state or city. */
+    /** For the whole to zone, not one state, district or city. */
     public boolean isZoneRate() {
-        return toStateId == null && toCityId == null;
+        return toStateId == null && toDistrictId == null && toCityId == null;
     }
 
     public boolean isStateRate() {
-        return toStateId != null && toCityId == null;
+        return toStateId != null && toDistrictId == null && toCityId == null;
     }
 
-    /** The lane this slab belongs to: its city, else its state, else its to zone, with the service and package type. */
+    /** The lane this slab belongs to: its city, else its district, else its state, else its to zone, with the service and package type. */
     public String laneKey() {
-        String place = toCityId != null ? "CITY-" + toCityId : toStateId != null ? "STATE-" + toStateId : String.valueOf(toZoneId);
+        String place = toCityId != null ? "CITY-" + toCityId : toDistrictId != null ? "DISTRICT-" + toDistrictId : toStateId != null ? "STATE-" + toStateId : String.valueOf(toZoneId);
         return place + ":" + serviceTypeId + ":" + packageTypeId;
     }
 
