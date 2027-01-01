@@ -475,24 +475,35 @@ public class TariffQuoteServiceImpl implements TariffQuoteService {
     /** Metro cities (state Delhi, or these districts / cities, spelled as the geography masters do). */
     private static final java.util.Set<String> METRO_PLACES = java.util.Set.of("MUMBAI", "MUMBAISUBURBAN", "KOLKATA", "CHENNAI",
             "BANGALORE", "BANGALOREURBAN", "BENGALURU", "BENGALURUURBAN", "HYDERABAD", "DELHI", "NEWDELHI");
+    /** The one metro city a company (cash) card prices on its METRO lane. */
+    private static final java.util.Set<String> MUMBAI_PLACES = java.util.Set.of("MUMBAI", "MUMBAISUBURBAN");
 
     static boolean isMetro(TariffZoneView.LocationView place) {
         if (place == null) return false;
-        java.util.function.Function<String, String> key = v -> v == null ? "" : v.toUpperCase(java.util.Locale.ROOT).replaceAll("[^A-Z]", "");
-        return key.apply(place.stateName()).equals("DELHI") || METRO_PLACES.contains(key.apply(place.districtName()))
-                || METRO_PLACES.contains(key.apply(place.cityName()));
+        return placeKey(place.stateName()).equals("DELHI") || METRO_PLACES.contains(placeKey(place.districtName()))
+                || METRO_PLACES.contains(placeKey(place.cityName()));
+    }
+
+    private static boolean isMumbai(TariffZoneView.LocationView place) {
+        return place != null && (MUMBAI_PLACES.contains(placeKey(place.districtName())) || MUMBAI_PLACES.contains(placeKey(place.cityName())));
+    }
+
+    private static String placeKey(String name) {
+        return name == null ? "" : name.toUpperCase(java.util.Locale.ROOT).replaceAll("[^A-Z]", "");
     }
 
     /**
      * The zones a card's lanes are looked up for, in order. The Region first, the pincode's Zone only when the card has
      * no rate to the Region (company cards: "no Air inside Maharashtra"). A customer's own card, as set up in the old
      * software, prices metro cities on its METRO lane: for a delivery to a metro city METRO comes first when that card
-     * has rates to it (owner, 2026-11-30).
+     * has rates to it (owner, 2026-11-30). The company's cash card does so for Mumbai only (owner, 2026-12-31): its other
+     * metro cities keep their Region's or Zone's rate. A service METRO has no rate for is priced as before.
      */
     private List<TariffZoneService.Resolution> zonesFor(Origin origin, TariffRateCard card, Destination destination,
                                                         boolean pricesRegion) {
         List<TariffZoneService.Resolution> zones = destination.zones(pricesRegion);
-        if (!card.isCustomerCard() || !isMetro(destination.to().place())) {
+        TariffZoneView.LocationView place = destination.to().place();
+        if (!(card.isCustomerCard() ? isMetro(place) : isMumbai(place))) {
             return zones;
         }
         return zoneRepository.findActiveByCode(origin.companyId(), "METRO").stream()
