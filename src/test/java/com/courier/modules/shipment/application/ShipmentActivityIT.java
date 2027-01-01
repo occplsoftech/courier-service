@@ -17,7 +17,9 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -114,5 +116,71 @@ class ShipmentActivityIT {
                 "Saurabh | Received (in-scan) | Delivery attempt 2 failed: On hold");
         assertThat(list.get(1).device()).isEqualTo("App (not a web browser) · IP 42.1.1.1");
         assertThat(list.get(1).at()).isEqualTo(Instant.parse("2026-12-21T05:22:25Z"));
+    }
+
+    private UUID branch(String name) {
+        UUID id = UUID.randomUUID();
+        insert("branches", Map.of("id", b(id), "company_id", b(company), "branch_code", "B" + id.toString().substring(0, 8), "branch_name", name));
+        return id;
+    }
+
+    private UUID manifest(UUID of, String number, Map<String, Object> more) {
+        UUID id = UUID.randomUUID();
+        Map<String, Object> v = new HashMap<>(Map.of("id", b(id), "company_id", b(of), "manifest_number", number, "delivery_mode",
+                "BRANCH_DELIVERY", "status", "CREATED"));
+        v.putAll(more);
+        insert("manifests", v);
+        return id;
+    }
+
+    /** The given columns, and any value for the others that must have one. */
+    private void insert(String table, Map<String, Object> values) {
+        Map<String, Object> v = new HashMap<>();
+        jdbc.queryForList("select column_name as c, data_type as t from information_schema.columns where table_schema = database() "
+                + "and table_name = ? and is_nullable = 'NO' and column_default is null and extra not like '%GENERATED%'", table)
+                .forEach(c -> v.put((String) c.get("c"), switch (String.valueOf(c.get("t"))) {
+                    case "binary" -> b(UUID.randomUUID());
+                    case "datetime", "timestamp", "date" -> Timestamp.from(Instant.now());
+                    case "varchar", "char", "text", "enum" -> "X";
+                    default -> 0;
+                }));
+        v.putAll(values);
+        List<String> cols = List.copyOf(v.keySet());
+        jdbc.update("INSERT INTO " + table + " (" + String.join(",", cols) + ") VALUES (" + String.join(",", java.util.Collections.nCopies(cols.size(), "?"))
+                + ")", cols.stream().map(v::get).toArray());
+    }
+
+    @Test
+    void manifestStepsSayWhereTheManifestGoes() {
+        jdbc.execute("SET FOREIGN_KEY_CHECKS = 0");
+        UUID office = user("Office");
+        UUID nashik = branch("NASHIK HUB");
+        UUID toBranch = manifest(company, "LS-1", Map.of("delivery_branch_id", b(nashik), "destination_city", "Nashik"));
+        UUID toVendor = manifest(company, "LS-2", Map.of("vendor_branch_id", b(branch("VENDOR ONE"))));
+        UUID toCity = manifest(company, "LS-3", Map.of("destination_city", "Latur"));
+        UUID direct = manifest(company, "LS-4", Map.of("delivery_mode", "DIRECT_COMPANY_DELIVERY"));
+        UUID unknown = manifest(company, "LS-5", Map.of());
+        UUID others = manifest(UUID.randomUUID(), "LS-6", Map.of("destination_city", "Secret"));
+        history("2026-12-19T06:00:00Z", "MANIFEST_CREATED", "BOOKED", "Added to manifest", office);
+        history("2026-12-19T07:00:00Z", "DISPATCHED", "MANIFEST_CREATED", "Left late", office);
+        history("2026-12-20T07:00:00Z", "IN_SCAN", "DISPATCHED", null, office);
+        jdbc.update("UPDATE shipment_status_history SET manifest_id = ? WHERE shipment_id = ?", b(toBranch), b(shipment));
+
+        CompanyContext.setCompanyId(company);
+        Shipment s = mock(Shipment.class);
+        when(s.getId()).thenReturn(shipment);
+        when(s.getShipmentNumber()).thenReturn("S1");
+        ShipmentService shipments = mock(ShipmentService.class);
+        when(shipments.getById(shipment)).thenReturn(s);
+        ShipmentActivityService service = new ShipmentActivityService(shipments, new ObjectMapper(), mock(ShipmentChangeLog.class));
+        ReflectionTestUtils.setField(service, "em", em);
+
+        assertThat(service.activity(shipment)).extracting(a -> a.title() + " | " + a.reference() + " | " + a.details()).containsExactly(
+                "Added to manifest | LS-1 | To: NASHIK HUB", "Dispatched | LS-1 | To: NASHIK HUB · Left late",
+                "Received (in-scan) | LS-1 | null");
+        assertThat(service.manifestDestinations(java.util.Arrays.asList(toBranch, toVendor, toCity, direct, unknown, others, null, toBranch)))
+                .containsExactlyInAnyOrderEntriesOf(Map.of(toBranch, "NASHIK HUB", toVendor, "VENDOR ONE", toCity, "Latur",
+                        direct, "Direct Company Delivery"));
+        assertThat(service.manifestDestinations(List.of())).isEmpty();
     }
 }
