@@ -125,7 +125,7 @@ public class ShipmentMapper {
                 f.shipmentNumber(), f.bookingBranchId(), f.businessCustomerId(), f.codAmount(), f.ucode(),
                 Boolean.TRUE.equals(f.returnPickup()), toPicked(f.additionalCharges()), f.finalAmount(), f.finalAmountReason(),
                 f.paymentMethod(), f.paymentReference(), f.crossing(), f.crossingBranchIds(), f.crossingCharge(),
-                f.deliveryBranchId(), f.freightAmount());
+                f.deliveryBranchId(), f.freightAmount(), f.chargeableWeight());
     }
 
     public UpdateShipmentCommand toCommand(UpdateShipmentRequest r) {

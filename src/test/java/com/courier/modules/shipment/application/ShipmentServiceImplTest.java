@@ -2034,7 +2034,7 @@ class ShipmentServiceImplTest {
 
     private static com.courier.modules.shipment.application.command.ShipmentEditForm collecting(String amount) {
         return new com.courier.modules.shipment.application.command.ShipmentEditForm(null, null, null, new BigDecimal(amount), null,
-                false, null, null, null, null, null, null, null, null, null, null);
+                false, null, null, null, null, null, null, null, null, null, null, null);
     }
 
     @Test
@@ -3853,12 +3853,12 @@ class ShipmentServiceImplTest {
     private static com.courier.modules.shipment.application.command.ShipmentEditForm editForm(String number, UUID branch, UUID client,
             String finalAmount, String reason, com.courier.modules.shipment.domain.ShipmentPayment.Method method) {
         return new com.courier.modules.shipment.application.command.ShipmentEditForm(number, branch, client, null, "U-7", false, null,
-                finalAmount == null ? null : new BigDecimal(finalAmount), reason, method, null, null, null, null, null, null);
+                finalAmount == null ? null : new BigDecimal(finalAmount), reason, method, null, null, null, null, null, null, null);
     }
 
     private static com.courier.modules.shipment.application.command.ShipmentEditForm freightForm(String freight, String reason) {
         return new com.courier.modules.shipment.application.command.ShipmentEditForm(null, null, null, null, null, false, null,
-                null, reason, null, null, null, null, null, null, new BigDecimal(freight));
+                null, reason, null, null, null, null, null, null, new BigDecimal(freight), null);
     }
 
     private static UpdateShipmentCommand withForm(com.courier.modules.shipment.application.command.ShipmentEditForm form) {
@@ -3871,6 +3871,83 @@ class ShipmentServiceImplTest {
                 c.senderContact(), c.receiverName(), c.receiverAddress(), c.receiverContact(), c.serviceTypeId(), c.packageTypeId(),
                 c.paymentModeId(), c.shipmentType(), c.bookingDate(), c.declaredValue(), c.numberOfPackages(), c.remarks(), other,
                 null, null, c.items(), null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, form);
+    }
+
+    /** An old-software import: 5 kg, charged on 115 kg, without parcel rows. */
+    private Shipment importedCharged115() {
+        Shipment s = existingShipment(ShipmentStatus.DELIVERED);
+        editable(s, false);
+        s.setLegacyOrderId("278342");
+        s.setBookedVia(com.courier.modules.shipment.domain.BookedVia.OLD_SOFTWARE);
+        s.setActualWeight(new BigDecimal("5.000"));
+        s.setVolumetricWeight(BigDecimal.ZERO);
+        s.setChargeableWeight(new BigDecimal("115.000"));
+        s.setMinWeightApplied(null);
+        when(itemRepository.findAllByShipmentIdWithinCompany(s.getId(), COMPANY)).thenReturn(List.of());
+        return s;
+    }
+
+    private static com.courier.modules.shipment.application.command.ShipmentEditForm chargedOn(String kg) {
+        return new com.courier.modules.shipment.application.command.ShipmentEditForm(null, null, null, null, null, false, null,
+                null, null, null, null, null, null, null, null, null, kg == null ? null : new BigDecimal(kg));
+    }
+
+    @Test
+    @DisplayName("An imported shipment's charged weight is corrected on the edit page, with its price kept")
+    void editCorrectsAnImportedChargedWeight() {
+        Shipment s = importedCharged115();
+        BigDecimal net = chargeRepository.findByShipmentIdWithinCompany(s.getId(), COMPANY).orElseThrow().getNetAmount();
+
+        service.update(s.getId(), withForm(chargedOn("7")));
+
+        assertThat(s.getChargeableWeight()).isEqualByComparingTo("7");
+        assertThat(s.getActualWeight()).isEqualByComparingTo("5");
+        assertThat(chargeRepository.findByShipmentIdWithinCompany(s.getId(), COMPANY).orElseThrow().getNetAmount()).isEqualByComparingTo(net);
+    }
+
+    @Test
+    @DisplayName("An imported shipment's charged weight and freight are corrected in one save")
+    void editCorrectsAnImportedWeightAndFreight() {
+        Shipment s = importedCharged115();
+
+        service.update(s.getId(), withForm(new com.courier.modules.shipment.application.command.ShipmentEditForm(null, null, null, null,
+                null, false, null, null, "Wrong weight", null, null, null, null, null, null, new BigDecimal("210"), new BigDecimal("7"))));
+
+        assertThat(s.getChargeableWeight()).isEqualByComparingTo("7");
+        assertThat(chargeRepository.findByShipmentIdWithinCompany(s.getId(), COMPANY).orElseThrow().getFreight()).isEqualByComparingTo("210");
+    }
+
+    @Test
+    @DisplayName("An imported shipment's charged weight stays when the edit does not change it")
+    void editKeepsAnImportedChargedWeight() {
+        Shipment s = importedCharged115();
+
+        service.update(s.getId(), withForm(chargedOn(null)));
+        assertThat(s.getChargeableWeight()).isEqualByComparingTo("115");
+        service.update(s.getId(), withForm(chargedOn("115")));
+        assertThat(s.getChargeableWeight()).isEqualByComparingTo("115");
+    }
+
+    @Test
+    @DisplayName("An imported shipment is never charged below its own weight, and a part kg goes to the next full kg")
+    void importedChargedWeightIsAtLeastTheParcels() {
+        Shipment s = importedCharged115();
+
+        service.update(s.getId(), withForm(chargedOn("2")));
+        assertThat(s.getChargeableWeight()).isEqualByComparingTo("5");
+        service.update(s.getId(), withForm(chargedOn("6.2")));
+        assertThat(s.getChargeableWeight()).isEqualByComparingTo("7");
+    }
+
+    @Test
+    @DisplayName("A typed charged weight is ignored on a shipment that was not imported")
+    void typedChargedWeightOnlyForImports() {
+        Shipment s = existingShipment(ShipmentStatus.BOOKED);
+        editable(s, false);
+
+        service.update(s.getId(), withForm(chargedOn("115")));
+
+        assertThat(s.getChargeableWeight()).isEqualByComparingTo("5");
     }
 
     /** A shipment whose charge row is priced by a first edit, so a second edit starts from a consistent saved state. */

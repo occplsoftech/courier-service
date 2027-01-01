@@ -4,6 +4,7 @@ import com.courier.modules.shipment.domain.DeliveryType;
 import com.courier.modules.shipment.domain.ShipmentType;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.Min;
@@ -112,7 +113,10 @@ public record UpdateShipmentRequest(
             @Schema(description = "MSRTC only: the delivery branch; null keeps it") UUID deliveryBranchId,
             @Schema(description = "The typed freight: GST and the total follow it, and finalAmount is not read. Needs finalAmountReason; "
                     + "null charges the calculated freight")
-            @DecimalMin(value = "0") @Digits(integer = 10, fraction = 2) BigDecimal freightAmount
+            @DecimalMin(value = "0") @Digits(integer = 10, fraction = 2) BigDecimal freightAmount,
+            @Schema(description = "Shipments imported from the old software only: the charged weight in kg, at least the actual and "
+                    + "volumetric weight. Null keeps the saved one while the parcels are unchanged")
+            @DecimalMin(value = "0", inclusive = false) @DecimalMax("99999") BigDecimal chargeableWeight
     ) {
     }
 }

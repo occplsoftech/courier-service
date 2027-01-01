@@ -1380,6 +1380,15 @@ public class ShipmentServiceImpl implements ShipmentService {
             weight = withMinimum(weight, customerId, command.serviceTypeId(), command.packageTypeId(),
                     isDocument(command.packageTypeId(), command.shipmentType()));
         }
+        // An old-software import has its charged weight from the old file, often without box sizes to check it by: what the
+        // edit page shows is what is saved, never below the parcels' own weight.
+        if (priceKept && shipment.getLegacyOrderId() != null && form != null && form.chargeableWeight() != null
+                && !sameAmount(form.chargeableWeight(), weight.chargeableWeight())) {
+            boolean document = isDocument(command.packageTypeId(), command.shipmentType());
+            BigDecimal own = ChargeableWeightCalculator.calculate(weight.actualWeight(), weight.volumetricWeight());
+            weight = new WeightSummary(weight.actualWeight(), weight.volumetricWeight(), ChargeableWeightCalculator.charged(
+                    com.courier.modules.pricing.domain.WeightCalculator.normalise(form.chargeableWeight()).max(own), document), null);
+        }
         requireWithinPackageTypeCeiling(command.packageTypeId(), weight.actualWeight());
         if (shipment.isForPartnerCarrier()) {
             requireSameForCarrier(shipment, command, previousItems, items, weight);
