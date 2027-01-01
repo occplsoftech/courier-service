@@ -414,9 +414,11 @@ public class ShipmentController {
 
     @PostMapping("/{id}/cancel")
     @Operation(summary = "Cancel a shipment",
-            description = "A reason is mandatory. Refused once the shipment has left the "
-                    + "branch (DISPATCHED onward — i.e. once its Trip Hire Challan has been "
-                    + "created). Does not reverse a PREPAID debit already posted at booking.")
+            description = "A reason is mandatory. Allowed before the shipment has left the branch (up to MANIFEST_CREATED), and "
+                    + "once DELIVERED for the company admin or the manager of its branch. A delivered shipment on a final "
+                    + "invoice or an issued cash bill is refused until that is cancelled; a proforma drops it. What the "
+                    + "shipment posted on the wallets, commissions and partner earnings is reversed. Money received online "
+                    + "stays received.")
     public ApiResponse<ShipmentResponse> cancel(@PathVariable UUID id, @RequestParam String remarks) {
         Shipment cancelled = shipmentService.cancel(id, remarks);
         return ApiResponse.success(
