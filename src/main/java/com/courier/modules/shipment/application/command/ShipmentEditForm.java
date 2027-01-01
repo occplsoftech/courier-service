@@ -21,6 +21,8 @@ import java.util.UUID;
  * @param paymentMethod      how a Paid booking was paid; null keeps it
  * @param crossing           null keeps the route, false removes it, true sets it to {@code crossingBranchIds}
  * @param deliveryBranchId   MSRTC's delivery branch; null keeps it
+ * @param chargeableWeight   the charged weight (kg) typed for a shipment of the old software, which came without box sizes; null
+ *                           keeps it while the parcels are unchanged. Not read for any other shipment
  */
 public record ShipmentEditForm(
         String shipmentNumber,
@@ -37,6 +39,15 @@ public record ShipmentEditForm(
         Boolean crossing,
         List<UUID> crossingBranchIds,
         BigDecimal crossingCharge,
-        UUID deliveryBranchId
+        UUID deliveryBranchId,
+        BigDecimal chargeableWeight
 ) {
+    /** Without a typed charged weight. */
+    public ShipmentEditForm(String shipmentNumber, UUID bookingBranchId, UUID businessCustomerId, BigDecimal codAmount, String ucode,
+                            boolean returnPickup, List<Picked> additionalCharges, BigDecimal finalAmount, String finalAmountReason,
+                            ShipmentPayment.Method paymentMethod, String paymentReference, Boolean crossing, List<UUID> crossingBranchIds,
+                            BigDecimal crossingCharge, UUID deliveryBranchId) {
+        this(shipmentNumber, bookingBranchId, businessCustomerId, codAmount, ucode, returnPickup, additionalCharges, finalAmount,
+                finalAmountReason, paymentMethod, paymentReference, crossing, crossingBranchIds, crossingCharge, deliveryBranchId, null);
+    }
 }
