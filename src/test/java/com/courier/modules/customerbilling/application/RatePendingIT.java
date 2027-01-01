@@ -113,6 +113,20 @@ class RatePendingIT {
         assertThat(generator.ratePending(customer, booked, booked)).isZero();
     }
 
+    /** Entered today with Booking Date two days ago ("Quick Booking"): billed, and printed, on the Booking Date. */
+    @Test
+    void aBookingIsBilledOnItsBookingDateNotTheDayItWasEntered() {
+        seedCustomer();
+        LocalDate booked = LocalDate.now().minusDays(2);
+        insert("shipments", Map.of("company_id", bytes(company), "business_customer_id", bytes(customer),
+                "shipment_number", "QB-1", "tracking_number", "QB-1", "status", "BOOKED", "booking_date", booked,
+                "actual_weight", 1, "chargeable_weight", 1, "number_of_packages", 1));
+
+        assertThat(generator.unbilled(customer, booked, booked)).singleElement()
+                .satisfies(u -> assertThat(u.bookingDate()).isEqualTo(booked));
+        assertThat(generator.unbilled(customer, booked.plusDays(1), LocalDate.now().plusDays(1))).isEmpty();
+    }
+
     /** The booking rounded 4,731.80 to 4,730: the row shows the freight alone, whatever the booking's rounding. */
     @Test
     void aBookingsRoundingIsReadAndLeftOutOfTheRow() {
