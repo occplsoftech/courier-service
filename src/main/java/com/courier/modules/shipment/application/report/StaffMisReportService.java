@@ -276,10 +276,10 @@ public class StaffMisReportService {
     /**
      * The GST of a shipment: what the booking was charged. A business customer's booking without any (made before bookings
      * carried the customer's GST) shows what its invoice adds: the invoice's own GST %, else the customer's, else the
-     * company's Credit customer GST %. Not for shipments of the old software, which are not billed here.
+     * company's Credit customer GST %.
      */
     private static final String GST = "(CASE WHEN COALESCE(c.gst_amount, 0) <> 0 OR s.business_customer_id IS NULL"
-            + " OR s.legacy_order_id IS NOT NULL THEN COALESCE(c.gst_amount, 0) ELSE ROUND(GREATEST(COALESCE(c.net_amount, 0), 0)"
+            + " THEN COALESCE(c.gst_amount, 0) ELSE ROUND(GREATEST(COALESCE(c.net_amount, 0), 0)"
             + " * COALESCE(" + INVOICE.formatted("gst_percent") + ", cu.gst_percentage, csc.customer_gst_percentage, 18) / 100, 2) END)";
     /** The booking's net amount, with the GST above when the booking did not have it yet. */
     private static final String GRAND_TOTAL = "(c.net_amount + " + GST + " - COALESCE(c.gst_amount, 0))";
@@ -512,10 +512,13 @@ public class StaffMisReportService {
 
     private static final String MIS_SELECT = selectOf(MIS_COLUMNS, MIS_CELLS);
     private static final String ACCOUNT_SELECT = selectOf(ACCOUNT_COLUMNS, ACCOUNT_CELLS);
+    /** No price yet, as the billing counts it: "rate pending", or brought from the old software without an amount. */
+    private static final String WAITS_FOR_RATE =
+            "(s.rate_pending OR (s.legacy_order_id IS NOT NULL AND COALESCE(c.net_amount, 0) = 0))";
     /** The Account MIS columns, plus what ticking a row needs: which shipment it is and whether it still waits for a rate. */
-    private static final String UNBILLED_SELECT = ACCOUNT_SELECT + ", s.id AS `__id`, s.rate_pending AS `__pending`\n";
+    private static final String UNBILLED_SELECT = ACCOUNT_SELECT + ", s.id AS `__id`, " + WAITS_FOR_RATE + " AS `__pending`\n";
     /** What the billing itself would take ({@code CustomerInvoiceGenerator}), and those still waiting for a rate. */
-    private static final String UNBILLED_ONLY = " AND s.business_customer_id IS NOT NULL AND s.legacy_order_id IS NULL"
+    private static final String UNBILLED_ONLY = " AND s.business_customer_id IS NOT NULL"
             + " AND NOT EXISTS (SELECT 1 FROM customer_invoice_lines l WHERE l.shipment_id = s.id AND l.deleted = FALSE)";
     private static final String SHIPMENT_SELECT = selectOf(SHIPMENT_COLUMNS, SHIPMENT_CELLS);
 
@@ -613,8 +616,8 @@ public class StaffMisReportService {
     public List<Billable> billable(Filter filter) {
         Query q = query(Report.UNBILLED, filter);
         return jdbc.query("SELECT s.id AS id, s.business_customer_id AS customer_id, " + CUSTOMER + " AS customer,"
-                        + " DATE(s.created_at + INTERVAL 330 MINUTE) AS booked_on, c.net_amount AS amount " + FROM + q.where
-                        + " AND s.rate_pending = FALSE" + ORDER, q.params,
+                        + " IF(s.legacy_order_id IS NULL, DATE(s.created_at + INTERVAL 330 MINUTE), s.booking_date) AS booked_on, c.net_amount AS amount " + FROM + q.where
+                        + " AND NOT " + WAITS_FOR_RATE + ORDER, q.params,
                 (rs, i) -> new Billable(uuid(rs, "id"), uuid(rs, "customer_id"), rs.getString("customer"),
                         rs.getDate("booked_on").toLocalDate(), money(zero(rs.getBigDecimal("amount")))));
     }

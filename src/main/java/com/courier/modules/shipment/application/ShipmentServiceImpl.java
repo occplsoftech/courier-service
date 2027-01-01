@@ -2294,13 +2294,16 @@ public class ShipmentServiceImpl implements ShipmentService {
                     .formatted(plain(shipment.getChargeableWeight()), plain(chargeableWeight)));
         }
         List<ShipmentItem> items = itemRepository.findAllByShipmentIdWithinCompany(id, companyId);
+        // The old software's shipments have no parcel rows, only their number of packages.
+        int pieces = items.isEmpty() && shipment.getLegacyOrderId() != null && shipment.getNumberOfPackages() != null
+                ? shipment.getNumberOfPackages() : totalQuantity(items);
         UUID serviceTypeId = shipment.getServiceTypeId();
         UUID packageTypeId = shipment.getPackageTypeId();
         FreightCalculationResult freightCalc = freightCalculationService.calculate(
                 shipment.getBookingBranchId(), shipment.getDeliveryPincode(), shipment.getDestinationAreaId(),
                 chargeableWeight, customerId, shipment.getDeclaredValue(),
                 new FreightCalculationService.TariffInput(serviceTypeId, shipment.getPackageTypeId(),
-                        totalQuantity(items), shipment.getBookingDate(), shipment.getPickupPincode(), shipment.isReturnPickup()));
+                        pieces, shipment.getBookingDate(), shipment.getPickupPincode(), shipment.isReturnPickup()));
         if (freightCalc.ratePending()) {
             return skip.apply("No rate set up yet: " + freightCalc.ratePendingReason());
         }
@@ -2315,7 +2318,7 @@ public class ShipmentServiceImpl implements ShipmentService {
                 shipment.getPickupPincode(), shipment.getDeliveryPincode(), serviceTypeId,
                 shipment.getPackageTypeId(), shipment.getPaymentModeId(), chargeableWeight,
                 shipment.getDeclaredValue(), shipment.getBookingDate(), null,
-                shipment.getActualWeight(), totalQuantity(items));
+                shipment.getActualWeight(), pieces);
 
         List<com.courier.modules.charge.application.BookingChargeService.Line> previousLines = bookingChargeService.linesFor(id);
         BigDecimal codAmount = codAmountFor(mode, customerId, shipment.getCodAmount());
@@ -2349,7 +2352,7 @@ public class ShipmentServiceImpl implements ShipmentService {
         }
         boolean insuranceApplicable = shipment.isInsuranceApplicable() || bookingChargeService.hasCustomerFov(customerId, serviceTypeId, packageTypeId);
         Extras extras = extras(customerId, serviceTypeId, packageTypeId, typedOther, picked, previousLines, freightCalc, ratePerKg, null,
-                chargeableWeight, totalQuantity(items), codAmount, insuranceApplicable,
+                chargeableWeight, pieces, codAmount, insuranceApplicable,
                 fovValue(shipment.getInvoiceValue(), shipment.getDeclaredValue()), null, null);
         com.courier.modules.company.domain.Branch bookingBranch = branchService.getById(shipment.getBookingBranchId());
         ShipmentCharge fresh = toCharge(priced, extras.otherCharges(), null, bookingBranch, freightCalc, ratePerKg,
@@ -2357,6 +2360,9 @@ public class ShipmentServiceImpl implements ShipmentService {
                 toPayChargeFor(mode), extras.codCharge(), extras.fovAmount());
         BigDecimal newNet = fresh.getNetAmount();
         if (fresh.getFreight() == null || fresh.getFreight().signum() == 0) {
+            if (shipment.getLegacyOrderId() != null) {
+                return skip.apply("No freight found on the rate card for this route and weight: it keeps its old-software amount.");
+            }
             notes.add("No freight found on the rate card for this route and weight: check the customer's rate card and its start date.");
         }
         if (previousNet != null && newNet.compareTo(previousNet) < 0) {
@@ -2419,8 +2425,9 @@ public class ShipmentServiceImpl implements ShipmentService {
         if (shipment.isForPartnerCarrier()) {
             return "Booked with a partner carrier: it keeps the price it was booked at.";
         }
-        if (shipment.keepsPrice()) {
-            return "Booked on the customer portal, partner API or imported from the old software: it keeps the price it was booked at.";
+        // An old-software shipment is billed here, so it is priced here as well (owner, 2027-01-01); an edit still keeps its price.
+        if (shipment.keepsPrice() && shipment.getLegacyOrderId() == null) {
+            return "Booked on the customer portal or partner API: it keeps the price it was booked at.";
         }
         if (shipment.getBusinessCustomerId() == null) {
             return "Not a business customer booking.";
@@ -2459,7 +2466,7 @@ public class ShipmentServiceImpl implements ShipmentService {
         if (refusal != null) {
             return skip.apply(refusal);
         }
-        if (shipment.isRatePending()) {
+        if (shipment.isRatePending() || shipment.getLegacyOrderId() != null && nz(previousNet).signum() == 0) {
             return skip.apply("Its rate is not set up yet: choose Everything once it is.");
         }
         com.courier.modules.oda.application.OdaChargeService.OdaCharge oda = odaCharges == null ? null

@@ -8,6 +8,15 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2027-01-01 — Billing: shipments of the old software are billed and recalculated here
+
+- Shipments brought in by Import Old Shipments go on the customer's proforma, the Unbilled Shipments report and the business
+  customer dashboard, by their booking date (not the import day). They were left out before.
+- One without an amount waits for its rate: counted with the "rate pending" bookings and not billed at ₹0.
+- Recalculate Charges prices them from the customer's rate card, for their number of packages. With no freight on the card the
+  old amount stays. An edit still keeps their price. Account MIS shows the GST the invoice adds.
+- No migration, no API change.
+
 ## 2026-12-31 — Zone Tariff: one sheet row for every city of the same or a similar name
 
 - Rate sheets: a City is every city of the state with that name or a part of it. DELHI is each Delhi, New Delhi, South Delhi…;

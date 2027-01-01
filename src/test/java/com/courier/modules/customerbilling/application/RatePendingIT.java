@@ -39,6 +39,8 @@ class RatePendingIT {
     @Autowired private CustomerInvoiceGenerator generator;
     @Autowired private ZoneRateService zoneRates;
     @Autowired private JdbcTemplate jdbc;
+    @Autowired private com.courier.modules.customerpricing.application.BusinessCustomerDashboardService dashboard;
+    @Autowired private com.courier.modules.shipment.application.report.StaffMisReportService reports;
     @Autowired private org.springframework.transaction.PlatformTransactionManager transactions;
 
     private final UUID company = UUID.randomUUID();
@@ -75,6 +77,50 @@ class RatePendingIT {
         jdbc.update("update shipments set rate_pending = false where shipment_number = 'S-WAITING'");
         assertThat(generator.unbilled(customer, today)).hasSize(2);
         assertThat(generator.ratePending(customer, null, today)).isZero();
+    }
+
+    /** Old software: billed by its booking date (not the import day); without an amount it waits like a booking without a rate. */
+    @Test
+    void anOldSoftwareShipmentIsBilledByItsBookingDateOnceItHasAnAmount() {
+        seedCustomer();
+        LocalDate booked = LocalDate.now().minusMonths(2);
+        old("OLD-PRICED", booked, 50);
+        old("OLD-ZERO", booked, 0);
+
+        assertThat(generator.unbilled(customer, booked, booked)).singleElement().satisfies(u -> {
+            assertThat(u.shipmentNumber()).isEqualTo("OLD-PRICED");
+            assertThat(u.bookingDate()).isEqualTo(booked);
+            assertThat(u.amount()).isEqualByComparingTo("50");
+        });
+        assertThat(generator.ratePending(customer, booked, booked)).isEqualTo(1);
+        assertThat(generator.unbilled(customer, booked.plusDays(1), LocalDate.now().plusDays(1))).isEmpty();
+        assertThat(generator.ratePending(customer, booked.plusDays(1), LocalDate.now().plusDays(1))).isZero();
+
+        var filter = new com.courier.modules.shipment.application.report.StaffMisReportService.Filter(booked, booked, null, customer, false);
+        var unbilled = com.courier.modules.shipment.application.report.StaffMisReportService.Report.UNBILLED;
+        assertThat(reports.page(unbilled, filter, 0, 50).rows()).extracting(r -> r.get("awb") + " " + r.get("ratePending"))
+                .containsExactly("OLD-PRICED false", "OLD-ZERO true");
+        assertThat(reports.billable(filter)).singleElement().satisfies(b -> assertThat(b.bookedOn()).isEqualTo(booked));
+
+        // The dashboard counts both for the customer.
+        assertThat(dashboard.overview().customers()).singleElement().satisfies(c -> {
+            assertThat(c.bookingsTotal()).isEqualTo(2);
+            assertThat(c.businessAmount()).isEqualByComparingTo("50");
+        });
+
+        jdbc.update("update shipment_charges set net_amount = 80 where net_amount = 0 and company_id = ?", (Object) bytes(company));
+        assertThat(generator.unbilled(customer, booked, booked)).hasSize(2);
+        assertThat(generator.ratePending(customer, booked, booked)).isZero();
+    }
+
+    private void old(String number, LocalDate booked, int net) {
+        UUID id = UUID.randomUUID();
+        Map<String, Object> v = new LinkedHashMap<>(Map.of("actual_weight", 1, "chargeable_weight", 1, "number_of_packages", 1));
+        v.putAll(Map.of("id", bytes(id), "company_id", bytes(company), "business_customer_id", bytes(customer),
+                "shipment_number", number, "tracking_number", number, "legacy_order_id", number, "status", "DELIVERED",
+                "booking_date", booked));
+        insert("shipments", v);
+        insert("shipment_charges", Map.of("company_id", bytes(company), "shipment_id", bytes(id), "net_amount", net));
     }
 
     /** The booking goes on after a zone answers "no rate": the refusal must not doom the booking's own transaction. */
