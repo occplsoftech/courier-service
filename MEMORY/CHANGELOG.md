@@ -8,6 +8,15 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2027-01-01 — Recalculate Charges: every charge counts, not only the total
+
+- A booking is changed when any charge differs, also when the rounded total stays the same. Freight 42 without GST and 35 with it both
+  round to ₹40: it was shown as "No change", kept the old 42, and the proforma billed 42. Such a row says "Same total after rounding".
+- A freight that changes names the rate used today, with its zones ("Zone tariff …: PUNE → MAHARASHTRA"). The zone was always looked up
+  again; a booking does not keep the zone it was priced on.
+- "Weight round-off only" still never brings in a new rate: a booking whose charges differ for another reason is skipped, saying so.
+- No migration, no API change.
+
 ## 2027-01-01 — Zone Tariff: Pune to Mumbai uses the MAHARASHTRA rate
 
 - On a rate card from zone PUNE, a client's or the cash card, a delivery to Mumbai (district or city Mumbai, Mumbai Suburban) takes the
