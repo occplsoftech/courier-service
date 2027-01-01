@@ -2034,7 +2034,7 @@ class ShipmentServiceImplTest {
 
     private static com.courier.modules.shipment.application.command.ShipmentEditForm collecting(String amount) {
         return new com.courier.modules.shipment.application.command.ShipmentEditForm(null, null, null, new BigDecimal(amount), null,
-                false, null, null, null, null, null, null, null, null, null);
+                false, null, null, null, null, null, null, null, null, null, null, null);
     }
 
     @Test
@@ -3853,7 +3853,12 @@ class ShipmentServiceImplTest {
     private static com.courier.modules.shipment.application.command.ShipmentEditForm editForm(String number, UUID branch, UUID client,
             String finalAmount, String reason, com.courier.modules.shipment.domain.ShipmentPayment.Method method) {
         return new com.courier.modules.shipment.application.command.ShipmentEditForm(number, branch, client, null, "U-7", false, null,
-                finalAmount == null ? null : new BigDecimal(finalAmount), reason, method, null, null, null, null, null);
+                finalAmount == null ? null : new BigDecimal(finalAmount), reason, method, null, null, null, null, null, null, null);
+    }
+
+    private static com.courier.modules.shipment.application.command.ShipmentEditForm freightForm(String freight, String reason) {
+        return new com.courier.modules.shipment.application.command.ShipmentEditForm(null, null, null, null, null, false, null,
+                null, reason, null, null, null, null, null, null, new BigDecimal(freight), null);
     }
 
     private static UpdateShipmentCommand withForm(com.courier.modules.shipment.application.command.ShipmentEditForm form) {
@@ -3884,7 +3889,7 @@ class ShipmentServiceImplTest {
 
     private static com.courier.modules.shipment.application.command.ShipmentEditForm chargedOn(String kg) {
         return new com.courier.modules.shipment.application.command.ShipmentEditForm(null, null, null, null, null, false, null,
-                null, null, null, null, null, null, null, null, kg == null ? null : new BigDecimal(kg));
+                null, null, null, null, null, null, null, null, null, kg == null ? null : new BigDecimal(kg));
     }
 
     @Test
@@ -3898,6 +3903,18 @@ class ShipmentServiceImplTest {
         assertThat(s.getChargeableWeight()).isEqualByComparingTo("7");
         assertThat(s.getActualWeight()).isEqualByComparingTo("5");
         assertThat(chargeRepository.findByShipmentIdWithinCompany(s.getId(), COMPANY).orElseThrow().getNetAmount()).isEqualByComparingTo(net);
+    }
+
+    @Test
+    @DisplayName("An imported shipment's charged weight and freight are corrected in one save")
+    void editCorrectsAnImportedWeightAndFreight() {
+        Shipment s = importedCharged115();
+
+        service.update(s.getId(), withForm(new com.courier.modules.shipment.application.command.ShipmentEditForm(null, null, null, null,
+                null, false, null, null, "Wrong weight", null, null, null, null, null, null, new BigDecimal("210"), new BigDecimal("7"))));
+
+        assertThat(s.getChargeableWeight()).isEqualByComparingTo("7");
+        assertThat(chargeRepository.findByShipmentIdWithinCompany(s.getId(), COMPANY).orElseThrow().getFreight()).isEqualByComparingTo("210");
     }
 
     @Test
@@ -3978,6 +3995,42 @@ class ShipmentServiceImplTest {
         assertThatThrownBy(() -> service.update(s.getId(), withForm(editForm(null, null, null,
                 system.multiply(BigDecimal.TEN).toPlainString(), "too much", null))))
                 .isInstanceOf(BusinessRuleException.class).hasMessageContaining("at most 50% above");
+    }
+
+    @Test
+    @DisplayName("edit form: a typed freight is saved as typed; GST and the total follow it, within the booking limits and with a reason")
+    void typedFreightPutsGstAndTotalRight() {
+        Shipment s = existingShipment(ShipmentStatus.BOOKED);
+        var stored = editable(s, false);
+        netAmountLimits("10", "50", "18");
+        service.update(s.getId(), updateCommand(0L));
+        BigDecimal system = stored.getNetAmount();
+        BigDecimal freight = stored.getFreight();
+        BigDecimal gst = stored.getGstAmount();
+        BigDecimal rest = system.subtract(freight).subtract(gst).subtract(stored.getRoundOff());
+        BigDecimal typed = freight.add(new BigDecimal("10.25"));
+
+        assertThatThrownBy(() -> service.update(s.getId(), withForm(freightForm(typed.toPlainString(), " "))))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("reason for changing the freight");
+        service.update(s.getId(), withForm(freightForm(typed.toPlainString(), " agreed on call ")));
+
+        assertThat(stored.getFreight()).isEqualByComparingTo(typed);
+        assertThat(stored.getGstAmount()).isEqualByComparingTo(gst.add(new BigDecimal("1.845")));   // 18% of 10.25
+        assertThat(stored.getFreight().add(stored.getGstAmount()).add(rest).add(stored.getRoundOff()))
+                .isEqualByComparingTo(stored.getNetAmount());
+        assertThat(stored.getSystemNetAmount()).isEqualByComparingTo(system);
+        assertThat(stored.getFinalAmountReason()).isEqualTo("agreed on call");
+
+        // Sent back as the screen does when nothing is changed: kept, though it is above the calculated freight.
+        service.update(s.getId(), withForm(editForm(null, null, null, stored.getNetAmount().toPlainString(), "agreed on call", null)));
+        assertThat(stored.getFreight()).isEqualByComparingTo(typed);
+
+        assertThatThrownBy(() -> service.update(s.getId(), withForm(freightForm(freight.multiply(BigDecimal.TEN).toPlainString(), "x"))))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("at most 50% above");
+
+        service.update(s.getId(), withForm(freightForm(freight.toPlainString(), null)));   // the calculated freight again
+        assertThat(stored.getNetAmount()).isEqualByComparingTo(system);
+        assertThat(stored.getFinalAmountReason()).isNull();
     }
 
     @Test
@@ -4083,7 +4136,16 @@ class ShipmentServiceImplTest {
         assertThat(stored.getNetAmount()).isEqualByComparingTo("250");
         assertThat(stored.getSystemNetAmount()).isEqualByComparingTo("189");
 
+        BigDecimal freightBefore = stored.getFreight();
+        BigDecimal netBefore = stored.getNetAmount();
+        service.update(s.getId(), withForm(freightForm(freightBefore.add(new BigDecimal("100")).toPlainString(), "more")));
+        assertThat(stored.getFreight()).isEqualByComparingTo(freightBefore.add(new BigDecimal("100")));
+        assertThat(stored.getNetAmount()).isGreaterThanOrEqualTo(netBefore.add(new BigDecimal("100")));
+        assertThat(stored.getSystemNetAmount()).isEqualByComparingTo("189");
+
         signedIn(Roles.OPERATOR);
+        assertThatThrownBy(() -> service.update(s.getId(), withForm(freightForm("10", "x"))))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("Only the company admin");
         assertThatThrownBy(() -> service.update(s.getId(), withForm(editForm(null, null, null, "300", "x", null))))
                 .isInstanceOf(BusinessRuleException.class).hasMessageContaining("Only the company admin");
         verify(walletService, never()).refundBookingDebit(any());
@@ -4108,6 +4170,8 @@ class ShipmentServiceImplTest {
         signedIn(Roles.OPERATOR);
         assertThat(service.editForm(s.getId()).locks()).containsKeys("charges", "amount", "finalAmount", "businessCustomerId");
         assertThatThrownBy(() -> service.update(s.getId(), withForm(editForm(null, null, null, null, null, null))))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("INV-12");
+        assertThatThrownBy(() -> service.update(s.getId(), withForm(freightForm("9999", "x"))))
                 .isInstanceOf(BusinessRuleException.class).hasMessageContaining("INV-12");
         signedIn(Roles.COMPANY_ADMIN);
         service.update(s.getId(), withForm(editForm(null, null, null, null, null, null)));

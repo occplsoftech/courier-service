@@ -1621,6 +1621,8 @@ public class ShipmentServiceImpl implements ShipmentService {
             changeKeptPrice(storedCharge, form, locks, shipment.getBusinessCustomerId());
         } else {
             TypedAmount typed = TypedAmount.of(storedCharge);
+            requireUnlocked(locks, ShipmentEditRules.AMOUNT, "freight", form != null && form.freightAmount() != null
+                    && storedCharge != null && !sameAmount(form.freightAmount(), storedCharge.getFreight()));
             BigDecimal appointmentDeliveryCharge = command.appointmentDeliveryCharge() == null
                     ? BigDecimal.ZERO : command.appointmentDeliveryCharge();
             BigDecimal doorDeliveryCharge = deliveryType == DeliveryType.DOOR && command.doorDeliveryCharge() != null
@@ -2052,6 +2054,17 @@ public class ShipmentServiceImpl implements ShipmentService {
      * difference goes to freight, with GST split off only when the price had GST. Its commission stays.
      */
     private void changeKeptPrice(ShipmentCharge charge, ShipmentEditForm form, Map<String, String> locks, UUID customerId) {
+        if (form != null && form.freightAmount() != null) {
+            if (sameAmount(form.freightAmount(), charge.getFreight())) {
+                return;
+            }
+            requireUnlocked(locks, ShipmentEditRules.FINAL_AMOUNT, "freight", true);
+            BigDecimal system = charge.getSystemNetAmount() != null ? charge.getSystemNetAmount() : charge.getNetAmount();
+            typedFreight(charge, form, nz(charge.getGstAmount()).signum() == 0 ? BigDecimal.ZERO : bookingGstPercentage(customerId))
+                    .putOn(charge, system, form.finalAmountReason());
+            chargeRepository.save(charge);
+            return;
+        }
         if (form == null || form.finalAmount() == null || sameAmount(form.finalAmount(), charge.getNetAmount())) {
             return;
         }
@@ -2082,11 +2095,54 @@ public class ShipmentServiceImpl implements ShipmentService {
         chargeRepository.save(charge);
     }
 
+    /** A typed freight with the GST, round-off and total that follow from it. */
+    private record TypedFreight(BigDecimal freight, BigDecimal gst, BigDecimal roundOff, BigDecimal net) {
+        void putOn(ShipmentCharge charge, BigDecimal system, String reason) {
+            charge.setFreight(freight);
+            charge.setGstAmount(gst);
+            charge.setRoundOff(roundOff);
+            charge.setNetAmount(net);
+            charge.setSystemNetAmount(system);
+            charge.setFinalAmountReason(reason.trim());
+            charge.setFinalAmountChangedBy(SecurityUtils.getCurrentUserId().orElse(null));
+        }
+    }
+
+    /** The form's freight in place of the charge's: GST at {@code gst} % on the difference, the total rounded again by the company's rule. */
+    private TypedFreight typedFreight(ShipmentCharge charge, ShipmentEditForm form, BigDecimal gst) {
+        BigDecimal freight = form.freightAmount().setScale(MONEY_SCALE, java.math.RoundingMode.HALF_UP);
+        if (freight.signum() < 0) {
+            throw new BusinessRuleException("The freight cannot be below 0.");
+        }
+        if (blankToNull(form.finalAmountReason()) == null) {
+            throw new BusinessRuleException("Enter the reason for changing the freight.");
+        }
+        BigDecimal difference = freight.subtract(nz(charge.getFreight()));
+        BigDecimal gstDifference = percentOf(difference, gst);
+        BigDecimal total = nz(charge.getNetAmount()).subtract(nz(charge.getRoundOff())).add(difference).add(gstDifference);
+        BigDecimal net = roundOffRule().apply(total);
+        if (net.signum() <= 0) {
+            throw new BusinessRuleException("The final amount must be above 0.");
+        }
+        return new TypedFreight(freight, nz(charge.getGstAmount()).add(gstDifference), net.subtract(total), net);
+    }
+
     /** A final amount typed on the shipment before this edit; {@code system} null when there was none. */
-    private record TypedAmount(BigDecimal system, BigDecimal amount, String reason, UUID by) {
+    private record TypedAmount(BigDecimal system, BigDecimal amount, String reason, UUID by,
+                               BigDecimal freight, BigDecimal gst, BigDecimal roundOff) {
         static TypedAmount of(ShipmentCharge c) {
-            return c == null ? new TypedAmount(null, null, null, null)
-                    : new TypedAmount(c.getSystemNetAmount(), c.getNetAmount(), c.getFinalAmountReason(), c.getFinalAmountChangedBy());
+            return c == null ? new TypedAmount(null, null, null, null, null, null, null)
+                    : new TypedAmount(c.getSystemNetAmount(), c.getNetAmount(), c.getFinalAmountReason(), c.getFinalAmountChangedBy(),
+                            c.getFreight(), c.getGstAmount(), c.getRoundOff());
+        }
+
+        /** Puts the saved freight, GST and round-off back, so a typed freight stays as typed. Not when another charge moved. */
+        void restoreSplit(ShipmentCharge c, BigDecimal others) {
+            if (freight != null && sameAmount(others.add(freight).add(nz(gst)).add(nz(roundOff)), amount)) {
+                c.setFreight(freight);
+                c.setGstAmount(gst);
+                c.setRoundOff(roundOff);
+            }
         }
     }
 
@@ -2096,10 +2152,25 @@ public class ShipmentServiceImpl implements ShipmentService {
      */
     private void applyTypedAmount(ShipmentCharge charge, TypedAmount typed, ShipmentEditForm form,
                                   com.courier.modules.company.domain.Branch bookingBranch, BigDecimal gst) {
+        if (form != null && form.freightAmount() != null) {
+            if (sameAmount(form.freightAmount(), charge.getFreight())) {
+                return;   // the calculated freight
+            }
+            BigDecimal system = charge.getNetAmount();
+            TypedFreight priced = typedFreight(charge, form, gst);
+            requireFinalAmountAllowed(priced.net(), form.finalAmountReason(), system);
+            priced.putOn(charge, system, form.finalAmountReason());
+            commissionOnFreight(charge, bookingBranch);
+            return;
+        }
         boolean sameSystem = typed.system() != null && typed.reason() != null && sameAmount(typed.system(), charge.getNetAmount());
         if (sameSystem && (form == null || form.finalAmount() != null && sameAmount(form.finalAmount(), typed.amount()))) {
             String reason = form == null || blankToNull(form.finalAmountReason()) == null ? typed.reason() : form.finalAmountReason();
+            BigDecimal others = nz(charge.getNetAmount()).subtract(nz(charge.getFreight())).subtract(nz(charge.getGstAmount()))
+                    .subtract(nz(charge.getRoundOff()));
             applyFinalAmount(charge, typed.amount(), reason, bookingBranch, gst);
+            typed.restoreSplit(charge, others);
+            commissionOnFreight(charge, bookingBranch);
             charge.setFinalAmountChangedBy(typed.by());
             return;
         }
@@ -2126,6 +2197,7 @@ public class ShipmentServiceImpl implements ShipmentService {
             List<UUID> route, BigDecimal crossingCharge, List<ShipmentItem> items) {
         Map<String, String> m = new java.util.LinkedHashMap<>();
         if (c != null) {
+            m.put("Freight", plain(nz(c.getFreight())));
             m.put("Rate per KG (typed)", plain(c.getRatePerKgOverride()));
             m.put("Other charges", plain(nz(c.getOtherCharges())));
             m.put("ODA charge", plain(nz(c.getOdaCharge())));
@@ -6661,14 +6733,20 @@ public class ShipmentServiceImpl implements ShipmentService {
         charge.setFreight(freight);
         charge.setGstAmount(nz(charge.getGstAmount()).add(difference.subtract(freightDifference)));
         charge.setNetAmount(finalAmount);
+        commissionOnFreight(charge, bookingBranch);
+        charge.setSystemNetAmount(system);
+        charge.setFinalAmountReason(reason.trim());
+        charge.setFinalAmountChangedBy(com.courier.shared.security.SecurityUtils.getCurrentUserId().orElse(null));
+    }
+
+    /** The commission lines of a charge, worked out on its freight. */
+    private static void commissionOnFreight(ShipmentCharge charge, com.courier.modules.company.domain.Branch bookingBranch) {
+        BigDecimal freight = nz(charge.getFreight());
         BigDecimal company = percentOf(freight, nz(bookingBranch.getCompanyServiceChargePercentage()));
         BigDecimal basic = percentOf(freight.subtract(company), nz(bookingBranch.getCommissionOnBasicFreight()));
         charge.setCompanyCommissionOnBasicFreight(company);
         charge.setCommissionOnBasicFreight(basic);
         charge.setTotalCommission(basic.add(company).add(nz(charge.getBranchCommissionOnOtherAmount())));
-        charge.setSystemNetAmount(system);
-        charge.setFinalAmountReason(reason.trim());
-        charge.setFinalAmountChangedBy(com.courier.shared.security.SecurityUtils.getCurrentUserId().orElse(null));
     }
 
     private static String plainMoney(BigDecimal v) {

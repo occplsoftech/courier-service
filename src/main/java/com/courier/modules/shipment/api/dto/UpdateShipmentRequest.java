@@ -6,6 +6,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -110,6 +111,9 @@ public record UpdateShipmentRequest(
             List<UUID> crossingBranchIds,
             @DecimalMin(value = "0") BigDecimal crossingCharge,
             @Schema(description = "MSRTC only: the delivery branch; null keeps it") UUID deliveryBranchId,
+            @Schema(description = "The typed freight: GST and the total follow it, and finalAmount is not read. Needs finalAmountReason; "
+                    + "null charges the calculated freight")
+            @DecimalMin(value = "0") @Digits(integer = 10, fraction = 2) BigDecimal freightAmount,
             @Schema(description = "Shipments imported from the old software only: the charged weight in kg, at least the actual and "
                     + "volumetric weight. Null keeps the saved one while the parcels are unchanged")
             @DecimalMin(value = "0", inclusive = false) @DecimalMax("99999") BigDecimal chargeableWeight
