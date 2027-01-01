@@ -64,7 +64,7 @@ public class BusinessCustomerDashboardServiceImpl implements BusinessCustomerDas
         // Bookings per customer: [key, bookings, thisMonth, lastAt, businessAmount, pendingAmount, qty, weightKg].
         // Keyed by the business customer the booking was made for ("ID:<hex>"); a booking without one (an older counter
         // booking) falls back to the consignor's mobile ("M:<mobile>"). Old shipments brought in by Import Old Shipments
-        // are left out: they were billed in the old software (the invoice run leaves them out too). "This month" is by
+        // count for the customer chosen on them, as in the invoice run, never by mobile. "This month" is by
         // booking date, not by when the record was created.
         Map<String, Object[]> bookings = new HashMap<>();
         for (Object[] r : rows("SELECT CASE WHEN s.business_customer_id IS NOT NULL THEN CONCAT('ID:', HEX(s.business_customer_id)) "
@@ -75,8 +75,8 @@ public class BusinessCustomerDashboardServiceImpl implements BusinessCustomerDas
                 + "COALESCE(SUM(s.number_of_packages), 0), COALESCE(SUM(s.actual_weight), 0) "
                 + "FROM shipments s LEFT JOIN shipment_charges sc ON sc.shipment_id = s.id AND sc.deleted = 0 "
                 + "LEFT JOIN master_payment_modes pm ON pm.id = s.payment_mode_id "
-                + "WHERE s.company_id = :c AND s.deleted = 0 AND s.status <> 'CANCELLED' AND s.legacy_order_id IS NULL "
-                + "AND (s.business_customer_id IS NOT NULL OR s.sender_contact IS NOT NULL) "
+                + "WHERE s.company_id = :c AND s.deleted = 0 AND s.status <> 'CANCELLED' "
+                + "AND (s.business_customer_id IS NOT NULL OR (s.sender_contact IS NOT NULL AND s.legacy_order_id IS NULL)) "
                 + "GROUP BY k", company, monthStart)) {
             bookings.put(str(r[0]), r);
         }

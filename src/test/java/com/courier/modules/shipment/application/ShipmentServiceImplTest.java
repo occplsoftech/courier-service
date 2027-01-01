@@ -5805,6 +5805,44 @@ class ShipmentServiceImplTest {
         assertThat(s.getChargeableWeight()).isEqualByComparingTo("3");
     }
 
+    @Test
+    @DisplayName("Recalculate charges: a shipment of the old software is priced from the rate card too, for its number of packages")
+    void recalculatePricesAnOldSoftwareShipment() {
+        freightPerKg("100");
+        var stored = com.courier.modules.shipment.domain.ShipmentCharge.builder().netAmount(BigDecimal.ZERO).build();
+        Shipment s = creditBooking(UUID.randomUUID(), stored);
+        s.setLegacyOrderId("OLD-1");
+        s.setBookedVia(com.courier.modules.shipment.domain.BookedVia.OLD_SOFTWARE);
+        s.setNumberOfPackages(4);
+        when(itemRepository.findAllByShipmentIdWithinCompany(s.getId(), COMPANY)).thenReturn(List.of());
+
+        // No amount yet: an ODA-only run must not turn it into a bill of ODA alone.
+        assertThat(service.recalculateForOda(s.getId(), true, "x").message()).contains("rate is not set up yet");
+
+        var done = service.recalculateCreditCharges(s.getId(), true, "Old software, not billed");
+
+        assertThat(done.outcome()).isEqualTo(ShipmentService.ChargeRecalculation.CHANGED);
+        assertThat(done.newNet()).isPositive();
+        org.mockito.ArgumentCaptor<FreightCalculationService.TariffInput> input = org.mockito.ArgumentCaptor.forClass(FreightCalculationService.TariffInput.class);
+        verify(freightCalculationService, org.mockito.Mockito.atLeastOnce()).calculate(any(), any(), any(), any(), any(), any(), input.capture());
+        assertThat(input.getValue().pieces()).isEqualTo(4);
+    }
+
+    @Test
+    @DisplayName("Recalculate charges: an old-software shipment keeps its amount when the rate card gives no freight")
+    void recalculateKeepsAnOldSoftwareAmountWithoutFreight() {
+        freightPerKg("0");
+        var stored = com.courier.modules.shipment.domain.ShipmentCharge.builder().netAmount(new BigDecimal("50.00")).build();
+        Shipment s = creditBooking(UUID.randomUUID(), stored);
+        s.setLegacyOrderId("OLD-1");
+
+        var r = service.recalculateCreditCharges(s.getId(), true, "x");
+
+        assertThat(r.outcome()).isEqualTo(ShipmentService.ChargeRecalculation.SKIPPED);
+        assertThat(r.newNet()).isEqualByComparingTo("50");
+        verify(chargeRepository, never()).save(any());
+    }
+
     /** Freight at {@code rate} for each kg charged, so the weight the booking is priced on shows in its amount. */
     private void freightPerKg(String rate) {
         when(freightCalculationService.calculate(any(), any(), any(), any(), any(), any(), any())).thenAnswer(i ->
@@ -6100,7 +6138,7 @@ class ShipmentServiceImplTest {
     }
 
     @Test
-    @DisplayName("Recalculate charges: skipped for an imported booking, a non-credit mode, a recorded payment and a typed final amount")
+    @DisplayName("Recalculate charges: skipped for a non-credit mode, a recorded payment and a typed final amount")
     void recalculateCreditChargesSkips() {
         UUID customerId = UUID.randomUUID();
         var stored = com.courier.modules.shipment.domain.ShipmentCharge.builder().netAmount(new BigDecimal("50.00")).build();
@@ -6118,9 +6156,9 @@ class ShipmentServiceImplTest {
         when(paymentModeService.getById(PAYMENT_MODE)).thenReturn(paymentMode(true));
         assertThat(service.recalculateCreditCharges(s.getId(), true, "x").message()).contains("Not a credit booking");
 
+        s.setBusinessCustomerId(null);
         s.setLegacyOrderId("OLD-1");
-        assertThat(service.recalculateCreditCharges(s.getId(), true, "x").message()).contains("keeps the price");
-
+        assertThat(service.recalculateCreditCharges(s.getId(), true, "x").message()).contains("Not a business customer");
         s.setLegacyOrderId(null);
         s.setBusinessCustomerId(null);
         assertThat(service.recalculateCreditCharges(s.getId(), true, "x").outcome())
