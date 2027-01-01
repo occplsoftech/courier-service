@@ -4,10 +4,13 @@ import com.courier.modules.customerbilling.application.BillingCycleService;
 import com.courier.modules.customerbilling.application.CustomerBillingService;
 import com.courier.modules.customerbilling.application.CustomerBillingServiceImpl;
 import com.courier.modules.customerbilling.application.CustomerInvoiceGenerator;
+import com.courier.modules.company.domain.CompanySettings;
+import com.courier.modules.company.domain.CompanySettingsRepository;
 import com.courier.modules.customerbilling.application.InvoiceEmailSender;
 import com.courier.modules.customerbilling.application.InvoiceTax;
 import com.courier.modules.customerbilling.domain.ApprovalStatus;
 import com.courier.modules.customerbilling.domain.CustomerInvoice;
+import com.courier.modules.customerbilling.domain.EmailStatus;
 import com.courier.modules.customerbilling.domain.CustomerInvoiceLineRepository;
 import com.courier.modules.customerbilling.domain.CustomerInvoicePaymentRepository;
 import com.courier.modules.customerbilling.domain.CustomerInvoiceRepository;
@@ -38,6 +41,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /** Proforma → final invoice numbering: the FY series, the settings' starting number, and the checks on a chosen number. */
@@ -49,6 +53,8 @@ class CustomerInvoiceSeriesTest {
     private final CustomerInvoiceRepository invoices = mock(CustomerInvoiceRepository.class);
     private final CustomerInvoiceSettingsRepository settingsRepo = mock(CustomerInvoiceSettingsRepository.class);
     private final CustomerInvoiceGenerator generator = mock(CustomerInvoiceGenerator.class);
+    private final InvoiceEmailSender emailSender = mock(InvoiceEmailSender.class);
+    private final CompanySettingsRepository companySettings = mock(CompanySettingsRepository.class);
     private CustomerBillingServiceImpl service;
     private CustomerInvoice proforma;
     private CustomerInvoiceSettings settings;
@@ -57,7 +63,8 @@ class CustomerInvoiceSeriesTest {
     void setUp() {
         service = new CustomerBillingServiceImpl(invoices, mock(CustomerInvoiceLineRepository.class),
                 mock(CustomerInvoicePaymentRepository.class), generator, mock(BillingCycleService.class),
-                mock(InvoiceEmailSender.class), mock(FileStoragePort.class), mock(AuditService.class), settingsRepo);
+                emailSender, mock(FileStoragePort.class), mock(AuditService.class), settingsRepo);
+        ReflectionTestUtils.setField(service, "companySettings", companySettings);
         proforma = CustomerInvoice.builder().customerId(UUID.randomUUID()).invoiceNumber("PF/2026-27/0003")
                 .proformaNumber("PF/2026-27/0003").invoiceDate(DEC_5).totalAmount(new BigDecimal("100.00"))
                 .prepaidAmount(BigDecimal.ZERO).build();
@@ -92,6 +99,23 @@ class CustomerInvoiceSeriesTest {
         assertThat(v.invoice().getFinalizedAt()).isNotNull();
         assertThat(settings.getNextInvoiceNo()).isEqualTo(106);
         verify(generator).refresh(proforma);
+    }
+
+    @Test
+    void creatingAnInvoiceEmailsTheCustomerOnlyWhenTheCompanySwitchedItOn() {
+        when(companySettings.findByCompanyId(COMPANY)).thenReturn(Optional.of(CompanySettings.builder().build()));
+        assertThat(service.approve(proforma.getId()).invoice().getEmailStatus()).isEqualTo(EmailStatus.NOT_SENT);
+        verifyNoInteractions(emailSender);
+
+        // Sent by hand: works whatever the switch says (no address on file here).
+        assertThat(service.resendEmail(proforma.getId()).invoice().getEmailStatus()).isEqualTo(EmailStatus.NO_EMAIL);
+    }
+
+    @Test
+    void withTheSwitchOnCreatingAnInvoiceTriesTheEmail() {
+        when(companySettings.findByCompanyId(COMPANY))
+                .thenReturn(Optional.of(CompanySettings.builder().invoiceEmailEnabled(true).build()));
+        assertThat(service.approve(proforma.getId()).invoice().getEmailStatus()).isEqualTo(EmailStatus.NO_EMAIL);
     }
 
     @Test

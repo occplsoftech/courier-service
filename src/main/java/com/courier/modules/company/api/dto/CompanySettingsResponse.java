@@ -82,7 +82,7 @@ public record CompanySettingsResponse(
     @Schema(name = "NotificationSettings")
     public record Notification(boolean smsEnabled, boolean emailEnabled, boolean whatsappEnabled,
                                boolean pushNotificationEnabled, boolean bookingSummaryEmailEnabled,
-                               String bookingSummaryEmailCc) {
+                               String bookingSummaryEmailCc, boolean invoiceEmailEnabled) {
     }
 
     @Schema(name = "SecuritySettings")
