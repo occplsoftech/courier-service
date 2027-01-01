@@ -27,6 +27,10 @@ All notable changes to this project. Format based on
   the final invoice and come back on `GET`. Like the other fields, they are edited on a proforma only.
 - Migration: `R__customer_invoices_irn.sql` (guarded repeatable).
 
+## 2027-01-01 — Billing: GST listed as CGST, SGST, IGST
+
+- The invoice e-mail lists CGST before SGST again, like every print, report and booking screen (replaces the 2026-12-30 order below).
+
 ## 2026-12-30 — Billing: GST listed as SGST, CGST, IGST
 
 - The invoice e-mail lists SGST before CGST, like the printed invoice, cash bill and Billing Report in the staff app.
