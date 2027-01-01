@@ -1755,7 +1755,7 @@ public class ShipmentServiceImpl implements ShipmentService {
 
     /**
      * Puts a proforma line's edited charge columns on the booking's charge row. Each column is read as the invoice reads
-     * it (fuel and FOV with a zone card's own, Other as what the named charges leave of the taxable value); the
+     * it (fuel and FOV with a zone card's own, Other as what the named charges leave of the taxable value, without the booking's rounding); the
      * difference is added at the company GST % and the net amount rounded again by the company's rule. The result is a
      * typed amount: within the final-amount limits, with the system amount, the reason and the user kept.
      */
@@ -1787,7 +1787,7 @@ public class ShipmentServiceImpl implements ShipmentService {
         BigDecimal fuel = nz(c.getFuelCharge()).add(nz(c.getCardFuelCharge()));
         BigDecimal fov = nz(c.getInsuranceCharge()).add(nz(c.getCardFovCharge()));
         BigDecimal oda = nz(c.getOdaCharge());
-        BigDecimal other = nz(c.getNetAmount()).subtract(nz(c.getGstAmount()))
+        BigDecimal other = nz(c.getNetAmount()).subtract(ShipmentCharge.roundingOnly(c.getRoundOff())).subtract(nz(c.getGstAmount()))
                 .subtract(freight).subtract(docket).subtract(mathadi).subtract(packing).subtract(fuel).subtract(fov).subtract(oda);
         BigDecimal dFreight = change(in.freight(), freight);
         BigDecimal dDocket = change(in.docket(), docket);

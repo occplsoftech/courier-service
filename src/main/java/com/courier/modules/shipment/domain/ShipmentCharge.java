@@ -103,6 +103,18 @@ public class ShipmentCharge extends CompanyOwnedEntity {
     @Builder.Default
     private BigDecimal roundOff = BigDecimal.ZERO;
 
+    /** The most a booking's net amount can move by rounding: half of the largest step, Nearest 10. */
+    private static final BigDecimal MAX_ROUNDING = new BigDecimal("5");
+
+    /**
+     * The part of a stored round-off that is only rounding, which an invoice leaves out of its rows (it rounds once, on
+     * the grand total). A bigger amount is not rounding: a portal booking keeps there what its agreed price holds beyond
+     * its named charges, and that is billed.
+     */
+    public static BigDecimal roundingOnly(BigDecimal roundOff) {
+        return roundOff == null || roundOff.abs().compareTo(MAX_ROUNDING) > 0 ? BigDecimal.ZERO : roundOff;
+    }
+
     @Column(name = "other_charges", nullable = false, precision = 19, scale = 4)
     @Builder.Default
     private BigDecimal otherCharges = BigDecimal.ZERO;

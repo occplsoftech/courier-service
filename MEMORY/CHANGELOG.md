@@ -8,6 +8,15 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2027-01-01 — Billing: an invoice rounds once, at the bottom
+
+- A booking's own round-off (Company Settings → Finance → Round Off) is no longer in its proforma row: it sat in Other and in the
+  taxable value. Rows show the charges as booked; the Round Off line takes the grand total to the nearest ₹1 (owner).
+- Existing proformas follow when they are refreshed. Final invoices do not change. Booking amounts do not change.
+- Kept in the row: the rounding of a booking paid at the counter (the invoice must match what was paid), and a stored round-off
+  above ₹5 (a portal booking's price beyond its named charges, `ShipmentCharge.roundingOnly`).
+- The ✎ edit of a proforma row reads Other the same way. No migration, no API change.
+
 ## 2027-01-01 — Billing: invoice e-mail to customers is off
 
 - Creating the final invoice no longer e-mails the business customer. `company_settings_config.invoice_email_enabled` (default false for every
