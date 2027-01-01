@@ -4,6 +4,7 @@ import com.courier.modules.master.application.port.PincodePostalLookupProvider;
 import com.courier.modules.master.application.port.PincodePostalLookupProvider.PostOffice;
 import com.courier.modules.master.domain.Area;
 import com.courier.modules.master.domain.AreaRepository;
+import com.courier.modules.master.domain.City;
 import com.courier.modules.master.domain.CityRepository;
 import com.courier.modules.master.domain.GlobalMasters;
 import com.courier.modules.master.domain.MasterDataCriteria;
@@ -133,6 +134,7 @@ public class PincodeAreaService {
     public void syncAreas(Pincode pincode) {
         CompanyContext.runAs(GlobalMasters.PLATFORM_COMPANY_ID, () -> {
             UUID companyId = GlobalMasters.PLATFORM_COMPANY_ID;
+            retireOldPrimary(companyId, pincode);
             try {
                 upsertLink(companyId, pincode.getId(), pincode.getAreaId(), true);
             } catch (Exception e) {
@@ -157,6 +159,38 @@ public class PincodeAreaService {
                 log.warn("Pincode {}: alternate-area discovery failed: {}", pincode.getCode(), e.getMessage());
             }
         });
+    }
+
+    /**
+     * The pincode was moved to another area: its earlier primary area stays an ordinary area of the pincode when it is in
+     * the same district, and is taken off the pincode when it is not (it was filed in the wrong place). The postal lookup
+     * that follows links it again if the pincode really covers it.
+     */
+    private void retireOldPrimary(UUID companyId, Pincode pincode) {
+        UUID areaId = pincode.getAreaId();
+        if (areaId == null) {
+            return;
+        }
+        for (PincodeArea link : pincodeAreas.findByCompanyIdAndPincodeIdOrderByPrimaryDescCreatedAtAsc(companyId, pincode.getId())) {
+            if (!link.isPrimary() || link.getAreaId().equals(areaId)) {
+                continue;
+            }
+            UUID oldDistrict = districtOf(companyId, link.getAreaId());
+            UUID newDistrict = districtOf(companyId, areaId);
+            if (oldDistrict != null && newDistrict != null && !oldDistrict.equals(newDistrict)) {
+                pincodeAreas.delete(link);
+            } else {
+                link.setPrimary(false);
+                pincodeAreas.save(link);
+            }
+        }
+    }
+
+    private UUID districtOf(UUID companyId, UUID areaId) {
+        return areas.findByIdWithinCompany(areaId, companyId)
+                .flatMap(area -> cities.findByIdWithinCompany(area.getCityId(), companyId))
+                .map(City::getDistrictId)
+                .orElse(null);
     }
 
     private void upsertLink(UUID companyId, UUID pincodeId, UUID areaId, boolean primary) {
