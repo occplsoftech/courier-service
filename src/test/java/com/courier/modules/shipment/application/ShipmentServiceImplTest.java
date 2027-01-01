@@ -3868,6 +3868,71 @@ class ShipmentServiceImplTest {
                 null, null, c.items(), null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, form);
     }
 
+    /** An old-software import: 5 kg, charged on 115 kg, without parcel rows. */
+    private Shipment importedCharged115() {
+        Shipment s = existingShipment(ShipmentStatus.DELIVERED);
+        editable(s, false);
+        s.setLegacyOrderId("278342");
+        s.setBookedVia(com.courier.modules.shipment.domain.BookedVia.OLD_SOFTWARE);
+        s.setActualWeight(new BigDecimal("5.000"));
+        s.setVolumetricWeight(BigDecimal.ZERO);
+        s.setChargeableWeight(new BigDecimal("115.000"));
+        s.setMinWeightApplied(null);
+        when(itemRepository.findAllByShipmentIdWithinCompany(s.getId(), COMPANY)).thenReturn(List.of());
+        return s;
+    }
+
+    private static com.courier.modules.shipment.application.command.ShipmentEditForm chargedOn(String kg) {
+        return new com.courier.modules.shipment.application.command.ShipmentEditForm(null, null, null, null, null, false, null,
+                null, null, null, null, null, null, null, null, kg == null ? null : new BigDecimal(kg));
+    }
+
+    @Test
+    @DisplayName("An imported shipment's charged weight is corrected on the edit page, with its price kept")
+    void editCorrectsAnImportedChargedWeight() {
+        Shipment s = importedCharged115();
+        BigDecimal net = chargeRepository.findByShipmentIdWithinCompany(s.getId(), COMPANY).orElseThrow().getNetAmount();
+
+        service.update(s.getId(), withForm(chargedOn("7")));
+
+        assertThat(s.getChargeableWeight()).isEqualByComparingTo("7");
+        assertThat(s.getActualWeight()).isEqualByComparingTo("5");
+        assertThat(chargeRepository.findByShipmentIdWithinCompany(s.getId(), COMPANY).orElseThrow().getNetAmount()).isEqualByComparingTo(net);
+    }
+
+    @Test
+    @DisplayName("An imported shipment's charged weight stays when the edit does not change it")
+    void editKeepsAnImportedChargedWeight() {
+        Shipment s = importedCharged115();
+
+        service.update(s.getId(), withForm(chargedOn(null)));
+        assertThat(s.getChargeableWeight()).isEqualByComparingTo("115");
+        service.update(s.getId(), withForm(chargedOn("115")));
+        assertThat(s.getChargeableWeight()).isEqualByComparingTo("115");
+    }
+
+    @Test
+    @DisplayName("An imported shipment is never charged below its own weight, and a part kg goes to the next full kg")
+    void importedChargedWeightIsAtLeastTheParcels() {
+        Shipment s = importedCharged115();
+
+        service.update(s.getId(), withForm(chargedOn("2")));
+        assertThat(s.getChargeableWeight()).isEqualByComparingTo("5");
+        service.update(s.getId(), withForm(chargedOn("6.2")));
+        assertThat(s.getChargeableWeight()).isEqualByComparingTo("7");
+    }
+
+    @Test
+    @DisplayName("A typed charged weight is ignored on a shipment that was not imported")
+    void typedChargedWeightOnlyForImports() {
+        Shipment s = existingShipment(ShipmentStatus.BOOKED);
+        editable(s, false);
+
+        service.update(s.getId(), withForm(chargedOn("115")));
+
+        assertThat(s.getChargeableWeight()).isEqualByComparingTo("5");
+    }
+
     /** A shipment whose charge row is priced by a first edit, so a second edit starts from a consistent saved state. */
     private com.courier.modules.shipment.domain.ShipmentCharge editable(Shipment s, boolean paid) {
         s.setPaymentModeId(PAYMENT_MODE);

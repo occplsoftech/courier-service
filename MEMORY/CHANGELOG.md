@@ -17,6 +17,14 @@ All notable changes to this project. Format based on
 - "Weight round-off only" still never brings in a new rate: a booking whose charges differ for another reason is skipped, saying so.
 - No migration, no API change.
 
+## 2027-01-01 — Edit shipment: the charged weight of an old-software import can be corrected
+
+- The edit page worked out its own charged weight (7 kg) while saving kept the imported one (115 kg, shipment 278342). The page now shows
+  the saved weight in a field of its own, and `PUT /shipments/{id}` takes it as `form.chargeableWeight`.
+- Old-software imports only. Never below the actual or volumetric weight; a parcel goes to the next full kg. Null keeps the saved
+  weight while the parcels are unchanged, as before, so older clients do not change.
+- The price is still kept on an edit: Recalculate Charges prices the new weight. No migration.
+
 ## 2027-01-01 — Zone Tariff: Pune to Mumbai uses the MAHARASHTRA rate
 
 - On a rate card from zone PUNE, a client's or the cash card, a delivery to Mumbai (district or city Mumbai, Mumbai Suburban) takes the
