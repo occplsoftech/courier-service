@@ -8,6 +8,17 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2027-01-01 — Business billing: invoices go by the Booking Date
+
+### Changed
+- An invoice line's DATE is the booking's **Booking Date**, not the day the shipment was entered. A Quick Booking dated
+  29-12 and entered on 31-12 now prints 29-12 (it printed 31-12). Old-software imports already worked this way.
+- Which period a booking is billed in (Generate "from / to", the billing cycle, the rate-pending count) also follows the
+  Booking Date, and invoice lines are ordered by it. Open proformas pick up the new dates when opened or refreshed;
+  final invoices keep what they printed.
+
+---
+
 ## 2027-01-01 — Edit Shipment: the freight can be typed
 
 - `PUT /shipments/{id}` takes `form.freightAmount`: the freight is saved exactly as typed, GST follows at the booking's rate and the total
