@@ -23,6 +23,8 @@ All notable changes to this project. Format based on
   the saved weight in a field of its own, and `PUT /shipments/{id}` takes it as `form.chargeableWeight`.
 - Old-software imports only. Never below the actual or volumetric weight; a parcel goes to the next full kg. Null keeps the saved
   weight while the parcels are unchanged, as before, so older clients do not change.
+- The imported weight is often right: the old file kept the weight of one package (278342 is 6 boxes of 7 kg, 115 kg volumetric). The page
+  says so before staff lower it.
 - The price is still kept on an edit: Recalculate Charges prices the new weight. No migration.
 
 ## 2027-01-01 — Zone Tariff: Pune to Mumbai uses the MAHARASHTRA rate
