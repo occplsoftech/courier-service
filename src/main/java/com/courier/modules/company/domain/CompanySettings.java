@@ -322,6 +322,11 @@ public class CompanySettings extends CompanyOwnedEntity {
     @Column(name = "booking_summary_email_cc", length = 500)
     private String bookingSummaryEmailCc;
 
+    /** E-mail the business customer their invoice when it is made final. Off for every company (owner, 2027-01-01). */
+    @Column(name = "invoice_email_enabled", nullable = false)
+    @Builder.Default
+    private boolean invoiceEmailEnabled = false;
+
     // === Security ===========================================================
     // Stored per company, but NOT yet consumed by auth — auth still uses AuthProperties.
     // When auth is made company-owned it will read these; until then they are advisory.

@@ -33,7 +33,7 @@ public class CompanySettingsMapper {
                 r.invoiceTemplate(), r.labelTemplate(), r.manifestTemplate(), r.receiptTemplate(),
                 r.version(), r.forwardMinProfitPercent(), r.upiId(), r.upiPayeeName(),
                 r.bookingSummaryEmailEnabled(), r.bookingSummaryEmailCc(), r.customerGstPercentage(),
-                r.podPhotoRequired(), r.allowBookingWithoutRate());
+                r.podPhotoRequired(), r.allowBookingWithoutRate(), r.invoiceEmailEnabled());
     }
 
     public CompanySettingsResponse toResponse(CompanySettings s) {
@@ -66,7 +66,8 @@ public class CompanySettingsMapper {
                 new CompanySettingsResponse.EwayBill(s.getEwayBillMandatoryValue()),
                 new CompanySettingsResponse.Notification(
                         s.isSmsEnabled(), s.isEmailEnabled(), s.isWhatsappEnabled(),
-                        s.isPushNotificationEnabled(), s.isBookingSummaryEmailEnabled(), s.getBookingSummaryEmailCc()),
+                        s.isPushNotificationEnabled(), s.isBookingSummaryEmailEnabled(), s.getBookingSummaryEmailCc(),
+                        s.isInvoiceEmailEnabled()),
                 new CompanySettingsResponse.Security(
                         s.getPasswordPolicy(), s.getSessionTimeoutMinutes(), s.getMaxLoginAttempts(),
                         s.getLockDurationMinutes(), s.getOtpExpiryMinutes()),

@@ -233,7 +233,7 @@ public class CustomerBillingController {
 
     @PostMapping("/{id}/approve")
     @Operation(summary = "Create the final invoice from a proforma", description = "Refreshes the lines from the bookings, gives "
-            + "the final number chosen on Edit (else the next in the series) and e-mails the invoice to the business customer. "
+            + "the final number chosen on Edit (else the next in the series) and (when switched on in Company Settings) e-mails the invoice to the business customer. "
             + "A mail failure does not undo it; see emailStatus / emailError and use resend-email.")
     public ApiResponse<InvoiceResponse> approve(@PathVariable UUID id) {
         return ApiResponse.success(toResponse(service.approve(id)), "Final invoice created");

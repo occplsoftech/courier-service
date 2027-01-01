@@ -8,6 +8,12 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2027-01-01 — Billing: invoice e-mail to customers is off
+
+- Creating the final invoice no longer e-mails the business customer. `company_settings.invoice_email_enabled` (default false for every
+  company, `R__company_settings_invoice_email.sql`) switches it on again: Company Settings → Notification,
+  `PATCH .../settings/notification`. `POST /customer-invoices/{id}/resend-email` still sends one invoice by hand.
+
 ## 2026-12-31 — Zone Tariff: one sheet row for every city of the same or a similar name
 
 - Rate sheets: a City is every city of the state with that name or a part of it. DELHI is each Delhi, New Delhi, South Delhi…;
