@@ -5925,6 +5925,59 @@ class ShipmentServiceImplTest {
     }
 
     @Test
+    @DisplayName("Recalculate charges: a new freight is saved even when the total rounds to the same amount (42 without GST and 35 with it are both 40)")
+    void recalculateSavesANewFreightAtTheSameTotal() {
+        freightPerKg("35");
+        var stored = com.courier.modules.shipment.domain.ShipmentCharge.builder().freight(new BigDecimal("42.00")).build();
+        Shipment s = creditBooking(UUID.randomUUID(), stored);
+        s.setActualWeight(BigDecimal.ONE);
+        s.setChargeableWeight(BigDecimal.ONE);
+        stored.setNetAmount(service.recalculateCreditCharges(s.getId(), false, null).newNet());
+
+        var preview = service.recalculateCreditCharges(s.getId(), false, null);
+        assertThat(preview.newNet()).isEqualByComparingTo(preview.previousNet());
+        assertThat(preview.outcome()).isEqualTo(ShipmentService.ChargeRecalculation.CHANGES);
+        assertThat(preview.notes()).anyMatch(n -> n.startsWith("Same total"));
+
+        // The round-off run never brings in a new rate.
+        assertThat(service.recalculateForRoundOff(s.getId(), true, "x").outcome()).isEqualTo(ShipmentService.ChargeRecalculation.SKIPPED);
+        s.setActualWeight(new BigDecimal("0.600"));   // its weight was rounded, but that is not why the freight differs
+        assertThat(service.recalculateForRoundOff(s.getId(), true, "x").outcome()).isEqualTo(ShipmentService.ChargeRecalculation.SKIPPED);
+        s.setActualWeight(BigDecimal.ONE);
+        verify(chargeRepository, never()).save(any());
+
+        assertThat(service.recalculateCreditCharges(s.getId(), true, "New rate").outcome())
+                .isEqualTo(ShipmentService.ChargeRecalculation.CHANGED);
+        org.mockito.ArgumentCaptor<com.courier.modules.shipment.domain.ShipmentCharge> charge =
+                org.mockito.ArgumentCaptor.forClass(com.courier.modules.shipment.domain.ShipmentCharge.class);
+        verify(chargeRepository).save(charge.capture());
+        assertThat(charge.getValue().getFreight()).isEqualByComparingTo("35");
+
+        // Run again: nothing is left to change.
+        when(chargeRepository.findByShipmentIdWithinCompany(s.getId(), COMPANY)).thenReturn(Optional.of(charge.getValue()));
+        assertThat(service.recalculateCreditCharges(s.getId(), false, null).outcome())
+                .isEqualTo(ShipmentService.ChargeRecalculation.UNCHANGED);
+    }
+
+    @Test
+    @DisplayName("Recalculate charges: a freight that changes names the zone rate used today")
+    void recalculateNamesTheZoneRateUsed() {
+        var priced = mock(FreightCalculationResult.class, org.mockito.AdditionalAnswers.delegatesTo(
+                freightCalculationResult(new BigDecimal("35.00"), BigDecimal.ZERO)));
+        org.mockito.Mockito.doReturn("Zone tariff CUST-PUNE: PUNE → MAHARASHTRA").when(priced).customerZoneName();
+        when(freightCalculationService.calculate(any(), any(), any(), any(), any(), any(), any())).thenReturn(priced);
+        var stored = com.courier.modules.shipment.domain.ShipmentCharge.builder().freight(new BigDecimal("42.00"))
+                .netAmount(new BigDecimal("40.00")).build();
+        Shipment s = creditBooking(UUID.randomUUID(), stored);
+
+        assertThat(service.recalculateCreditCharges(s.getId(), false, null).notes())
+                .contains("Freight from 42 to 35, on today's rate: Zone tariff CUST-PUNE: PUNE → MAHARASHTRA.");
+
+        stored.setFreight(new BigDecimal("35.00"));
+        assertThat(service.recalculateCreditCharges(s.getId(), false, null).notes()).noneMatch(n -> n.startsWith("Freight from"));
+    }
+
+    @Test
     @DisplayName("Recalculate charges: a shipment of the old software is priced from the rate card too, for its number of packages")
     void recalculatePricesAnOldSoftwareShipment() {
         freightPerKg("100");

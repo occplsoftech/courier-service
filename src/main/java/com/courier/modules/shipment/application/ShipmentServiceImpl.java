@@ -2376,9 +2376,19 @@ public class ShipmentServiceImpl implements ShipmentService {
         if (previousNet != null && newNet.compareTo(previousNet) < 0) {
             notes.add("Lower than before.");
         }
-        // A booking waiting for its rate is written even at the same total: it is priced now, and may be invoiced.
-        String outcome = !shipment.isRatePending() && sameAmount(previousNet, newNet) ? ChargeRecalculation.UNCHANGED : ChargeRecalculation.CHANGES;
+        // The zone is looked up again from today's masters; the booking does not keep the one it was priced on.
+        if (!sameAmount(stored.getFreight(), fresh.getFreight()) && blankToNull(freightCalc.customerZoneName()) != null) {
+            notes.add("Freight from %s to %s, on today's rate: %s.".formatted(plain(nz(stored.getFreight())), plain(nz(fresh.getFreight())),
+                    freightCalc.customerZoneName()));
+        }
+        // Each charge counts, not only the rounded total: 42 without GST and 35 with it both round to 40, and the invoice bills the
+        // freight. A booking waiting for its rate is written even when nothing differs: it is priced now, and may be invoiced.
         List<ChargePart> parts = chargeParts(stored, previousLines, fresh, extras.lines());
+        boolean sameCharges = parts.stream().allMatch(p -> sameAmount(p.before(), p.after()));
+        if (!sameCharges && sameAmount(previousNet, newNet)) {
+            notes.add("Same total after rounding, but the charges in it change.");
+        }
+        String outcome = !shipment.isRatePending() && sameCharges ? ChargeRecalculation.UNCHANGED : ChargeRecalculation.CHANGES;
         ChargeRecalculation result = new ChargeRecalculation(id, number, shipment.getBookingDate(), shipment.getStatus().name(),
                 previousNet, newNet, outcome, null, List.copyOf(notes), parts);
         if (!apply || ChargeRecalculation.UNCHANGED.equals(outcome)) {
@@ -2580,6 +2590,10 @@ public class ShipmentServiceImpl implements ShipmentService {
             return leftAlone(now, "Its weight was not rounded off. Its price differs for another reason: choose Everything to change it.");
         }
         ChargeRecalculation unrounded = ChargeableWeightCalculator.beforeRoundOff(before, () -> recalculateCreditCharges(id, false, null));
+        // At the same total only the round-off may explain a charge that differs, never a new rate.
+        if (sameAmount(now.newNet(), now.previousNet()) && !ChargeRecalculation.UNCHANGED.equals(unrounded.outcome())) {
+            return leftAlone(now, "Same total, but its rates or charges changed for another reason: choose Everything to change them.");
+        }
         if (!sameAmount(unrounded.newNet(), now.previousNet())) {
             return leftAlone(now, ("Rates or charges also changed since it was booked: today they give %s on its old weight of %s kg, "
                     + "booked at %s. Choose Everything to change it.").formatted(unrounded.newNet() == null ? "no price" : plain(unrounded.newNet()),
