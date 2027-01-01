@@ -10,7 +10,7 @@ All notable changes to this project. Format based on
 
 ## 2027-01-01 — Billing: invoice e-mail to customers is off
 
-- Creating the final invoice no longer e-mails the business customer. `company_settings.invoice_email_enabled` (default false for every
+- Creating the final invoice no longer e-mails the business customer. `company_settings_config.invoice_email_enabled` (default false for every
   company, `R__company_settings_invoice_email.sql`) switches it on again: Company Settings → Notification,
   `PATCH .../settings/notification`. `POST /customer-invoices/{id}/resend-email` still sends one invoice by hand.
 
