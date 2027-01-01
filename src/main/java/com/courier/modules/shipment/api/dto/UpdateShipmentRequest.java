@@ -5,6 +5,7 @@ import com.courier.modules.shipment.domain.ShipmentType;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -108,7 +109,10 @@ public record UpdateShipmentRequest(
             Boolean crossing,
             List<UUID> crossingBranchIds,
             @DecimalMin(value = "0") BigDecimal crossingCharge,
-            @Schema(description = "MSRTC only: the delivery branch; null keeps it") UUID deliveryBranchId
+            @Schema(description = "MSRTC only: the delivery branch; null keeps it") UUID deliveryBranchId,
+            @Schema(description = "The typed freight: GST and the total follow it, and finalAmount is not read. Needs finalAmountReason; "
+                    + "null charges the calculated freight")
+            @DecimalMin(value = "0") @Digits(integer = 10, fraction = 2) BigDecimal freightAmount
     ) {
     }
 }

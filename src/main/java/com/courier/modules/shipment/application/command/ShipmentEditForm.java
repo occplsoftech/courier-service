@@ -21,6 +21,8 @@ import java.util.UUID;
  * @param paymentMethod      how a Paid booking was paid; null keeps it
  * @param crossing           null keeps the route, false removes it, true sets it to {@code crossingBranchIds}
  * @param deliveryBranchId   MSRTC's delivery branch; null keeps it
+ * @param freightAmount      the typed freight, in place of {@code finalAmount}: GST and the total follow it; null charges the
+ *                           calculated freight. Its reason is {@code finalAmountReason}
  */
 public record ShipmentEditForm(
         String shipmentNumber,
@@ -37,6 +39,7 @@ public record ShipmentEditForm(
         Boolean crossing,
         List<UUID> crossingBranchIds,
         BigDecimal crossingCharge,
-        UUID deliveryBranchId
+        UUID deliveryBranchId,
+        BigDecimal freightAmount
 ) {
 }

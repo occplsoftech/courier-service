@@ -8,6 +8,15 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2027-01-01 — Edit Shipment: the freight can be typed
+
+- `PUT /shipments/{id}` takes `form.freightAmount`: the freight is saved exactly as typed, GST follows at the booking's rate and the total
+  is rounded again by the company's Round Off rule. Needs `finalAmountReason`; `finalAmount` is then not read.
+- Same rules as a typed final amount: the company's limits (Settings → Finance), the locks (invoiced, Razorpay, partner carrier), the
+  calculated amount, reason and user kept on the charge, and Recalculate Charges skips it. A kept price (portal, old software) takes it
+  from the company admin only, without the limits.
+- The shipment's change history has a Freight line. No migration.
+
 ## 2027-01-01 — Recalculate Charges: every charge counts, not only the total
 
 - A booking is changed when any charge differs, also when the rounded total stays the same. Freight 42 without GST and 35 with it both
