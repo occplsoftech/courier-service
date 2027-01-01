@@ -113,6 +113,21 @@ class RatePendingIT {
         assertThat(generator.ratePending(customer, booked, booked)).isZero();
     }
 
+    /** The booking rounded 4,731.80 to 4,730: the row shows the freight alone, whatever the booking's rounding. */
+    @Test
+    void aBookingsRoundingIsReadAndLeftOutOfTheRow() {
+        seedCustomer();
+        LocalDate booked = LocalDate.now().minusMonths(2);
+        old("ROUNDED", booked, 4730);
+        jdbc.update("update shipment_charges set freight = 4010, gst_amount = 721.80, round_off = -1.80 where company_id = ?",
+                (Object) bytes(company));
+
+        assertThat(generator.unbilled(customer, booked, booked)).singleElement().satisfies(u -> {
+            assertThat(u.amount()).isEqualByComparingTo("4731.80");
+            assertThat(u.taxable()).isEqualByComparingTo("4010.00");
+        });
+    }
+
     private void old(String number, LocalDate booked, int net) {
         UUID id = UUID.randomUUID();
         Map<String, Object> v = new LinkedHashMap<>(Map.of("actual_weight", 1, "chargeable_weight", 1, "number_of_packages", 1));

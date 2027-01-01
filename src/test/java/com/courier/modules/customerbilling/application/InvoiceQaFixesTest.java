@@ -275,6 +275,58 @@ class InvoiceQaFixesTest {
         assertThat(none.getTaxableAmount()).isEqualByComparingTo("500.00");
     }
 
+    /** A row of the unbilled query: freight 4,010, GST 721.80 and nothing else. */
+    private static Object[] row(String mode, String net, String roundOff) {
+        Object[] r = new Object[24];
+        r[0] = com.courier.shared.domain.TimeOrderedUuid.toBytes(UUID.randomUUID());
+        r[1] = "708548";
+        r[2] = java.sql.Timestamp.valueOf("2026-12-02 10:00:00");
+        r[5] = 1; r[6] = d("401.000"); r[7] = mode; r[8] = mode;
+        r[9] = d("721.8000"); r[10] = d(net); r[11] = BigDecimal.ZERO; r[13] = "LATUR";
+        r[15] = d("4010.0000"); r[19] = BigDecimal.ZERO; r[20] = BigDecimal.ZERO; r[21] = BigDecimal.ZERO;
+        r[23] = d(roundOff);
+        return r;
+    }
+
+    private static CustomerInvoiceLine lineOf(Object[] row) {
+        List<CustomerInvoiceGenerator.Unbilled> read = org.springframework.test.util.ReflectionTestUtils.invokeMethod(
+                CustomerInvoiceGenerator.class, "read", java.util.Collections.singletonList((Object) row));
+        return CustomerInvoiceGenerator.fill(CustomerInvoiceLine.builder().build(), read.get(0));
+    }
+
+    private static CustomerInvoice invoiceOf(CustomerInvoiceLine line) {
+        CustomerInvoice invoice = CustomerInvoice.builder().invoiceNumber("PF/2026-27/0177").build();
+        CustomerInvoiceGenerator.applyTotals(invoice, List.of(line),
+                new CustomerInvoiceGenerator.TaxContext(new BigDecimal("18.00"), "27", "27", "MAHARASHTRA"));
+        return invoice;
+    }
+
+    @Test
+    @DisplayName("a booking's own rounding is not on its row: the invoice rounds once, on the grand total, to the rupee")
+    void roundsOnlyAtTheBottom() {
+        CustomerInvoiceLine l = lineOf(row("CREDIT", "4730.0000", "-1.8000"));
+        assertThat(l.getTaxableAmount()).isEqualByComparingTo("4010.00");
+        assertThat(l.getOtherCharge()).isEqualByComparingTo("0");
+        assertThat(l.getGstAmount()).isEqualByComparingTo("721.80");
+
+        CustomerInvoice i = invoiceOf(l);
+        assertThat(i.getTaxableAmount()).isEqualByComparingTo("4010.00");
+        assertThat(i.getRoundOff()).isEqualByComparingTo("0.20");
+        assertThat(i.getTotalAmount()).isEqualByComparingTo("4732.00");
+    }
+
+    @Test
+    @DisplayName("a booking paid at the counter keeps the amount paid, so nothing is left due; a big remainder is a charge, not rounding")
+    void paidBookingsAndRealChargesKeepTheirAmount() {
+        CustomerInvoice paid = invoiceOf(lineOf(row("PAID", "4730.0000", "-1.8000")));
+        assertThat(paid.getTotalAmount()).isEqualByComparingTo("4730.00");
+        assertThat(paid.getPrepaidAmount()).isEqualByComparingTo("4730.00");
+
+        CustomerInvoiceLine portal = lineOf(row("CREDIT", "4781.8000", "50.0000"));
+        assertThat(portal.getTaxableAmount()).isEqualByComparingTo("4060.00");
+        assertThat(portal.getOtherCharge()).isEqualByComparingTo("50.00");
+    }
+
     @Test
     @DisplayName("IS011: the invoice query reads the charge columns from shipment_charges")
     void selectReadsBreakup() {

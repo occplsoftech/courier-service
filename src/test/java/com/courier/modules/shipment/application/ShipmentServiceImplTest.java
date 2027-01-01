@@ -3505,6 +3505,24 @@ class ShipmentServiceImplTest {
     }
 
     @Test
+    @DisplayName("proforma edit: Other is read without the booking's rounding, as the proforma shows it")
+    void invoiceEditOtherLeavesRoundingOut() {
+        Shipment s = existingShipment(ShipmentStatus.DELIVERED);
+        when(shipmentRepository.findByIdWithinCompany(s.getId(), COMPANY)).thenReturn(Optional.of(s));
+        var c = invoicedCharge(s);
+        c.setNetAmount(c.getNetAmount().add(new BigDecimal("1.90")));
+        c.setRoundOff(c.getRoundOff().add(new BigDecimal("1.90")));
+        BigDecimal otherCharges = c.getOtherCharges();
+
+        // 25 is what the proforma shows under Other: sent back unchanged, it changes nothing.
+        service.editFromInvoice(s.getId(), "PF/1", chargesEdit(new ShipmentService.InvoiceCharges(
+                null, null, null, null, null, null, null, new BigDecimal("25")), "same"));
+
+        assertThat(c.getOtherCharges()).isEqualByComparingTo(otherCharges);
+        verify(chargeRepository, never()).save(any());
+    }
+
+    @Test
     @DisplayName("proforma edit: charges need a reason, stay within the final-amount limits and never go below 0")
     void invoiceEditChargeRules() {
         Shipment s = existingShipment(ShipmentStatus.DELIVERED);
