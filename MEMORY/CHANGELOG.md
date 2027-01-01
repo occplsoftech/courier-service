@@ -8,6 +8,14 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2027-01-01 — Zone Tariff: Pune to Mumbai uses the MAHARASHTRA rate
+
+- On a rate card from zone PUNE, a client's or the cash card, a delivery to Mumbai (district or city Mumbai, Mumbai Suburban) takes the
+  card's MAHARASHTRA rate first (owner). This replaces METRO first for clients (2026-11-30) and for cash (2026-12-31) from PUNE.
+- A service the card has to METRO only keeps the METRO rate. A city, district or state rate still comes before both.
+- Reverse pickups from Mumbai priced from a PUNE card follow. Cards from other zones and the other metro cities are unchanged.
+- Saved bookings keep their price until they are edited or recalculated. No migration, no API change.
+
 ## 2027-01-01 — Billing: an invoice rounds once, at the bottom
 
 - A booking's own round-off (Company Settings → Finance → Round Off) is no longer in its proforma row: it sat in Other and in the

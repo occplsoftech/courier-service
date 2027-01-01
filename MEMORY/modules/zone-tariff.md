@@ -111,7 +111,7 @@ Service Type master: `SURFACE`, `AIR`, `PREMIUM`, `CARGO`. Package Type master: 
 - `tariff_rate_slabs.to_state_id` / `to_city_id`: null = the whole to zone's rate; state alone = that state; both = that city;
   state + `to_district_id` = that whole district (never with a city). The to
   zone stays on the row (as in the sheet) but does not decide such a lane: one lane per city, district or state × service × package.
-- Order inside one card (`TariffQuoteServiceImpl.levels`): city, district, state, METRO (customer cards), Region, Zone. "The card prices this
+- Order inside one card (`TariffQuoteServiceImpl.levels`): city, district, state, METRO (customer cards; Mumbai on cash cards too), Region, Zone; Mumbai on a card from PUNE: Region before METRO (2027-01-01). "The card prices this
   Region, so do not borrow the Zone's rate" looks at whole-zone rates only. Reverse pickup looks up the pickup's city, district and state.
 - Sheet District column (optional): exact district name, never a to zone of that name; with a City it picks that city of that district.
 - Per-zone charges go by the to zone the delivery really falls in, not the one written on a city's row.

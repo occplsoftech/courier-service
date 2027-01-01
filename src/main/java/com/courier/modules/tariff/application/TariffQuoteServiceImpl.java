@@ -165,7 +165,7 @@ public class TariffQuoteServiceImpl implements TariffQuoteService {
                 levels.add(new Level(to, place.stateId(), null, null, place.stateName()));
             }
         }
-        source.only(zonesFor(origin, source.card(), source.lanesTo(), pricesRegion))
+        source.only(zonesFor(origin, source, pricesRegion))
                 .forEach(zone -> levels.add(new Level(zone, null, null, null, null)));
         return levels;
     }
@@ -479,6 +479,8 @@ public class TariffQuoteServiceImpl implements TariffQuoteService {
     /** Metro cities (state Delhi, or these districts / cities, spelled as the geography masters do). */
     private static final java.util.Set<String> METRO_PLACES = java.util.Set.of("MUMBAI", "MUMBAISUBURBAN", "KOLKATA", "CHENNAI",
             "BANGALORE", "BANGALOREURBAN", "BENGALURU", "BENGALURUURBAN", "HYDERABAD", "DELHI", "NEWDELHI");
+    /** The from zone whose cards price Mumbai on the Region's lane before METRO. */
+    private static final String PUNE = "PUNE";
     /** The one metro city a company (cash) card prices on its METRO lane. */
     private static final java.util.Set<String> MUMBAI_PLACES = java.util.Set.of("MUMBAI", "MUMBAISUBURBAN");
 
@@ -502,22 +504,25 @@ public class TariffQuoteServiceImpl implements TariffQuoteService {
      * software, prices metro cities on its METRO lane: for a delivery to a metro city METRO comes first when that card
      * has rates to it (owner, 2026-11-30). The company's cash card does so for Mumbai only (owner, 2026-12-31): its other
      * metro cities keep their Region's or Zone's rate. A service METRO has no rate for is priced as before.
+     * <p>On a card from PUNE, a customer's or the company's, Mumbai takes its Region's rate (MAHARASHTRA) first and METRO's
+     * only for a service the card does not have to the Region (owner, 2027-01-01).
      */
-    private List<TariffZoneService.Resolution> zonesFor(Origin origin, TariffRateCard card, Destination destination,
-                                                        boolean pricesRegion) {
+    private List<TariffZoneService.Resolution> zonesFor(Origin origin, Source source, boolean pricesRegion) {
+        TariffRateCard card = source.card();
+        Destination destination = source.lanesTo();
         List<TariffZoneService.Resolution> zones = destination.zones(pricesRegion);
         TariffZoneView.LocationView place = destination.to().place();
         if (!(card.isCustomerCard() ? isMetro(place) : isMumbai(place))) {
             return zones;
         }
+        int metroAt = isMumbai(place) && PUNE.equals(source.from().zone().getCode()) ? 1 : 0;   // after the Region, or first
         return zoneRepository.findActiveByCode(origin.companyId(), "METRO").stream()
                 .filter(z -> z.getZoneUsage().coversTo() && !z.getId().equals(destination.to().zone().getId()))
                 .filter(z -> slabs.existsByCardAndToZone(origin.companyId(), card.getId(), z.getId()))
                 .findFirst()
                 .map(z -> {
-                    List<TariffZoneService.Resolution> withMetro = new ArrayList<>();
-                    withMetro.add(new TariffZoneService.Resolution(z, destination.to().matchedBy(), destination.to().place()));
-                    withMetro.addAll(zones);
+                    List<TariffZoneService.Resolution> withMetro = new ArrayList<>(zones);
+                    withMetro.add(metroAt, new TariffZoneService.Resolution(z, destination.to().matchedBy(), destination.to().place()));
                     return withMetro;
                 })
                 .orElse(zones);

@@ -935,7 +935,7 @@ class TariffRateCardServiceImplTest {
     }
 
     @Test
-    @DisplayName("customer card: a metro city uses its METRO lane before the Region; the company card does so for Mumbai only")
+    @DisplayName("metro cities use a customer card's METRO lane first; from PUNE, Mumbai takes the MAHARASHTRA rate on every card (owner, 2027-01-01)")
     void customerCardMetroFirst() {
         TariffZone maharashtra = zone("MAHARASHTRA", ZoneUsage.TO);
         TariffZone metro = zone("METRO", ZoneUsage.TO);
@@ -955,6 +955,8 @@ class TariffRateCardServiceImplTest {
                 new SlabInput(new BigDecimal("0.001"), new BigDecimal("5"), SlabRateType.FIXED, new BigDecimal("23"), null))));
         service.saveLane(own.getId(), new LaneInput(metro.getId(), air.getId(), doc.getId(), List.of(
                 new SlabInput(new BigDecimal("0.001"), new BigDecimal("5"), SlabRateType.FIXED, new BigDecimal("28"), null))));
+        service.saveLane(own.getId(), new LaneInput(metro.getId(), surface.getId(), doc.getId(), List.of(
+                new SlabInput(new BigDecimal("0.001"), new BigDecimal("5"), SlabRateType.FIXED, new BigDecimal("35"), null))));
         pincodes();
         TariffZoneView.LocationView mumbai = new TariffZoneView.LocationView(null, com.courier.modules.tariff.domain.LocationScope.PINCODE,
                 MAHARASHTRA, "Maharashtra", null, "Mumbai", null, "Mumbai", "400001");
@@ -971,13 +973,18 @@ class TariffRateCardServiceImplTest {
         businessRates(true);
         TariffQuoteService.Quote q = quotes.quote(toMumbai);
         assertThat(q.card().getId()).isEqualTo(own.getId());
-        assertThat(q.to().zone().getCode()).isEqualTo("METRO");
-        assertThat(q.price().freight().amount()).isEqualByComparingTo("28");
-
-        businessRates(false);                                   // the company card: METRO for Mumbai too
+        assertThat(q.to().zone().getCode()).isEqualTo("MAHARASHTRA");
+        assertThat(q.price().freight().amount()).isEqualByComparingTo("23");
+        // A service the card has to METRO only keeps that rate.
         assertThat(quotes.quote(surfaceDoc("400001")).to().zone().getCode()).isEqualTo("METRO");
-        assertThat(quotes.quote(surfaceDoc("400001")).price().freight().amount()).isEqualByComparingTo("90");
-        // A service METRO has no rate for keeps the Region's.
+        assertThat(quotes.quote(surfaceDoc("400001")).price().freight().amount()).isEqualByComparingTo("35");
+        // The calculator lists the same prices, one per service.
+        assertThat(quotes.quoteOptions(toMumbai, true)).extracting(x -> x.serviceTypeCode() + " " + x.to().zone().getCode())
+                .containsExactlyInAnyOrder("AIR MAHARASHTRA", "SURFACE METRO");
+
+        businessRates(false);                                   // the company (cash) card: the same
+        assertThat(quotes.quote(surfaceDoc("400001")).to().zone().getCode()).isEqualTo("MAHARASHTRA");
+        assertThat(quotes.quote(surfaceDoc("400001")).price().freight().amount()).isEqualByComparingTo("70");
         TariffQuoteService.Quote parcel = quotes.quote(new TariffQuoteService.QuoteInput("411030", "400001", surface.getId(), nondoc.getId(),
                 new BigDecimal("1"), null, null, null, null, null, false, LocalDate.of(2025, 6, 1), CUSTOMER));
         assertThat(parcel.to().zone().getCode()).isEqualTo("MAHARASHTRA");
@@ -989,6 +996,10 @@ class TariffRateCardServiceImplTest {
         when(pincodeService.location("700001")).thenReturn(Optional.of(new PincodeLocation(UUID.randomUUID(), null, null, null,
                 true, true, false, null, null, null, null, "EAST")));
         assertThat(quotes.quote(surfaceDoc("700001")).to().zone().getCode()).isEqualTo("MAHARASHTRA");
+        businessRates(true);                                    // the other metro cities stay on METRO from PUNE
+        assertThat(quotes.quote(new TariffQuoteService.QuoteInput("411030", "700001", air.getId(), doc.getId(), new BigDecimal("1"),
+                null, null, null, null, null, false, LocalDate.of(2025, 6, 1), CUSTOMER)).price().freight().amount())
+                .isEqualByComparingTo("28");
 
         // Not a metro city (Nagpur, same Region): the customer card keeps the Region.
         TariffZoneView.LocationView nagpur = new TariffZoneView.LocationView(null, com.courier.modules.tariff.domain.LocationScope.PINCODE,
@@ -999,6 +1010,48 @@ class TariffRateCardServiceImplTest {
         businessRates(true);
         assertThat(quotes.quote(new TariffQuoteService.QuoteInput("411030", "440001", air.getId(), doc.getId(), new BigDecimal("1"),
                 null, null, null, null, null, false, LocalDate.of(2025, 6, 1), CUSTOMER)).to().zone().getCode()).isEqualTo("MAHARASHTRA");
+    }
+
+    @Test
+    @DisplayName("Mumbai from a card of another zone stays on METRO; a reverse pickup from Mumbai costs what the way out from PUNE costs")
+    void mumbaiOutsidePuneAndReverse() {
+        TariffZone maharashtra = zone("MAHARASHTRA", ZoneUsage.BOTH);
+        TariffZone metro = zone("METRO", ZoneUsage.TO);
+        TariffZone nagpur = zone("VIDHARBHA", ZoneUsage.BOTH);
+        TariffRateCard cash = service.create(cardInput("NAGPUR_CASH", nagpur, LocalDate.of(2025, 4, 1), null)).card();
+        TariffRateCard own = customerCard("100");
+        own.setReversePickup(true);
+        for (TariffRateCard card : List.of(cash, own)) {
+            service.saveLane(card.getId(), new LaneInput(maharashtra.getId(), surface.getId(), doc.getId(), List.of(
+                    new SlabInput(new BigDecimal("0.001"), new BigDecimal("5"), SlabRateType.FIXED, new BigDecimal("30"), null))));
+            service.saveLane(card.getId(), new LaneInput(metro.getId(), surface.getId(), doc.getId(), List.of(
+                    new SlabInput(new BigDecimal("0.001"), new BigDecimal("5"), SlabRateType.FIXED, new BigDecimal("150"), null))));
+        }
+        service.activate(cash.getId());
+        TariffZoneView.LocationView mumbai = new TariffZoneView.LocationView(null, com.courier.modules.tariff.domain.LocationScope.PINCODE,
+                MAHARASHTRA, "Maharashtra", null, "Mumbai", null, "Mumbai", "400001");
+        when(zoneService.resolve(eq("400001"), any())).thenReturn(Optional.of(new TariffZoneService.Resolution(maharashtra, mumbai, mumbai)));
+        when(zoneService.resolve(eq("440001"), any())).thenReturn(Optional.of(resolution(nagpur, MAHARASHTRA)));
+        when(zoneService.resolve(eq("411030"), any())).thenReturn(Optional.of(resolution(pune, MAHARASHTRA)));
+        for (String pin : List.of("400001", "440001", "411030")) {
+            when(pincodeService.location(pin)).thenReturn(Optional.of(new PincodeLocation(UUID.randomUUID(), null, null, null,
+                    true, true, false, null, null, null, null, "WEST")));
+        }
+        when(zones.findActiveByCode(COMPANY, "METRO")).thenReturn(List.of(metro));
+        when(slabs.existsByCardAndToZone(eq(COMPANY), any(), eq(metro.getId()))).thenReturn(true);
+        when(slabs.existsByCardAndToZone(eq(COMPANY), any(), eq(maharashtra.getId()))).thenReturn(true);
+
+        businessRates(false);
+        TariffQuoteService.Quote fromNagpur = quotes.quote(new TariffQuoteService.QuoteInput("440001", "400001", surface.getId(), doc.getId(),
+                new BigDecimal("1"), null, null, null, null, null, false, LocalDate.of(2025, 6, 1)));
+        assertThat(fromNagpur.to().zone().getCode()).isEqualTo("METRO");
+        assertThat(fromNagpur.price().freight().amount()).isEqualByComparingTo("150");
+
+        businessRates(true);
+        TariffQuoteService.Quote back = quotes.quote(new TariffQuoteService.QuoteInput("400001", "411030", surface.getId(), doc.getId(),
+                new BigDecimal("1"), null, null, null, null, null, false, LocalDate.of(2025, 6, 1), CUSTOMER, true));
+        assertThat(back.card().getId()).isEqualTo(own.getId());
+        assertThat(back.price().freight().amount()).isEqualByComparingTo("30");
     }
 
     @Test
