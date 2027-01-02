@@ -52,7 +52,8 @@ public class DistrictFreightZoneTariffAdapter implements ZoneTariffPort {
                         // Without the ODA rates' line: whoever asks adds the ODA charge itself, in its own column.
                         q.price().charges().stream().filter(c -> !c.fromOdaRates()).map(TariffPriceCalculator.ChargeLine::amount)
                                 .reduce(BigDecimal.ZERO, BigDecimal::add),
-                        q.card().isCustomerCard()));
+                        q.card().isCustomerCard(),
+                        q.price().billedWeightKg().compareTo(q.price().chargeableWeightKg()) == 0 ? null : q.price().billedWeightKg()));
     }
 
     @Override

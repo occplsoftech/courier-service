@@ -8,6 +8,21 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2027-01-02 — Billing weight: a Fixed slab bills its upper weight (V309)
+
+### Added
+- Each booking's charges keep a **billing weight** (`shipment_charges.billing_weight`). When a zone tariff card or a
+  customer zone rate card prices it from a **Fixed** slab with an upper weight, the billing weight is that upper weight:
+  10 kg in a 0.001–20 kg slab at ₹200 is billed as 20 kg (Shree Anjani, Osmanabad). Per Kg / per-box prices, open-ended
+  slabs (1000 kg and up) and a typed Rate/KG or freight keep the chargeable weight (billing weight NULL).
+- Account MIS (New Account MIS, New Shipment Booking) **Billing Wt** and the invoice **WEIGHT** show it. Chargeable Wt and
+  every amount are unchanged.
+- Set on booking, edit and charge recalculation. Bookings saved before V309 are filled once, in the background after the
+  deploy (`BillingWeightBackfill`, recorded in the new `data_fix_runs` table), only where today's rate gives exactly the
+  freight they were saved with. Imported rate structures are per kg only, so nothing changes for them.
+
+---
+
 ## 2027-01-01 — Business billing: invoices go by the Booking Date
 
 ### Changed

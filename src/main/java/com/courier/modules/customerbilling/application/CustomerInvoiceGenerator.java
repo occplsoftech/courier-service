@@ -220,10 +220,10 @@ public class CustomerInvoiceGenerator {
         return read(query.getResultList());
     }
 
-    /** A booking's invoice columns. TO = the destination city (else the delivery pincode's district); MODE = service type, prefixed LAPTOP- for laptop bookings. */
+    /** A booking's invoice columns. WEIGHT = the billing weight (a FIXED slab's upper weight, V309), else the actual weight. TO = the destination city (else the delivery pincode's district); MODE = service type, prefixed LAPTOP- for laptop bookings. */
     private static final String SELECT =
             "SELECT s.id, s.shipment_number, s.created_at, s.receiver_name, s.delivery_pincode, "
-                    + "s.number_of_packages, s.actual_weight, pm.name, pm.code, sc.gst_amount, sc.net_amount, "
+                    + "s.number_of_packages, COALESCE(sc.billing_weight, s.actual_weight), pm.name, pm.code, sc.gst_amount, sc.net_amount, "
                     + "(SELECT COALESCE(SUM(e.amount), 0) FROM shipment_expenses e WHERE e.shipment_id = s.id AND e.deleted = 0), "
                     + "(SELECT GROUP_CONCAT(CONCAT(e.reason, ' ₹', e.amount) ORDER BY e.created_at SEPARATOR '; ') "
                     + "   FROM shipment_expenses e WHERE e.shipment_id = s.id AND e.deleted = 0), "

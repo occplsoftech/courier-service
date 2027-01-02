@@ -498,7 +498,8 @@ public class StaffMisReportService {
                 Map.entry("qty", NOP),
                 Map.entry("chargeableWeight", "CASE WHEN s.min_weight_applied IS NULL THEN COALESCE(s.chargeable_weight, s.actual_weight)"
                         + " ELSE CEILING(GREATEST(s.actual_weight, COALESCE(s.volumetric_weight, 0))) END"),
-                Map.entry("billingWeight", "COALESCE(s.chargeable_weight, s.actual_weight)"),
+                // A zone tariff FIXED slab bills its upper weight (V309): 10 kg in a 0.001–20 kg slab shows 20.
+                Map.entry("billingWeight", "COALESCE(c.billing_weight, s.chargeable_weight, s.actual_weight)"),
                 Map.entry("lxwxh", SHIPMENT_CELLS.get("lxwxh"))));
         return Map.copyOf(m);
     }
