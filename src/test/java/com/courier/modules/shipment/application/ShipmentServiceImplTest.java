@@ -6145,6 +6145,42 @@ class ShipmentServiceImplTest {
     }
 
     /** Freight at {@code rate} for each kg charged, so the weight the booking is priced on shows in its amount. */
+    // ------------------------------------------------ billing weight of bookings saved before V309
+
+    @Test
+    @DisplayName("Billing weight: a booking priced from a 0.001–20 kg Fixed slab gets 20 kg, also after its amount was changed on the proforma")
+    void fillBillingWeightFromTheFixedSlab() {
+        when(freightCalculationService.calculate(any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(freightCalculationResult(new BigDecimal("200.00"), BigDecimal.ZERO).withBillingWeight(new BigDecimal("20.000")));
+        var stored = com.courier.modules.shipment.domain.ShipmentCharge.builder().freight(new BigDecimal("180.00"))
+                .finalAmountReason("Proforma PF/2026-27/0184: agreed").build();
+        Shipment s = creditBooking(UUID.randomUUID(), stored);
+        s.setChargeableWeight(new BigDecimal("10.000"));
+
+        assertThat(service.fillBillingWeight(s.getId())).isEqualByComparingTo("20");
+        assertThat(stored.getBillingWeight()).isEqualByComparingTo("20");
+        assertThat(stored.getFreight()).isEqualByComparingTo("180.00");   // no amount changes
+        assertThat(service.fillBillingWeight(s.getId())).as("already filled").isNull();
+    }
+
+    @Test
+    @DisplayName("Billing weight: a typed Rate/KG, or a Per Kg price, keeps the chargeable weight")
+    void fillBillingWeightLeavesPerKgAlone() {
+        when(freightCalculationService.calculate(any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(freightCalculationResult(new BigDecimal("1650.00"), BigDecimal.ZERO));
+        var perKg = com.courier.modules.shipment.domain.ShipmentCharge.builder().freight(new BigDecimal("1650.00")).build();
+        Shipment s = creditBooking(UUID.randomUUID(), perKg);
+        s.setChargeableWeight(new BigDecimal("110.000"));
+        assertThat(service.fillBillingWeight(s.getId())).isNull();
+        assertThat(perKg.getBillingWeight()).isNull();
+
+        var typed = com.courier.modules.shipment.domain.ShipmentCharge.builder().freight(new BigDecimal("150.00"))
+                .ratePerKgOverride(new BigDecimal("15")).build();
+        Shipment t = creditBooking(UUID.randomUUID(), typed);
+        t.setChargeableWeight(new BigDecimal("10.000"));
+        assertThat(service.fillBillingWeight(t.getId())).isNull();
+    }
+
     private void freightPerKg(String rate) {
         when(freightCalculationService.calculate(any(), any(), any(), any(), any(), any(), any())).thenAnswer(i ->
                 freightCalculationResult(new BigDecimal(rate).multiply(i.getArgument(3, BigDecimal.class)).setScale(2), BigDecimal.ZERO));

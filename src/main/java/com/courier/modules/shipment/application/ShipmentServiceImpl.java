@@ -2355,8 +2355,9 @@ public class ShipmentServiceImpl implements ShipmentService {
         UUID companyId = requireCompany();
         Shipment shipment = loadOrThrow(id, companyId);
         ShipmentCharge stored = chargeRepository.findByShipmentIdWithinCompany(id, companyId).orElse(null);
+        // The weight follows the rate card's slab, also when the amount was changed by hand since (a proforma edit, a final
+        // amount): only a typed Rate/KG prices the weight itself, not a slab.
         if (stored == null || stored.getBillingWeight() != null || stored.getRatePerKgOverride() != null
-                || stored.getFinalAmountReason() != null || stored.getFreight() == null
                 || shipment.getStatus() == ShipmentStatus.CANCELLED || shipment.getChargeableWeight() == null) {
             return null;
         }
@@ -2367,8 +2368,7 @@ public class ShipmentServiceImpl implements ShipmentService {
                 shipment.getChargeableWeight(), shipment.getBusinessCustomerId(), shipment.getDeclaredValue(),
                 new FreightCalculationService.TariffInput(shipment.getServiceTypeId(), shipment.getPackageTypeId(),
                         pieces, shipment.getBookingDate(), shipment.getPickupPincode(), shipment.isReturnPickup()));
-        if (freightCalc.ratePending() || freightCalc.billingWeight() == null
-                || !sameAmount(freightCalc.baseFreight(), stored.getFreight())) {
+        if (freightCalc.ratePending() || freightCalc.billingWeight() == null) {
             return null;
         }
         stored.setBillingWeight(freightCalc.billingWeight());
