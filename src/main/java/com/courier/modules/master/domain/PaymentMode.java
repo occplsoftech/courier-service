@@ -26,6 +26,7 @@ import org.hibernate.annotations.SQLRestriction;
  *   <li>TO_PAY — collect at delivery</li>
  *   <li>TBB (to be billed) — neither; settles against a credit account on an invoice</li>
  *   <li>COD — collect at delivery, and the amount is the consignee's, not the freight</li>
+ *   <li>FOC (free of cost) — nobody pays: every charge is 0 ({@link #isFreeOfCost})</li>
  * </ul>
  */
 @Entity
@@ -59,6 +60,17 @@ public class PaymentMode extends MasterDataEntity {
     /** True for COD: money is collected from the consignee on behalf of the shipper. */
     @Column(name = "is_cash_on_delivery", nullable = false)
     private boolean cashOnDelivery = false;
+
+    /** The code of the company's Free Of Cost mode. */
+    public static final String FREE_OF_COST = "FOC";
+
+    /**
+     * Free of cost: nobody pays, so a shipment booked in it costs 0 (owner, 2027-01-02). By its code, not by "no flag is
+     * set": a mode added with its flags forgotten must not quietly give shipments away.
+     */
+    public boolean isFreeOfCost() {
+        return getCode() != null && FREE_OF_COST.equalsIgnoreCase(getCode().trim());
+    }
 
     @Override
     protected void applySpecificInvariants() {

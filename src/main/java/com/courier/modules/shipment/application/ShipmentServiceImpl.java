@@ -403,7 +403,7 @@ public class ShipmentServiceImpl implements ShipmentService {
                 .deliveryType(deliveryType)
                 .bookedVia(command.bookedVia())
                 .defaultRate(freightCalc.defaultRate())
-                .ratePending(freightCalc.ratePending())
+                .ratePending(freightCalc.ratePending() && !quote.free())
                 .build();
         shipment.setUcode(command.ucode() == null || command.ucode().isBlank() ? null : command.ucode().trim());
         shipment.setReturnPickup(command.returnPickup());
@@ -442,6 +442,10 @@ public class ShipmentServiceImpl implements ShipmentService {
         ShipmentCharge savedCharge = persistCharges(saved, companyId, priced, otherCharges, typedOda(command), bookingBranch, freightCalc,
                 command.ratePerKgOverride(), appointmentDeliveryCharge, insuranceApplicable, doorDeliveryCharge, toPayCharge, codCharge,
                 fovAmount);
+        if (quote.free()) {
+            freeOfCost(savedCharge);
+            chargeRepository.save(savedCharge);
+        }
         bookingChargeService.record(saved.getId(), chargeLines);
         if (finalAmount != null) {
             applyFinalAmount(savedCharge, finalAmount, command.finalAmountReason(), bookingBranch, bookingGstPercentage(command.businessCustomerId()));
@@ -451,7 +455,7 @@ public class ShipmentServiceImpl implements ShipmentService {
         if (carrier != null) {
             booked += " for " + carrier.serviceName() + ": we do not deliver to " + command.deliveryPincode();
         }
-        if (freightCalc.ratePending()) {
+        if (freightCalc.ratePending() && !quote.free()) {
             booked += "; rate pending: " + freightCalc.ratePendingReason();
         }
         appendHistory(saved, companyId, null, ShipmentStatus.BOOKED, finalAmount == null ? booked
@@ -472,7 +476,7 @@ public class ShipmentServiceImpl implements ShipmentService {
         if (carrier != null) {
             auditValues.put("partnerCarrier", carrier.serviceName());
         }
-        if (freightCalc.ratePending()) {
+        if (freightCalc.ratePending() && !quote.free()) {
             auditValues.put("ratePending", freightCalc.ratePendingReason());
         }
         if (finalAmount != null) {
@@ -511,6 +515,9 @@ public class ShipmentServiceImpl implements ShipmentService {
                 quote.freightCalc(), command.ratePerKgOverride(), quote.appointmentDeliveryCharge(),
                 quote.insuranceApplicable(), quote.doorDeliveryCharge(), quote.toPayCharge(), quote.codCharge(),
                 quote.fovAmount());
+        if (quote.free()) {
+            freeOfCost(charge);
+        }
         if (quote.finalAmount() != null) {
             applyFinalAmount(charge, quote.finalAmount(), command.finalAmountReason(), quote.bookingBranch(),
                     bookingGstPercentage(command.businessCustomerId()));
@@ -537,7 +544,7 @@ public class ShipmentServiceImpl implements ShipmentService {
             DeliveryType deliveryType, BigDecimal doorDeliveryCharge, BigDecimal toPayCharge, BigDecimal codCharge,
             BigDecimal fovAmount, List<com.courier.modules.charge.application.BookingChargeService.Line> chargeLines,
             BigDecimal systemNetAmount, BigDecimal finalAmount, BigDecimal netAmount, boolean paidAtBooking,
-            com.courier.modules.shipment.domain.PartnerCarrierPort.Carrier carrier) {
+            com.courier.modules.shipment.domain.PartnerCarrierPort.Carrier carrier, boolean free) {
     }
 
     /** The partner carrier this booking is for, checked to have priced exactly this; null for our own network. */
@@ -661,8 +668,13 @@ public class ShipmentServiceImpl implements ShipmentService {
                 weight.chargeableWeight(), command.businessCustomerId(), command.declaredValue(),
                 new FreightCalculationService.TariffInput(command.serviceTypeId(), command.packageTypeId(),
                         totalQuantity(items), bookingDate, command.pickupPincode(), command.returnPickup()));
-        requireRateNotDecreased(command.ratePerKgOverride(), freightCalc);
-        requireCustomerExtraCharges(command.otherCharges(), freightCalc);
+        PaymentMode paymentMode = paymentModeService.getById(command.paymentModeId());
+        // Free of cost: nothing is charged, so neither a rate nor the amounts typed on the screen matter.
+        boolean free = paymentMode.isFreeOfCost();
+        if (!free) {
+            requireRateNotDecreased(command.ratePerKgOverride(), freightCalc);
+            requireCustomerExtraCharges(command.otherCharges(), freightCalc);
+        }
 
         // Delivery Branch is no longer picked, decided, or even resolved at booking —
         // Load Sheet is the only place a shipment's deliveryBranchId gets written, by
@@ -677,7 +689,6 @@ public class ShipmentServiceImpl implements ShipmentService {
                 command.declaredValue(), bookingDate, command.freightFactorOverride(),
                 weight.actualWeight(), totalQuantity(items));
 
-        PaymentMode paymentMode = paymentModeService.getById(command.paymentModeId());
         ServiceType serviceType = serviceTypeService.getById(command.serviceTypeId());
         requireMayStayUnpriced(freightCalc, paymentMode, command.bookedVia(), command.ratePerKgOverride(), command.finalAmount());
 
@@ -703,16 +714,17 @@ public class ShipmentServiceImpl implements ShipmentService {
                 weight.chargeableWeight(), totalQuantity(items), codAmount, insuranceApplicable,
                 fovValue(command.invoiceValue(), command.declaredValue()), document ? BigDecimal.ZERO : command.fovCharge(), command.fuelCharge());
         BigDecimal otherCharges = extras.otherCharges();
-        BigDecimal codCharge = extras.codCharge();
+        BigDecimal codCharge = free ? BigDecimal.ZERO : extras.codCharge();
         BigDecimal fovAmount = extras.fovAmount();
-        List<com.courier.modules.charge.application.BookingChargeService.Line> chargeLines = extras.lines();
-        BigDecimal netAmount = netAmountWithOtherCharges(priced, otherCharges, typedOda(command), bookingBranch,
+        List<com.courier.modules.charge.application.BookingChargeService.Line> chargeLines = free ? List.of() : extras.lines();
+        BigDecimal netAmount = free ? BigDecimal.ZERO.setScale(MONEY_SCALE) : netAmountWithOtherCharges(priced, otherCharges, typedOda(command), bookingBranch,
                 freightCalc, command.ratePerKgOverride(), appointmentDeliveryCharge, insuranceApplicable,
                 doorDeliveryCharge, toPayCharge, codCharge, fovAmount);
         // The operator may type the final amount instead (within the company's limits, with a reason): everything
         // from here on (wallet check, payment, audit) uses it; the charge is adjusted to it after it is saved.
         BigDecimal systemNetAmount = netAmount;
-        BigDecimal finalAmount = requireFinalAmountAllowed(command.finalAmount(), command.finalAmountReason(), netAmount);
+        BigDecimal finalAmount = free ? null
+                : requireFinalAmountAllowed(command.finalAmount(), command.finalAmountReason(), netAmount);
         if (finalAmount != null) {
             netAmount = finalAmount;
         }
@@ -721,14 +733,14 @@ public class ShipmentServiceImpl implements ShipmentService {
             throw new BusinessRuleException("Enter the COD collection amount: what the rider collects from the consignee.");
         }
         // Counter COD: the shipper pays freight + COD charge now (the rider collects only the COD amount). Credit COD: billed.
-        boolean paidAtBooking = paymentMode.isCollectAtBooking()
+        boolean paidAtBooking = !free && paymentMode.isCollectAtBooking()
                 || (codCharge.signum() > 0 && command.businessCustomerId() == null);
         return new BookingQuote(
                 items, weight, bookingDate, crossing, firstCrossingBranch, bookingBranch, flowType,
                 msrtcDeliveryBranchId, manualShipmentNumber, ewayBillRequired, freightCalc, priced, serviceType,
                 codAmount, otherCharges, appointmentDeliveryCharge, insuranceApplicable, deliveryType,
                 doorDeliveryCharge, toPayCharge, codCharge, fovAmount, chargeLines, systemNetAmount, finalAmount,
-                netAmount, paidAtBooking, carrier);
+                netAmount, paidAtBooking, carrier, free);
     }
 
     // ------------------------------------------------------------------- forwarding to a courier partner
@@ -1419,6 +1431,9 @@ public class ShipmentServiceImpl implements ShipmentService {
         if (form != null && !priceKept && updatedMode.isCashOnDelivery() && codAmount == null) {
             throw new BusinessRuleException("Enter the COD collection amount: what the rider collects from the consignee.");
         }
+        // Free of cost: 0 whatever is typed. One that is already billed with an amount keeps it, so its address can still be corrected.
+        boolean free = updatedMode.isFreeOfCost()
+                && (modeChanged || !locks.containsKey(ShipmentEditRules.AMOUNT) || nz(previousNet).signum() == 0);
         boolean credit = customerBooking(customerId);
         // Priced again as a document: without FOV and ODA, whatever it was booked with. A kept price keeps them.
         boolean document = !priceKept && isDocument(command.packageTypeId(), command.shipmentType());
@@ -1469,7 +1484,7 @@ public class ShipmentServiceImpl implements ShipmentService {
                     new FreightCalculationService.TariffInput(command.serviceTypeId(), command.packageTypeId(),
                             totalQuantity(items), bookingDate, command.pickupPincode(),
                             form == null ? shipment.isReturnPickup() : form.returnPickup()));
-            if (freightCalc.ratePending()) {
+            if (freightCalc.ratePending() && !free) {
                 // No rate: a Rate/KG an admin already set on it stays its price; otherwise only a booking that is itself
                 // still waiting for its rate may be saved. A priced booking never loses its price.
                 ratePending = storedCharge == null || command.ratePerKgOverride() == null
@@ -1483,7 +1498,7 @@ public class ShipmentServiceImpl implements ShipmentService {
                                     ? null : form.finalAmount());
                 }
             }
-            if (!chargesPinned) {
+            if (!chargesPinned && !free) {
                 // A rate already agreed on this shipment may stay although the rate card has gone up since.
                 if (storedCharge == null || !sameAmount(command.ratePerKgOverride(), storedCharge.getRatePerKgOverride())) {
                     requireRateNotDecreased(command.ratePerKgOverride(), freightCalc);
@@ -1618,10 +1633,17 @@ public class ShipmentServiceImpl implements ShipmentService {
         List<com.courier.modules.charge.application.BookingChargeService.Line> newLines = previousLines;
         if (priceKept) {
             newCharge = storedCharge;
-            changeKeptPrice(storedCharge, form, locks, shipment.getBusinessCustomerId());
+            if (free) {
+                freeOfCost(storedCharge);
+                chargeRepository.save(storedCharge);
+                newLines = List.of();
+                bookingChargeService.replace(saved.getId(), newLines);
+            } else {
+                changeKeptPrice(storedCharge, form, locks, shipment.getBusinessCustomerId());
+            }
         } else {
             TypedAmount typed = TypedAmount.of(storedCharge);
-            requireUnlocked(locks, ShipmentEditRules.AMOUNT, "freight", form != null && form.freightAmount() != null
+            requireUnlocked(locks, ShipmentEditRules.AMOUNT, "freight", !free && form != null && form.freightAmount() != null
                     && storedCharge != null && !sameAmount(form.freightAmount(), storedCharge.getFreight()));
             BigDecimal appointmentDeliveryCharge = command.appointmentDeliveryCharge() == null
                     ? BigDecimal.ZERO : command.appointmentDeliveryCharge();
@@ -1630,9 +1652,13 @@ public class ShipmentServiceImpl implements ShipmentService {
             newCharge = replaceCharges(saved, companyId, priced, extras.otherCharges(), odaTyped, bookingBranch,
                     freightCalc, command.ratePerKgOverride(), appointmentDeliveryCharge, insuranceApplicable, doorDeliveryCharge,
                     toPayChargeFor(updatedMode), extras.codCharge(), extras.fovAmount());
-            applyTypedAmount(newCharge, typed, form, bookingBranch, bookingGstPercentage(customerId));   // on the managed row: written with the transaction
-            if (extras.lines() != null) {
-                newLines = extras.lines();
+            if (free) {
+                freeOfCost(newCharge);   // on the managed row: written with the transaction
+            } else {
+                applyTypedAmount(newCharge, typed, form, bookingBranch, bookingGstPercentage(customerId));   // on the managed row too
+            }
+            if (free || extras.lines() != null) {
+                newLines = free ? List.of() : extras.lines();
                 bookingChargeService.replace(saved.getId(), newLines);
             }
         }
@@ -1811,6 +1837,10 @@ public class ShipmentServiceImpl implements ShipmentService {
         BigDecimal taxableChange = dFreight.add(dDocket).add(dMathadi).add(dPacking).add(dFuel).add(dFov).add(dOda).add(dOther);
         if (java.util.stream.Stream.of(dFreight, dDocket, dMathadi, dPacking, dFuel, dFov, dOda, dOther).allMatch(d -> d.signum() == 0)) {
             return;
+        }
+        if (mode.isFreeOfCost()) {
+            throw new BusinessRuleException("Shipment %s is free of cost (FOC): its charges are 0. Change its payment mode first to charge it."
+                    .formatted(number));
         }
         String why = blankToNull(reason);
         if (why == null) {
@@ -2954,6 +2984,10 @@ public class ShipmentServiceImpl implements ShipmentService {
         }
         if (ratePerKg == null || ratePerKg.signum() <= 0) {
             throw new BusinessRuleException("Rate/KG must be greater than zero.");
+        }
+        if (paymentModeService.getById(shipment.getPaymentModeId()).isFreeOfCost()) {
+            throw new BusinessRuleException("Shipment %s is free of cost (FOC): it has no rate. Change its payment mode first."
+                    .formatted(shipment.getShipmentNumber()));
         }
         return recalculate(shipment, stored, companyId, shipment.getPaymentModeId(),
                 ratePerKg.setScale(2, java.math.RoundingMode.HALF_UP), stored.getToPayCharge(), markShipment);
@@ -5313,7 +5347,8 @@ public class ShipmentServiceImpl implements ShipmentService {
         if (installed) {
             ShipmentCharge charge = chargeRepository.findByShipmentIdWithinCompany(shipment.getId(), companyId)
                     .orElseThrow(() -> new ResourceNotFoundException("ShipmentCharge", shipment.getId()));
-            BigDecimal amount = installationAmount(shipment, charge);
+            BigDecimal amount = paymentModeService.getById(shipment.getPaymentModeId()).isFreeOfCost() ? BigDecimal.ZERO
+                    : installationAmount(shipment, charge);
             if (amount.signum() > 0) {
                 BigDecimal gst = percentOf(amount, bookingGstPercentage(shipment.getBusinessCustomerId())).setScale(2, java.math.RoundingMode.HALF_UP);
                 withGst = amount.add(gst);
@@ -6835,7 +6870,7 @@ public class ShipmentServiceImpl implements ShipmentService {
     private static void requireMayStayUnpriced(FreightCalculationResult freightCalc, PaymentMode mode,
                                                com.courier.modules.shipment.domain.BookedVia bookedVia,
                                                BigDecimal ratePerKgOverride, BigDecimal finalAmount) {
-        if (!freightCalc.ratePending()) {
+        if (!freightCalc.ratePending() || mode.isFreeOfCost()) {
             return;
         }
         if (!mode.isRequiresCreditAccount() || mode.isCollectAtBooking() || bookedVia != null && bookedVia.keepsPrice()) {
@@ -7253,6 +7288,43 @@ public class ShipmentServiceImpl implements ShipmentService {
         charge.setBranchCommissionOnOtherAmount(onOther);
         charge.setCompanyCommissionOnBasicFreight(company);
         charge.setTotalCommission(basic.add(onOther).add(company));
+    }
+
+    /**
+     * A free of cost (FOC) shipment: every amount on its charge is 0, the commission too, since there is no money to share.
+     * What was typed for a price (Rate/KG, final amount) goes as well.
+     */
+    static void freeOfCost(ShipmentCharge charge) {
+        BigDecimal none = BigDecimal.ZERO.setScale(MONEY_SCALE);
+        charge.setFreight(none);
+        charge.setFuelCharge(none);
+        charge.setHandlingCharge(none);
+        charge.setOdaCharge(none);
+        charge.setInsuranceCharge(none);
+        charge.setDocketCharge(null);
+        charge.setMathadiCharge(null);
+        charge.setPackingCharge(null);
+        charge.setCardFuelCharge(null);
+        charge.setCardFovCharge(null);
+        charge.setBillingWeight(null);
+        charge.setApplicableCharges(none);
+        charge.setGstAmount(none);
+        charge.setDiscountAmount(none);
+        charge.setRoundOff(none);
+        charge.setOtherCharges(none);
+        charge.setAppointmentDeliveryCharge(none);
+        charge.setDoorDeliveryCharge(none);
+        charge.setToPayCharge(none);
+        charge.setCodCharge(none);
+        charge.setCommissionOnBasicFreight(none);
+        charge.setBranchCommissionOnOtherAmount(none);
+        charge.setCompanyCommissionOnBasicFreight(none);
+        charge.setTotalCommission(none);
+        charge.setNetAmount(none);
+        charge.setRatePerKgOverride(null);
+        charge.setSystemNetAmount(null);
+        charge.setFinalAmountReason(null);
+        charge.setFinalAmountChangedBy(null);
     }
 
     private static BigDecimal percentOf(BigDecimal amount, BigDecimal percentage) {
