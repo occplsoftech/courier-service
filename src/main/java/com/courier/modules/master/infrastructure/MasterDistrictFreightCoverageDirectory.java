@@ -72,7 +72,8 @@ public class MasterDistrictFreightCoverageDirectory implements PincodeCoverageLo
             }
             return Optional.of(new CoverageRef(pincode.getId(), pincode.getCode(), pincode.isServiceable(),
                     pincode.isOdaApplicable(), district.getId(), district.getCode(), district.getName(),
-                    district.isActive(), pincode.getName(), city.getId()));
+                    district.isActive(),
+                    place(pincode.getName(), PincodeCityName.of(pincode.getCode(), pincode.getName(), city.getName(), district.getName())), city.getId()));
         });
     }
 
@@ -116,7 +117,8 @@ public class MasterDistrictFreightCoverageDirectory implements PincodeCoverageLo
             }
             return Optional.of(new CoverageRef(pincode.getId(), pincode.getCode(), pincode.isServiceable() && link.isServiceable(),
                     link.isOdaApplicable(), district.getId(), district.getCode(), district.getName(),
-                    district.isActive(), place(area.getName(), city.getName()), city.getId()));
+                    district.isActive(),
+                    place(area.getName(), PincodeCityName.of(pincode.getCode(), pincode.getName(), city.getName(), district.getName())), city.getId()));
         });
     }
 
