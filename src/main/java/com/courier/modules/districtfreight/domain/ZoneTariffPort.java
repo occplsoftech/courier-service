@@ -35,7 +35,13 @@ public interface ZoneTariffPort {
      * @param customerCard true when the business customer's own rate card (V183) priced it, false for the company's card
      *                     (a credit customer priced from the company's card is at the default rate, V276)
      */
-    record TariffPrice(String label, String basis, BigDecimal freight, BigDecimal extras, boolean customerCard) {
+    /** {@code billedWeight}: the weight billed (a FIXED slab's upper weight), or null when it is the chargeable weight. */
+    record TariffPrice(String label, String basis, BigDecimal freight, BigDecimal extras, boolean customerCard,
+                       BigDecimal billedWeight) {
+
+        public TariffPrice(String label, String basis, BigDecimal freight, BigDecimal extras, boolean customerCard) {
+            this(label, basis, freight, extras, customerCard, null);
+        }
 
         /** Priced from the company's card. */
         public TariffPrice(String label, String basis, BigDecimal freight, BigDecimal extras) {

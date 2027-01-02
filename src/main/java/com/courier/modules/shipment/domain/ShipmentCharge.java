@@ -83,6 +83,10 @@ public class ShipmentCharge extends CompanyOwnedEntity {
     @Column(name = "card_fov_charge", precision = 19, scale = 4)
     private BigDecimal cardFovCharge;
 
+    /** The weight billed when a zone tariff FIXED slab priced it: the slab's upper weight (V309). Null = the chargeable weight. */
+    @Column(name = "billing_weight", precision = 10, scale = 3)
+    private BigDecimal billingWeight;
+
     /** Sum of ACTIVE {@code charge} module rows matched to this shipment's service type
      *  and weight/distance at booking time (e.g. a "Hamali" KG-slab charge) — GST-
      *  inclusive, part of the Pricing Engine's own pre-GST subtotal, unlike

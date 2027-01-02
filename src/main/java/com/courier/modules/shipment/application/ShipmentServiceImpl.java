@@ -2099,6 +2099,7 @@ public class ShipmentServiceImpl implements ShipmentService {
     private record TypedFreight(BigDecimal freight, BigDecimal gst, BigDecimal roundOff, BigDecimal net) {
         void putOn(ShipmentCharge charge, BigDecimal system, String reason) {
             charge.setFreight(freight);
+            charge.setBillingWeight(null); // a typed freight is no longer the slab's fixed rate
             charge.setGstAmount(gst);
             charge.setRoundOff(roundOff);
             charge.setNetAmount(net);
@@ -2347,6 +2348,33 @@ public class ShipmentServiceImpl implements ShipmentService {
     static final int MAX_BULK_DATE_CHANGE = 500;
 
     // ------------------------------------------------------- recalculate a credit booking's charges
+
+    @Override
+    @Transactional
+    public BigDecimal fillBillingWeight(UUID id) {
+        UUID companyId = requireCompany();
+        Shipment shipment = loadOrThrow(id, companyId);
+        ShipmentCharge stored = chargeRepository.findByShipmentIdWithinCompany(id, companyId).orElse(null);
+        if (stored == null || stored.getBillingWeight() != null || stored.getRatePerKgOverride() != null
+                || stored.getFinalAmountReason() != null || stored.getFreight() == null
+                || shipment.getStatus() == ShipmentStatus.CANCELLED || shipment.getChargeableWeight() == null) {
+            return null;
+        }
+        List<ShipmentItem> items = itemRepository.findAllByShipmentIdWithinCompany(id, companyId);
+        int pieces = items.isEmpty() && shipment.getNumberOfPackages() != null ? shipment.getNumberOfPackages() : totalQuantity(items);
+        FreightCalculationResult freightCalc = freightCalculationService.calculate(
+                shipment.getBookingBranchId(), shipment.getDeliveryPincode(), shipment.getDestinationAreaId(),
+                shipment.getChargeableWeight(), shipment.getBusinessCustomerId(), shipment.getDeclaredValue(),
+                new FreightCalculationService.TariffInput(shipment.getServiceTypeId(), shipment.getPackageTypeId(),
+                        pieces, shipment.getBookingDate(), shipment.getPickupPincode(), shipment.isReturnPickup()));
+        if (freightCalc.ratePending() || freightCalc.billingWeight() == null
+                || !sameAmount(freightCalc.baseFreight(), stored.getFreight())) {
+            return null;
+        }
+        stored.setBillingWeight(freightCalc.billingWeight());
+        chargeRepository.save(stored);
+        return freightCalc.billingWeight();
+    }
 
     @Override
     @Transactional
@@ -6820,6 +6848,9 @@ public class ShipmentServiceImpl implements ShipmentService {
         charge.setCompanyId(companyId);
         charge.setShipmentId(shipment.getId());
         applyCardCharges(charge, freightCalc);
+        if (ratePerKgOverride != null) {
+            charge.setBillingWeight(null); // a typed Rate/KG prices the chargeable weight, not the slab
+        }
         return chargeRepository.save(charge);
     }
 
@@ -6834,6 +6865,7 @@ public class ShipmentServiceImpl implements ShipmentService {
         charge.setPackingCharge(card == null ? null : card.packing());
         charge.setCardFuelCharge(card == null ? null : card.fuel());
         charge.setCardFovCharge(card == null ? null : card.fov());
+        charge.setBillingWeight(freightCalc == null ? null : freightCalc.billingWeight());
     }
 
     private ShipmentCharge replaceCharges(Shipment shipment, UUID companyId, PricingResult priced, BigDecimal otherCharges,
@@ -6852,6 +6884,9 @@ public class ShipmentServiceImpl implements ShipmentService {
         copyCharge(priced, otherCharges, odaCharge, bookingBranch, freightCalc, ratePerKgOverride,
                 appointmentDeliveryCharge, insuranceApplicable, doorDeliveryCharge, toPayCharge, codCharge, fovAmount, existing);
         applyCardCharges(existing, freightCalc);
+        if (ratePerKgOverride != null) {
+            existing.setBillingWeight(null); // a typed Rate/KG prices the chargeable weight, not the slab
+        }
         return chargeRepository.save(existing);
     }
 

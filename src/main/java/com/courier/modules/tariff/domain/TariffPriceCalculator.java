@@ -73,9 +73,35 @@ public final class TariffPriceCalculator {
     public record TaxLine(String code, BigDecimal percent, BigDecimal amount) {
     }
 
+    /**
+     * {@code billedWeightKg}: the weight the customer is billed for, shown as Billing Wt on the MIS and the invoice. On a
+     * FIXED slab it is the slab's upper weight (10 kg in a 0.001–20 kg slab at ₹200 is billed as 20 kg, owner 2027-01-02),
+     * otherwise the chargeable weight. The amounts do not depend on it.
+     */
     public record Price(BigDecimal actualWeightKg, BigDecimal volumetricWeightKg, BigDecimal chargeableWeightKg,
                         Freight freight, List<ChargeLine> charges, BigDecimal taxableAmount, List<TaxLine> taxes,
-                        BigDecimal taxTotal, BigDecimal nonTaxableAmount, BigDecimal roundOff, BigDecimal total) {
+                        BigDecimal taxTotal, BigDecimal nonTaxableAmount, BigDecimal roundOff, BigDecimal total,
+                        BigDecimal billedWeightKg) {
+
+        public Price(BigDecimal actualWeightKg, BigDecimal volumetricWeightKg, BigDecimal chargeableWeightKg,
+                     Freight freight, List<ChargeLine> charges, BigDecimal taxableAmount, List<TaxLine> taxes,
+                     BigDecimal taxTotal, BigDecimal nonTaxableAmount, BigDecimal roundOff, BigDecimal total) {
+            this(actualWeightKg, volumetricWeightKg, chargeableWeightKg, freight, charges, taxableAmount, taxes, taxTotal,
+                    nonTaxableAmount, roundOff, total, chargeableWeightKg);
+        }
+    }
+
+    /** A FIXED slab's upper weight above this is an open end ("9999 kg"), not a weight anyone is billed for. */
+    private static final BigDecimal OPEN_END_KG = new BigDecimal("1000");
+
+    /** The billed weight: a FIXED slab's upper weight when it is above the chargeable weight, else the chargeable weight. */
+    static BigDecimal billedWeight(Freight freight, BigDecimal chargeable) {
+        TariffRateSlab slab = freight == null ? null : freight.slab();
+        if (slab == null || !slab.isFixed() || slab.getWeightToKg() == null || slab.getWeightToKg().compareTo(OPEN_END_KG) >= 0
+                || slab.getWeightToKg().compareTo(chargeable) <= 0) {
+            return chargeable;
+        }
+        return slab.getWeightToKg().setScale(3, RoundingMode.HALF_UP);
     }
 
     public static Price price(TariffRateCard card, List<TariffRateSlab> laneSlabs, List<TariffChargeRule> rules, Shipment s) {
@@ -121,7 +147,7 @@ public final class TariffPriceCalculator {
         BigDecimal beforeRounding = taxable.add(taxTotal).add(nonTaxable);
         BigDecimal total = card.getTotalRounding().apply(beforeRounding);
         return new Price(actual, volumetric, chargeable, freight, charges, taxable, taxes, taxTotal, nonTaxable,
-                total.subtract(beforeRounding), total);
+                total.subtract(beforeRounding), total, billedWeight(freight, chargeable));
     }
 
     /** A document has no FOV and no ODA charge (owner, 2026-12-31), however the card's rule for it is written. */

@@ -293,7 +293,17 @@ public class ZoneRateServiceImpl implements ZoneRateService {
                 .add(rate.getPackCharge()).add(oda).add(fuel).add(fov);
         return new Quote(zone.getId(), zone.getZoneName(), q.actualWeight(), chargeable, effectivePerKg,
                 freight, rate.getDocketCharge(), rate.getMathadiCharge(), rate.getPackCharge(), oda, fuel, fov,
-                money(total), !tiered && slab.isFixedRate(), rate.getMinChargeableWeight(), tiered, minFreightApplied);
+                money(total), !tiered && slab.isFixedRate(), rate.getMinChargeableWeight(), tiered, minFreightApplied, null, null,
+                !tiered && slab.isFixedRate() && !minFreightApplied ? billedWeight(slab, chargeable) : null);
+    }
+
+    /** A fixed slab bills its upper weight (owner, 2027-01-02): null when it has none, is an open end (1000 kg and up) or is not above the weight. */
+    static BigDecimal billedWeight(ZoneRateSlab slab, BigDecimal chargeable) {
+        BigDecimal top = slab.getMaxWeight();
+        if (top == null || top.compareTo(new BigDecimal("1000")) >= 0 || top.compareTo(chargeable) <= 0) {
+            return null;
+        }
+        return top.setScale(3, RoundingMode.HALF_UP);
     }
 
     /** Per-package card: freight = packages x rate per package (or the minimum freight, if higher); the other charges as usual. */
