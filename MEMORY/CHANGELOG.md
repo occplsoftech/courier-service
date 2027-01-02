@@ -8,6 +8,14 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2027-01-02 — The destination city is the city, not the post office
+
+- 278340 (122016, Gurgaon) was printed "Industrial Complex Dundahera" on the invoice. A booking made without picking an area saved only the
+  pincode's post office name; it now saves "post office, city", as a booking with an area does.
+- `PincodeCityName`: where the city record is a locality or taluka, the town is shown instead (122001-122018 Gurgaon, 416001-416012
+  Kolhapur; elsewhere the district, when the pincode is named after it: Bhopal, not Huzur). City records, zones, rates and prices: no change.
+- `R__shipments_destination_city.sql` corrects saved bookings and their invoice rows, final invoices included. Names only.
+
 ## 2027-01-02 — Final invoice numbers start again every month (V310)
 
 ### Changed
