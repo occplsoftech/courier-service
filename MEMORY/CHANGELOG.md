@@ -8,6 +8,57 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2027-01-02 — Final invoice numbers start again every month (V310)
+
+### Changed
+- The final invoice series is per month: after 2026-27/DEC/158 January starts at 2026-27/JAN/001 (before, one number
+  ran on through the financial year). `customer_invoices.series_month` (read from the numbers already issued) joins the
+  unique key (company, FY, month, number).
+- The suggested number follows the invoice date's month: a December date on a proforma suggests 2026-27/DEC/159, a
+  January date 2026-27/JAN/002. A cancelled invoice gives its number back within its month.
+- Invoice settings "Next invoice no." is for the current month (`next_invoice_month`) and is only checked against that
+  month's numbers (setting 2 in January works with December at 158). A setting saved before V310 is not applied.
+- Lists and reports order final invoices by FY, month (April first) and number.
+
+---
+
+## 2027-01-02 — Billing weight: fill every booking priced from a Fixed slab
+
+### Fixed
+- The first fill (V309) left out bookings whose amount had been changed by hand (e.g. on the proforma) or whose saved
+  freight differed from today's rate, so they kept showing the chargeable weight (Shree Anjani 726524, 26120030, 26120031,
+  726627). The billing weight now follows the rate card's slab whenever today's card prices the booking's weight from a
+  Fixed slab; only a typed Rate/KG keeps the chargeable weight. The fill runs again once (`V309_BILLING_WEIGHT_2`) and logs
+  the first bookings it cannot price.
+
+---
+
+## 2027-01-02 — Billing weight: a Fixed slab bills its upper weight (V309)
+
+### Added
+- Each booking's charges keep a **billing weight** (`shipment_charges.billing_weight`). When a zone tariff card or a
+  customer zone rate card prices it from a **Fixed** slab with an upper weight, the billing weight is that upper weight:
+  10 kg in a 0.001–20 kg slab at ₹200 is billed as 20 kg (Shree Anjani, Osmanabad). Per Kg / per-box prices, open-ended
+  slabs (1000 kg and up) and a typed Rate/KG or freight keep the chargeable weight (billing weight NULL).
+- Account MIS (New Account MIS, New Shipment Booking) **Billing Wt** and the invoice **WEIGHT** show it. Chargeable Wt and
+  every amount are unchanged.
+- Set on booking, edit and charge recalculation. Bookings saved before V309 are filled once, in the background after the
+  deploy (`BillingWeightBackfill`, recorded in the new `data_fix_runs` table), only where today's rate gives exactly the
+  freight they were saved with. Imported rate structures are per kg only, so nothing changes for them.
+
+---
+
+## 2027-01-01 — Business billing: invoices go by the Booking Date
+
+### Changed
+- An invoice line's DATE is the booking's **Booking Date**, not the day the shipment was entered. A Quick Booking dated
+  29-12 and entered on 31-12 now prints 29-12 (it printed 31-12). Old-software imports already worked this way.
+- Which period a booking is billed in (Generate "from / to", the billing cycle, the rate-pending count) also follows the
+  Booking Date, and invoice lines are ordered by it. Open proformas pick up the new dates when opened or refreshed;
+  final invoices keep what they printed.
+
+---
+
 ## 2027-01-01 — Customer invoice: the booking date, not the day of entry
 
 - The DATE of a proforma / invoice row is the shipment's booking date. It was the day the shipment was entered here, except for

@@ -60,6 +60,29 @@ class TariffPriceCalculatorTest {
                 .chargeValue(new BigDecimal(value)).build();
     }
 
+    /** Shree Anjani, PUNE → OSMANABAD surface: ₹200 fixed up to 20 kg, then ₹10 per extra kg. */
+    private static final List<TariffRateSlab> OSMANABAD = List.of(fixed("0.001", "20", "200"), perKg("20.001", "9999", "10", null));
+
+    @Test
+    @DisplayName("a fixed slab bills its upper weight: 10 kg in a 0.001–20 kg slab at 200 is billed as 20 kg")
+    void fixedSlabBillsItsUpperWeight() {
+        Price tenKg = TariffPriceCalculator.price(card(null, TotalRounding.NONE), OSMANABAD, List.of(), shipment("10", false, true));
+        assertThat(tenKg.freight().amount()).isEqualByComparingTo("200");
+        assertThat(tenKg.chargeableWeightKg()).isEqualByComparingTo("10");
+        assertThat(tenKg.billedWeightKg()).isEqualByComparingTo("20");
+
+        // Per extra kg: billed at the chargeable weight, as before.
+        Price heavy = TariffPriceCalculator.price(card(null, TotalRounding.NONE), OSMANABAD, List.of(), shipment("14.5", false, true));
+        assertThat(heavy.billedWeightKg()).isEqualByComparingTo("20");
+        Price sixteen = TariffPriceCalculator.price(card(null, TotalRounding.NONE), OSMANABAD, List.of(), shipment("25", false, true));
+        assertThat(sixteen.billedWeightKg()).isEqualByComparingTo(sixteen.chargeableWeightKg());
+
+        // An open-ended fixed slab ("up to 9999 kg") is not a weight anyone is billed for.
+        Price open = TariffPriceCalculator.price(card(null, TotalRounding.NONE), List.of(fixed("0.001", "9999", "500")), List.of(),
+                shipment("10", false, true));
+        assertThat(open.billedWeightKg()).isEqualByComparingTo("10");
+    }
+
     @Test
     @DisplayName("up to the last fixed slab the fixed rate is the freight")
     void fixedSlabs() {

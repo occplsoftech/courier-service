@@ -54,8 +54,8 @@ public class CustomerInvoiceGenerator {
 
     private static final int NUMBER_ATTEMPTS = 20;
     /** Billing days are India days: a booking at 00:30 IST on the 1st belongs to the 1st, not the day before (UTC). */
-    private static final LocalDate NO_END = LocalDate.of(9999, 12, 31);
     static final java.time.ZoneId BILLING_ZONE = java.time.ZoneId.of("Asia/Kolkata");
+    private static final LocalDate NO_END = LocalDate.of(9999, 12, 31);
 
     private final CustomerInvoiceRepository invoices;
     private final CustomerInvoiceLineRepository lines;
@@ -153,9 +153,8 @@ public class CustomerInvoiceGenerator {
     /**
      * Every booking of the customer booked from {@code from} (inclusive; null = no start) to {@code upTo} (inclusive),
      * not cancelled, not on a live invoice and priced (a "rate pending" booking waits until it has its price, V302).
-     * The day is the shipment's booking date, never the day it was entered here (owner, 2027-01-01): a booking typed in
-     * later or whose date was corrected, and one imported from the old software, belong to the period they were booked in.
-     * An old-software shipment without an amount waits for its price.
+     * By the Booking Date (not the day it was entered); an old-software import is billed like any other (owner,
+     * 2027-01-01); without an amount it waits for its price.
      */
     @Transactional(readOnly = true)
     public List<Unbilled> unbilled(UUID customerId, LocalDate from, LocalDate upTo) {
@@ -168,7 +167,7 @@ public class CustomerInvoiceGenerator {
                         + "WHERE s.company_id = :c AND s.deleted = 0 AND s.status <> 'CANCELLED' AND NOT " + WAITS_FOR_RATE
                         + " AND s.business_customer_id = :cid " + bookedIn(from)
                         + "AND NOT EXISTS (SELECT 1 FROM customer_invoice_lines l WHERE l.shipment_id = s.id AND l.deleted = 0) "
-                        + "ORDER BY s.booking_date, s.shipment_number")
+                        + "ORDER BY s.booking_date, s.created_at, s.shipment_number")
                 .setParameter("c", TimeOrderedUuid.toBytes(company))
                 .setParameter("cid", TimeOrderedUuid.toBytes(customerId))
                 .setParameter("to", upTo);
@@ -182,7 +181,10 @@ public class CustomerInvoiceGenerator {
     private static final String WAITS_FOR_RATE =
             "(s.rate_pending = TRUE OR (s.legacy_order_id IS NOT NULL AND COALESCE(sc.net_amount, 0) = 0))";
 
-    /** The booking date is in the period (null {@code from} = no start). */
+    /**
+     * The booking date (the Booking Date on the booking, also an old-software shipment's) is in the period. Not the day the
+     * shipment was entered: a booking dated 29-12 and entered on 31-12 belongs to 29-12 (owner, 2027-01-01).
+     */
     private static String bookedIn(LocalDate from) {
         return "AND s.booking_date <= :to " + (from == null ? "" : "AND s.booking_date >= :from ");
     }
@@ -212,16 +214,16 @@ public class CustomerInvoiceGenerator {
         UUID company = requireCompany();
         var query = em.createNativeQuery(SELECT
                         + "WHERE s.company_id = :c AND s.deleted = 0 AND s.status <> 'CANCELLED' AND s.id IN (:ids) "
-                        + "ORDER BY s.booking_date, s.shipment_number")
+                        + "ORDER BY s.booking_date, s.created_at, s.shipment_number")
                 .setParameter("c", TimeOrderedUuid.toBytes(company))
                 .setParameter("ids", shipmentIds.stream().map(TimeOrderedUuid::toBytes).toList());
         return read(query.getResultList());
     }
 
-    /** A booking's invoice columns. TO = the destination city (else the delivery pincode's district); MODE = service type, prefixed LAPTOP- for laptop bookings. */
+    /** A booking's invoice columns. WEIGHT = the billing weight (a FIXED slab's upper weight, V309), else the actual weight. TO = the destination city (else the delivery pincode's district); MODE = service type, prefixed LAPTOP- for laptop bookings. */
     private static final String SELECT =
             "SELECT s.id, s.shipment_number, s.booking_date, s.receiver_name, s.delivery_pincode, "
-                    + "s.number_of_packages, s.actual_weight, pm.name, pm.code, sc.gst_amount, sc.net_amount, "
+                    + "s.number_of_packages, COALESCE(sc.billing_weight, s.actual_weight), pm.name, pm.code, sc.gst_amount, sc.net_amount, "
                     + "(SELECT COALESCE(SUM(e.amount), 0) FROM shipment_expenses e WHERE e.shipment_id = s.id AND e.deleted = 0), "
                     + "(SELECT GROUP_CONCAT(CONCAT(e.reason, ' ₹', e.amount) ORDER BY e.created_at SEPARATOR '; ') "
                     + "   FROM shipment_expenses e WHERE e.shipment_id = s.id AND e.deleted = 0), "

@@ -68,7 +68,7 @@ class CustomerInvoiceSeriesTest {
         proforma = CustomerInvoice.builder().customerId(UUID.randomUUID()).invoiceNumber("PF/2026-27/0003")
                 .proformaNumber("PF/2026-27/0003").invoiceDate(DEC_5).totalAmount(new BigDecimal("100.00"))
                 .prepaidAmount(BigDecimal.ZERO).build();
-        settings = CustomerInvoiceSettings.builder().nextInvoiceNo(105).nextInvoiceFy("2026-27").build();
+        settings = CustomerInvoiceSettings.builder().nextInvoiceNo(105).nextInvoiceFy("2026-27").nextInvoiceMonth("DEC").build();
         EntityManager em = mock(EntityManager.class);
         Query query = mock(Query.class);
         when(em.createNativeQuery(anyString())).thenReturn(query);
@@ -88,7 +88,7 @@ class CustomerInvoiceSeriesTest {
 
     @Test
     void createInvoiceTakesTheNextNumberFromTheSettingsAndMovesTheSeriesOn() {
-        when(invoices.seriesNumbers(any(), eq("2026-27"))).thenReturn(List.of(102, 103));
+        when(invoices.seriesNumbers(any(), eq("2026-27"), eq("DEC"))).thenReturn(List.of(102, 103));
 
         CustomerBillingService.InvoiceView v = service.approve(proforma.getId());
 
@@ -120,7 +120,7 @@ class CustomerInvoiceSeriesTest {
 
     @Test
     void aHigherUsedNumberWinsOverTheSettings() {
-        when(invoices.seriesNumbers(any(), eq("2026-27"))).thenReturn(List.of(119, 120));
+        when(invoices.seriesNumbers(any(), eq("2026-27"), eq("DEC"))).thenReturn(List.of(119, 120));
         assertThat(service.approve(proforma.getId()).invoice().getInvoiceNumber()).isEqualTo("2026-27/DEC/121");
     }
 
@@ -199,7 +199,7 @@ class CustomerInvoiceSeriesTest {
         assertThatThrownBy(() -> service.updateProforma(proforma.getId(),
                 new CustomerBillingService.ProformaEdit("INV-110", DEC_5, null, null, null, null, null)))
                 .isInstanceOf(BusinessRuleException.class).hasMessageContaining("series format");
-        when(invoices.countSeries(any(), eq("2026-27"), eq(104))).thenReturn(1L);
+        when(invoices.countSeries(any(), eq("2026-27"), eq("DEC"), eq(104))).thenReturn(1L);
         assertThatThrownBy(() -> service.updateProforma(proforma.getId(),
                 new CustomerBillingService.ProformaEdit("2026-27/DEC/104", DEC_5, null, null, null, null, null)))
                 .isInstanceOf(BusinessRuleException.class).hasMessageContaining("already used");
@@ -216,7 +216,7 @@ class CustomerInvoiceSeriesTest {
         assertThat(cancelled.getSeriesNo()).isNull();
         assertThat(cancelled.getSeriesFy()).isNull();
 
-        when(invoices.cancelledNumbers(any(), eq("2026-27/%"))).thenReturn(List.of("2026-27/DEC/001 (cancelled)"));
+        when(invoices.cancelledNumbers(any(), eq("2026-27/DEC/%"))).thenReturn(List.of("2026-27/DEC/001 (cancelled)"));
         assertThat(service.suggestFinalNumber(DEC_5)).isEqualTo("2026-27/DEC/001");
         CustomerInvoice next = CustomerInvoice.builder().customerId(UUID.randomUUID()).invoiceNumber("PF/2026-27/0004")
                 .proformaNumber("PF/2026-27/0004").invoiceDate(DEC_5).totalAmount(new BigDecimal("50.00"))
@@ -227,6 +227,33 @@ class CustomerInvoiceSeriesTest {
         // The same number cancelled a second time is kept apart from the first.
         when(invoices.countNumber(any(), eq("2026-27/DEC/001 (cancelled)"))).thenReturn(1L);
         assertThat(service.cancel(next.getId()).invoice().getInvoiceNumber()).isEqualTo("2026-27/DEC/001 (cancelled 2)");
+    }
+
+    @Test
+    void everyMonthStartsAgainAtOne() {
+        // December ran up to 158; a January invoice is 2026-27/JAN/001, whatever December used.
+        when(invoices.seriesNumbers(any(), eq("2026-27"), eq("DEC"))).thenReturn(List.of(157, 158));
+        proforma.setInvoiceDate(LocalDate.of(2027, 1, 1));
+        assertThat(service.suggestFinalNumber(LocalDate.of(2027, 1, 1))).isEqualTo("2026-27/JAN/001");
+        assertThat(service.approve(proforma.getId()).invoice().getInvoiceNumber()).isEqualTo("2026-27/JAN/001");
+        assertThat(proforma.getSeriesMonth()).isEqualTo("JAN");
+        // December's settings number (105) does not carry into January.
+        assertThat(settings.getNextInvoiceNo()).isEqualTo(105);
+    }
+
+    @Test
+    void theSettingsNextNumberIsForTheCurrentMonth() {
+        // January has used 001; December's 158 does not block setting 2 for January.
+        when(invoices.maxSeriesNo(any(), eq(InvoiceTax.financialYear(LocalDate.now(java.time.ZoneOffset.UTC))),
+                eq(InvoiceTax.month(LocalDate.now(java.time.ZoneOffset.UTC))))).thenReturn(1);
+        var out = service.updateSettings(new CustomerBillingService.InvoiceSettingsView(2, null, 0,
+                null, null, null, null, null, null, null, null, null));
+        assertThat(settings.getNextInvoiceNo()).isEqualTo(2);
+        assertThat(settings.getNextInvoiceMonth()).isEqualTo(InvoiceTax.month(LocalDate.now(java.time.ZoneOffset.UTC)));
+        assertThat(out.nextInvoiceNumber()).endsWith("/002");
+        assertThatThrownBy(() -> service.updateSettings(new CustomerBillingService.InvoiceSettingsView(1, null, 0,
+                null, null, null, null, null, null, null, null, null)))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("2 or more");
     }
 
     @Test
@@ -257,10 +284,10 @@ class CustomerInvoiceSeriesTest {
 
     @Test
     void theSettingsNextNumberCannotGoBackOverUsedNumbers() {
-        when(invoices.maxSeriesNo(any(), anyString())).thenReturn(104);
+        when(invoices.maxSeriesNo(any(), anyString(), anyString())).thenReturn(104);
         assertThatThrownBy(() -> service.updateSettings(new CustomerBillingService.InvoiceSettingsView(104, null, 0,
                 null, null, null, null, null, null, null, null, null)))
                 .isInstanceOf(BusinessRuleException.class).hasMessageContaining("105 or more");
-        when(invoices.countSeries(any(), anyString(), anyInt())).thenReturn(0L);
+        when(invoices.countSeries(any(), anyString(), anyString(), anyInt())).thenReturn(0L);
     }
 }

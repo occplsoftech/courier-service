@@ -57,11 +57,12 @@ public class CustomerBillingServiceImpl implements CustomerBillingService {
     private static final int MAX_PROOF_BYTES = 10 * 1024 * 1024;
 
     /**
-     * Newest first in series order: final invoices by financial year and running number, then proformas by their PF
-     * number, then older invoices (before the series) by date and number.
+     * Newest first in series order: final invoices by financial year, month (April first) and running number, then
+     * proformas by their PF number, then older invoices (before the series) by date and number.
      */
     static final java.util.Comparator<CustomerInvoice> SERIES_ORDER = java.util.Comparator
             .comparing((CustomerInvoice i) -> i.getSeriesFy() == null ? "" : i.getSeriesFy())
+            .thenComparing(i -> InvoiceTax.monthInYear(i.getSeriesMonth()))
             .thenComparing(i -> i.getSeriesNo() == null ? 0 : i.getSeriesNo())
             .thenComparing(i -> i.getProformaNumber() != null && i.getProformaNumber().startsWith("PF/") ? i.getProformaNumber() : "")
             .thenComparing(CustomerInvoice::getInvoiceDate)
@@ -290,8 +291,8 @@ public class CustomerBillingServiceImpl implements CustomerBillingService {
             series = checkFinalNumber(company, invoice.getPlannedInvoiceNumber(), date, invoice.getId());
         } else {
             String fy = InvoiceTax.financialYear(date);
-            int no = nextSeriesNo(company, fy);
-            series = new InvoiceTax.Series(fy, null, no);
+            int no = nextSeriesNo(company, fy, InvoiceTax.month(date));
+            series = new InvoiceTax.Series(fy, InvoiceTax.month(date), no);
         }
         String number = InvoiceTax.finalNumber(series.fy(), date, series.no());
         if (invoices.countNumber(TimeOrderedUuid.toBytes(company), number) > 0) {
@@ -302,12 +303,13 @@ public class CustomerBillingServiceImpl implements CustomerBillingService {
         }
         invoice.setInvoiceNumber(number);
         invoice.setSeriesFy(series.fy());
+        invoice.setSeriesMonth(InvoiceTax.month(date));
         invoice.setSeriesNo(series.no());
         invoice.setPlannedInvoiceNumber(null);
         invoice.setFinalizedAt(java.time.Instant.now());
         invoice.approve(SecurityUtils.getCurrentUserId().orElse(null));
         invoices.save(invoice);
-        advanceSeries(company, series);
+        advanceSeries(company, series.fy(), InvoiceTax.month(date), series.no());
         log.info("Proforma {} became final invoice {} in company {} by {}", proforma, number, company, actor());
         auditService.record(AuditAction.CUSTOMER_INVOICE_APPROVED, ENTITY, invoice.getId(),
                 Map.of("invoiceNumber", number, "proformaNumber", invoice.getProformaNumber()));
@@ -376,7 +378,7 @@ public class CustomerBillingServiceImpl implements CustomerBillingService {
         UUID company = requireCompany();
         LocalDate date = invoiceDate == null ? today() : invoiceDate;
         String fy = InvoiceTax.financialYear(date);
-        return InvoiceTax.finalNumber(fy, date, nextSeriesNo(company, fy));
+        return InvoiceTax.finalNumber(fy, date, nextSeriesNo(company, fy, InvoiceTax.month(date)));
     }
 
     @Override
@@ -386,7 +388,7 @@ public class CustomerBillingServiceImpl implements CustomerBillingService {
         UUID company = requireCompany();
         CustomerInvoiceSettings s = settingsRepository.findForCompany(company).orElseGet(CustomerInvoiceSettings::new);
         String fy = InvoiceTax.financialYear(today());
-        return settingsView(s, InvoiceTax.finalNumber(fy, today(), nextSeriesNo(company, fy)));
+        return settingsView(s, InvoiceTax.finalNumber(fy, today(), nextSeriesNo(company, fy, InvoiceTax.month(today()))));
     }
 
     @Override
@@ -401,10 +403,11 @@ public class CustomerBillingServiceImpl implements CustomerBillingService {
             throw new BusinessRuleException("The credit period must be between 0 and 365 days.");
         }
         String fy = InvoiceTax.financialYear(today());
-        Integer used = invoices.maxSeriesNo(TimeOrderedUuid.toBytes(company), fy);
+        String month = InvoiceTax.month(today());
+        Integer used = invoices.maxSeriesNo(TimeOrderedUuid.toBytes(company), fy, month);
         if (used != null && in.nextInvoiceNo() <= used) {
-            throw new BusinessRuleException("Invoice number %d is already used in %s. The next number must be %d or more."
-                    .formatted(used, fy, used + 1));
+            throw new BusinessRuleException("Invoice %s is already used this month. The next number must be %d or more."
+                    .formatted(InvoiceTax.finalNumber(fy, today(), used), used + 1));
         }
         CustomerInvoiceSettings s = settingsRepository.findForCompany(company).orElseGet(() -> {
             CustomerInvoiceSettings fresh = new CustomerInvoiceSettings();
@@ -413,6 +416,7 @@ public class CustomerBillingServiceImpl implements CustomerBillingService {
         });
         s.setNextInvoiceNo(in.nextInvoiceNo());
         s.setNextInvoiceFy(fy);
+        s.setNextInvoiceMonth(month);
         s.setDefaultCreditDays(in.defaultCreditDays());
         s.setMsmeRegNo(cut(blankToNull(in.msmeRegNo()), 50));
         s.setPanNumber(blankToNull(in.panNumber()) == null ? null : cut(in.panNumber().trim().toUpperCase(java.util.Locale.ROOT), 10));
@@ -430,8 +434,8 @@ public class CustomerBillingServiceImpl implements CustomerBillingService {
         s.setInvoiceWebsite(cut(blankToNull(in.invoiceWebsite()), 150));
         settingsRepository.save(s);
         auditService.record(AuditAction.CUSTOMER_INVOICE_SETTINGS_UPDATED, "CustomerInvoiceSettings", s.getId(),
-                Map.of("nextInvoiceNo", in.nextInvoiceNo(), "financialYear", fy));
-        return settingsView(s, InvoiceTax.finalNumber(fy, today(), nextSeriesNo(company, fy)));
+                Map.of("nextInvoiceNo", in.nextInvoiceNo(), "financialYear", fy, "month", month));
+        return settingsView(s, InvoiceTax.finalNumber(fy, today(), nextSeriesNo(company, fy, InvoiceTax.month(today()))));
     }
 
     @Override
@@ -460,7 +464,7 @@ public class CustomerBillingServiceImpl implements CustomerBillingService {
         auditService.record(AuditAction.CUSTOMER_INVOICE_SETTINGS_UPDATED, "CustomerInvoiceSettings", s.getId(),
                 Map.of("stamp", what));
         String fy = InvoiceTax.financialYear(today());
-        return settingsView(s, InvoiceTax.finalNumber(fy, today(), nextSeriesNo(company, fy)));
+        return settingsView(s, InvoiceTax.finalNumber(fy, today(), nextSeriesNo(company, fy, InvoiceTax.month(today()))));
     }
 
     @Override
@@ -505,31 +509,29 @@ public class CustomerBillingServiceImpl implements CustomerBillingService {
     }
 
     /**
-     * The next running number in a financial year: one a cancelled invoice gave back, else after the highest used and not
-     * below the number set in the settings.
+     * The next running number in a month's series (2026-27, JAN; every month starts again at 1): one a cancelled invoice
+     * gave back, else after the highest used, and not below the number set in the settings for that month.
      */
-    private int nextSeriesNo(UUID company, String fy) {
+    private int nextSeriesNo(UUID company, String fy, String month) {
         byte[] c = TimeOrderedUuid.toBytes(company);
         int from = 1;
         CustomerInvoiceSettings s = settingsRepository.findForCompany(company).orElse(null);
-        if (s != null && fy.equals(s.getNextInvoiceFy() == null ? InvoiceTax.financialYear(today()) : s.getNextInvoiceFy())) {
+        if (s != null && fy.equals(s.getNextInvoiceFy()) && month.equals(s.getNextInvoiceMonth())) {
             from = Math.max(from, s.getNextInvoiceNo());
         }
-        List<Integer> released = invoices.cancelledNumbers(c, fy + "/%").stream()
+        List<Integer> released = invoices.cancelledNumbers(c, fy + "/" + month + "/%").stream()
                 .map(InvoiceTax::releasedNo).flatMap(java.util.Optional::stream).toList();
-        return InvoiceTax.nextNo(invoices.seriesNumbers(c, fy), released, from);
+        return InvoiceTax.nextNo(invoices.seriesNumbers(c, fy, month), released, from);
     }
 
-    /** After a final invoice takes a number, the settings' next number moves past it (same financial year). */
-    private void advanceSeries(UUID company, InvoiceTax.Series series) {
+    /** After a final invoice takes a number, the settings' next number moves past it (same month). */
+    private void advanceSeries(UUID company, String fy, String month, int no) {
         CustomerInvoiceSettings s = settingsRepository.findForCompany(company).orElse(null);
-        if (s == null) {
+        if (s == null || !fy.equals(s.getNextInvoiceFy()) || !month.equals(s.getNextInvoiceMonth())) {
             return;
         }
-        String fy = s.getNextInvoiceFy() == null ? InvoiceTax.financialYear(today()) : s.getNextInvoiceFy();
-        if (fy.equals(series.fy()) && s.getNextInvoiceNo() <= series.no()) {
-            s.setNextInvoiceFy(fy);
-            s.setNextInvoiceNo(series.no() + 1);
+        if (s.getNextInvoiceNo() <= no) {
+            s.setNextInvoiceNo(no + 1);
             settingsRepository.save(s);
         }
     }
@@ -543,15 +545,14 @@ public class CustomerBillingServiceImpl implements CustomerBillingService {
             throw new BusinessRuleException("The invoice date %s is in financial year %s; the number must start with %s/."
                     .formatted(date, fy, fy));
         }
-        String month = date.getMonth().getDisplayName(java.time.format.TextStyle.SHORT, java.util.Locale.ENGLISH)
-                .toUpperCase(java.util.Locale.ROOT);
+        String month = InvoiceTax.month(date);
         if (series.month() != null && !month.equals(series.month())) {
             throw new BusinessRuleException("The invoice date is in %s; the number must read %s/%s/%d."
                     .formatted(month, fy, month, series.no()));
         }
-        if (invoices.countSeries(TimeOrderedUuid.toBytes(company), fy, series.no()) > 0) {
-            throw new BusinessRuleException("Invoice number %d is already used in %s. The next free number is %s."
-                    .formatted(series.no(), fy, suggestFinalNumber(date)));
+        if (invoices.countSeries(TimeOrderedUuid.toBytes(company), fy, month, series.no()) > 0) {
+            throw new BusinessRuleException("Invoice %s is already used. The next free number is %s."
+                    .formatted(InvoiceTax.finalNumber(fy, date, series.no()), suggestFinalNumber(date)));
         }
         return series;
     }
@@ -656,7 +657,7 @@ public class CustomerBillingServiceImpl implements CustomerBillingService {
         if (invoice.isProforma()) {
             suggestion = invoice.getPlannedInvoiceNumber() != null ? invoice.getPlannedInvoiceNumber()
                     : InvoiceTax.finalNumber(InvoiceTax.financialYear(invoice.getInvoiceDate()), invoice.getInvoiceDate(),
-                            nextSeriesNo(company, InvoiceTax.financialYear(invoice.getInvoiceDate())));
+                            nextSeriesNo(company, InvoiceTax.financialYear(invoice.getInvoiceDate()), InvoiceTax.month(invoice.getInvoiceDate())));
         }
         return new InvoiceView(invoice, invoice.balance(), customerInfo(company, invoice.getCustomerId()),
                 lines.findByInvoice(company, invoice.getId()), payments.findByInvoice(company, invoice.getId()),

@@ -52,9 +52,13 @@ public class CustomerInvoice extends CompanyOwnedEntity {
     @Column(name = "proforma_number", length = 40)
     private String proformaNumber;
 
-    /** Financial year (2026-27) and running number of a final invoice in the series; null on a proforma. */
+    /** Financial year (2026-27), month (JAN) and running number of a final invoice in the series; null on a proforma.
+     *  The running number starts again every month (V310). */
     @Column(name = "series_fy", length = 7)
     private String seriesFy;
+
+    @Column(name = "series_month", length = 3)
+    private String seriesMonth;
 
     @Column(name = "series_no")
     private Integer seriesNo;
@@ -289,6 +293,7 @@ public class CustomerInvoice extends CompanyOwnedEntity {
     public void releaseNumber(String marked) {
         this.invoiceNumber = marked;
         this.seriesFy = null;
+        this.seriesMonth = null;
         this.seriesNo = null;
     }
 }

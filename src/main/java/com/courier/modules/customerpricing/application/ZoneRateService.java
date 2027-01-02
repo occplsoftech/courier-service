@@ -114,7 +114,17 @@ public interface ZoneRateService {
                  BigDecimal ratePerKg, BigDecimal freight, BigDecimal docketCharge, BigDecimal mathadiCharge,
                  BigDecimal packCharge, BigDecimal odaCharge, BigDecimal fuelSurcharge, BigDecimal fovCharge,
                  BigDecimal total, boolean fixedRate, BigDecimal minChargeableWeight, boolean tiered,
-                 boolean minFreightApplied, BigDecimal ratePerPackage, Integer packages) {
+                 boolean minFreightApplied, BigDecimal ratePerPackage, Integer packages, BigDecimal billedWeight) {
+
+        /** {@code billedWeight}: a fixed slab's upper weight (10 kg in a 0-20 kg fixed slab is billed as 20 kg), else null. */
+        public Quote(UUID zoneId, String zoneName, BigDecimal actualWeight, BigDecimal chargeableWeight, BigDecimal ratePerKg,
+                     BigDecimal freight, BigDecimal docketCharge, BigDecimal mathadiCharge, BigDecimal packCharge, BigDecimal odaCharge,
+                     BigDecimal fuelSurcharge, BigDecimal fovCharge, BigDecimal total, boolean fixedRate, BigDecimal minChargeableWeight,
+                     boolean tiered, boolean minFreightApplied, BigDecimal ratePerPackage, Integer packages) {
+            this(zoneId, zoneName, actualWeight, chargeableWeight, ratePerKg, freight, docketCharge, mathadiCharge, packCharge,
+                    odaCharge, fuelSurcharge, fovCharge, total, fixedRate, minChargeableWeight, tiered, minFreightApplied,
+                    ratePerPackage, packages, null);
+        }
 
         /** Priced by weight (no per-package rate). */
         public Quote(UUID zoneId, String zoneName, BigDecimal actualWeight, BigDecimal chargeableWeight, BigDecimal ratePerKg,

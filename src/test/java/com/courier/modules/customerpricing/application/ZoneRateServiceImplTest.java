@@ -121,6 +121,10 @@ class ZoneRateServiceImplTest {
         assertThat(ten.ratePerKg()).isEqualByComparingTo("10.00");
         assertThat(twelve.freight()).isEqualByComparingTo("108");
         assertThat(twelve.fixedRate()).isFalse();
+        // A fixed slab bills its upper weight; at its top or past it, the weight itself.
+        assertThat(one.billedWeight()).isEqualByComparingTo("10");
+        assertThat(ten.billedWeight()).isNull();
+        assertThat(twelve.billedWeight()).isNull();
     }
 
     @Test

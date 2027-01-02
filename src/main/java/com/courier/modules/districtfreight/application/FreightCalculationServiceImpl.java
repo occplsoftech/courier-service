@@ -386,7 +386,8 @@ public class FreightCalculationServiceImpl implements FreightCalculationService 
                 && oda.signum() > 0, oda, quote.freight().add(oda), quote.zoneName(), extras)
                 .withCardCharges(new FreightCalculationResult.CardCharges(money(quote.docketCharge()),
                         money(quote.mathadiCharge()), money(quote.packCharge()), money(quote.fuelSurcharge()),
-                        money(quote.fovCharge())));
+                        money(quote.fovCharge())))
+                .withBillingWeight(quote.billedWeight());
     }
 
     /**
@@ -403,7 +404,8 @@ public class FreightCalculationServiceImpl implements FreightCalculationService 
         return new FreightCalculationResult(null, branch.branchId(), branch.branchCode(), branch.branchName(),
                 coverage.districtId(), coverage.districtCode(), coverage.districtName(), coverage.pincodeId(),
                 coverage.pincodeCode(), coverage.cityName(), chargeableWeight, p.basis(), ratePerKg, freight,
-                false, zero, freight, p.label(), p.extras().setScale(MONEY_SCALE, RoundingMode.HALF_UP));
+                false, zero, freight, p.label(), p.extras().setScale(MONEY_SCALE, RoundingMode.HALF_UP))
+                .withBillingWeight(p.billedWeight());
     }
 
     private static BigDecimal money(BigDecimal v) {

@@ -52,19 +52,19 @@ public interface CustomerInvoiceRepository extends JpaRepository<CustomerInvoice
             nativeQuery = true)
     long countProformas(@Param("companyId") byte[] companyId, @Param("prefix") String prefix);
 
-    /** The highest running number used in a financial year's final series (a cancelled invoice gives its number back). */
-    @Query(value = "SELECT MAX(series_no) FROM customer_invoices WHERE company_id = :companyId AND series_fy = :fy",
-            nativeQuery = true)
-    Integer maxSeriesNo(@Param("companyId") byte[] companyId, @Param("fy") String fy);
+    /** The highest running number used in a month's final series (2026-27, JAN); a cancelled invoice gives its number back. */
+    @Query(value = "SELECT MAX(series_no) FROM customer_invoices WHERE company_id = :companyId AND series_fy = :fy"
+            + " AND series_month = :month", nativeQuery = true)
+    Integer maxSeriesNo(@Param("companyId") byte[] companyId, @Param("fy") String fy, @Param("month") String month);
 
-    @Query(value = "SELECT COUNT(*) FROM customer_invoices WHERE company_id = :companyId AND series_fy = :fy AND series_no = :no",
-            nativeQuery = true)
-    long countSeries(@Param("companyId") byte[] companyId, @Param("fy") String fy, @Param("no") int no);
+    @Query(value = "SELECT COUNT(*) FROM customer_invoices WHERE company_id = :companyId AND series_fy = :fy"
+            + " AND series_month = :month AND series_no = :no", nativeQuery = true)
+    long countSeries(@Param("companyId") byte[] companyId, @Param("fy") String fy, @Param("month") String month, @Param("no") int no);
 
-    /** Every running number held in a financial year's final series. */
-    @Query(value = "SELECT series_no FROM customer_invoices WHERE company_id = :companyId AND series_fy = :fy AND series_no IS NOT NULL",
-            nativeQuery = true)
-    List<Integer> seriesNumbers(@Param("companyId") byte[] companyId, @Param("fy") String fy);
+    /** Every running number held in a month's final series. */
+    @Query(value = "SELECT series_no FROM customer_invoices WHERE company_id = :companyId AND series_fy = :fy"
+            + " AND series_month = :month AND series_no IS NOT NULL", nativeQuery = true)
+    List<Integer> seriesNumbers(@Param("companyId") byte[] companyId, @Param("fy") String fy, @Param("month") String month);
 
     /** The marked numbers ("2026-27/DEC/001 (cancelled)") of a financial year's cancelled final invoices. */
     @Query(value = "SELECT invoice_number FROM customer_invoices WHERE company_id = :companyId AND status = 'CANCELLED'"
