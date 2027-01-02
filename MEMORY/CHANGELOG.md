@@ -22,14 +22,6 @@ All notable changes to this project. Format based on
 
 ---
 
-## 2027-01-02 — Invoice and proforma: download everything as Excel
-
-- `GET /customer-invoices/{id}/excel`: one .xlsx with the sheets Invoice (details, customer, company and bank, GST summary,
-  balance), Shipments (a row per booking with every charge column, and totals) and Payments. Same figures as the printed bill,
-  read from what the invoice has saved; same access as opening the invoice. No migration.
-
----
-
 ## 2027-01-02 — Billing weight: fill every booking priced from a Fixed slab
 
 ### Fixed
@@ -76,6 +68,14 @@ All notable changes to this project. Format based on
 - Shipments chosen by hand, and those of a recalculated proforma, stay on their invoice whatever their booking date.
 - A booking's default date is today in India (the server's own clock gave yesterday until 05:30).
 - Existing proformas take the booking date on "Refresh from bookings"; final invoices are not changed. No migration, no API change.
+
+## 2027-01-02 — Invoice and proforma: download everything as Excel
+
+- `GET /customer-invoices/{id}/excel`: one .xlsx with the sheets Invoice (details, customer, company and bank, GST summary,
+  balance), Shipments (a row per booking with every charge column, and totals) and Payments. Same figures as the printed bill,
+  read from what the invoice has saved; same access as opening the invoice. No migration.
+
+---
 
 ## 2027-01-01 — Edit Shipment: the freight can be typed
 
