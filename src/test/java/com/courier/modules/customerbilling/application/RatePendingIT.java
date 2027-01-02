@@ -181,6 +181,24 @@ class RatePendingIT {
         });
     }
 
+    /** 278349: 50 kg on the scale, charged on 61: the invoice shows 61. A Fixed slab's upper weight still goes first (V309). */
+    @Test
+    void theInvoiceShowsTheWeightTheBookingWasChargedOn() {
+        seedCustomer();
+        LocalDate booked = LocalDate.now().minusMonths(2);
+        old("BY-VOLUME", booked, 3010);
+        old("FIXED-SLAB", booked, 200);
+        jdbc.update("update shipments set actual_weight = 50, chargeable_weight = 61 where shipment_number = 'BY-VOLUME'");
+        jdbc.update("update shipments set actual_weight = 9.4, chargeable_weight = 10 where shipment_number = 'FIXED-SLAB'");
+        jdbc.update("update shipment_charges set billing_weight = 20 where net_amount = 200 and company_id = ?", (Object) bytes(company));
+
+        assertThat(generator.unbilled(customer, booked, booked)).extracting(u -> u.shipmentNumber() + " " + u.weight())
+                .containsExactlyInAnyOrder("BY-VOLUME 61.000", "FIXED-SLAB 20.000");
+
+        var invoice = generator.generate(customer, booked, com.courier.modules.customerbilling.domain.InvoiceSource.MANUAL).orElseThrow();
+        assertThat(invoice.getTotalWeight()).isEqualByComparingTo("81");
+    }
+
     private void old(String number, LocalDate booked, int net) {
         UUID id = UUID.randomUUID();
         Map<String, Object> v = new LinkedHashMap<>(Map.of("actual_weight", 1, "chargeable_weight", 1, "number_of_packages", 1));

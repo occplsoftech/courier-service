@@ -8,6 +8,12 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2027-01-02 — The invoice shows the chargeable weight
+
+- 278349 weighs 50 kg and was charged on 61 kg (volume), but its invoice row said 50. WEIGHT on the proforma, invoice, their Excel, the
+  e-mail and the unbilled summary is now the chargeable weight, as Billing Wt on the Account MIS. A Fixed slab still shows its upper weight.
+- No amount changes. A proforma raised before this follows after "Refresh from bookings"; final invoices keep what was printed.
+
 ## 2027-01-02 — The destination city is the city, not the post office
 
 - 278340 (122016, Gurgaon) was printed "Industrial Complex Dundahera" on the invoice. A booking made without picking an area saved only the
