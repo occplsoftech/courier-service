@@ -7,11 +7,12 @@ import com.courier.modules.customerbilling.domain.CustomerInvoice;
 import com.courier.modules.customerbilling.domain.CustomerInvoiceLine;
 import com.courier.modules.customerbilling.domain.CustomerInvoicePayment;
 import com.courier.modules.customerbilling.domain.InvoiceStatus;
-import com.courier.modules.customerbilling.domain.PaymentMethod;
+import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.CellType;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
-import org.apache.poi.ss.usermodel.Workbook;
+import org.apache.poi.xssf.usermodel.XSSFClientAnchor;
+import org.apache.poi.xssf.usermodel.XSSFSheet;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -19,10 +20,8 @@ import org.junit.jupiter.api.Test;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.math.BigDecimal;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.time.LocalDate;
-import java.util.LinkedHashMap;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -59,71 +58,128 @@ class InvoiceWorkbookTest {
 
     private static List<CustomerInvoiceLine> twoLines() {
         return List.of(
-                line("278342").quantity(6).actualWeight(n("42.000")).freightCharge(n("800.00")).docketCharge(n("50.00"))
-                        .fuelCharge(n("50.00")).taxableAmount(n("900.00")).expenseAmount(n("50.00")).expenseNote("Waiting")
+                line("278342").quantity(6).actualWeight(n("42.000")).freightCharge(n("770.00")).docketCharge(n("50.00"))
+                        .fuelCharge(n("50.00")).fovCharge(n("30.00")).taxableAmount(n("900.00")).expenseAmount(n("50.00")).expenseNote("Waiting")
                         .amount(n("950.00")).build(),
                 line("INT1").quantity(1).actualWeight(n("1.500")).destinationPincode("SG").destinationCity("SINGAPORE, SINGAPORE")
                         .freightCharge(n("100.00")).taxableAmount(n("100.00")).amount(n("100.00")).build());
     }
 
-    private static Map<String, Object> pairs(Sheet s) {
-        Map<String, Object> out = new LinkedHashMap<>();
+    private static CustomerBillingService.Issuer issuer(String logo, String stamp) {
+        return new CustomerBillingService.Issuer("Sample Logistics Pvt Ltd", "Shop 8, Pune - 411030", "27BBBBB0000B1Z5", "BBBBB0000B",
+                "MAHARASHTRA", "27", "9000000000", "a@example.com", "www.example.com", "MSME1", "000111", "SAMP0000001", "Sample Bank",
+                "Karve Nagar", "996812", "Courier and Logistics", List.of("Pay within 7 days.", "Interest @ 24% p.a."), stamp, logo);
+    }
+
+    private static InvoiceView branded(CustomerInvoice i, List<CustomerInvoiceLine> lines, String logo, String stamp) {
+        InvoiceView v = view(i, lines, List.of());
+        return new InvoiceView(v.invoice(), v.balance(), v.customer(), v.lines(), v.payments(), issuer(logo, stamp), null);
+    }
+
+    private static String png(int width, int height) throws IOException {
+        var out = new java.io.ByteArrayOutputStream();
+        javax.imageio.ImageIO.write(new java.awt.image.BufferedImage(width, height, java.awt.image.BufferedImage.TYPE_INT_RGB), "png", out);
+        return "data:image/png;base64," + java.util.Base64.getEncoder().encodeToString(out.toByteArray());
+    }
+
+    private static XSSFWorkbook open(InvoiceView v) throws IOException {
+        return new XSSFWorkbook(new ByteArrayInputStream(InvoiceWorkbook.of(v)));
+    }
+
+    /** Every text on the sheet. */
+    private static List<String> texts(Sheet s) {
+        List<String> out = new ArrayList<>();
         for (Row r : s) {
-            var v = r.getCell(1);
-            out.putIfAbsent(r.getCell(0).getStringCellValue(),
-                    v == null ? null : v.getCellType() == CellType.NUMERIC ? (Object) v.getNumericCellValue() : v.getStringCellValue());
+            for (Cell c : r) {
+                if (c.getCellType() == CellType.STRING && !c.getStringCellValue().isEmpty()) {
+                    out.add(c.getStringCellValue());
+                }
+            }
         }
         return out;
     }
 
-    private static int column(Sheet s, String header) {
-        for (var c : s.getRow(0)) {
-            if (c.getStringCellValue().equals(header)) {
-                return c.getColumnIndex();
+    /** The row whose cell in the column starts with the text. */
+    private static Row row(Sheet s, int column, String starts) {
+        for (Row r : s) {
+            Cell c = r.getCell(column);
+            if (c != null && c.getCellType() == CellType.STRING && c.getStringCellValue().startsWith(starts)) {
+                return r;
             }
         }
-        throw new AssertionError("no column " + header);
+        throw new AssertionError("no row " + starts);
+    }
+
+    private static double charge(Sheet s, String label) {
+        return row(s, 4, label).getCell(7).getNumericCellValue();
     }
 
     @Test
-    @DisplayName("An invoice's details, every shipment with its charges, and its payments are in one file")
+    @DisplayName("One sheet in the bill format: the boxes, the summary of freight, a row per shipment and the totals")
     void wholeInvoice() throws IOException {
-        var payment = CustomerInvoicePayment.builder().amount(n("200.00")).paidOn(DAY).method(PaymentMethod.BANK_TRANSFER).reference("00123").build();
-        byte[] file = InvoiceWorkbook.of(view(invoice().build(), twoLines(), List.of(payment)));
-        String keep = System.getProperty("invoice.sample");
-        if (keep != null) {
-            Files.write(Path.of(keep), file);
-        }
-        try (Workbook wb = new XSSFWorkbook(new ByteArrayInputStream(file))) {
-            assertThat(wb.getNumberOfSheets()).isEqualTo(3);
-            Map<String, Object> head = pairs(wb.getSheet("Invoice"));
-            assertThat(head).containsKey("TAX INVOICE").containsEntry("Invoice No.", "2026-27/DEC/105")
-                    .containsEntry("Proforma No.", "PF/2026-27/0181").containsEntry("Payment Status", "Partly Paid")
-                    .containsEntry("GSTIN", "27AAAAA0000A1Z5").containsEntry("Mobile", "+919800000000")
-                    .containsEntry("Taxable Amount", 1000.0).containsEntry("CGST @ 9%", 90.0).containsEntry("SGST @ 9%", 90.0)
-                    .containsEntry("IGST @ 18%", 0.0).containsEntry("Additional Charges (No GST)", 50.0)
-                    .containsEntry("Grand Total", 1230.0).containsEntry("Received Since", 200.0).containsEntry("Balance Due", 1030.0);
+        try (XSSFWorkbook wb = open(branded(invoice().poNumber("PO-1").poDate(DAY).build(), twoLines(), png(254, 130), png(182, 182)))) {
+            assertThat(wb.getNumberOfSheets()).isEqualTo(1);
+            Sheet s = wb.getSheetAt(0);
+            assertThat(texts(s)).contains("TAX INVOICE", "Invoice No. : 2026-27/DEC/105", "Invoice Date : 05-12-2026", "Due Date : 04-01-2027",
+                    "Service Period : 01-11-2026 to 30-11-2026", "Customer A/C. : BC1", "PO Number : PO-1", "PO date : 05-12-2026",
+                    "Place of Supply : Maharashtra", "Maharashtra", "BBBBB0000B",
+                    "Customer Name & Address :\nAcme\nAddress : Pune\nGSTIN : 27AAAAA0000A1Z5",
+                    "Bank Details :\nA/C No. : 000111\nIFSC : SAMP0000001\nBank : Sample Bank\nBranch : Karve Nagar",
+                    "Rupees : One Thousand Two Hundred And Thirty Rupees Only",
+                    "TERMS & CONDITIONS :\n1. Pay within 7 days.\n2. Interest @ 24% p.a.");
 
-            Sheet s = wb.getSheet("Shipments");
-            assertThat(s.getLastRowNum()).isEqualTo(3);
-            Row first = s.getRow(1);
+            assertThat(charge(s, "Total")).isEqualTo(870);
+            assertThat(charge(s, "Fuel Surcharge")).isEqualTo(50);
+            assertThat(charge(s, "Total AWB Charges")).isEqualTo(50);
+            assertThat(charge(s, "Other Charges")).isEqualTo(30);
+            assertThat(charge(s, "Sub Total (Taxable Amount)")).isEqualTo(1000);
+            assertThat(charge(s, "CGST TAX - 9%")).isEqualTo(90);
+            assertThat(charge(s, "SGST TAX - 9%")).isEqualTo(90);
+            assertThat(charge(s, "IGST TAX - 18%")).isZero();
+            assertThat(charge(s, "Total GST")).isEqualTo(180);
+            assertThat(charge(s, "Additional Charges (No GST)")).isEqualTo(50);
+            assertThat(charge(s, "Grand Total")).isEqualTo(1230);
+
+            Row head = row(s, 0, "SR");
+            Row first = s.getRow(head.getRowNum() + 1);
             assertThat(first.getCell(1).getLocalDateTimeCellValue().toLocalDate()).isEqualTo(DAY);
             assertThat(first.getCell(2).getStringCellValue()).isEqualTo("278342");
             assertThat(first.getCell(3).getCellType()).isEqualTo(CellType.STRING);
             assertThat(first.getCell(4).getStringCellValue()).isEqualTo("Latur");
-            assertThat(first.getCell(column(s, "Docket")).getNumericCellValue()).isEqualTo(50);
-            assertThat(first.getCell(column(s, "Additional Charges Note")).getStringCellValue()).isEqualTo("Waiting");
-            assertThat(s.getRow(2).getCell(4).getStringCellValue()).isEqualTo("Singapore, Singapore");
-            Row total = s.getRow(3);
-            assertThat(total.getCell(column(s, "Packages")).getNumericCellValue()).isEqualTo(7);
-            assertThat(total.getCell(column(s, "Weight (kg)")).getNumericCellValue()).isEqualTo(43.5);
-            assertThat(total.getCell(column(s, "Taxable Amount")).getNumericCellValue()).isEqualTo(1000);
-            assertThat(total.getCell(column(s, "Sub Total (Before GST)")).getNumericCellValue()).isEqualTo(1050);
+            assertThat(first.getCell(7).getNumericCellValue()).isEqualTo(770);
+            assertThat(first.getCell(8).getNumericCellValue()).isEqualTo(900);
+            assertThat(s.getRow(head.getRowNum() + 2).getCell(4).getStringCellValue()).isEqualTo("Singapore, Singapore");
 
-            Sheet p = wb.getSheet("Payments");
-            assertThat(p.getRow(1).getCell(1).getStringCellValue()).isEqualTo("Bank Transfer");
-            assertThat(p.getRow(1).getCell(2).getStringCellValue()).isEqualTo("00123");
-            assertThat(p.getRow(2).getCell(4).getNumericCellValue()).isEqualTo(200);
+            Row total = row(s, 0, "TOTAL");
+            assertThat(total.getRowNum()).isEqualTo(head.getRowNum() + 3);
+            assertThat(total.getCell(8).getCellFormula()).isEqualTo("SUM(I" + (head.getRowNum() + 2) + ":I" + total.getRowNum() + ")");
+            assertThat(List.of(5, 6, 7, 8)).extracting(c -> total.getCell(c).getNumericCellValue()).containsExactly(43.5, 7.0, 870.0, 1000.0);
+        }
+    }
+
+    @Test
+    @DisplayName("The logo and the stamp keep their proportions inside their boxes; a WebP or damaged logo gives the name instead")
+    void pictures() throws IOException {
+        for (int[] size : new int[][] {{254, 130}, {100, 900}, {900, 60}}) {
+            try (XSSFWorkbook wb = open(branded(invoice().build(), twoLines(), png(size[0], size[1]), png(182, 182)))) {
+                XSSFSheet s = wb.getSheetAt(0);
+                var shapes = s.getDrawingPatriarch().getShapes();
+                assertThat(shapes).hasSize(2);
+                var logo = (XSSFClientAnchor) shapes.get(0).getAnchor();
+                assertThat((int) logo.getCol2()).isLessThanOrEqualTo(2);
+                assertThat(logo.getRow2()).isLessThanOrEqualTo(3);
+                var stamp = (XSSFClientAnchor) shapes.get(1).getAnchor();
+                int sign = row(s, 4, "RECEIVER'S SEAL").getRowNum();
+                assertThat(stamp.getRow1()).isEqualTo(sign);
+                assertThat(stamp.getRow2()).isEqualTo(sign);
+                assertThat((int) stamp.getCol1()).isGreaterThanOrEqualTo(6);
+            }
+        }
+        for (String bad : new String[] {null, "data:image/webp;base64,UklGRg==", "data:image/png;base64,AAAA", "data:image/png;base64,%%"}) {
+            try (XSSFWorkbook wb = open(branded(invoice().build(), twoLines(), bad, null))) {
+                assertThat(wb.getAllPictures()).isEmpty();
+                assertThat(wb.getSheetAt(0).getRow(0).getCell(0).getStringCellValue()).isEqualTo("Sample Logistics Pvt Ltd");
+            }
         }
     }
 
@@ -133,14 +189,33 @@ class InvoiceWorkbookTest {
         var i = invoice().approvalStatus(ApprovalStatus.PENDING_APPROVAL).status(InvoiceStatus.UNPAID).taxableAmount(null).gstPercent(null)
                 .cgstAmount(null).sgstAmount(null).igstAmount(null).roundOff(null).gstAmount(n("18.00")).totalAmount(n("118.00")).build();
         var l = line("1").quantity(1).actualWeight(n("1")).gstAmount(n("18.00")).amount(n("118.00")).build();
-        try (Workbook wb = new XSSFWorkbook(new ByteArrayInputStream(InvoiceWorkbook.of(view(i, List.of(l), List.of()))))) {
-            assertThat(pairs(wb.getSheet("Invoice"))).containsKey("PROFORMA INVOICE").containsEntry("Taxable Amount", 100.0)
-                    .containsEntry("GST (As Booked)", 18.0).containsEntry("Grand Total", 118.0);
-            Sheet s = wb.getSheet("Shipments");
-            assertThat(s.getRow(1).getCell(column(s, "Freight"))).isNull();
-            assertThat(s.getRow(1).getCell(column(s, "Taxable Amount")).getNumericCellValue()).isEqualTo(100);
-            assertThat(wb.getSheet("Payments").getRow(1).getCell(0).getStringCellValue()).isEqualTo("No payment recorded yet");
+        try (XSSFWorkbook wb = open(view(i, List.of(l), List.of()))) {
+            Sheet s = wb.getSheetAt(0);
+            assertThat(texts(s)).contains("PROFORMA INVOICE", "Proforma No. : 2026-27/DEC/105");
+            assertThat(charge(s, "Total")).isEqualTo(100);
+            assertThat(charge(s, "Sub Total")).isEqualTo(100);
+            assertThat(charge(s, "GST (As Booked)")).isEqualTo(18);
+            assertThat(charge(s, "Grand Total")).isEqualTo(118);
+            assertThat(s.getRow(row(s, 0, "SR").getRowNum() + 1).getCell(7).getNumericCellValue()).isEqualTo(100);
         }
+    }
+
+    @Test
+    @DisplayName("A cancelled invoice has no shipments left: it says so and still opens")
+    void cancelled() throws IOException {
+        try (XSSFWorkbook wb = open(view(invoice().status(InvoiceStatus.CANCELLED).build(), List.of(), List.of()))) {
+            assertThat(texts(wb.getSheetAt(0))).contains("TAX INVOICE (CANCELLED)");
+            assertThat(row(wb.getSheetAt(0), 0, "TOTAL").getCell(8).getNumericCellValue()).isZero();
+        }
+    }
+
+    @Test
+    @DisplayName("Amounts in words are those of the printed bill")
+    void words() {
+        Map.of("0", "Zero Rupees Only", "32249", "Thirty Two Thousand Two Hundred And Forty Nine Rupees Only",
+                "471500", "Four Lakh Seventy One Thousand Five Hundred Rupees Only", "20000005", "Two Crore Five Rupees Only",
+                "100.50", "One Hundred Rupees And Fifty Paise Only", "0.05", "Five Paise Only")
+                .forEach((amount, words) -> assertThat(InvoiceWorkbook.AmountInWords.of(n(amount))).isEqualTo(words));
     }
 
     @Test

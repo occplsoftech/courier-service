@@ -680,10 +680,10 @@ public class CustomerBillingServiceImpl implements CustomerBillingService {
         List<Object[]> rows = em.createNativeQuery("SELECT COALESCE(NULLIF(NULLIF(TRIM(cs.company_name), ''), c.company_name), NULLIF(TRIM(c.legal_name), ''), c.company_name), "
                         + "CONCAT_WS(', ', NULLIF(TRIM(c.address_line1), ''), NULLIF(TRIM(c.address_line2), ''), NULLIF(TRIM(c.city), ''), "
                         + "  CONCAT_WS(' - ', NULLIF(TRIM(c.state), ''), NULLIF(TRIM(c.postal_code), ''))), "
-                        + "c.gst_number, c.pan_number, c.state, c.mobile, c.email, c.website FROM companies c "
+                        + "c.gst_number, c.pan_number, c.state, c.mobile, c.email, c.website, c.logo_data_url FROM companies c "
                         + "LEFT JOIN company_settings_config cs ON cs.company_id = c.company_id WHERE c.company_id = :c")
                 .setParameter("c", TimeOrderedUuid.toBytes(company)).getResultList();
-        Object[] r = rows.isEmpty() ? new Object[8] : rows.get(0);
+        Object[] r = rows.isEmpty() ? new Object[9] : rows.get(0);
         CustomerInvoiceSettings s = settingsRepository.findForCompany(company).orElseGet(CustomerInvoiceSettings::new);
         String gstin = firstSet(s.getGstNumber(), str(r[2]));
         String code = InvoiceTax.stateCode(gstin, str(r[4]));
@@ -698,7 +698,7 @@ public class CustomerBillingServiceImpl implements CustomerBillingService {
                 s.getSacCode() == null ? CustomerInvoiceSettings.DEFAULT_SAC : s.getSacCode(),
                 s.getServiceDescription() == null ? CustomerInvoiceSettings.DEFAULT_DESCRIPTION : s.getServiceDescription(),
                 terms.stream().map(t -> t.replace("{company}", name == null ? "the company" : name)).toList(),
-                s.getStampDataUrl());
+                s.getStampDataUrl(), str(r[8]));
     }
 
     private static String firstSet(String preferred, String fallback) {

@@ -71,9 +71,9 @@ All notable changes to this project. Format based on
 
 ## 2027-01-02 — Invoice and proforma: download everything as Excel
 
-- `GET /customer-invoices/{id}/excel`: one .xlsx with the sheets Invoice (details, customer, company and bank, GST summary,
-  balance), Shipments (a row per booking with every charge column, and totals) and Payments. Same figures as the printed bill,
-  read from what the invoice has saved; same access as opening the invoice. No migration.
+- `GET /customer-invoices/{id}/excel`: one sheet in the owner's bill format (their HK Data file): logo, company and customer
+  boxes, bank details beside the summary of freight, amount in words, stamp, a row per shipment with totals, terms. Same figures
+  as the printed bill, read from what the invoice has saved; same access as opening the invoice. No migration.
 
 ---
 

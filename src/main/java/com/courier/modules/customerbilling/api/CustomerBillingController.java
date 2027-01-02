@@ -169,8 +169,8 @@ public class CustomerBillingController {
     }
 
     @GetMapping("/{id}/excel")
-    @Operation(summary = "Download an invoice as Excel", description = "One .xlsx with the sheets Invoice (details, parties, GST "
-            + "summary, balance), Shipments (a row per booking with every charge) and Payments. Proformas and final invoices.")
+    @Operation(summary = "Download an invoice as Excel", description = "One sheet in the company's bill format: "
+            + "company, customer and bank boxes, summary of freight with GST, signatures, a row per shipment, terms. Proformas and final invoices.")
     public ResponseEntity<byte[]> excel(@PathVariable UUID id) {
         InvoiceView view = service.get(id);
         return ResponseEntity.ok()

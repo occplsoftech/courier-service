@@ -68,7 +68,7 @@ class InvoiceQaFixesTest {
             sqlSeen.add(sql);
             Query q = mock(Query.class);
             when(q.setParameter(anyString(), any())).thenReturn(q);
-            when(q.getResultList()).thenAnswer(x -> sql.contains("c.website FROM companies") ? companyRow
+            when(q.getResultList()).thenAnswer(x -> sql.contains("c.website, c.logo_data_url FROM companies") ? companyRow
                     : sql.contains("s.id IN (:ids)") ? currentRows
                     : sql.startsWith("SELECT mobile, customer_type") ? List.<Object[]>of(new Object[]{"9", "BUSINESS", "ACTIVE", "WEEKLY"})
                     : List.of());
@@ -380,7 +380,7 @@ class InvoiceQaFixesTest {
     @DisplayName("IS018: the invoice's own phone / e-mail / website win over the company profile's; the stamp goes on the issuer")
     void issuerContactFromInvoiceSettings() {
         companyRow = List.<Object[]>of(new Object[]{"OCCPL", "Pune", "27AAAAA0000A1Z5", "AAAAA0000A", "MAHARASHTRA",
-                "9000000000", "info@company.test", "company.test"});
+                "9000000000", "info@company.test", "company.test", "data:image/png;base64,LOGO"});
         CustomerInvoiceSettings s = new CustomerInvoiceSettings();
         s.setInvoicePhone("8000000000");
         s.setPanNumber("BBBBB1111B");
@@ -392,6 +392,7 @@ class InvoiceQaFixesTest {
         var issuer = service.get(invoice.getId()).issuer();
 
         assertThat(issuer.phone()).isEqualTo("8000000000");
+        assertThat(issuer.logoDataUrl()).isEqualTo("data:image/png;base64,LOGO");
         assertThat(issuer.panNumber()).isEqualTo("BBBBB1111B");
         assertThat(issuer.gstNumber()).isEqualTo("27AAAAA0000A1Z5");
         s.setGstNumber("29BBBBB1111B1Z5");
