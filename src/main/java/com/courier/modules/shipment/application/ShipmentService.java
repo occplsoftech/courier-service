@@ -311,9 +311,9 @@ public interface ShipmentService {
     ChargeRecalculation recalculateForOda(UUID shipmentId, boolean apply, String reason);
 
     /**
-     * Fills the billing weight of a booking saved before V309, without changing any amount: set to the FIXED slab's upper
-     * weight only when today's rate card, at the booking's chargeable weight and booking date, gives exactly the freight
-     * it was saved with. Left alone when it has one, a typed Rate/KG, a changed freight or final amount, or no such slab.
+     * Fills the billing weight of a booking saved before V309, without changing any amount: the FIXED slab's upper weight
+     * when today's rate card prices the booking's chargeable weight, at its booking date, from a FIXED slab (also when its
+     * amount was changed by hand since). Left alone when it has one, a typed Rate/KG, or no such slab.
      *
      * @return the billing weight set, or null when left alone
      */

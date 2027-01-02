@@ -8,6 +8,17 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2027-01-02 — Billing weight: fill every booking priced from a Fixed slab
+
+### Fixed
+- The first fill (V309) left out bookings whose amount had been changed by hand (e.g. on the proforma) or whose saved
+  freight differed from today's rate, so they kept showing the chargeable weight (Shree Anjani 726524, 26120030, 26120031,
+  726627). The billing weight now follows the rate card's slab whenever today's card prices the booking's weight from a
+  Fixed slab; only a typed Rate/KG keeps the chargeable weight. The fill runs again once (`V309_BILLING_WEIGHT_2`) and logs
+  the first bookings it cannot price.
+
+---
+
 ## 2027-01-02 — Billing weight: a Fixed slab bills its upper weight (V309)
 
 ### Added

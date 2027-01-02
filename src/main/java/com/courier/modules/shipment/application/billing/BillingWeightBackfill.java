@@ -27,14 +27,16 @@ import java.util.UUID;
  * tariff or customer zone card FIXED slab is billed for the slab's upper weight (10 kg in a 0.001–20 kg slab at ₹200 shows
  * 20 kg on the Account MIS and the invoice, owner 2027-01-02). Runs once, in the background after the application starts,
  * and records itself in {@code data_fix_runs}. Changes no amount: {@link ShipmentService#fillBillingWeight} sets the weight
- * only when today's rate gives exactly the freight the booking was saved with. One booking failing does not stop the rest.
+ * when today's rate card prices the booking from a FIXED slab. One booking failing does not stop the rest.
  */
 @Slf4j
 @Component
 @RequiredArgsConstructor
 public class BillingWeightBackfill {
 
-    static final String NAME = "V309_BILLING_WEIGHT";
+    /** The second run (2027-01-02): the first left out bookings whose amount had been changed by hand, or whose saved
+     *  freight differed from today's rate. */
+    static final String NAME = "V309_BILLING_WEIGHT_2";
     /** Not a real user: what the fill runs as (company admin, inside each booking's company). */
     static final UUID SYSTEM_USER_ID = UUID.fromString("00000000-0000-0000-0000-0000000b1309");
 
@@ -57,7 +59,7 @@ public class BillingWeightBackfill {
             List<Map<String, Object>> rows = jdbc.queryForList("SELECT s.company_id, s.id FROM shipments s "
                     + "JOIN shipment_charges c ON c.shipment_id = s.id AND c.deleted = FALSE "
                     + "WHERE s.deleted = FALSE AND s.status <> 'CANCELLED' AND c.billing_weight IS NULL "
-                    + "AND c.rate_per_kg_override IS NULL AND c.final_amount_reason IS NULL AND c.freight > 0 "
+                    + "AND c.rate_per_kg_override IS NULL "
                     + "ORDER BY s.company_id, s.created_at");
             int filled = 0, failed = 0;
             for (Map<String, Object> r : rows) {
@@ -68,8 +70,9 @@ public class BillingWeightBackfill {
                         filled++;
                     }
                 } catch (RuntimeException e) {
-                    failed++;
-                    log.debug("Billing weight not filled for shipment {}: {}", id, e.getMessage());
+                    if (failed++ < 20) {
+                        log.warn("Billing weight not filled for shipment {}: {}", id, e.toString());
+                    }
                 }
             }
             String result = "%d bookings looked at, %d billing weights filled, %d could not be priced".formatted(rows.size(), filled, failed);
