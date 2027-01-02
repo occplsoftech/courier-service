@@ -477,9 +477,10 @@ public interface ShipmentService {
     List<Shipment> findByManifestIds(Collection<UUID> manifestIds);
 
     /**
-     * Cancels a shipment. Refused once it has left the branch —
-     * {@link com.courier.modules.shipment.domain.ShipmentStatus#isCancellable()} is the
-     * single source of truth. Does not reverse a PREPAID debit; see the module doc.
+     * Cancels a shipment: before it has left the branch
+     * ({@link com.courier.modules.shipment.domain.ShipmentStatus#isCancellable()}), or once DELIVERED (owner, 2027-01-01) by
+     * the Company Admin or the manager of its branch, unless a final invoice or a cash bill charges it. Wallet entries,
+     * commissions and partner earnings of the shipment are reversed after the commit.
      */
     Shipment cancel(UUID id, String remarks);
 

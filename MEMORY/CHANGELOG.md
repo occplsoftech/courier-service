@@ -68,6 +68,15 @@ All notable changes to this project. Format based on
   from the company admin only, without the limits.
 - The shipment's change history has a Freight line. No migration.
 
+## 2027-01-01 — A delivered shipment can be cancelled
+
+- `POST /shipments/{id}/cancel` also takes a DELIVERED shipment (owner), from the company admin or the manager of its branch; a reason is
+  required. Dispatched, in-scanned, out for delivery and returned shipments are still refused, and the customer portal is unchanged.
+- Refused while a final invoice or an issued cash bill charges the shipment: cancel that first. A proforma drops it on its next refresh.
+- Booking and delivery wallet entries, commissions, COD and partner earnings are reversed by the existing cancellation step. Money paid
+  online stays received. The delivery record and POD stay, and the number is not given to another booking.
+- No migration.
+
 ## 2027-01-01 — Recalculate Charges: every charge counts, not only the total
 
 - A booking is changed when any charge differs, also when the rounded total stays the same. Freight 42 without GST and 35 with it both

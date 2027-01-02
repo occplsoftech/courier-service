@@ -3644,7 +3644,9 @@ public class ShipmentServiceImpl implements ShipmentService {
             throw new BusinessRuleException("This shipment has been handed to a courier and can no longer be cancelled here.");
         }
 
-        if (!shipment.getStatus().isCancellable()) {
+        // A delivered one too (owner, 2027-01-01), from the staff app only.
+        boolean delivered = !fromPortal && shipment.getStatus() == ShipmentStatus.DELIVERED;
+        if (!delivered && !shipment.getStatus().isCancellable()) {
             throw new BusinessRuleException(
                     "Shipment %s is %s and can no longer be cancelled — it has left the branch."
                             .formatted(shipment.getShipmentNumber(), shipment.getStatus()));
@@ -3652,12 +3654,22 @@ public class ShipmentServiceImpl implements ShipmentService {
         if (remarks == null || remarks.isBlank()) {
             throw new BusinessRuleException("A reason is required to cancel a shipment.");
         }
+        if (delivered) {
+            requireDeliveredCancellable(shipment, companyId);
+        }
 
         ShipmentStatus previous = shipment.getStatus();
-        shipment.transitionTo(ShipmentStatus.CANCELLED);
+        if (delivered) {
+            shipment.cancelDelivered();
+        } else {
+            shipment.transitionTo(ShipmentStatus.CANCELLED);
+        }
         Shipment saved = shipmentRepository.save(shipment);
         appendHistory(saved, companyId, previous, ShipmentStatus.CANCELLED, remarks.trim());
-        releaseShipmentNumber(saved);
+        if (!delivered) {
+            // A delivered parcel travelled under its number: the number is not given to another booking.
+            releaseShipmentNumber(saved);
+        }
         shipmentPaymentService.onShipmentCancelled(saved.getId(), companyId);
 
         log.info("Shipment {} ({}) cancelled in company {} by {}", saved.getShipmentNumber(),
@@ -3673,6 +3685,44 @@ public class ShipmentServiceImpl implements ShipmentService {
                 saved.getId(), companyId, saved.getShipmentNumber(), Instant.now()));
 
         return saved;
+    }
+
+    /**
+     * Who may cancel a delivered shipment, and when: the Company Admin, or the manager of its branch (as for {@link
+     * #undoDelivery}); not while a final invoice or a cash bill charges it, since those do not follow. A proforma drops it
+     * by itself. The delivery record and POD stay; the Cancelled event reverses what booking and delivery posted.
+     */
+    private void requireDeliveredCancellable(Shipment shipment, UUID companyId) {
+        if (!managesShipment(shipment, companyId)) {
+            throw new BusinessRuleException("Only the Company Admin, or the manager of its branch, can cancel delivered shipment %s."
+                    .formatted(shipment.getShipmentNumber()));
+        }
+        if (editLookup == null) {
+            return;
+        }
+        String invoice = editLookup.finalInvoiceNumber(companyId, shipment.getId());
+        if (invoice != null) {
+            throw new BusinessRuleException("Shipment %s is on final invoice %s. Cancel that invoice first, then cancel the shipment."
+                    .formatted(shipment.getShipmentNumber(), invoice));
+        }
+        String bill = editLookup.cashBillNumber(companyId, shipment.getId());
+        if (bill != null) {
+            throw new BusinessRuleException("Shipment %s is on cash bill %s. Cancel that bill first, then cancel the shipment."
+                    .formatted(shipment.getShipmentNumber(), bill));
+        }
+    }
+
+    /** The Company Admin for any shipment; a Branch Manager for one their own branch is part of. */
+    private boolean managesShipment(Shipment shipment, UUID companyId) {
+        com.courier.shared.security.AuthenticatedUser caller = SecurityUtils.requireCurrentUser();
+        if (caller.hasRole(Roles.COMPANY_ADMIN)) {
+            return true;
+        }
+        if (!caller.hasRole(Roles.BRANCH_MANAGER)) {
+            return false;
+        }
+        UUID own = userLookup.branchOf(caller.userId(), companyId).orElse(null);
+        return own != null && ShipmentBranchGuard.touches(shipment, own);
     }
 
     // ---------------------------------------------------------------- documents
@@ -4686,12 +4736,9 @@ public class ShipmentServiceImpl implements ShipmentService {
             why = why.substring(0, 255);
         }
         // A Branch Manager takes back only a delivery their own branch is part of; the Company Admin any.
-        if (!SecurityUtils.requireCurrentUser().hasRole(Roles.COMPANY_ADMIN)) {
-            UUID own = userLookup.branchOf(SecurityUtils.requireCurrentUser().userId(), companyId).orElse(null);
-            if (own == null || !ShipmentBranchGuard.touches(shipment, own)) {
-                throw new BusinessRuleException("Only the Company Admin, or the manager of its branch, can mark shipment %s not delivered."
-                        .formatted(shipment.getShipmentNumber()));
-            }
+        if (!managesShipment(shipment, companyId)) {
+            throw new BusinessRuleException("Only the Company Admin, or the manager of its branch, can mark shipment %s not delivered."
+                    .formatted(shipment.getShipmentNumber()));
         }
         if (shipment.getStatus() != ShipmentStatus.DELIVERED) {
             throw new BusinessRuleException("Shipment %s is %s: only a delivered shipment can be marked not delivered."

@@ -166,6 +166,9 @@ price can drift on edit; the original debit stands.
 
 Cancel (`POST /shipments/{id}/cancel`): refused once `isCancellable()` is false
 (`DISPATCHED` onward — "it has left the branch"), appends a `CANCELLED` history entry.
+Exception (2027-01-01): a `DELIVERED` shipment can be cancelled by the company admin or the
+manager of its branch, unless it is on a final invoice or an issued cash bill. It keeps its
+number, its delivery record and its POD.
 Does not reverse a PREPAID debit already posted.
 
 ## AWB / shipment number generation

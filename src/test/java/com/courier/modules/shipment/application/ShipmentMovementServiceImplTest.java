@@ -872,6 +872,74 @@ class ShipmentMovementServiceImplTest {
         assertThat(service.undoDelivery(shipment.getId(), "mistake").getStatus()).isEqualTo(ShipmentStatus.IN_SCAN);
     }
 
+    // -------------------------------------------------------------------- cancel a delivered shipment
+
+    @Test
+    @DisplayName("cancel: a delivered shipment is cancelled; its delivery record, POD and number stay, and the reversal event is sent")
+    void cancelDelivered() {
+        Shipment shipment = deliveredByMistake(java.time.Instant.parse("2026-12-18T10:00:00Z"));
+
+        Shipment result = service.cancel(shipment.getId(), "  Booked twice  ");
+
+        assertThat(result.getStatus()).isEqualTo(ShipmentStatus.CANCELLED);
+        assertThat(result.isCommissionCredited()).isFalse();
+        assertThat(result.getCodCollectedAt()).isNull();
+        var run = deliveryAssignmentRepository.findByShipmentIdWithinCompany(shipment.getId(), COMPANY).orElseThrow();
+        assertThat(run.getStatus()).isEqualTo(com.courier.modules.shipment.domain.DeliveryAssignmentStatus.DELIVERED);
+        assertThat(shipmentAssetRepository.findAllByShipmentIdWithinCompany(shipment.getId(), COMPANY).get(0).getRemovedAt()).isNull();
+        verify(shipmentRepository, never()).renameShipmentNumber(any(), any());
+        org.mockito.ArgumentCaptor<ShipmentStatusHistory> step = org.mockito.ArgumentCaptor.forClass(ShipmentStatusHistory.class);
+        verify(historyRepository).save(step.capture());
+        assertThat(step.getValue().getStatus()).isEqualTo(ShipmentStatus.CANCELLED);
+        assertThat(step.getValue().getPreviousStatus()).isEqualTo(ShipmentStatus.DELIVERED);
+        assertThat(step.getValue().getRemarks()).isEqualTo("Booked twice");
+        org.mockito.ArgumentCaptor<Object> events = org.mockito.ArgumentCaptor.forClass(Object.class);
+        verify(eventPublisher, org.mockito.Mockito.atLeastOnce()).publishEvent(events.capture());
+        assertThat(events.getAllValues()).filteredOn(e -> e instanceof ShipmentEvent.Cancelled).hasSize(1);
+        assertThat(events.getAllValues()).noneMatch(e -> e instanceof ShipmentEvent.DeliveryUndone);
+    }
+
+    @Test
+    @DisplayName("cancel: a delivered shipment is refused without a reason, on a final invoice or on a cash bill, and from the portal")
+    void cancelDeliveredRefusals() {
+        Shipment shipment = deliveredByMistake(java.time.Instant.parse("2026-12-18T10:00:00Z"));
+        ShipmentEditLookup lookup = org.mockito.Mockito.mock(ShipmentEditLookup.class);
+        service.setEditLookup(lookup);
+        assertThatThrownBy(() -> service.cancel(shipment.getId(), " ")).hasMessageContaining("reason is required");
+        when(lookup.finalInvoiceNumber(COMPANY, shipment.getId())).thenReturn("2026-27/DEC/105");
+        assertThatThrownBy(() -> service.cancel(shipment.getId(), "Booked twice"))
+                .isInstanceOf(com.courier.shared.exception.BusinessRuleException.class)
+                .hasMessageContaining("on final invoice 2026-27/DEC/105");
+        when(lookup.finalInvoiceNumber(COMPANY, shipment.getId())).thenReturn(null);
+        when(lookup.cashBillNumber(COMPANY, shipment.getId())).thenReturn("CB/2026-27/0007");
+        assertThatThrownBy(() -> service.cancel(shipment.getId(), "Booked twice")).hasMessageContaining("on cash bill CB/2026-27/0007");
+        assertThatThrownBy(() -> service.cancelFromPortal(shipment.getId(), "Booked twice")).hasMessageContaining("can no longer be cancelled");
+        assertThat(shipment.getStatus()).isEqualTo(ShipmentStatus.DELIVERED);
+
+        when(lookup.cashBillNumber(COMPANY, shipment.getId())).thenReturn(null);
+        assertThat(service.cancel(shipment.getId(), "Booked twice").getStatus()).isEqualTo(ShipmentStatus.CANCELLED);
+    }
+
+    @Test
+    @DisplayName("cancel: a Branch Manager cancels only a delivery of their own branch, an Operator none")
+    void cancelDeliveredRoles() {
+        Shipment shipment = deliveredByMistake(java.time.Instant.parse("2026-12-18T10:00:00Z"));
+        signIn(Roles.OPERATOR);
+        assertThatThrownBy(() -> service.cancel(shipment.getId(), "Booked twice"))
+                .hasMessageContaining("Only the Company Admin, or the manager of its branch");
+        signIn(Roles.BRANCH_MANAGER);
+        when(userLookup.branchOf(CALLER, COMPANY)).thenReturn(Optional.of(UUID.randomUUID()));
+        assertThatThrownBy(() -> service.cancel(shipment.getId(), "Booked twice"))
+                .hasMessageContaining("Only the Company Admin, or the manager of its branch");
+        when(userLookup.branchOf(CALLER, COMPANY)).thenReturn(Optional.of(DELIVERY_BRANCH));
+        assertThat(service.cancel(shipment.getId(), "Booked twice").getStatus()).isEqualTo(ShipmentStatus.CANCELLED);
+    }
+
+    private void signIn(String role) {
+        AuthenticatedUser user = new AuthenticatedUser(CALLER, COMPANY, "u@test.com", Set.of(role), "jti");
+        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(user, null, user.authorities()));
+    }
+
     // -------------------------------------------------------------------- takeForDelivery (deliver from any status)
 
     private Shipment takeable(ShipmentStatus status, UUID callerBranch) {

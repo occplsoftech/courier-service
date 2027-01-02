@@ -27,6 +27,27 @@ public class ShipmentEditLookup {
         return found.isEmpty() || found.get(0) == null ? null : found.get(0).toString();
     }
 
+    /** The final (not proforma) customer invoice the shipment is billed on, or null. */
+    public String finalInvoiceNumber(UUID companyId, UUID shipmentId) {
+        List<?> found = em.createNativeQuery("""
+                SELECT i.invoice_number FROM customer_invoice_lines l JOIN customer_invoices i ON i.id = l.invoice_id
+                WHERE l.company_id = :c AND l.shipment_id = :s AND l.deleted = 0 AND i.deleted = 0
+                  AND i.approval_status = 'APPROVED' LIMIT 1""")
+                .setParameter("c", TimeOrderedUuid.toBytes(companyId))
+                .setParameter("s", TimeOrderedUuid.toBytes(shipmentId)).getResultList();
+        return found.isEmpty() || found.get(0) == null ? null : found.get(0).toString();
+    }
+
+    /** The issued (not cancelled) cash bill the shipment is on, or null. */
+    public String cashBillNumber(UUID companyId, UUID shipmentId) {
+        List<?> found = em.createNativeQuery("""
+                SELECT b.bill_number FROM cash_bill_shipments l JOIN cash_bills b ON b.id = l.bill_id
+                WHERE l.company_id = :c AND l.shipment_id = :s AND l.live = 1 AND b.status = 'ISSUED' LIMIT 1""")
+                .setParameter("c", TimeOrderedUuid.toBytes(companyId))
+                .setParameter("s", TimeOrderedUuid.toBytes(shipmentId)).getResultList();
+        return found.isEmpty() || found.get(0) == null ? null : found.get(0).toString();
+    }
+
     /** The kinds of wallet entries (SBK, TPY, COM...) on the shipment's number. */
     public Set<String> walletEntryTypes(UUID companyId, String shipmentNumber) {
         Set<String> types = new HashSet<>();

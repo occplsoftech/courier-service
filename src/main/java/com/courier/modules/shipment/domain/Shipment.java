@@ -625,6 +625,19 @@ public class Shipment extends CompanyOwnedEntity {
     }
 
     /**
+     * A delivered shipment is cancelled (owner, 2027-01-01). Not a {@link ShipmentStatus#canTransitionTo} edge: DELIVERED stays
+     * final for every other step. Its COD is no longer owed to the customer and its commission no longer counts as paid.
+     */
+    public void cancelDelivered() {
+        if (status != ShipmentStatus.DELIVERED) {
+            throw new BusinessRuleException("Shipment %s is %s: it is not delivered.".formatted(shipmentNumber, status));
+        }
+        this.status = ShipmentStatus.CANCELLED;
+        this.commissionCredited = false;
+        this.codCollectedAt = null;
+    }
+
+    /**
      * The customer dropped the booked parcel at another branch than its booking branch: it is in-scanned there without a manifest, and
      * that branch may deliver it or send it on.
      */
