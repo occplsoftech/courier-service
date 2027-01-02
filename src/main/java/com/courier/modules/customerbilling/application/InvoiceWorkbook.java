@@ -64,8 +64,8 @@ public final class InvoiceWorkbook {
     private static final String GROUPED = "#,##0.00";
 
     /** The shipment columns before the charges; the boxes above the list are merged over the same columns. */
-    private static final String[] HEAD = {"Sr. No.", "Date", "Shipment No.", "Consignee", "Destination", "Weight (kg)", "Mode", "No of Boxes"};
-    private static final int[] WIDTHS = {7, 12, 18, 38, 18, 11, 16, 10};
+    private static final String[] HEAD = {"Sr. No.", "Date", "Shipment No.", "Consignee", "From City", "Destination", "Weight (kg)", "Mode", "No of Boxes"};
+    private static final int[] WIDTHS = {7, 12, 18, 38, 16, 16, 11, 16, 10};
     private static final int FIRST_CHARGE = HEAD.length;
     private static final float LINE = 11.5f;
 
@@ -381,10 +381,11 @@ public final class InvoiceWorkbook {
             put(r, 1, l.getBookingDate(), style(8, false, HorizontalAlignment.CENTER, "dd-mm-yyyy"));
             put(r, 2, l.getShipmentNumber(), centre);
             put(r, 3, consignee, centre);
-            put(r, 4, destination(l), centre);
-            put(r, 5, l.getActualWeight(), style(8, false, HorizontalAlignment.CENTER, "General"));
-            put(r, 6, mode(l), centre);
-            put(r, 7, l.getQuantity(), centre);
+            put(r, 4, DestinationCity.spelled(l.getOriginCity()), centre);
+            put(r, 5, destination(l), centre);
+            put(r, 6, l.getActualWeight(), style(8, false, HorizontalAlignment.CENTER, "General"));
+            put(r, 7, mode(l), centre);
+            put(r, 8, l.getQuantity(), centre);
             for (int k = 0; k < charged.size(); k++) {
                 // Blank on a row raised before the charges were stored one by one.
                 put(r, FIRST_CHARGE + k, l.getFreightCharge() == null ? null : nz(COLUMNS.get(charged.get(k)).apply(l)), money);
@@ -392,15 +393,16 @@ public final class InvoiceWorkbook {
             put(r, last - 1, taxable(l), money);
             put(r, last, subTotal(l), money);
             fit(r, 1, consignee, 3, 3);
-            fit(r, 1, text(or(destination(l))), 4, 4);
-            fit(r, 1, text(or(mode(l))), 6, 6);
+            fit(r, 1, text(or(l.getOriginCity())), 4, 4);
+            fit(r, 1, text(or(destination(l))), 5, 5);
+            fit(r, 1, text(or(mode(l))), 7, 7);
         }
         int total = rows(1, 15);
-        box(total, total, 0, 4, text("Total"), style(8, true, HorizontalAlignment.RIGHT, null));
-        put(total, 6, null, style(8, true, HorizontalAlignment.CENTER, null));
+        box(total, total, 0, 5, text("Total"), style(8, true, HorizontalAlignment.RIGHT, null));
+        put(total, 7, null, style(8, true, HorizontalAlignment.CENTER, null));
         Map<Integer, Function<CustomerInvoiceLine, BigDecimal>> sums = new LinkedHashMap<>();
-        sums.put(5, CustomerInvoiceLine::getActualWeight);
-        sums.put(7, l -> BigDecimal.valueOf(l.getQuantity()));
+        sums.put(6, CustomerInvoiceLine::getActualWeight);
+        sums.put(8, l -> BigDecimal.valueOf(l.getQuantity()));
         for (int k = 0; k < charged.size(); k++) {
             sums.put(FIRST_CHARGE + k, COLUMNS.get(charged.get(k)));
         }

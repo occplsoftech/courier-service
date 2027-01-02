@@ -6,6 +6,7 @@ import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
 import jakarta.persistence.Table;
+import jakarta.persistence.Transient;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Getter;
@@ -56,6 +57,10 @@ public class CustomerInvoiceLine extends CompanyOwnedEntity {
     /** The destination city ("TO" on the invoice) and the mode, e.g. SURFACE or LAPTOP-SURFACE. */
     @Column(name = "destination_city", length = 100)
     private String destinationCity;
+
+    /** The city the shipment was picked up from; read from the booking when the invoice is opened, not stored. */
+    @Transient
+    private String originCity;
 
     @Column(name = "mode", length = 60)
     private String mode;

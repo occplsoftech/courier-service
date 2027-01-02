@@ -277,7 +277,8 @@ public class CustomerBillingController {
                         l.isPrepaid(), l.getGstAmount(), l.getExpenseAmount(), l.getExpenseNote(), l.getAmount(),
                         l.getDestinationCity(), l.getMode(), l.getTaxableAmount(), l.getFreightCharge() == null ? null
                         : new CustomerBillingDtos.ChargeBreakup(l.getFreightCharge(), l.getDocketCharge(), l.getMathadiCharge(),
-                                l.getPackingCharge(), l.getFuelCharge(), l.getFovCharge(), l.getOdaCharge(), l.getOtherCharge())))
+                                l.getPackingCharge(), l.getFuelCharge(), l.getFovCharge(), l.getOdaCharge(), l.getOtherCharge()),
+                        l.getOriginCity()))
                         .toList(),
                 v.payments().stream().map(p -> new PaymentResponse(p.getId(), p.getAmount(), p.getPaidOn(), p.getMethod(),
                         p.getReference(), p.getRemarks(), p.getProofName(), service.proofLink(p.getProofUrl()), p.getCreatedAt())).toList(),
