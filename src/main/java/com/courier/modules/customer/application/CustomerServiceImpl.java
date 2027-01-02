@@ -105,6 +105,8 @@ public class CustomerServiceImpl implements CustomerService {
                 .billingState(command.billingState())
                 .billingPincode(command.billingPincode())
                 .fromPincode(command.fromPincode())
+                .billingName(command.billingName())
+                .fromAddress(command.fromAddress())
                 .gstPercentage(command.gstPercentage())
                 .status(CustomerStatus.ACTIVE)
                 .build();
@@ -217,6 +219,12 @@ public class CustomerServiceImpl implements CustomerService {
         customer.setBillingPincode(command.billingPincode());
         if (command.fromPincode() != null) { // a screen that does not know the field leaves it as it is
             customer.setFromPincode(command.fromPincode());
+        }
+        if (command.billingName() != null) {
+            customer.setBillingName(command.billingName());
+        }
+        if (command.fromAddress() != null) {
+            customer.setFromAddress(command.fromAddress());
         }
         customer.setGstPercentage(command.gstPercentage());
 
@@ -480,6 +488,8 @@ public class CustomerServiceImpl implements CustomerService {
         v.put("panNumber", c.getPanNumber());
         v.put("website", c.getWebsite());
         v.put("contactPerson", c.getContactPerson());
+        v.put("billingName", c.getBillingName());
+        v.put("fromAddress", c.getFromAddress());
         v.put("defaultPaymentMode", c.getDefaultPaymentMode() == null ? null : c.getDefaultPaymentMode().name());
         v.put("billingFrequency", c.getBillingFrequency() == null ? null : c.getBillingFrequency().name());
         v.put("billingAddress", String.join(", ",

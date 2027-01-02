@@ -8,6 +8,15 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2027-01-02 — Billing name and a separate From address for a business customer
+
+- `customers.billing_name` (`R__customers_billing_name_from_address.sql`): the name printed on the customer's invoices, the invoice e-mail and the portal's
+  invoice. Blank = the company name, as before. Customer lists, bookings, labels, tracking and reports keep the customer's own name.
+- `customers.from_address`: the sender address of the customer's bookings (booking screens, bulk upload, partner API). Blank = the billing
+  address, as before. A default pickup address of the customer still comes first on the booking screens. Invoices use only the billing address.
+- `billingName` and `fromAddress` on customer create, update (null = leave as it is, blank = clear) and read.
+- Invoices read the customer live, as they always did: a reprint of an older invoice also shows the new billing name.
+
 ## 2027-01-02 — Final invoice numbers start again every month (V310)
 
 ### Changed

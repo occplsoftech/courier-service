@@ -76,6 +76,14 @@ public record UpdateCustomerRequest(
 
         @Pattern(regexp = "^$|^[0-9]{6}$", message = "must be a 6-digit pincode")
         @Schema(description = "From pincode when booking this customer's shipments; blank = the billing pincode, null = leave it as it is", example = "411019")
-        String fromPincode
+        String fromPincode,
+
+        @Size(max = 200)
+        @Schema(description = "Name on this customer's invoices; blank = the customer's own name, null = leave it as it is", example = "Acme Traders Pvt Ltd")
+        String billingName,
+
+        @Size(max = 500)
+        @Schema(description = "Sender address when booking this customer's shipments; blank = the billing address, null = leave it as it is", example = "Gate 4, MIDC Bhosari, Pune")
+        String fromAddress
 ) {
 }

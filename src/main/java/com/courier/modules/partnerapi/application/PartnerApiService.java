@@ -385,7 +385,7 @@ public class PartnerApiService {
         Party sender = r.sender();
         String senderName = or(sender == null ? null : sender.name(), customer.displayName());
         String senderPhone = phone(or(sender == null ? null : sender.phone(), customer.getMobile()), "sender.phone");
-        String senderAddress = or(sender == null ? null : sender.address(), address(customer));
+        String senderAddress = or(sender == null ? null : sender.address(), customer.bookingFromAddress());
         String pickupPincode = pincode(or(sender == null ? null : sender.pincode(), hub.getPostalCode()), "sender.pincode");
         require(senderAddress, "sender.address");
         require(c.name(), "consignee.name");
@@ -588,11 +588,6 @@ public class PartnerApiService {
 
     private static void require(String v, String field) {
         if (v == null || v.isBlank()) throw bad(field + " is required.");
-    }
-
-    private static String address(Customer c) {
-        return java.util.stream.Stream.of(c.getBillingAddressLine1(), c.getBillingAddressLine2(), c.getBillingCity())
-                .filter(s -> s != null && !s.isBlank()).map(String::trim).reduce((x, y) -> x + ", " + y).orElse(null);
     }
 
     private static String or(String a, String b) {

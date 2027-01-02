@@ -35,9 +35,13 @@ public record UpdateCustomerCommand(
         /** The GST rate on this customer's invoices; null = the company's Credit customer GST %. */
         BigDecimal gstPercentage,
         /** The From pincode when booking; blank = the billing pincode, null = leave it as it is. */
-        String fromPincode
+        String fromPincode,
+        /** The name on this customer's invoices; blank = the customer's own name, null = leave it as it is. */
+        String billingName,
+        /** The sender address when booking; blank = the billing address, null = leave it as it is. */
+        String fromAddress
 ) {
-    /** Without a GST rate or From pincode of its own. */
+    /** Without a GST rate, From pincode, From address or billing name of its own. */
     public UpdateCustomerCommand(CustomerType customerType, String companyName, String firstName, String middleName,
                                  String lastName, String mobile, String alternateMobile, String email,
                                  String gstNumber, String panNumber, String website, boolean whatsappEnabled,
@@ -50,6 +54,6 @@ public record UpdateCustomerCommand(
              email, gstNumber, panNumber, website, whatsappEnabled, smsEnabled, emailEnabled,
              contactPerson, defaultPaymentMode, billingFrequency, billingAddressLine1,
              billingAddressLine2, billingCity, billingState, billingPincode, expectedVersion,
-             customerCode, null, null);
+             customerCode, null, null, null, null);
     }
 }

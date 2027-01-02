@@ -726,9 +726,10 @@ public class CustomerBillingServiceImpl implements CustomerBillingService {
                 (a, b) -> a, HashMap::new));
     }
 
+    /** The customer as an invoice and its e-mail print it: in the billing name when one is set. */
     @SuppressWarnings("unchecked")
     private CustomerInfo customerInfo(UUID company, UUID customerId) {
-        List<Object[]> rows = em.createNativeQuery("SELECT customer_code, COALESCE(NULLIF(TRIM(company_name), ''), TRIM(CONCAT_WS(' ', first_name, last_name))), "
+        List<Object[]> rows = em.createNativeQuery("SELECT customer_code, COALESCE(NULLIF(TRIM(billing_name), ''), NULLIF(TRIM(company_name), ''), TRIM(CONCAT_WS(' ', first_name, last_name))), "
                         + "mobile, email, gst_number, CONCAT_WS(', ', billing_address_line1, billing_address_line2, billing_city, billing_state, billing_pincode), billing_state "
                         + "FROM customers WHERE id = :id AND company_id = :c")
                 .setParameter("id", TimeOrderedUuid.toBytes(customerId)).setParameter("c", TimeOrderedUuid.toBytes(company)).getResultList();

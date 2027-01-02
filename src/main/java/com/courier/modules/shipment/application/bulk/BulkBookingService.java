@@ -284,7 +284,7 @@ public class BulkBookingService {
 
         String senderName = or(f.get(SENDER_NAME), credit ? customer.displayName() : null);
         String senderMobile = or(f.get(SENDER_MOBILE), credit ? customer.getMobile() : null);
-        String senderAddress = or(f.get(SENDER_ADDRESS), credit ? customerAddress(customer) : null);
+        String senderAddress = or(f.get(SENDER_ADDRESS), credit ? customer.bookingFromAddress() : null);
         String pickupPincode = or(f.get(PICKUP_PINCODE), or(credit ? customer.bookingFromPincode() : null, branch.getPostalCode()));
         require(senderName, SENDER_NAME);
         require(senderMobile, SENDER_MOBILE);
@@ -394,12 +394,6 @@ public class BulkBookingService {
         }
         if (d.isAfter(today)) throw new BusinessRuleException("The Booking Date cannot be in the future.");
         return d;
-    }
-
-    private static String customerAddress(Customer c) {
-        String a = java.util.stream.Stream.of(c.getBillingAddressLine1(), c.getBillingAddressLine2(), c.getBillingCity())
-                .filter(s -> s != null && !s.isBlank()).map(String::trim).reduce((x, y) -> x + ", " + y).orElse(null);
-        return a;
     }
 
     private static <E extends MasterDataEntity> E pick(List<E> list, String value, String column, E fallback) {

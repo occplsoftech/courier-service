@@ -262,14 +262,14 @@ class CustomerServiceImplTest {
         return new UpdateCustomerCommand(
                 CustomerType.BUSINESS, "Acme", "Asha", null, "Shah",
                 "9876500000", null, null, "27AAPFU0939F1ZV", null, null, true, true, true,
-                null, null, null, null, null, null, null, null, 2L, null, gst == null ? null : new java.math.BigDecimal(gst), null);
+                null, null, null, null, null, null, null, null, 2L, null, gst == null ? null : new java.math.BigDecimal(gst), null, null, null);
     }
 
     private static UpdateCustomerCommand fromPincodeUpdate(String fromPincode) {
         return new UpdateCustomerCommand(
                 CustomerType.INDIVIDUAL, null, "Asha", null, "Shah",
                 "9876500000", null, null, null, null, null, true, true, true,
-                null, null, null, null, null, null, null, "411001", 2L, null, null, fromPincode);
+                null, null, null, null, null, null, null, "411001", 2L, null, null, fromPincode, null, null);
     }
 
     @Test
@@ -284,6 +284,39 @@ class CustomerServiceImplTest {
         Customer cleared = service.update(existing.getId(), fromPincodeUpdate(""));
         assertThat(cleared.bookingFromPincode()).isEqualTo("411001");
         assertThat(cleared.getBillingPincode()).isEqualTo("411001");
+    }
+
+    @Test
+    @DisplayName("a billing name of its own: blank goes back to the customer's name, an update without the field keeps it")
+    void billingName() {
+        Customer existing = existing("CUST1", "9876500000");
+        existing.setVersion(2L);
+        when(repository.findByIdWithinCompany(existing.getId(), COMPANY)).thenReturn(Optional.of(existing));
+
+        assertThat(service.update(existing.getId(), billingNameUpdate(" Acme Traders Pvt Ltd ", null)).getBillingName()).isEqualTo("Acme Traders Pvt Ltd");
+        assertThat(service.update(existing.getId(), billingNameUpdate(null, null)).getBillingName()).isEqualTo("Acme Traders Pvt Ltd");
+        assertThat(service.update(existing.getId(), billingNameUpdate("  ", null)).getBillingName()).isNull();
+    }
+
+    @Test
+    @DisplayName("bookings start at the customer's From address, else the billing address, which stays as it is for invoices")
+    void fromAddressForBooking() {
+        Customer existing = existing("CUST1", "9876500000");
+        existing.setVersion(2L);
+        when(repository.findByIdWithinCompany(existing.getId(), COMPANY)).thenReturn(Optional.of(existing));
+
+        assertThat(existing.bookingFromAddress()).isNull();
+        assertThat(service.update(existing.getId(), billingNameUpdate(null, " Gate 4, Bhosari ")).bookingFromAddress()).isEqualTo("Gate 4, Bhosari");
+        assertThat(existing.getBillingAddressLine1()).isEqualTo("12 MG Road");
+        assertThat(service.update(existing.getId(), billingNameUpdate(null, null)).bookingFromAddress()).isEqualTo("Gate 4, Bhosari");
+        assertThat(service.update(existing.getId(), billingNameUpdate(null, "")).bookingFromAddress()).isEqualTo("12 MG Road, Pune");
+    }
+
+    private static UpdateCustomerCommand billingNameUpdate(String billingName, String fromAddress) {
+        return new UpdateCustomerCommand(
+                CustomerType.INDIVIDUAL, null, "Asha", null, "Shah",
+                "9876500000", null, null, null, null, null, true, true, true,
+                null, null, null, "12 MG Road", null, "Pune", null, "411001", 2L, null, null, null, billingName, fromAddress);
     }
 
     @Test

@@ -146,6 +146,14 @@ public class Customer extends CompanyOwnedEntity {
     @Column(name = "from_pincode", length = 10)
     private String fromPincode;
 
+    /** The name on this customer's invoices, when it is not the customer's own; null = {@link #displayName()}. */
+    @Column(name = "billing_name", length = 200)
+    private String billingName;
+
+    /** The sender address of this customer's bookings, when it is not the billing one; null = the billing address. */
+    @Column(name = "from_address", length = 500)
+    private String fromAddress;
+
     @Enumerated(EnumType.STRING)
     @Column(name = "status", nullable = false, length = 20)
     @Builder.Default
@@ -218,6 +226,8 @@ public class Customer extends CompanyOwnedEntity {
         this.billingState = trim(billingState);
         this.billingPincode = trim(billingPincode);
         this.fromPincode = trim(fromPincode);
+        this.billingName = billingName == null || billingName.isBlank() ? null : billingName.trim();
+        this.fromAddress = fromAddress == null || fromAddress.isBlank() ? null : fromAddress.trim();
         if (defaultPaymentMode == null) {
             this.defaultPaymentMode = CustomerPaymentMode.PAID;
         }
@@ -262,5 +272,14 @@ public class Customer extends CompanyOwnedEntity {
     /** The From pincode of a new booking: the customer's own, else the billing pincode. */
     public String bookingFromPincode() {
         return fromPincode == null || fromPincode.isBlank() ? billingPincode : fromPincode;
+    }
+
+    /** The sender address of a new booking: the customer's own From address, else the billing address; null when neither is set. */
+    public String bookingFromAddress() {
+        if (fromAddress != null && !fromAddress.isBlank()) {
+            return fromAddress;
+        }
+        return java.util.stream.Stream.of(billingAddressLine1, billingAddressLine2, billingCity)
+                .filter(s -> s != null && !s.isBlank()).map(String::trim).reduce((x, y) -> x + ", " + y).orElse(null);
     }
 }
