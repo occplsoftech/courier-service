@@ -407,7 +407,7 @@ class InvoiceQaFixesTest {
     @Test
     @DisplayName("IS018: the invoice contact fields are saved with the settings (blank = the company profile's)")
     void settingsSaveContact() {
-        when(invoices.maxSeriesNo(any(), anyString())).thenReturn(null);
+        when(invoices.maxSeriesNo(any(), anyString(), anyString())).thenReturn(null);
         var in = new CustomerBillingService.InvoiceSettingsView(1, null, 0, null, null, null, null, null, null, null, null, null,
                 " 8000000000 ", "accounts@company.test", "  ", null, " aaaaa0000a ", " 27aaaaa0000a1z5 ");
         var out = service.updateSettings(in);
