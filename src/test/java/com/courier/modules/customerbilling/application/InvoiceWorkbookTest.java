@@ -7,6 +7,7 @@ import com.courier.modules.customerbilling.domain.CustomerInvoice;
 import com.courier.modules.customerbilling.domain.CustomerInvoiceLine;
 import com.courier.modules.customerbilling.domain.CustomerInvoicePayment;
 import com.courier.modules.customerbilling.domain.InvoiceStatus;
+import com.courier.modules.customerbilling.domain.PaymentMethod;
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.CellType;
 import org.apache.poi.ss.usermodel.Row;
@@ -131,7 +132,8 @@ class InvoiceWorkbookTest {
             assertThat(charge(s, "Total")).isEqualTo(870);
             assertThat(charge(s, "Fuel Surcharge")).isEqualTo(50);
             assertThat(charge(s, "Total AWB Charges")).isEqualTo(50);
-            assertThat(charge(s, "Other Charges")).isEqualTo(30);
+            assertThat(charge(s, "FOV")).isEqualTo(30);
+            assertThat(texts(s)).doesNotContain("ODA", "Packing", "Balance Due");
             assertThat(charge(s, "Sub Total (Taxable Amount)")).isEqualTo(1000);
             assertThat(charge(s, "CGST TAX - 9%")).isEqualTo(90);
             assertThat(charge(s, "SGST TAX - 9%")).isEqualTo(90);
@@ -180,6 +182,34 @@ class InvoiceWorkbookTest {
                 assertThat(wb.getAllPictures()).isEmpty();
                 assertThat(wb.getSheetAt(0).getRow(0).getCell(0).getStringCellValue()).isEqualTo("Sample Logistics Pvt Ltd");
             }
+        }
+    }
+
+    @Test
+    @DisplayName("Receipts and the balance follow the grand total")
+    void payments() throws IOException {
+        var payment = CustomerInvoicePayment.builder().amount(n("200.00")).paidOn(DAY).method(PaymentMethod.BANK_TRANSFER).reference("00123").build();
+        try (XSSFWorkbook wb = open(view(invoice().build(), twoLines(), List.of(payment)))) {
+            Sheet s = wb.getSheetAt(0);
+            assertThat(charge(s, "Received 05-12-2026, Bank Transfer 00123")).isEqualTo(200);
+            assertThat(charge(s, "Balance Due")).isEqualTo(1030);
+            assertThat(row(s, 4, "Balance Due").getRowNum()).isGreaterThan(row(s, 4, "Grand Total").getRowNum());
+        }
+    }
+
+    @Test
+    @DisplayName("An e-invoice has its QR code, readable and with the signed text unchanged")
+    void eInvoiceQr() throws Exception {
+        String signed = "eyJhbGciOiJSUzI1NiJ9." + "aB3_-".repeat(180) + ".c2ln";
+        try (XSSFWorkbook wb = open(view(invoice().signedQr(signed).build(), twoLines(), List.of()))) {
+            assertThat(wb.getAllPictures()).hasSize(1);
+            var image = javax.imageio.ImageIO.read(new ByteArrayInputStream(wb.getAllPictures().get(0).getData()));
+            var bits = new com.google.zxing.BinaryBitmap(new com.google.zxing.common.HybridBinarizer(
+                    new com.google.zxing.client.j2se.BufferedImageLuminanceSource(image)));
+            assertThat(new com.google.zxing.qrcode.QRCodeReader().decode(bits).getText()).isEqualTo(signed);
+        }
+        try (XSSFWorkbook wb = open(view(invoice().signedQr("x".repeat(5000)).build(), twoLines(), List.of()))) {
+            assertThat(wb.getAllPictures()).isEmpty();
         }
     }
 

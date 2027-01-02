@@ -4,8 +4,15 @@ import com.courier.modules.customerbilling.application.CustomerBillingService.In
 import com.courier.modules.customerbilling.application.CustomerBillingService.Issuer;
 import com.courier.modules.customerbilling.domain.CustomerInvoice;
 import com.courier.modules.customerbilling.domain.CustomerInvoiceLine;
+import com.courier.modules.customerbilling.domain.CustomerInvoicePayment;
 import com.courier.modules.customerbilling.domain.InvoiceStatus;
 import com.courier.modules.shipment.domain.DestinationCity;
+import com.google.zxing.BarcodeFormat;
+import com.google.zxing.EncodeHintType;
+import com.google.zxing.WriterException;
+import com.google.zxing.client.j2se.MatrixToImageWriter;
+import com.google.zxing.qrcode.QRCodeWriter;
+import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel;
 import org.apache.poi.ss.usermodel.BorderStyle;
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.CellStyle;
@@ -37,6 +44,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
@@ -58,6 +66,17 @@ public final class InvoiceWorkbook {
     private static final int[] WIDTHS = {6, 12, 18, 42, 20, 10, 12, 14, 14};
     private static final int LAST = HEAD.length - 1;
     private static final float LINE = 11.5f;
+
+    /** The charges beside freight, fuel and docket; each has its own line in the summary when it was charged. */
+    private static final Map<String, Function<CustomerInvoiceLine, BigDecimal>> OTHER = new LinkedHashMap<>();
+
+    static {
+        OTHER.put("Mathadi", CustomerInvoiceLine::getMathadiCharge);
+        OTHER.put("Packing", CustomerInvoiceLine::getPackingCharge);
+        OTHER.put("FOV", CustomerInvoiceLine::getFovCharge);
+        OTHER.put("ODA", CustomerInvoiceLine::getOdaCharge);
+        OTHER.put("Other", CustomerInvoiceLine::getOtherCharge);
+    }
 
     private final XSSFWorkbook wb;
     private final Sheet s;
@@ -166,19 +185,21 @@ public final class InvoiceWorkbook {
         List<CustomerInvoiceLine> lines = v.lines();
         BigDecimal fuel = sum(lines, CustomerInvoiceLine::getFuelCharge);
         BigDecimal docket = sum(lines, CustomerInvoiceLine::getDocketCharge);
-        BigDecimal other = sum(lines, InvoiceWorkbook::otherCharges);
         boolean split = i.getTaxableAmount() != null;
         BigDecimal taxable = split ? i.getTaxableAmount() : sum(lines, InvoiceWorkbook::taxable);
         BigDecimal extra = split ? nz(i.getExpenseAmount()) : sum(lines, CustomerInvoiceLine::getExpenseAmount);
 
         List<Charge> charges = new ArrayList<>();
         // The rest of the taxable amount, so the lines above the sub total always add up to it.
-        charges.add(new Charge("Total", taxable.subtract(fuel).subtract(docket).subtract(other), true));
+        charges.add(new Charge("Total", sum(lines, InvoiceWorkbook::otherCharges).add(fuel).add(docket).negate().add(taxable), true));
         charges.add(new Charge("Fuel Surcharge", fuel, false));
         charges.add(new Charge("Total AWB Charges :", docket, false));
-        if (other.signum() != 0) {
-            charges.add(new Charge("Other Charges (Mathadi, Packing, FOV, ODA, Other)", other, false));
-        }
+        OTHER.forEach((label, value) -> {
+            BigDecimal amount = sum(lines, value);
+            if (amount.signum() != 0) {
+                charges.add(new Charge(label, amount, false));
+            }
+        });
         charges.add(new Charge("Sub Total (Taxable Amount)", taxable, true));
         if (split) {
             BigDecimal pct = nz(i.getGstPercent());
@@ -201,24 +222,71 @@ public final class InvoiceWorkbook {
         int head = rows(1, 18);
         box(head, head, 0, 3, text("Summary(Booking Consignment)"), style(11, true, HorizontalAlignment.CENTER, null));
         box(head, head, 4, LAST, text("Summary of Freight"), style(11, true, HorizontalAlignment.CENTER, null));
-        int top = rows(charges.size() + 2, 14);
+        List<Charge> paid = received(v);
+        int top = rows(charges.size() + 2 + paid.size(), 14);
         int end = top + charges.size() + 1;
-        box(top, end, 0, 3, text("*Bank Details :", "\n*A/C No. : ", or(co.bankAccountNo()), "\n*IFSC : ", or(co.bankIfsc()),
+        int bottom = end + paid.size();
+        box(top, bottom, 0, 3, text("*Bank Details :", "\n*A/C No. : ", or(co.bankAccountNo()), "\n*IFSC : ", or(co.bankIfsc()),
                 "\n*Bank : ", or(co.bankName()), "\n*Branch : ", or(co.bankBranch())), left());
         box(top, top, 4, LAST, text("Final Charges"), style(9, true, HorizontalAlignment.CENTER, null));
         int at = top;
         for (Charge c : charges) {
-            at++;
-            XSSFRichTextString label = text("*" + c.label());
-            box(at, at, 4, 6, label, left());
-            box(at, at, 7, LAST, c.amount(), style(8, c.strong(), HorizontalAlignment.RIGHT, GROUPED));
-            fit(at, 1, label, 4, 6);
+            charge(++at, c);
         }
         s.getRow(end).setHeightInPoints(18);
         box(end, end, 4, 6, text("Grand Total"), style(11, true, HorizontalAlignment.LEFT, null));
         box(end, end, 7, LAST, i.getTotalAmount(), style(11, true, HorizontalAlignment.RIGHT, GROUPED));
+        at = end;
+        for (Charge c : paid) {
+            charge(++at, c);
+        }
+        byte[] qr = qr(i.getSignedQr());
+        if (qr != null) {
+            place(qr, true, 3, 3, top, bottom - top + 1, 16);
+        }
         int words = rows(1, 20);
         box(words, words, 0, LAST, text("*Rupees : " + AmountInWords.of(nz(i.getTotalAmount()))), left());
+    }
+
+    private void charge(int at, Charge c) {
+        XSSFRichTextString label = text("*" + c.label());
+        box(at, at, 4, 6, label, left());
+        box(at, at, 7, LAST, c.amount(), style(8, c.strong(), HorizontalAlignment.RIGHT, GROUPED));
+        fit(at, 1, label, 4, 6);
+    }
+
+    /** What was paid, below the grand total: at booking, each receipt, and what is still owed. Nothing paid: no lines. */
+    private static List<Charge> received(InvoiceView v) {
+        List<Charge> out = new ArrayList<>();
+        if (nz(v.invoice().getPrepaidAmount()).signum() != 0) {
+            out.add(new Charge("Paid at Booking", v.invoice().getPrepaidAmount(), false));
+        }
+        for (CustomerInvoicePayment p : v.payments()) {
+            String method = p.getMethod().name();
+            out.add(new Charge("Received " + day(p.getPaidOn()) + ", "
+                    + (method.length() <= 3 ? method : DestinationCity.spelled(method.replace('_', ' ')))
+                    + (p.getReference() == null ? "" : " " + p.getReference()), p.getAmount(), false));
+        }
+        if (!out.isEmpty()) {
+            out.add(new Charge("Balance Due", v.invoice().getStatus() == InvoiceStatus.CANCELLED ? BigDecimal.ZERO : v.balance(), true));
+        }
+        return out;
+    }
+
+    /** The e-invoice QR code of the portal's signed text as a PNG; null without one, or when it is too long for a QR code. */
+    private static byte[] qr(String signed) {
+        if (signed == null || signed.isBlank()) {
+            return null;
+        }
+        try (ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            // Size 0: one pixel a module; four make it sharp when printed.
+            var hints = Map.of(EncodeHintType.MARGIN, 2, EncodeHintType.ERROR_CORRECTION, ErrorCorrectionLevel.L);
+            int modules = new QRCodeWriter().encode(signed, BarcodeFormat.QR_CODE, 0, 0, hints).getWidth();
+            MatrixToImageWriter.writeToStream(new QRCodeWriter().encode(signed, BarcodeFormat.QR_CODE, modules * 4, modules * 4, hints), "png", out);
+            return out.toByteArray();
+        } catch (WriterException | IOException | IllegalArgumentException e) {
+            return null;
+        }
     }
 
     private void signatures(Issuer co) {
@@ -362,8 +430,7 @@ public final class InvoiceWorkbook {
     }
 
     private static BigDecimal otherCharges(CustomerInvoiceLine l) {
-        return nz(l.getMathadiCharge()).add(nz(l.getPackingCharge())).add(nz(l.getFovCharge())).add(nz(l.getOdaCharge()))
-                .add(nz(l.getOtherCharge()));
+        return OTHER.values().stream().map(value -> nz(value.apply(l))).reduce(BigDecimal.ZERO, BigDecimal::add);
     }
 
     private static BigDecimal sum(List<CustomerInvoiceLine> lines, Function<CustomerInvoiceLine, BigDecimal> value) {
@@ -508,11 +575,20 @@ public final class InvoiceWorkbook {
             return false;
         }
         byte[] bytes;
-        BufferedImage image;
         try {
             bytes = Base64.getDecoder().decode(dataUrl.substring(dataUrl.indexOf(',') + 1));
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
+        return place(bytes, png, from, to, top, count, count == 1 ? Units.pointsToPixel(2 * LINE + 4) : 4);
+    }
+
+    /** Puts a picture in the middle of the columns, {@code above} pixels below the first row's top, as large as fits. */
+    private boolean place(byte[] bytes, boolean png, int from, int to, int top, int count, double above) {
+        BufferedImage image;
+        try {
             image = ImageIO.read(new ByteArrayInputStream(bytes));
-        } catch (IOException | IllegalArgumentException e) {
+        } catch (IOException e) {
             return false;
         }
         if (image == null) {
@@ -526,7 +602,6 @@ public final class InvoiceWorkbook {
         for (int n = 0; n < count; n++) {
             height += Units.pointsToPixel(s.getRow(top + n).getHeightInPoints());
         }
-        double above = count == 1 ? Units.pointsToPixel(2 * LINE + 4) : 4;
         double scale = Math.min((width - 12) / image.getWidth(), (height - above - 4) / image.getHeight());
         double w = image.getWidth() * scale;
         double h = image.getHeight() * scale;
