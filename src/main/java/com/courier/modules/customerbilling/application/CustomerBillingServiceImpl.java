@@ -97,6 +97,13 @@ public class CustomerBillingServiceImpl implements CustomerBillingService {
         this.shipmentService = shipmentService;
     }
 
+    private com.courier.modules.districtfreight.domain.PincodeCoverageLookupPort pincodes;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setPincodes(com.courier.modules.districtfreight.domain.PincodeCoverageLookupPort pincodes) {
+        this.pincodes = pincodes;
+    }
+
     @Override
     @Transactional(readOnly = true)
     @PreAuthorize(ADMIN)
@@ -660,8 +667,41 @@ public class CustomerBillingServiceImpl implements CustomerBillingService {
                             nextSeriesNo(company, InvoiceTax.financialYear(invoice.getInvoiceDate()), InvoiceTax.month(invoice.getInvoiceDate())));
         }
         return new InvoiceView(invoice, invoice.balance(), customerInfo(company, invoice.getCustomerId()),
-                lines.findByInvoice(company, invoice.getId()), payments.findByInvoice(company, invoice.getId()),
+                withOrigins(company, lines.findByInvoice(company, invoice.getId())), payments.findByInvoice(company, invoice.getId()),
                 issuer(company), suggestion);
+    }
+
+    /**
+     * Gives every line the city it was picked up from: the pickup pincode's. The booking's own {@code from_city} is the booking
+     * branch's city (a Mumbai pickup booked in Pune says Pune), so it only stands in for a pincode that is not in the masters.
+     */
+    @SuppressWarnings("unchecked")
+    private List<CustomerInvoiceLine> withOrigins(UUID company, List<CustomerInvoiceLine> on) {
+        if (on.isEmpty()) {
+            return on;
+        }
+        List<Object[]> rows = em.createNativeQuery("SELECT s.id, s.pickup_pincode, s.from_city FROM shipments s "
+                        + "WHERE s.company_id = :c AND s.id IN (:shipments)")
+                .setParameter("c", TimeOrderedUuid.toBytes(company))
+                .setParameter("shipments", on.stream().map(l -> TimeOrderedUuid.toBytes(l.getShipmentId())).toList()).getResultList();
+        Map<String, String> cities = new java.util.HashMap<>();
+        Map<UUID, String> origins = new java.util.HashMap<>();
+        for (Object[] r : rows) {
+            String city = cities.computeIfAbsent(r[1] == null ? "" : r[1].toString().trim(), this::cityOf);
+            origins.put(TimeOrderedUuid.fromBytes((byte[]) r[0]), !city.isEmpty() ? city : r[2] == null ? null : afterComma(r[2].toString()));
+        }
+        on.forEach(l -> l.setOriginCity(origins.get(l.getShipmentId())));
+        return on;
+    }
+
+    /** The pincode's city, "" when it is not known. */
+    private String cityOf(String pincode) {
+        return pincodes == null || pincode.isEmpty() ? ""
+                : pincodes.findByPincode(pincode).map(c -> afterComma(c.cityName())).orElse("");
+    }
+
+    private static String afterComma(String place) {
+        return place.substring(place.lastIndexOf(',') + 1).trim();
     }
 
     @Override

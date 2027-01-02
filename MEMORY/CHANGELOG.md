@@ -12,6 +12,8 @@ All notable changes to this project. Format based on
 
 - 278349 weighs 50 kg and was charged on 61 kg (volume), but its invoice row said 50. WEIGHT on the proforma, invoice, their Excel, the
   e-mail and the unbilled summary is now the chargeable weight, as Billing Wt on the Account MIS. A Fixed slab still shows its upper weight.
+- A parcel's is always a full kg (2.5 is 3), a document's keeps its grams. `R__proforma_lines_chargeable_weight.sql` brings the weights of
+  open proformas up to their bookings', so they need no refresh for this.
 - No amount changes. A proforma raised before this follows after "Refresh from bookings"; final invoices keep what was printed.
 
 ## 2027-01-02 — The destination city is the city, not the post office
@@ -108,6 +110,8 @@ All notable changes to this project. Format based on
   as the printed bill, read from what the invoice has saved; same access as opening the invoice. No migration.
 - The shipment rows have the printed bill's columns: Mode (the service type, "Laptop + Surface" for a laptop booking), each charge that is
   not zero, Total and Sub Total; the number of boxes is kept beside Mode.
+- From City on the proforma, invoice and Excel (`lines[].originCity`): the pickup pincode's city, read from the booking when the invoice is
+  opened, so bills already raised show it too. The booking's `from_city` is the booking branch's city and only stands in for an unknown pincode.
 
 ---
 

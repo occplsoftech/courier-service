@@ -75,12 +75,12 @@ public final class CustomerBillingDtos {
                                        String gstNumber, String billingAddress, String billingState) {
     }
 
-    /** {@code taxableAmount} = freight charge before GST (the invoice's "Freight Ch."); {@code amount} = with booking GST and expenses. */
+    /** {@code originCity} = the pickup pincode's city. {@code taxableAmount} = freight charge before GST (the invoice's "Freight Ch."); {@code amount} = with booking GST and expenses. */
     public record LineResponse(UUID id, UUID shipmentId, String shipmentNumber, LocalDate bookingDate, String consignee,
                                String destinationPincode, int quantity, BigDecimal actualWeight, String paymentMode,
                                boolean prepaid, BigDecimal gstAmount, BigDecimal expenseAmount, String expenseNote,
                                BigDecimal amount, String destinationCity, String mode, BigDecimal taxableAmount,
-                               ChargeBreakup charges) {
+                               ChargeBreakup charges, String originCity) {
     }
 
     /**

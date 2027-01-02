@@ -220,10 +220,18 @@ public class CustomerInvoiceGenerator {
         return read(query.getResultList());
     }
 
-    /** A booking's invoice columns. WEIGHT = the billing weight (a FIXED slab's upper weight, V309), else the chargeable weight, as on the Account MIS. TO = the destination city (else the delivery pincode's district); MODE = service type, prefixed LAPTOP- for laptop bookings. */
+    /**
+     * The billing weight (a FIXED slab's upper weight, V309), else the chargeable weight, as on the Account MIS: a parcel's at the next
+     * full kg, a document's in grams ({@code ChargeableWeightCalculator}). {@code R__proforma_lines_chargeable_weight.sql} holds the same rule.
+     */
+    private static final String WEIGHT = "CASE WHEN CASE WHEN s.package_type_id IS NULL THEN s.shipment_type = 'DOCUMENT' ELSE COALESCE(pt.is_document, FALSE) END "
+            + "THEN COALESCE(sc.billing_weight, s.chargeable_weight, s.actual_weight) "
+            + "ELSE CAST(CEILING(COALESCE(sc.billing_weight, s.chargeable_weight, s.actual_weight)) AS DECIMAL(12, 3)) END";
+
+    /** A booking's invoice columns. WEIGHT = {@link #WEIGHT}. TO = the destination city (else the delivery pincode's district); MODE = service type, prefixed LAPTOP- for laptop bookings. */
     private static final String SELECT =
             "SELECT s.id, s.shipment_number, s.booking_date, s.receiver_name, s.delivery_pincode, "
-                    + "s.number_of_packages, COALESCE(sc.billing_weight, s.chargeable_weight, s.actual_weight), pm.name, pm.code, sc.gst_amount, sc.net_amount, "
+                    + "s.number_of_packages, " + WEIGHT + ", pm.name, pm.code, sc.gst_amount, sc.net_amount, "
                     + "(SELECT COALESCE(SUM(e.amount), 0) FROM shipment_expenses e WHERE e.shipment_id = s.id AND e.deleted = 0), "
                     + "(SELECT GROUP_CONCAT(CONCAT(e.reason, ' ₹', e.amount) ORDER BY e.created_at SEPARATOR '; ') "
                     + "   FROM shipment_expenses e WHERE e.shipment_id = s.id AND e.deleted = 0), "

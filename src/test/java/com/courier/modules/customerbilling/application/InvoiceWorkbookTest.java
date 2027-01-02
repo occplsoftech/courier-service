@@ -48,7 +48,7 @@ class InvoiceWorkbookTest {
 
     private static CustomerInvoiceLine.CustomerInvoiceLineBuilder line(String number) {
         return CustomerInvoiceLine.builder().shipmentNumber(number).bookingDate(DAY).consignee("=HYPERLINK(\"x\")")
-                .destinationPincode("413512").destinationCity("HATTE GALLI, LATUR").mode("SURFACE").paymentMode("Credit")
+                .originCity("PUNE CITY").destinationPincode("413512").destinationCity("HATTE GALLI, LATUR").mode("SURFACE").paymentMode("Credit")
                 .gstAmount(n("0"));
     }
 
@@ -158,20 +158,21 @@ class InvoiceWorkbookTest {
             assertThat(first.getCell(1).getLocalDateTimeCellValue().toLocalDate()).isEqualTo(DAY);
             assertThat(first.getCell(2).getStringCellValue()).isEqualTo("278342");
             assertThat(first.getCell(3).getCellType()).isEqualTo(CellType.STRING);
-            assertThat(first.getCell(4).getStringCellValue()).isEqualTo("Latur");
+            assertThat(first.getCell(4).getStringCellValue()).isEqualTo("Pune City");
+            assertThat(first.getCell(5).getStringCellValue()).isEqualTo("Latur");
             // The printed bill's columns in its order, and the boxes; a charge that is zero on every row has no column.
-            assertThat(cells(head)).containsExactly("Sr. No.", "Date", "Shipment No.", "Consignee", "Destination", "Weight (kg)", "Mode",
+            assertThat(cells(head)).containsExactly("Sr. No.", "Date", "Shipment No.", "Consignee", "From City", "Destination", "Weight (kg)", "Mode",
                     "No of Boxes", "Freight", "Docket", "Fuel Surcharge", "FOV", "Total", "Sub Total");
             assertThat(first.getCell(3).getStringCellValue()).isEqualTo("=HYPERLINK(\"x\")\n+ ₹50.00 (Waiting)");
-            assertThat(first.getCell(6).getStringCellValue()).isEqualTo("Surface");
-            assertThat(List.of(7, 8, 9, 10, 11, 12, 13)).extracting(c -> first.getCell(c).getNumericCellValue())
+            assertThat(first.getCell(7).getStringCellValue()).isEqualTo("Surface");
+            assertThat(List.of(8, 9, 10, 11, 12, 13, 14)).extracting(c -> first.getCell(c).getNumericCellValue())
                     .containsExactly(6.0, 770.0, 50.0, 50.0, 30.0, 900.0, 950.0);
-            assertThat(s.getRow(head.getRowNum() + 2).getCell(4).getStringCellValue()).isEqualTo("Singapore, Singapore");
+            assertThat(s.getRow(head.getRowNum() + 2).getCell(5).getStringCellValue()).isEqualTo("Singapore, Singapore");
 
             Row total = row(s, 0, "Total");
             assertThat(total.getRowNum()).isEqualTo(head.getRowNum() + 3);
-            assertThat(total.getCell(13).getCellFormula()).isEqualTo("SUM(N" + (head.getRowNum() + 2) + ":N" + total.getRowNum() + ")");
-            assertThat(List.of(5, 7, 8, 9, 10, 11, 12, 13)).extracting(c -> total.getCell(c).getNumericCellValue())
+            assertThat(total.getCell(14).getCellFormula()).isEqualTo("SUM(O" + (head.getRowNum() + 2) + ":O" + total.getRowNum() + ")");
+            assertThat(List.of(6, 8, 9, 10, 11, 12, 13, 14)).extracting(c -> total.getCell(c).getNumericCellValue())
                     .containsExactly(43.5, 7.0, 870.0, 50.0, 50.0, 30.0, 1000.0, 1050.0);
         }
     }
@@ -243,7 +244,7 @@ class InvoiceWorkbookTest {
             assertThat(charge(s, "Sub Total")).isEqualTo(100);
             assertThat(charge(s, "GST (As Booked)")).isEqualTo(18);
             assertThat(charge(s, "Grand Total")).isEqualTo(118);
-            assertThat(s.getRow(row(s, 0, "Sr. No.").getRowNum() + 1).getCell(8).getNumericCellValue()).isEqualTo(100);
+            assertThat(s.getRow(row(s, 0, "Sr. No.").getRowNum() + 1).getCell(9).getNumericCellValue()).isEqualTo(100);
             assertThat(cells(row(s, 0, "Sr. No."))).endsWith("No of Boxes", "Freight Charges", "Sub Total");
         }
     }
@@ -253,7 +254,7 @@ class InvoiceWorkbookTest {
     void cancelled() throws IOException {
         try (XSSFWorkbook wb = open(view(invoice().status(InvoiceStatus.CANCELLED).build(), List.of(), List.of()))) {
             assertThat(texts(wb.getSheetAt(0))).contains("TAX INVOICE (CANCELLED)");
-            assertThat(row(wb.getSheetAt(0), 0, "Total").getCell(9).getNumericCellValue()).isZero();
+            assertThat(row(wb.getSheetAt(0), 0, "Total").getCell(10).getNumericCellValue()).isZero();
         }
     }
 
@@ -267,7 +268,7 @@ class InvoiceWorkbookTest {
             Sheet s = wb.getSheetAt(0);
             int head = row(s, 0, "Sr. No.").getRowNum();
             for (int k = 0; k < modes.length; k++) {
-                assertThat(s.getRow(head + 1 + k).getCell(6).getStringCellValue()).isEqualTo(modes[k][1]);
+                assertThat(s.getRow(head + 1 + k).getCell(7).getStringCellValue()).isEqualTo(modes[k][1]);
             }
         }
     }

@@ -57,6 +57,7 @@ class InvoiceQaFixesTest {
     private List<Object[]> currentRows = List.of();
     private final com.courier.modules.shipment.application.ShipmentService shipments =
             mock(com.courier.modules.shipment.application.ShipmentService.class);
+    private List<Object[]> pickupRows = List.of();
     private CustomerInvoiceGenerator generator;
     private CustomerBillingServiceImpl service;
 
@@ -70,6 +71,7 @@ class InvoiceQaFixesTest {
             when(q.setParameter(anyString(), any())).thenReturn(q);
             when(q.getResultList()).thenAnswer(x -> sql.contains("c.website, c.logo_data_url FROM companies") ? companyRow
                     : sql.contains("s.id IN (:ids)") ? currentRows
+                    : sql.startsWith("SELECT s.id, s.pickup_pincode, s.from_city") ? pickupRows
                     : sql.startsWith("SELECT mobile, customer_type") ? List.<Object[]>of(new Object[]{"9", "BUSINESS", "ACTIVE", "WEEKLY"})
                     : List.of());
             return q;
@@ -108,6 +110,27 @@ class InvoiceQaFixesTest {
         return invoice;
     }
 
+    @Test
+    @DisplayName("A line's from city is the pickup pincode's, not the booking branch's; an unknown pincode gives the booking's own")
+    void fromCityOfPickupPincode() {
+        List<CustomerInvoiceLine> on = List.of(line("S1", "10.00"), line("S2", "10.00"), line("S3", "10.00"), line("S4", "10.00"));
+        CustomerInvoice invoice = proforma(on);
+        String[][] saved = {{"400059", "Pune City"}, {"400059", "Pune City"}, {"999999", "Vashi, Navi Mumbai"}};
+        pickupRows = new ArrayList<>();
+        for (int k = 0; k < saved.length; k++) {
+            pickupRows.add(new Object[] {com.courier.shared.domain.TimeOrderedUuid.toBytes(on.get(k).getShipmentId()), saved[k][0], saved[k][1]});
+        }
+        var pincodes = mock(com.courier.modules.districtfreight.domain.PincodeCoverageLookupPort.class);
+        when(pincodes.findByPincode(anyString())).thenReturn(Optional.empty());
+        when(pincodes.findByPincode("400059")).thenReturn(Optional.of(new com.courier.modules.districtfreight.domain.PincodeCoverageLookupPort
+                .CoverageRef(UUID.randomUUID(), "400059", true, false, UUID.randomUUID(), "MUM", "Mumbai", true, "J.B. Nagar, Mumbai", UUID.randomUUID())));
+        service.setPincodes(pincodes);
+
+        assertThat(service.get(invoice.getId()).lines()).extracting(CustomerInvoiceLine::getOriginCity)
+                .containsExactly("Mumbai", "Mumbai", "Navi Mumbai", null);
+        verify(pincodes).findByPincode("400059");
+    }
+
     // ------------------------------------------------------------------ IS001
 
     @Test
@@ -137,6 +160,15 @@ class InvoiceQaFixesTest {
         generator.unbilled(UUID.randomUUID(), LocalDate.of(2026, 12, 21));
         String unbilled = sqlSeen.stream().filter(s -> s.contains("NOT EXISTS")).findFirst().orElseThrow();
         assertThat(unbilled).contains("l.shipment_id = s.id AND l.deleted = 0");
+    }
+
+    @Test
+    @DisplayName("A parcel's billed weight is read at the next full kg, a document's in grams")
+    void parcelWeightIsFullKg() {
+        generator.unbilled(UUID.randomUUID(), LocalDate.of(2026, 12, 21));
+        String weight = "COALESCE(sc.billing_weight, s.chargeable_weight, s.actual_weight)";
+        assertThat(sqlSeen.stream().filter(s -> s.contains("NOT EXISTS")).findFirst().orElseThrow())
+                .contains("COALESCE(pt.is_document, FALSE) END THEN " + weight + " ELSE CAST(CEILING(" + weight + ") AS DECIMAL(12, 3)) END");
     }
 
     @Test
