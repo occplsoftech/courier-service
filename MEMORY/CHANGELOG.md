@@ -85,6 +85,15 @@ All notable changes to this project. Format based on
 - A booking's default date is today in India (the server's own clock gave yesterday until 05:30).
 - Existing proformas take the booking date on "Refresh from bookings"; final invoices are not changed. No migration, no API change.
 
+## 2027-01-02 — Invoice and proforma: download everything as Excel
+
+- `GET /customer-invoices/{id}/excel`: one sheet in the owner's bill format (their HK Data file): logo, company and customer
+  boxes, bank details beside the summary of freight, the e-invoice QR code, amount in words, stamp,
+  receipts and balance when something was paid, a row per shipment with totals, terms. Same figures
+  as the printed bill, read from what the invoice has saved; same access as opening the invoice. No migration.
+
+---
+
 ## 2027-01-01 — Edit Shipment: the freight can be typed
 
 - `PUT /shipments/{id}` takes `form.freightAmount`: the freight is saved exactly as typed, GST follows at the booking's rate and the total

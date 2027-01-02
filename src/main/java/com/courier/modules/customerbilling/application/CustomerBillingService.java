@@ -130,12 +130,12 @@ public interface CustomerBillingService {
     record Issuer(String name, String address, String gstNumber, String panNumber, String state, String stateCode,
                   String phone, String email, String website, String msmeRegNo, String bankAccountNo, String bankIfsc,
                   String bankName, String bankBranch, String sacCode, String serviceDescription, List<String> terms,
-                  String stampDataUrl) {
+                  String stampDataUrl, String logoDataUrl) {
         public Issuer(String name, String address, String gstNumber, String panNumber, String state, String stateCode,
                       String phone, String email, String website, String msmeRegNo, String bankAccountNo, String bankIfsc,
                       String bankName, String bankBranch, String sacCode, String serviceDescription, List<String> terms) {
             this(name, address, gstNumber, panNumber, state, stateCode, phone, email, website, msmeRegNo, bankAccountNo,
-                    bankIfsc, bankName, bankBranch, sacCode, serviceDescription, terms, null);
+                    bankIfsc, bankName, bankBranch, sacCode, serviceDescription, terms, null, null);
         }
     }
 

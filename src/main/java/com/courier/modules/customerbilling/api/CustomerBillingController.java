@@ -20,9 +20,11 @@ import com.courier.modules.customerbilling.api.CustomerBillingDtos.TaxResponse;
 import com.courier.modules.customerbilling.application.CustomerBillingService;
 import com.courier.modules.customerbilling.application.CustomerBillingService;
 import com.courier.modules.customerbilling.application.CustomerBillingService.InvoiceView;
+import com.courier.modules.customerbilling.application.InvoiceWorkbook;
 import com.courier.modules.customerbilling.domain.ApprovalStatus;
 import com.courier.modules.customerbilling.domain.InvoiceStatus;
 import com.courier.shared.exception.BusinessRuleException;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.multipart.MultipartFile;
@@ -164,6 +166,17 @@ public class CustomerBillingController {
     @Operation(summary = "Fetch an invoice with its lines and payments")
     public ApiResponse<InvoiceResponse> get(@PathVariable UUID id) {
         return ApiResponse.success(toResponse(service.get(id)));
+    }
+
+    @GetMapping("/{id}/excel")
+    @Operation(summary = "Download an invoice as Excel", description = "One sheet in the company's bill format: "
+            + "company, customer and bank boxes, summary of freight with GST, signatures, a row per shipment, terms. Proformas and final invoices.")
+    public ResponseEntity<byte[]> excel(@PathVariable UUID id) {
+        InvoiceView view = service.get(id);
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + InvoiceWorkbook.fileName(view.invoice()) + "\"")
+                .contentType(MediaType.parseMediaType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
+                .body(InvoiceWorkbook.of(view));
     }
 
     @GetMapping("/unbilled")
