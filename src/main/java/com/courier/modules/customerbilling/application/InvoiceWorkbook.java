@@ -42,12 +42,14 @@ import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
+import java.util.regex.Pattern;
 
 /**
  * One proforma or invoice as an Excel file, in the owner's own bill format ("HK DATA HAFFKINE FINAL.xlsx", 2027-01-02): one
@@ -61,10 +63,10 @@ public final class InvoiceWorkbook {
     private static final String PLAIN = "0.00";
     private static final String GROUPED = "#,##0.00";
 
-    /** The shipment columns; the boxes above them are merged over the same nine. */
-    private static final String[] HEAD = {"SR", "DATE", "AWB NO", "Consignee", "TO", "Weight", "No of Boxes", "FREIGHT CH.", "SUBTOTAL"};
-    private static final int[] WIDTHS = {6, 12, 18, 42, 20, 10, 12, 14, 14};
-    private static final int LAST = HEAD.length - 1;
+    /** The shipment columns before the charges; the boxes above the list are merged over the same columns. */
+    private static final String[] HEAD = {"Sr. No.", "Date", "Shipment No.", "Consignee", "Destination", "Weight (kg)", "Mode", "No of Boxes"};
+    private static final int[] WIDTHS = {7, 12, 18, 38, 18, 11, 16, 10};
+    private static final int FIRST_CHARGE = HEAD.length;
     private static final float LINE = 11.5f;
 
     /** The charges beside freight, fuel and docket; each has its own line in the summary when it was charged. */
@@ -78,11 +80,29 @@ public final class InvoiceWorkbook {
         OTHER.put("Other", CustomerInvoiceLine::getOtherCharge);
     }
 
+    /** The charge columns of the shipment list, in the printed bill's order; one that is zero on every row is left out. */
+    private static final Map<String, Function<CustomerInvoiceLine, BigDecimal>> COLUMNS = new LinkedHashMap<>();
+
+    static {
+        COLUMNS.put("Freight", CustomerInvoiceLine::getFreightCharge);
+        COLUMNS.put("Docket", CustomerInvoiceLine::getDocketCharge);
+        COLUMNS.put("Mathadi", CustomerInvoiceLine::getMathadiCharge);
+        COLUMNS.put("Packing", CustomerInvoiceLine::getPackingCharge);
+        COLUMNS.put("Fuel Surcharge", CustomerInvoiceLine::getFuelCharge);
+        COLUMNS.put("FOV", CustomerInvoiceLine::getFovCharge);
+        COLUMNS.put("ODA", CustomerInvoiceLine::getOdaCharge);
+        COLUMNS.put("Other", CustomerInvoiceLine::getOtherCharge);
+    }
+
     private final XSSFWorkbook wb;
     private final Sheet s;
     private final Map<String, CellStyle> styles = new HashMap<>();
     private final XSSFFont plainFont;
     private final XSSFFont boldFont;
+    /** The charge columns this bill needs, all column widths, and the last column. */
+    private final List<String> charged = new ArrayList<>();
+    private int[] widths;
+    private int last;
     private int next;
 
     private InvoiceWorkbook(XSSFWorkbook wb) {
@@ -108,8 +128,17 @@ public final class InvoiceWorkbook {
     }
 
     private void write(InvoiceView v) {
-        for (int c = 0; c < WIDTHS.length; c++) {
-            s.setColumnWidth(c, WIDTHS[c] * 256);
+        COLUMNS.forEach((label, value) -> {
+            if (v.lines().stream().anyMatch(l -> nz(value.apply(l)).signum() != 0)) {
+                charged.add(label);
+            }
+        });
+        last = FIRST_CHARGE + charged.size() + 1;
+        widths = Arrays.copyOf(WIDTHS, last + 1);
+        Arrays.fill(widths, FIRST_CHARGE, last - 1, 11);
+        Arrays.fill(widths, last - 1, last + 1, 13);
+        for (int c = 0; c <= last; c++) {
+            s.setColumnWidth(c, widths[c] * 256);
         }
         Issuer co = v.issuer() != null ? v.issuer()
                 : new Issuer(null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, List.of());
@@ -117,7 +146,7 @@ public final class InvoiceWorkbook {
         parties(v, co);
         summary(v, co);
         signatures(co);
-        int header = shipments(v.lines(), co);
+        int header = shipments(v.invoice(), v.lines(), co);
         terms(co);
         frame();
         page(header);
@@ -125,7 +154,19 @@ public final class InvoiceWorkbook {
 
     // ------------------------------------------------------------------ the boxes
 
+    /** The column of the right half (from the fifth on) that ends nearest to this share of its width. */
+    private int split(double share) {
+        double want = share * Arrays.stream(widths, 4, last + 1).sum();
+        int at = 4;
+        int sum = widths[4];
+        while (at + 2 < last && Math.abs(sum + widths[at + 1] - want) <= Math.abs(sum - want)) {
+            sum += widths[++at];
+        }
+        return at;
+    }
+
     private void company(Issuer co) {
+        int mid = split(0.45);
         int top = rows(4, 17);
         boolean logo = picture(co.logoDataUrl(), 0, 2, top, 4);
         box(top, top + 3, 0, 2, logo ? null : text("*" + or(co.name())), style(12, false, HorizontalAlignment.CENTER, null));
@@ -134,8 +175,8 @@ public final class InvoiceWorkbook {
         String[][] facts = {{"STATE", DestinationCity.spelled(or(co.state()))}, {"STATE CODE", co.stateCode()},
                 {"PAN NO", co.panNumber()}, {"MSME REG NO.", co.msmeRegNo()}};
         for (int n = 0; n < facts.length; n++) {
-            box(top + n, top + n, 4, 5, text("*" + facts[n][0]), left());
-            box(top + n, top + n, 6, LAST, text(or(facts[n][1])), left());
+            box(top + n, top + n, 4, mid, text("*" + facts[n][0]), left());
+            box(top + n, top + n, mid + 1, last, text(or(facts[n][1])), left());
         }
         fit(top, 4, about, 3, 3);
     }
@@ -144,8 +185,9 @@ public final class InvoiceWorkbook {
         CustomerInvoice i = v.invoice();
         var c = v.customer();
         boolean proforma = !i.isApproved();
+        int mid = split(0.5);
         int title = rows(1, 22);
-        box(title, title, 0, LAST, text((proforma ? "PROFORMA INVOICE" : "TAX INVOICE")
+        box(title, title, 0, last, text((proforma ? "PROFORMA INVOICE" : "TAX INVOICE")
                 + (i.getStatus() == InvoiceStatus.CANCELLED ? " (CANCELLED)" : "")), style(14, true, HorizontalAlignment.CENTER, null));
 
         int top = rows(6, 15);
@@ -163,17 +205,17 @@ public final class InvoiceWorkbook {
         for (int n = 0; n < facts.length; n++) {
             box(top + n, top + n, 3, 3, text("*" + facts[n][0], shown(facts[n][1])), left());
             XSSFRichTextString right = text("*" + facts[n][2], shown(facts[n][3]));
-            box(top + n, top + n, 4, 5, right, left());
-            fit(top + n, 1, right, 4, 5);
+            box(top + n, top + n, 4, mid, right, left());
+            fit(top + n, 1, right, 4, mid);
         }
-        box(top, top, 6, LAST, text("*PO date : ", day(i.getPoDate())), left());
-        box(top + 1, top + 5, 6, LAST, text("*Vendor Code. : ", or(i.getVendorCode())), left());
+        box(top, top, mid + 1, last, text("*PO date : ", day(i.getPoDate())), left());
+        box(top + 1, top + 5, mid + 1, last, text("*Vendor Code. : ", or(i.getVendorCode())), left());
         fit(top, 6, who, 0, 2);
 
         int irn = rows(2, 14);
-        box(irn, irn, 0, LAST, text("*IRN No: ", or(i.getIrn())), left());
+        box(irn, irn, 0, last, text("*IRN No: ", or(i.getIrn())), left());
         box(irn + 1, irn + 1, 0, 3, text("*Ack No.: ", or(i.getAckNo())), left());
-        box(irn + 1, irn + 1, 4, LAST, text("*Ack Date: ", day(i.getAckDate())), left());
+        box(irn + 1, irn + 1, 4, last, text("*Ack Date: ", day(i.getAckDate())), left());
     }
 
     /** One line of "Summary of Freight". */
@@ -219,23 +261,24 @@ public final class InvoiceWorkbook {
             charges.add(new Charge("Round Off", nz(i.getRoundOff()), false));
         }
 
+        int mid = split(0.6);
         int head = rows(1, 18);
         box(head, head, 0, 3, text("Summary(Booking Consignment)"), style(11, true, HorizontalAlignment.CENTER, null));
-        box(head, head, 4, LAST, text("Summary of Freight"), style(11, true, HorizontalAlignment.CENTER, null));
+        box(head, head, 4, last, text("Summary of Freight"), style(11, true, HorizontalAlignment.CENTER, null));
         List<Charge> paid = received(v);
         int top = rows(charges.size() + 2 + paid.size(), 14);
         int end = top + charges.size() + 1;
         int bottom = end + paid.size();
         box(top, bottom, 0, 3, text("*Bank Details :", "\n*A/C No. : ", or(co.bankAccountNo()), "\n*IFSC : ", or(co.bankIfsc()),
                 "\n*Bank : ", or(co.bankName()), "\n*Branch : ", or(co.bankBranch())), left());
-        box(top, top, 4, LAST, text("Final Charges"), style(9, true, HorizontalAlignment.CENTER, null));
+        box(top, top, 4, last, text("Final Charges"), style(9, true, HorizontalAlignment.CENTER, null));
         int at = top;
         for (Charge c : charges) {
             charge(++at, c);
         }
         s.getRow(end).setHeightInPoints(18);
-        box(end, end, 4, 6, text("Grand Total"), style(11, true, HorizontalAlignment.LEFT, null));
-        box(end, end, 7, LAST, i.getTotalAmount(), style(11, true, HorizontalAlignment.RIGHT, GROUPED));
+        box(end, end, 4, mid, text("Grand Total"), style(11, true, HorizontalAlignment.LEFT, null));
+        box(end, end, mid + 1, last, i.getTotalAmount(), style(11, true, HorizontalAlignment.RIGHT, GROUPED));
         at = end;
         for (Charge c : paid) {
             charge(++at, c);
@@ -245,14 +288,15 @@ public final class InvoiceWorkbook {
             place(qr, true, 3, 3, top, bottom - top + 1, 16);
         }
         int words = rows(1, 20);
-        box(words, words, 0, LAST, text("*Rupees : " + AmountInWords.of(nz(i.getTotalAmount()))), left());
+        box(words, words, 0, last, text("*Rupees : " + AmountInWords.of(nz(i.getTotalAmount()))), left());
     }
 
     private void charge(int at, Charge c) {
+        int mid = split(0.6);
         XSSFRichTextString label = text("*" + c.label());
-        box(at, at, 4, 6, label, left());
-        box(at, at, 7, LAST, c.amount(), style(8, c.strong(), HorizontalAlignment.RIGHT, GROUPED));
-        fit(at, 1, label, 4, 6);
+        box(at, at, 4, mid, label, left());
+        box(at, at, mid + 1, last, c.amount(), style(8, c.strong(), HorizontalAlignment.RIGHT, GROUPED));
+        fit(at, 1, label, 4, mid);
     }
 
     /** What was paid, below the grand total: at booking, each receipt, and what is still owed. Nothing paid: no lines. */
@@ -290,12 +334,13 @@ public final class InvoiceWorkbook {
     }
 
     private void signatures(Issuer co) {
+        int mid = split(0.45);
         int top = rows(1, 112);
         box(top, top, 0, 3, text("*Registered Office :", "\n*" + or(co.name()), "\n*Address : ", or(co.address()),
                 "\n*GST NO : ", or(co.gstNumber())), left());
-        box(top, top, 4, 5, text("*RECEIVER'S SEAL & SIGNATURE"), left());
-        box(top, top, 6, LAST, text("*For " + or(co.name()) + " :", "\nAUTHORISED SIGNATURE"), style(8, false, HorizontalAlignment.CENTER, null));
-        picture(co.stampDataUrl(), 6, LAST, top, 1);
+        box(top, top, 4, mid, text("*RECEIVER'S SEAL & SIGNATURE"), left());
+        box(top, top, mid + 1, last, text("*For " + or(co.name()) + " :", "\nAUTHORISED SIGNATURE"), style(8, false, HorizontalAlignment.CENTER, null));
+        picture(co.stampDataUrl(), mid + 1, last, top, 1);
         StringBuilder contact = new StringBuilder("Tel # : " + or(co.phone()));
         if (co.email() != null) {
             contact.append(" | Email Id : ").append(co.email());
@@ -304,52 +349,83 @@ public final class InvoiceWorkbook {
             contact.append(" | Website : ").append(co.website());
         }
         int tel = rows(1, 18);
-        box(tel, tel, 0, LAST, text("*" + contact), style(8, false, HorizontalAlignment.CENTER, null));
+        box(tel, tel, 0, last, text("*" + contact), style(8, false, HorizontalAlignment.CENTER, null));
     }
 
     // ------------------------------------------------------------------ the shipments
 
-    /** Writes the shipments and their totals; returns the row of the column headings. */
-    private int shipments(List<CustomerInvoiceLine> lines, Issuer co) {
+    /**
+     * Writes the shipments and their totals, with the columns of the printed bill and the number of boxes; returns the row of the
+     * column headings. Total is before GST; Sub Total adds the additional charges, which are noted below the consignee.
+     */
+    private int shipments(CustomerInvoice invoice, List<CustomerInvoiceLine> lines, Issuer co) {
         int name = rows(1, 18);
-        box(name, name, 0, LAST, text(or(co.name())), style(12, true, HorizontalAlignment.CENTER, null));
+        box(name, name, 0, 3, text(or(invoice.getInvoiceNumber())), style(11, true, HorizontalAlignment.LEFT, null));
+        box(name, name, 4, last, text(or(co.name())), style(11, true, HorizontalAlignment.LEFT, null));
         int head = rows(1, 14);
-        for (int c = 0; c <= LAST; c++) {
-            put(head, c, HEAD[c], style(8, true, HorizontalAlignment.CENTER, null));
+        List<String> labels = new ArrayList<>(List.of(HEAD));
+        labels.addAll(charged);
+        labels.add(charged.isEmpty() ? "Freight Charges" : "Total");
+        labels.add("Sub Total");
+        for (int c = 0; c <= last; c++) {
+            put(head, c, labels.get(c), style(8, true, HorizontalAlignment.CENTER, null));
+            fit(head, 1, text(labels.get(c)), c, c);
         }
         CellStyle centre = style(8, false, HorizontalAlignment.CENTER, null);
         CellStyle money = style(8, false, HorizontalAlignment.RIGHT, PLAIN);
         int n = 0;
         for (CustomerInvoiceLine l : lines) {
             int r = rows(1, 13);
+            XSSFRichTextString consignee = text(or(l.getConsignee()) + additional(l));
             put(r, 0, ++n, centre);
             put(r, 1, l.getBookingDate(), style(8, false, HorizontalAlignment.CENTER, "dd-mm-yyyy"));
             put(r, 2, l.getShipmentNumber(), centre);
-            put(r, 3, l.getConsignee(), centre);
+            put(r, 3, consignee, centre);
             put(r, 4, destination(l), centre);
             put(r, 5, l.getActualWeight(), style(8, false, HorizontalAlignment.CENTER, "General"));
-            put(r, 6, l.getQuantity(), centre);
-            put(r, 7, freight(l), money);
-            put(r, 8, taxable(l), money);
-            fit(r, 1, text(or(l.getConsignee())), 3, 3);
+            put(r, 6, mode(l), centre);
+            put(r, 7, l.getQuantity(), centre);
+            for (int k = 0; k < charged.size(); k++) {
+                // Blank on a row raised before the charges were stored one by one.
+                put(r, FIRST_CHARGE + k, l.getFreightCharge() == null ? null : nz(COLUMNS.get(charged.get(k)).apply(l)), money);
+            }
+            put(r, last - 1, taxable(l), money);
+            put(r, last, subTotal(l), money);
+            fit(r, 1, consignee, 3, 3);
             fit(r, 1, text(or(destination(l))), 4, 4);
+            fit(r, 1, text(or(mode(l))), 6, 6);
         }
         int total = rows(1, 15);
-        box(total, total, 0, 4, text("TOTAL"), style(8, true, HorizontalAlignment.RIGHT, null));
-        List<Function<CustomerInvoiceLine, BigDecimal>> sums = List.of(CustomerInvoiceLine::getActualWeight,
-                l -> BigDecimal.valueOf(l.getQuantity()), InvoiceWorkbook::freight, InvoiceWorkbook::taxable);
-        for (int k = 0; k < sums.size(); k++) {
-            int column = 5 + k;
-            put(total, column, sum(lines, sums.get(k)), k < 2 ? style(8, true, HorizontalAlignment.CENTER, "#,##0.###")
+        box(total, total, 0, 4, text("Total"), style(8, true, HorizontalAlignment.RIGHT, null));
+        put(total, 6, null, style(8, true, HorizontalAlignment.CENTER, null));
+        Map<Integer, Function<CustomerInvoiceLine, BigDecimal>> sums = new LinkedHashMap<>();
+        sums.put(5, CustomerInvoiceLine::getActualWeight);
+        sums.put(7, l -> BigDecimal.valueOf(l.getQuantity()));
+        for (int k = 0; k < charged.size(); k++) {
+            sums.put(FIRST_CHARGE + k, COLUMNS.get(charged.get(k)));
+        }
+        sums.put(last - 1, InvoiceWorkbook::taxable);
+        sums.put(last, InvoiceWorkbook::subTotal);
+        sums.forEach((column, value) -> {
+            put(total, column, sum(lines, value), column < FIRST_CHARGE ? style(8, true, HorizontalAlignment.CENTER, "#,##0.###")
                     : style(8, true, HorizontalAlignment.RIGHT, GROUPED));
             if (!lines.isEmpty()) {
                 // A live total, as in the owner's file; the value just written stays as its saved result.
                 char letter = (char) ('A' + column);
                 s.getRow(total).getCell(column).setCellFormula("SUM(" + letter + (head + 2) + ":" + letter + total + ")");
             }
-        }
+        });
         wb.getCreationHelper().createFormulaEvaluator().evaluateAll();
         return head;
+    }
+
+    /** "+ ₹50.00 (Waiting)" on its own line, when the shipment has an additional charge. */
+    private static String additional(CustomerInvoiceLine l) {
+        if (nz(l.getExpenseAmount()).signum() == 0) {
+            return "";
+        }
+        return "\n+ ₹" + l.getExpenseAmount().setScale(2, RoundingMode.HALF_UP).toPlainString()
+                + (l.getExpenseNote() == null || l.getExpenseNote().isBlank() ? "" : " (" + l.getExpenseNote() + ")");
     }
 
     private void terms(Issuer co) {
@@ -363,8 +439,8 @@ public final class InvoiceWorkbook {
         }
         int at = rows(1, 20);
         XSSFRichTextString t = text("*TERMS & CONDITIONS :", all.toString());
-        box(at, at, 0, LAST, t, left());
-        fit(at, 1, t, 0, LAST);
+        box(at, at, 0, last, t, left());
+        fit(at, 1, t, 0, last);
     }
 
     /** Closes the heavy line around the whole bill; its other three sides are drawn as the cells are written. */
@@ -412,10 +488,20 @@ public final class InvoiceWorkbook {
     private static String destination(CustomerInvoiceLine l) {
         String city = l.getDestinationCity();
         if (city == null || city.isBlank()) {
-            return null;
+            return l.getDestinationPincode();
         }
         boolean indian = l.getDestinationPincode() != null && l.getDestinationPincode().matches("\\d{6}");
         return DestinationCity.spelled((indian ? city.substring(city.lastIndexOf(',') + 1) : city).trim());
+    }
+
+    /** The service type as the printed bill shows it; a laptop booking (saved as "LAPTOP-SURFACE") is "Laptop + Surface". */
+    private static String mode(CustomerInvoiceLine l) {
+        if (l.getMode() == null) {
+            return null;
+        }
+        // A word without a vowel is a short code ("PTP"): kept.
+        return Pattern.compile("\\p{L}+").matcher(l.getMode().replaceFirst("(?i)^LAPTOP-", "LAPTOP + "))
+                .replaceAll(w -> w.group().matches("(?i)[^aeiouy]+") ? w.group() : DestinationCity.spelled(w.group()));
     }
 
     /** The charges before GST; worked back from the total on a line raised before they were stored. */
@@ -424,9 +510,8 @@ public final class InvoiceWorkbook {
                 : nz(l.getAmount()).subtract(nz(l.getGstAmount())).subtract(nz(l.getExpenseAmount())).max(BigDecimal.ZERO);
     }
 
-    /** What is left of the sub total after every other charge, so a row always adds up, with or without a saved breakup. */
-    private static BigDecimal freight(CustomerInvoiceLine l) {
-        return taxable(l).subtract(nz(l.getFuelCharge())).subtract(nz(l.getDocketCharge())).subtract(otherCharges(l));
+    private static BigDecimal subTotal(CustomerInvoiceLine l) {
+        return taxable(l).add(nz(l.getExpenseAmount()));
     }
 
     private static BigDecimal otherCharges(CustomerInvoiceLine l) {
@@ -472,7 +557,7 @@ public final class InvoiceWorkbook {
     private void fit(int top, int count, XSSFRichTextString t, int from, int to) {
         int width = 0;
         for (int c = from; c <= to; c++) {
-            width += WIDTHS[c];
+            width += widths[c];
         }
         int lines = 0;
         for (String part : t.getString().split("\n", -1)) {
@@ -507,7 +592,7 @@ public final class InvoiceWorkbook {
         Row r = s.getRow(row);
         Cell c = r.getCell(column) != null ? r.getCell(column) : r.createCell(column);
         CellStyle st = row == 0 ? edge(style, "top") : style;
-        c.setCellStyle(column == 0 ? edge(st, "left") : column == LAST ? edge(st, "right") : st);
+        c.setCellStyle(column == 0 ? edge(st, "left") : column == last ? edge(st, "right") : st);
         if (value instanceof LocalDate d) {
             c.setCellValue(d);
         } else if (value instanceof Number n) {

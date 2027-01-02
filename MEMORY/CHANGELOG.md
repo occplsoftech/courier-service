@@ -106,6 +106,8 @@ All notable changes to this project. Format based on
   boxes, bank details beside the summary of freight, the e-invoice QR code, amount in words, stamp,
   receipts and balance when something was paid, a row per shipment with totals, terms. Same figures
   as the printed bill, read from what the invoice has saved; same access as opening the invoice. No migration.
+- The shipment rows have the printed bill's columns: Mode (the service type, "Laptop + Surface" for a laptop booking), each charge that is
+  not zero, Total and Sub Total; the number of boxes is kept beside Mode.
 
 ---
 
