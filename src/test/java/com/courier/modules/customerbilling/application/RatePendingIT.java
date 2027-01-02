@@ -113,6 +113,45 @@ class RatePendingIT {
         assertThat(generator.ratePending(customer, booked, booked)).isZero();
     }
 
+    /** Booked on the 10th, typed in today: on the invoice, and in the period, of the 10th. */
+    @Test
+    void aBookingIsBilledByItsBookingDateNotTheDayItWasEntered() {
+        seedCustomer();
+        LocalDate booked = LocalDate.now().minusMonths(2);
+        shipment("S-LATE", false);
+        shipment("S-TODAY", false);
+        jdbc.update("update shipments set booking_date = ? where shipment_number = 'S-LATE'", booked);
+
+        assertThat(generator.unbilled(customer, booked, booked)).singleElement().satisfies(u -> {
+            assertThat(u.shipmentNumber()).isEqualTo("S-LATE");
+            assertThat(u.bookingDate()).isEqualTo(booked);
+        });
+        assertThat(generator.unbilled(customer, booked.plusDays(1), LocalDate.now().plusDays(1)))
+                .extracting(CustomerInvoiceGenerator.Unbilled::shipmentNumber).containsExactly("S-TODAY");
+        assertThat(generator.unbilled(customer, LocalDate.now().plusDays(1)))
+                .extracting(CustomerInvoiceGenerator.Unbilled::shipmentNumber).containsExactly("S-LATE", "S-TODAY");
+
+        var filter = new com.courier.modules.shipment.application.report.StaffMisReportService.Filter(booked, booked, null, customer, false);
+        assertThat(reports.billable(filter)).singleElement().satisfies(b -> assertThat(b.bookedOn()).isEqualTo(booked));
+    }
+
+    /** A recalculated proforma is raised again with the same shipments, also when one's booking date was moved past its period. */
+    @Test
+    void chosenShipmentsStayOnTheirInvoiceWhateverTheirBookingDate() {
+        seedCustomer();
+        LocalDate booked = LocalDate.now().minusMonths(2);
+        old("IN-PERIOD", booked, 50);
+        old("MOVED", booked.plusDays(9), 70);
+        Set<UUID> both = generator.unbilled(customer, LocalDate.now()).stream()
+                .map(CustomerInvoiceGenerator.Unbilled::shipmentId).collect(Collectors.toSet());
+
+        var invoice = generator.generate(customer, booked, com.courier.modules.customerbilling.domain.InvoiceSource.MANUAL, both, null);
+        assertThat(invoice).hasValueSatisfying(i -> {
+            assertThat(i.getShipmentsCount()).isEqualTo(2);
+            assertThat(i.getPeriodTo()).isEqualTo(booked);
+        });
+    }
+
     /** Entered today with Booking Date two days ago ("Quick Booking"): billed, and printed, on the Booking Date. */
     @Test
     void aBookingIsBilledOnItsBookingDateNotTheDayItWasEntered() {

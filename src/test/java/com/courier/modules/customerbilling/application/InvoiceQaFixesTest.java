@@ -180,7 +180,7 @@ class InvoiceQaFixesTest {
         java.nio.ByteBuffer b = java.nio.ByteBuffer.allocate(16);
         b.putLong(shipmentId.getMostSignificantBits()).putLong(shipmentId.getLeastSignificantBits());
         BigDecimal t = new BigDecimal(taxable), g = new BigDecimal(gst);
-        return new Object[]{b.array(), number, java.sql.Timestamp.valueOf("2026-12-20 10:00:00"), consignee, "411001", 2,
+        return new Object[]{b.array(), number, java.sql.Date.valueOf("2026-12-20"), consignee, "411001", 2,
                 new BigDecimal("7.000"), "Credit", "TO_PAY", g, t.add(g), BigDecimal.ZERO, null, "PUNE", "SURFACE",
                 t, null, null, null, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO};
     }
@@ -280,11 +280,11 @@ class InvoiceQaFixesTest {
         Object[] r = new Object[24];
         r[0] = com.courier.shared.domain.TimeOrderedUuid.toBytes(UUID.randomUUID());
         r[1] = "708548";
-        r[2] = java.sql.Timestamp.valueOf("2026-12-02 10:00:00");
+        r[2] = java.sql.Date.valueOf("2026-12-02");
         r[5] = 1; r[6] = d("401.000"); r[7] = mode; r[8] = mode;
         r[9] = d("721.8000"); r[10] = d(net); r[11] = BigDecimal.ZERO; r[13] = "LATUR";
         r[15] = d("4010.0000"); r[19] = BigDecimal.ZERO; r[20] = BigDecimal.ZERO; r[21] = BigDecimal.ZERO;
-        r[23] = d(roundOff);
+        r[22] = d(roundOff);
         return r;
     }
 

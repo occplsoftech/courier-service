@@ -111,7 +111,7 @@ public class StaffMisReportService {
     public record ColumnValues(List<ColumnValue> values, boolean more) {
     }
 
-    /** A shipment of the UNBILLED report that can be billed. {@code bookedOn}: the day billing counts it on (IST day it was entered). */
+    /** A shipment of the UNBILLED report that can be billed. {@code bookedOn}: the booking date, the day billing counts it on. */
     public record Billable(UUID shipmentId, UUID customerId, String customer, LocalDate bookedOn, BigDecimal amount) {
     }
 
@@ -617,7 +617,7 @@ public class StaffMisReportService {
     public List<Billable> billable(Filter filter) {
         Query q = query(Report.UNBILLED, filter);
         return jdbc.query("SELECT s.id AS id, s.business_customer_id AS customer_id, " + CUSTOMER + " AS customer,"
-                        + " IF(s.legacy_order_id IS NULL, DATE(s.created_at + INTERVAL 330 MINUTE), s.booking_date) AS booked_on, c.net_amount AS amount " + FROM + q.where
+                        + " s.booking_date AS booked_on, c.net_amount AS amount " + FROM + q.where
                         + " AND NOT " + WAITS_FOR_RATE + ORDER, q.params,
                 (rs, i) -> new Billable(uuid(rs, "id"), uuid(rs, "customer_id"), rs.getString("customer"),
                         rs.getDate("booked_on").toLocalDate(), money(zero(rs.getBigDecimal("amount")))));

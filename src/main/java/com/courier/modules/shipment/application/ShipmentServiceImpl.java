@@ -608,7 +608,7 @@ public class ShipmentServiceImpl implements ShipmentService {
         }
         requireWithinPackageTypeCeiling(command.packageTypeId(), weight.actualWeight());
 
-        LocalDate bookingDate = command.bookingDate() == null ? LocalDate.now() : command.bookingDate();
+        LocalDate bookingDate = command.bookingDate() == null ? LocalDate.now(INDIA) : command.bookingDate();
 
         boolean crossing = Boolean.TRUE.equals(command.crossing());
         if (crossing && (command.crossingBranchIds() == null || command.crossingBranchIds().isEmpty())) {
@@ -913,7 +913,7 @@ public class ShipmentServiceImpl implements ShipmentService {
                 c.actualWeight(), c.length(), c.breadth(), c.height());
         WeightSummary weight = withMinimum(summariseWeight(items, serviceType.getVolumetricDivisor(), c.document()),
                 c.businessCustomerId(), serviceType.getId(), packageType.getId(), c.document());
-        LocalDate bookingDate = LocalDate.now();
+        LocalDate bookingDate = LocalDate.now(INDIA);
 
         String ownNumber = c.shipmentNumber() == null || c.shipmentNumber().isBlank() ? null : c.shipmentNumber().trim();
         if (ownNumber != null && shipmentRepository.existsByCompanyIdAndShipmentNumber(companyId, ownNumber)) {

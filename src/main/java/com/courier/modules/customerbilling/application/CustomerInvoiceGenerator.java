@@ -26,7 +26,6 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.nio.ByteBuffer;
 import java.sql.Date;
-import java.sql.Timestamp;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
@@ -56,6 +55,7 @@ public class CustomerInvoiceGenerator {
     private static final int NUMBER_ATTEMPTS = 20;
     /** Billing days are India days: a booking at 00:30 IST on the 1st belongs to the 1st, not the day before (UTC). */
     static final java.time.ZoneId BILLING_ZONE = java.time.ZoneId.of("Asia/Kolkata");
+    private static final LocalDate NO_END = LocalDate.of(9999, 12, 31);
 
     private final CustomerInvoiceRepository invoices;
     private final CustomerInvoiceLineRepository lines;
@@ -222,7 +222,7 @@ public class CustomerInvoiceGenerator {
 
     /** A booking's invoice columns. WEIGHT = the billing weight (a FIXED slab's upper weight, V309), else the actual weight. TO = the destination city (else the delivery pincode's district); MODE = service type, prefixed LAPTOP- for laptop bookings. */
     private static final String SELECT =
-            "SELECT s.id, s.shipment_number, s.created_at, s.receiver_name, s.delivery_pincode, "
+            "SELECT s.id, s.shipment_number, s.booking_date, s.receiver_name, s.delivery_pincode, "
                     + "s.number_of_packages, COALESCE(sc.billing_weight, s.actual_weight), pm.name, pm.code, sc.gst_amount, sc.net_amount, "
                     + "(SELECT COALESCE(SUM(e.amount), 0) FROM shipment_expenses e WHERE e.shipment_id = s.id AND e.deleted = 0), "
                     + "(SELECT GROUP_CONCAT(CONCAT(e.reason, ' ₹', e.amount) ORDER BY e.created_at SEPARATOR '; ') "
@@ -232,7 +232,7 @@ public class CustomerInvoiceGenerator {
                     + "   WHERE p.code = s.delivery_pincode AND p.deleted = 0 ORDER BY p.created_at LIMIT 1)), "
                     + "CONCAT_WS('-', CASE WHEN UPPER(pt.code) = 'LAPTOP' THEN 'LAPTOP' END, UPPER(COALESCE(st.name, st.code))), "
                     + "sc.freight, sc.docket_charge, sc.mathadi_charge, sc.packing_charge, sc.fuel_charge + COALESCE(sc.card_fuel_charge, 0), sc.insurance_charge + COALESCE(sc.card_fov_charge, 0), sc.oda_charge, "
-                    + "s.booking_date, sc.round_off "
+                    + "sc.round_off "
                     + "FROM shipments s LEFT JOIN shipment_charges sc ON sc.shipment_id = s.id AND sc.deleted = 0 "
                     + "LEFT JOIN master_payment_modes pm ON pm.id = s.payment_mode_id "
                     + "LEFT JOIN master_service_types st ON st.id = s.service_type_id "
@@ -247,13 +247,12 @@ public class CustomerInvoiceGenerator {
             if (note != null && note.length() > 500) note = note.substring(0, 497) + "...";
             String city = r[13] == null ? null : cut(r[13].toString().trim().toUpperCase(java.util.Locale.ROOT), 100);
             String mode = r[14] == null || r[14].toString().isBlank() ? null : cut(r[14].toString(), 60);
-            LocalDate booked = r.length > 22 && r[22] != null ? ((Date) r[22]).toLocalDate()
-                    : ((Timestamp) r[2]).toInstant().atZone(BILLING_ZONE).toLocalDate();
+            LocalDate booked = ((Date) r[2]).toLocalDate();
             boolean prepaid = "PAID".equals(r[8]);
             BigDecimal net = dec(r[10], 2);
-            if (!prepaid && r.length > 23 && r[23] != null) {
+            if (!prepaid && r.length > 22 && r[22] != null) {
                 net = dec(new BigDecimal(r[10] == null ? "0" : r[10].toString())
-                        .subtract(ShipmentCharge.roundingOnly(new BigDecimal(r[23].toString()))), 2);
+                        .subtract(ShipmentCharge.roundingOnly(new BigDecimal(r[22].toString()))), 2);
             }
             out.add(new Unbilled(uuid(r[0]), String.valueOf(r[1]), booked,
                     r[3] == null ? null : r[3].toString(), r[4] == null ? null : r[4].toString(),
@@ -299,7 +298,8 @@ public class CustomerInvoiceGenerator {
                                               java.util.Set<UUID> shipmentIds, String remarks) {
         UUID company = requireCompany();
         CustomerBillingInfo customer = customerInfo(customerId);
-        List<Unbilled> items = unbilled(customerId, periodFrom, periodTo);
+        // Chosen shipments are billed whatever their booking date: one corrected to a day outside the period stays on its invoice.
+        List<Unbilled> items = shipmentIds == null ? unbilled(customerId, periodFrom, periodTo) : unbilled(customerId, null, NO_END);
         if (shipmentIds != null) {
             items = items.stream().filter(u -> shipmentIds.contains(u.shipmentId())).toList();
         }
