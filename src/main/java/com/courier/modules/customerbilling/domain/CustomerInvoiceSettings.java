@@ -30,13 +30,17 @@ public class CustomerInvoiceSettings extends CompanyOwnedEntity {
     public static final String DEFAULT_SAC = "996812";
     public static final String DEFAULT_DESCRIPTION = "Courier and Logistics";
 
-    /** The next final invoice's running number in {@link #nextInvoiceFy}; a later financial year starts at 1. */
+    /** The next final invoice's running number in the month {@link #nextInvoiceFy} / {@link #nextInvoiceMonth}; another month starts at 1. */
     @Column(name = "next_invoice_no", nullable = false)
     @Builder.Default
     private int nextInvoiceNo = 1;
 
     @Column(name = "next_invoice_fy", length = 7)
     private String nextInvoiceFy;
+
+    /** The month (JAN) {@link #nextInvoiceNo} is for (V310); null = set before numbers started again each month: not used. */
+    @Column(name = "next_invoice_month", length = 3)
+    private String nextInvoiceMonth;
 
     @Column(name = "default_credit_days", nullable = false)
     @Builder.Default

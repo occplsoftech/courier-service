@@ -74,6 +74,24 @@ public final class InvoiceTax {
         return "%d-%02d".formatted(start, (start + 1) % 100);
     }
 
+    /** A series month's place in the financial year: APR 1 … MAR 12; 0 when there is none. */
+    public static int monthInYear(String month) {
+        if (month == null) {
+            return 0;
+        }
+        for (java.time.Month m : java.time.Month.values()) {
+            if (m.getDisplayName(TextStyle.SHORT, Locale.ENGLISH).equalsIgnoreCase(month)) {
+                return (m.getValue() + 8) % 12 + 1;
+            }
+        }
+        return 0;
+    }
+
+    /** The month of the series, as the number spells it: JAN. */
+    public static String month(LocalDate date) {
+        return date.getMonth().getDisplayName(TextStyle.SHORT, Locale.ENGLISH).toUpperCase(Locale.ROOT);
+    }
+
     public static String finalNumber(String fy, LocalDate invoiceDate, int runningNo) {
         return fy + "/" + invoiceDate.getMonth().getDisplayName(TextStyle.SHORT, Locale.ENGLISH).toUpperCase(Locale.ROOT)
                 + "/" + "%03d".formatted(runningNo);

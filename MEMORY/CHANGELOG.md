@@ -8,6 +8,20 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2027-01-02 — Final invoice numbers start again every month (V310)
+
+### Changed
+- The final invoice series is per month: after 2026-27/DEC/158 January starts at 2026-27/JAN/001 (before, one number
+  ran on through the financial year). `customer_invoices.series_month` (read from the numbers already issued) joins the
+  unique key (company, FY, month, number).
+- The suggested number follows the invoice date's month: a December date on a proforma suggests 2026-27/DEC/159, a
+  January date 2026-27/JAN/002. A cancelled invoice gives its number back within its month.
+- Invoice settings "Next invoice no." is for the current month (`next_invoice_month`) and is only checked against that
+  month's numbers (setting 2 in January works with December at 158). A setting saved before V310 is not applied.
+- Lists and reports order final invoices by FY, month (April first) and number.
+
+---
+
 ## 2027-01-02 — Billing weight: fill every booking priced from a Fixed slab
 
 ### Fixed
