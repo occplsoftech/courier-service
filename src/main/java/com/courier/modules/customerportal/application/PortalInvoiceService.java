@@ -105,7 +105,7 @@ public class PortalInvoiceService {
         List<Payment> ps = payments.findByInvoice(me.companyId(), i.getId()).stream()
                 .map(p -> new Payment(p.getPaidOn(), nz(p.getAmount()), p.getMethod() == null ? null : p.getMethod().name(), p.getReference()))
                 .toList();
-        String name = customers.findActiveBusinessCustomer(me.companyId(), me.customerId()).map(c -> c.getCompanyName()).orElse(null);
+        String name = customers.findActiveBusinessCustomer(me.companyId(), me.customerId()).map(c -> c.getBillingName() != null ? c.getBillingName() : c.getCompanyName()).orElse(null);
         return new InvoiceDetail(row(i), nz(i.getGstAmount()), name, ls, ps);
     }
 
