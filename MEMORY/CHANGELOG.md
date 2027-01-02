@@ -22,6 +22,14 @@ All notable changes to this project. Format based on
 
 ---
 
+## 2027-01-02 — A shipment booked in FOC costs 0
+
+- Payment mode with the code `FOC` (`PaymentMode.isFreeOfCost`): every charge, GST, commission and the net amount are 0 on booking, preview
+  and edit, whatever is typed. Before, FOC was priced like any other mode.
+- No rate is needed for it, so it is never "rate pending". A paid booking changed to FOC gets its wallet debit back.
+- Rate/KG and proforma charges are refused on an FOC shipment. Installation is not charged either.
+- FOC shipments booked before this keep their amount until they are opened in Edit and saved. No migration.
+
 ## 2027-01-02 — Billing weight: fill every booking priced from a Fixed slab
 
 ### Fixed

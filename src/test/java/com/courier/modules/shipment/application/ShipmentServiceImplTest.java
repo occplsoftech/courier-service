@@ -6543,6 +6543,108 @@ class ShipmentServiceImplTest {
         assertThat(service.create(withCustomer(command(), UUID.randomUUID())).isRatePending()).isFalse();
     }
 
+    private void freeOfCostMode(String code) {
+        PaymentMode foc = new PaymentMode();
+        foc.setCode(code);
+        foc.setName("FOC");
+        when(paymentModeService.getById(PAYMENT_MODE)).thenReturn(foc);
+    }
+
+    /** Every money column of a charge, by its getter: one added later is checked too. */
+    private static void assertNothingCharged(com.courier.modules.shipment.domain.ShipmentCharge c) {
+        for (var m : com.courier.modules.shipment.domain.ShipmentCharge.class.getDeclaredMethods()) {
+            if (!m.getName().startsWith("get") || m.getReturnType() != BigDecimal.class || m.getParameterCount() > 0
+                    || m.getName().equals("getAppliedFreightFactor")) {
+                continue;
+            }
+            try {
+                BigDecimal v = (BigDecimal) m.invoke(c);
+                assertThat(v == null ? BigDecimal.ZERO : v).as(m.getName()).isEqualByComparingTo("0");
+            } catch (ReflectiveOperationException e) {
+                throw new IllegalStateException(e);
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("FOC: booked at 0 whatever is typed (ODA, Rate/KG), no commission, no wallet, no To-Pay charge; the preview says the same")
+    void freeOfCostBookingIsZero() {
+        freeOfCostMode("FOC");
+        configureToPayCharge("50.00");
+        CreateShipmentCommand typed = commandWithOdaOverride(new BigDecimal("250"));
+
+        assertNothingCharged(service.preview(typed).charges().charge());
+        service.create(typed);
+
+        assertNothingCharged(lastSavedCharge());
+        verify(walletService, never()).getForBranch(any());
+        verify(eventPublisher, never()).publishEvent(any(ShipmentEvent.PrepaidBookingConfirmed.class));
+        service.create(commandWithRatePerKgOverride(new BigDecimal("99")));
+        assertNothingCharged(lastSavedCharge());
+    }
+
+    @Test
+    @DisplayName("FOC: needs no rate, and is not left waiting for one; another mode is still priced")
+    void freeOfCostBookingNeedsNoRate() {
+        freeOfCostMode("foc");
+        priceIs(noRate());
+        assertThat(service.create(withCustomer(command(), UUID.randomUUID())).isRatePending()).isFalse();
+        assertNothingCharged(lastSavedCharge());
+
+        when(paymentModeService.getById(PAYMENT_MODE)).thenReturn(paymentMode(false));
+        priceIs(freightCalculationResult(new BigDecimal("100.00"), BigDecimal.ZERO));
+        service.create(command());
+        assertThat(lastSavedCharge().getNetAmount()).isPositive();
+    }
+
+    @Test
+    @DisplayName("FOC: an edit makes the saved charge 0, also a price that is otherwise kept; a Rate/KG or proforma charge is refused")
+    void freeOfCostEditIsZero() {
+        var stored = com.courier.modules.shipment.domain.ShipmentCharge.builder().freight(new BigDecimal("400"))
+                .otherCharges(BigDecimal.TEN).gstAmount(new BigDecimal("72")).netAmount(new BigDecimal("482"))
+                .finalAmountReason("typed before").systemNetAmount(new BigDecimal("500")).build();
+        Shipment s = creditBooking(UUID.randomUUID(), stored);
+        s.setStatus(ShipmentStatus.BOOKED);
+        freeOfCostMode("FOC");
+
+        service.update(s.getId(), updateCommand(s.getVersion()));
+        assertNothingCharged(stored);
+        assertThat(stored.getFinalAmountReason()).isNull();
+        service.update(s.getId(), updateCommand(s.getVersion()));   // saved again: still 0
+        assertNothingCharged(stored);
+
+        stored.setFreight(new BigDecimal("400"));
+        stored.setNetAmount(new BigDecimal("400"));
+        s.setLegacyOrderId("77");   // imported: its price is kept
+        service.update(s.getId(), updateCommand(s.getVersion()));
+        assertNothingCharged(stored);
+
+        assertThatThrownBy(() -> service.updateRatePerKg(s.getId(), s.getVersion(), BigDecimal.TEN))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("free of cost");
+        assertThatThrownBy(() -> service.editFromInvoice(s.getId(), "PF/12", chargesEdit(new ShipmentService.InvoiceCharges(
+                new BigDecimal("100"), null, null, null, null, null, null, null), "charge it")))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("free of cost");
+    }
+
+    @Test
+    @DisplayName("a paid booking changed to FOC gets its wallet money back")
+    void paidToFreeOfCostRefundsTheWallet() {
+        UUID foc = UUID.randomUUID();
+        Shipment s = existingShipment(ShipmentStatus.BOOKED);
+        s.setPaymentModeId(foc);
+        when(shipmentRepository.findByIdWithinCompany(s.getId(), COMPANY)).thenReturn(Optional.of(s));
+        var stored = com.courier.modules.shipment.domain.ShipmentCharge.builder().netAmount(new BigDecimal("150.00")).build();
+        when(chargeRepository.findByShipmentIdWithinCompany(s.getId(), COMPANY)).thenReturn(Optional.of(stored));
+        when(paymentModeService.getById(foc)).thenReturn(paymentMode(true));   // what it was: PAID
+        freeOfCostMode("FOC");                                                  // what the edit asks for
+
+        service.update(s.getId(), updateCommand(0L));
+
+        assertNothingCharged(stored);
+        verify(walletService).refundBookingDebit(any());
+        verify(walletService, never()).debitForBooking(any());
+    }
+
     @Test
     @DisplayName("without a rate: an edit keeps a waiting booking waiting and prices it once the rate exists; a priced one is refused")
     void editWithoutARate() {
